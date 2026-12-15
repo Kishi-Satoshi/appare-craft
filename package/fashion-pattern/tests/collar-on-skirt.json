@@ -1,0 +1,9 @@
+{
+  "entry": "collar",
+  "design": "drafted-9.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "先に身頃原型を製図してください"
+  }
+}

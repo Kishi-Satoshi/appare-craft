@@ -273,6 +273,80 @@ def main():
           "export-dxf without the Sleeve sketch is refused: %s" % r[dxf]["body"])
     check(r[resize]["error"] and "袖のスケッチ" in str(r[resize]["body"]),
           "set-size without the Sleeve sketch is refused: %s" % r[resize]["body"])
+    # 衿: 身頃 → 袖 → 衿 → 2 回目の衿は拒否（何も変えない）→ set-size 7（袖と衿を合わせ直す）→ 出力 →
+    # 元に戻す 2 回（set-size、衿の順）で衿だけ消える
+    s = Session()
+    install(s)
+    entry(s, "bodice-block", {})
+    entry(s, "sleeve", {})
+    col = entry(s, "collar", {})
+    after_col = s.call("parameters.list", {"filter": "user"})
+    again = entry(s, "collar", {"collar_height": 40})
+    after_again = s.call("parameters.list", {"filter": "user"})
+    to7 = entry(s, "set-size", {"size": "7"})
+    pdf = entry(s, "export-pdf", {})
+    dxf = entry(s, "export-dxf", {"style": "roles"})
+    undos = [s.call("edit.undo", {}) for _ in range(2)]
+    after = s.call("parameters.list", {"filter": "user"})
+    doc = s.call("document.inspect", {})
+    r = s.run()
+    res = result(col)
+    check(isinstance(res, dict) and res["style"] == "collar" and abs(res["collar_fit"]) <= 1
+          and res["warnings"] == [] and res["commands"] <= 200, "collar drafts, fit +-1: %s" % res)
+    check(r[again]["error"] and "すでに衿を製図済み" in str(r[again]["body"])
+          and params_of(r[after_again]) == params_of(r[after_col]),
+          "second collar is refused and changes nothing: %s" % r[again]["body"])
+    res = result(to7)
+    check(isinstance(res, dict) and res["bust"] == 800 and abs(res["cap_ease_actual"] - 10) <= 1
+          and abs(res["collar_fit"]) <= 1, "set-size 7 refits sleeve and collar: %s" % res)
+    check(not r[pdf]["error"], "bodice + sleeve + collar export-pdf: %s" % result(pdf))
+    res = result(dxf)
+    check(isinstance(res, dict) and res["layers"]["UNKNOWN"] == 0 and "bodice-7-Collar.dxf" in res["files"]
+          and os.path.exists(os.path.join(OUT, "bodice-7-Collar.dxf")),
+          "bodice + sleeve + collar export-dxf roles: %s" % res)
+    p = params_of(r[after])
+    sketches = [k["name"] for k in r[doc]["body"]["sketches"]]
+    check(all(not r[u]["error"] for u in undos) and "sleeve_length" in p
+          and not any(n.startswith("collar_") for n in p)
+          and sketches == ["FrontBodice", "BackBodice", "Sleeve"],
+          "two undos remove set-size and then only the collar: %s" % sketches)
+
+    # 首回りを変えてから set-size を押すと、衿の長さが合わせ直される
+    s = Session()
+    install(s)
+    entry(s, "bodice-block", {})
+    entry(s, "collar", {})
+    before = s.call("parameters.list", {"filter": "user"})
+    s.call("parameters.change", {"name": "neck", "expression": "420 mm"})
+    again9 = entry(s, "set-size", {"size": "9"})
+    after = s.call("parameters.list", {"filter": "user"})
+    r = s.run()
+    res = result(again9)
+    k0 = params_of(r[before])["collar_length_adjust"][1]
+    k1 = params_of(r[after])["collar_length_adjust"][1]
+    check(isinstance(res, dict) and abs(res["collar_fit"]) <= 1 and abs(k1 - k0) > 0.01,
+          "set-size after a neck change refits the collar (k %.3f -> %.3f): %s" % (k0, k1, res))
+
+    # 首回りの上限と衿の高さ・反り上がりの上限
+    s = Session()
+    install(s)
+    b = entry(s, "bodice-block", {"size": "custom", "bust": 830, "waist": 640, "neck": 600, "shoulder_width": 400})
+    cl = entry(s, "collar", {"collar_height": 60, "collar_rise": 30})
+    r = s.run()
+    res = result(cl)
+    check(not r[b]["error"] and isinstance(res, dict) and abs(res["collar_fit"]) <= 1,
+          "collar at neck 600, height 60, rise 30: %s" % res)
+
+    # 衿のスケッチを消すと、出力は分かる理由で断る
+    s = Session()
+    install(s)
+    entry(s, "bodice-block", {})
+    entry(s, "collar", {})
+    gone = s.call("timeline.delete", {"feature": "Collar"})
+    dxf = entry(s, "export-dxf", {})
+    r = s.run()
+    check(not r[gone]["error"] and r[dxf]["error"] and "衿のスケッチ" in str(r[dxf]["body"]),
+          "export-dxf without the Collar sketch is refused: %s" % r[dxf]["body"])
     sys.exit(1 if failures else 0)
 
 

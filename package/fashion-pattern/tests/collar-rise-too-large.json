@@ -1,0 +1,11 @@
+{
+  "entry": "collar",
+  "design": "drafted-bodice-9.sc",
+  "params": {
+    "collar_rise": 20
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "前の反り上がりは 0〜17.5"
+  }
+}
