@@ -370,3 +370,35 @@ fn warns_but_drafts_for_unusual_hip() {
     };
     assert_eq!(warnings(&short)[0].0, "length");
 }
+
+#[test]
+fn tight_skirt_commands_are_unchanged_by_the_a_line_split() {
+    // 型を分ける前に pattern-script で書き出したコマンド列と 1 バイトも違わない（製図済みのファイルとの互換）
+    use crate::{emit, script_json};
+    let m = SkirtMeasurements::default();
+    let got = script_json(&emit(
+        &params(&m, Some("9")),
+        &tight_skirt(&m).unwrap(),
+        None,
+    ));
+    assert_eq!(
+        got.trim_end(),
+        include_str!("../tests/golden/tight-skirt-9.json").trim_end()
+    );
+    let m = SkirtMeasurements {
+        waist: 700.0,
+        hip: 1000.0,
+        side_curve_adj: 2.0,
+        waist_curve_adj: -5.0,
+        ..SkirtMeasurements::default()
+    };
+    let got = script_json(&emit(
+        &params(&m, None),
+        &tight_skirt(&m).unwrap(),
+        Some("IPAGothic"),
+    ));
+    assert_eq!(
+        got.trim_end(),
+        include_str!("../tests/golden/tight-skirt-custom.json").trim_end()
+    );
+}
