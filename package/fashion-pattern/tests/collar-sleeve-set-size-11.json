@@ -1,0 +1,17 @@
+{
+  "entry": "set-size",
+  "design": "drafted-bodice-sleeve-collar-9.sc",
+  "params": {
+    "size": "11"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "size": "11",
+        "waist": 670,
+        "bust": 860,
+        "warnings": []
+      }
+    }
+  }
+}

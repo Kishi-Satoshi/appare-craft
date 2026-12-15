@@ -1,0 +1,16 @@
+{
+  "entry": "collar",
+  "design": "drafted-bodice-9.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "style": "collar",
+        "pieces": [
+          "Collar"
+        ],
+        "warnings": []
+      }
+    }
+  }
+}

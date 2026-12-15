@@ -2,7 +2,7 @@
   "id": "fashion-pattern",
   "name": "型紙製図",
   "version": "0.1.0",
-  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型・袖の型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
+  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型・袖・衿の型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
   "capabilities": [
     "commands@0.2"
   ],
@@ -452,6 +452,45 @@
             "kind": "ribbon",
             "name": "Model",
             "label": "袖を製図"
+          }
+        ]
+      },
+      {
+        "name": "collar",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "衿を製図",
+          "properties": {
+            "collar_height": {
+              "type": "number",
+              "title": "衿の高さ（後ろ中心）",
+              "default": 35,
+              "unit": "mm",
+              "minimum": 20,
+              "maximum": 60
+            },
+            "collar_rise": {
+              "type": "number",
+              "title": "前の反り上がり",
+              "default": 15,
+              "unit": "mm",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "label_font": {
+              "type": "string",
+              "title": "ラベルの日本語フォント（空なら英字）",
+              "default": "",
+              "x-solidcraft-font": true
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Model",
+            "label": "衿を製図"
           }
         ]
       },

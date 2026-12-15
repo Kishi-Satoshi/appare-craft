@@ -1,0 +1,8 @@
+{
+  "entry": "collar",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "先に身頃原型を製図してください"
+  }
+}

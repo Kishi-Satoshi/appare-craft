@@ -1,0 +1,29 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-bodice-sleeve-collar-9.sc",
+  "params": {
+    "style": "roles"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "files": [
+          "bodice-9-FrontBodice.dxf",
+          "bodice-9-BackBodice.dxf",
+          "bodice-9-Sleeve.dxf",
+          "bodice-9-Collar.dxf"
+        ],
+        "warnings": [],
+        "layers": {
+          "UNKNOWN": 0
+        }
+      }
+    },
+    "files": [
+      "output/bodice-9-FrontBodice.dxf",
+      "output/bodice-9-BackBodice.dxf",
+      "output/bodice-9-Sleeve.dxf",
+      "output/bodice-9-Collar.dxf"
+    ]
+  }
+}

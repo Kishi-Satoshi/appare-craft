@@ -1,0 +1,22 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-bodice-collar-9.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "size": "9",
+        "files": [
+          "bodice-9-FrontBodice.dxf",
+          "bodice-9-BackBodice.dxf",
+          "bodice-9-Collar.dxf"
+        ]
+      }
+    },
+    "files": [
+      "output/bodice-9-FrontBodice.dxf",
+      "output/bodice-9-BackBodice.dxf",
+      "output/bodice-9-Collar.dxf"
+    ]
+  }
+}

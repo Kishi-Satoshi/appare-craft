@@ -1,0 +1,9 @@
+{
+  "entry": "collar",
+  "design": "drafted-bodice-collar-9.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "すでに衿を製図済み"
+  }
+}
