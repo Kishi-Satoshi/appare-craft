@@ -233,12 +233,16 @@ fn touches(p: &[(f64, f64)], xa: f64, ya: f64, xb: f64, yb: f64) -> bool {
     }
 }
 
-fn label(s: &mut String, x: f64, y: f64, size: f64, text: &str) {
+pub(crate) fn label(s: &mut String, x: f64, y: f64, size: f64, text: &str) {
     let _ = writeln!(s, "BT /F1 {size} Tf {x:.2} {y:.2} Td ({text}) Tj ET");
 }
 
 /// 線を pt の座標で描く。`f` は mm の点を pt に写す。
-fn stroke(s: &mut String, paths: &[Vec<(f64, f64)>], f: impl Fn((f64, f64)) -> (f64, f64)) {
+pub(crate) fn stroke(
+    s: &mut String,
+    paths: &[Vec<(f64, f64)>],
+    f: impl Fn((f64, f64)) -> (f64, f64),
+) {
     for p in paths.iter().filter(|p| !p.is_empty()) {
         let pts: Vec<(f64, f64)> = p.iter().map(|&q| f(q)).collect();
         if pts.len() == 2 {
@@ -353,8 +357,13 @@ fn page_map(
     s
 }
 
-/// ページの内容を並べた PDF 1.4。
+/// ページの内容を並べた PDF 1.4（A4 縦）。
 fn write_pdf(contents: &[String]) -> Vec<u8> {
+    write_pdf_sized(contents, "595.28 841.89")
+}
+
+/// ページの内容を並べた PDF 1.4。`media` は MediaBox の幅と高さ（pt）。
+pub(crate) fn write_pdf_sized(contents: &[String], media: &str) -> Vec<u8> {
     let n = contents.len();
     // 1: Catalog, 2: Pages, 3: Font, 4..: Page と Contents を交互に
     let mut objs: Vec<String> = vec![
@@ -370,7 +379,7 @@ fn write_pdf(contents: &[String]) -> Vec<u8> {
     ];
     for (i, c) in contents.iter().enumerate() {
         objs.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] \
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {media}] \
              /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
             5 + 2 * i
         ));

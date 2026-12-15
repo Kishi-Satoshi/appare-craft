@@ -1,0 +1,384 @@
+//! マーキング（一枚裁ちの自動配置）と用尺。
+//!
+//! 計画 `docs/superpowers/plans/2026-12-15-marking.md` のとおり。生地の長さ方向が x、幅方向が y。各パーツの
+//! 裁ち線を地の目線が x に向くように 90° 単位で回し、5 mm のマスの行ごとの区間でラスタ化して、面積の大きい順に
+//! 左下詰め（x 最小、次に y 最小）で置く。ラスタ化は外側に切り上げるので、置いた輪郭どうしは重ならない。
+
+use serde_json::Value;
+use std::fmt::Write as _;
+
+use crate::dxf::{Ent, Layer, assign_layers, curve_ends, read_entities, write_dxf};
+use crate::pdf::{dxf_entities, label, stroke, write_pdf_sized};
+
+type P = (f64, f64);
+
+/// 置き場所の候補: (比べる鍵（右端, 左端, 行, 180°）, x のずらし, 輪郭, 行ごとの区間)。
+type Candidate = ((i32, i32, usize, bool), i32, Vec<P>, Vec<(i32, i32)>);
+
+/// ラスタ化のマス（mm）。
+pub const CELL: f64 = 5.0;
+/// 片側の耳（使わない縁、mm）。
+pub const SELVEDGE: f64 = 10.0;
+
+/// 並べる 1 種類のパーツ。`outline` は裁ち線の閉じた輪郭（最初の点を繰り返さない）、`grain` は地の目線の両端。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerPiece {
+    pub name: String,
+    pub outline: Vec<P>,
+    pub grain: (P, P),
+    pub count: u32,
+    /// 2 枚目以降を 1 枚おきに左右反転（裏返し）するか。
+    pub mirror_second: bool,
+}
+
+/// 置いた 1 枚。`outline` は生地の座標（耳を除いた使える範囲の左下が原点）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub name: String,
+    pub outline: Vec<P>,
+    pub mirrored: bool,
+    /// 180° 回したか。
+    pub rotated: bool,
+}
+
+/// 並べた結果。`length` は x の最大（mm）、`efficiency` は パーツの面積 / (使える幅 × 長さ)。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub length: f64,
+    pub efficiency: f64,
+    pub placed: Vec<Placed>,
+}
+
+/// スケッチ名ごとの枚数と、2 枚目を反転するか。半身のパーツと袖は左右 2 枚、衿は表と裏の 2 枚、ベルトは 1 枚。
+pub fn cut_counts(sketch: &str) -> (u32, bool) {
+    match sketch {
+        "FrontSkirt" | "BackSkirt" | "FrontBodice" | "BackBodice" | "FrontPants" | "BackPants"
+        | "Sleeve" => (2, true),
+        "Collar" => (2, false),
+        _ => (1, false),
+    }
+}
+
+/// 用尺（m）: 10 cm 単位で切り上げ。0.5 mm の許容差を引いてから切り上げる。
+pub fn meters(length: f64) -> f64 {
+    (((length - 0.5).max(0.0)) / 100.0).ceil() / 10.0
+}
+
+/// 生地幅から耳を除いた使える幅。
+pub fn usable_width(fabric_width: f64) -> f64 {
+    fabric_width - 2.0 * SELVEDGE
+}
+
+/// スケッチの既定の DXF と `sketch.inspect` から、裁ち線（1 本の閉じた輪郭）と地の目線（いちばん長い線）を取る。
+pub fn cut_outline(dxf: &str, inspect: &Value) -> Result<(Vec<P>, (P, P)), String> {
+    let ents = read_entities(dxf)?;
+    let layers = assign_layers(&ents, &curve_ends(inspect));
+    let of = |want: Layer| -> Vec<(Ent, Layer)> {
+        ents.iter()
+            .zip(&layers)
+            .filter(|(_, l)| **l == want)
+            .map(|(e, l)| (e.clone(), *l))
+            .collect()
+    };
+    let paths = dxf_entities(&write_dxf(&of(Layer::Cut), &[])?)?;
+    let outline = match &paths[..] {
+        [p] if p.closed && p.pts.len() >= 3 => p.pts.clone(),
+        _ => {
+            return Err(format!(
+                "裁ち線が 1 本の閉じた線になっていません（{} 本）",
+                paths.len()
+            ));
+        }
+    };
+    let grain = dxf_entities(&write_dxf(&of(Layer::Grain), &[])?)?
+        .into_iter()
+        .filter_map(|p| Some((*p.pts.first()?, *p.pts.last()?)))
+        .max_by(|a, b| dist(*a).total_cmp(&dist(*b)))
+        .ok_or("地の目線がありません")?;
+    Ok((outline, grain))
+}
+
+fn dist((a, b): (P, P)) -> f64 {
+    (b.0 - a.0).hypot(b.1 - a.1)
+}
+
+/// 多角形の面積（符号なし）。
+pub fn area(pts: &[P]) -> f64 {
+    let n = pts.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum::<f64>()
+        .abs()
+        / 2.0
+}
+
+/// 地の目線が x に向くように 90° 単位で回した輪郭。地の目線が軸から 1° より傾いていれば Err。
+fn align_grain(p: &MarkerPiece) -> Result<Vec<P>, String> {
+    let (a, b) = p.grain;
+    let (gx, gy) = (b.0 - a.0, b.1 - a.1);
+    if gx.hypot(gy) < 1.0 {
+        return Err(format!("{}: 地の目線がありません", p.name));
+    }
+    let ang = gy.atan2(gx).to_degrees().rem_euclid(90.0);
+    if ang.min(90.0 - ang) > 1.0 {
+        return Err(format!("{}: 地の目線が縦にも横にもなっていません", p.name));
+    }
+    Ok(if gx.abs() >= gy.abs() {
+        p.outline.clone()
+    } else {
+        p.outline.iter().map(|&(x, y)| (y, -x)).collect()
+    })
+}
+
+/// 左下を原点に寄せる。
+fn to_origin(pts: Vec<P>) -> Vec<P> {
+    let x0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let y0 = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    pts.into_iter().map(|(x, y)| (x - x0, y - y0)).collect()
+}
+
+/// 行ごとのマスの区間 [lo, hi)。輪郭の各辺を行の帯で切り、かかる x の範囲を外側のマスへ切り上げる。
+fn raster(pts: &[P]) -> Vec<(i32, i32)> {
+    let h = pts.iter().map(|p| p.1).fold(0.0, f64::max);
+    let rows = ((h / CELL).ceil() as usize).max(1);
+    let mut span = vec![(f64::INFINITY, f64::NEG_INFINITY); rows];
+    let n = pts.len();
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let (ylo, yhi) = (a.1.min(b.1), a.1.max(b.1));
+        let r0 = ((ylo / CELL).floor() as usize).min(rows - 1);
+        let r1 = ((yhi / CELL).floor() as usize).min(rows - 1);
+        for (r, s) in span.iter_mut().enumerate().take(r1 + 1).skip(r0) {
+            let (y0, y1) = (r as f64 * CELL, (r + 1) as f64 * CELL);
+            let (c0, c1) = (ylo.max(y0), yhi.min(y1));
+            let xs = if (b.1 - a.1).abs() < 1e-12 {
+                [a.0, b.0]
+            } else {
+                let x_at = |y: f64| a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1);
+                [x_at(c0), x_at(c1)]
+            };
+            for x in xs {
+                s.0 = s.0.min(x);
+                s.1 = s.1.max(x);
+            }
+        }
+    }
+    span.into_iter()
+        .map(|(lo, hi)| {
+            if lo > hi {
+                (0, 0)
+            } else {
+                // 浮動小数の誤差（1e-9 マス）で余分な 1 マスを取らない
+                (
+                    (lo / CELL + 1e-9).floor() as i32,
+                    (hi / CELL - 1e-9).ceil() as i32,
+                )
+            }
+        })
+        .collect()
+}
+
+/// 生地の行ごとの使用済みの区間。
+struct Fabric {
+    rows: Vec<Vec<(i32, i32)>>,
+}
+
+impl Fabric {
+    /// 行 `oy` から置くとき、全行で重ならない最小の x のずらし。
+    fn min_x(&self, shape: &[(i32, i32)], oy: usize) -> i32 {
+        let mut x = 0;
+        loop {
+            let mut moved = false;
+            for (r, &(lo, hi)) in shape.iter().enumerate() {
+                if lo >= hi {
+                    continue;
+                }
+                for &(a, b) in &self.rows[oy + r] {
+                    if a < hi + x && lo + x < b {
+                        x = b - lo;
+                        moved = true;
+                    }
+                }
+            }
+            if !moved {
+                return x;
+            }
+        }
+    }
+
+    fn put(&mut self, shape: &[(i32, i32)], ox: i32, oy: usize) {
+        for (r, &(lo, hi)) in shape.iter().enumerate() {
+            if lo < hi {
+                let row = &mut self.rows[oy + r];
+                row.push((lo + ox, hi + ox));
+                row.sort_unstable();
+            }
+        }
+    }
+}
+
+/// パーツを使える幅 `usable_width` の生地に並べる。`one_way` なら 180° に回さない。
+pub fn layout(pieces: &[MarkerPiece], usable_width: f64, one_way: bool) -> Result<Layout, String> {
+    let nrows = (usable_width / CELL + 1e-9).floor() as usize;
+    // 1 枚ずつ: (名前, 反転, 向きごとの輪郭)
+    let mut copies: Vec<(String, bool, f64, Vec<P>)> = Vec::new();
+    for p in pieces {
+        let base = align_grain(p)?;
+        for k in 0..p.count {
+            let mirrored = p.mirror_second && k % 2 == 1;
+            let pts = if mirrored {
+                base.iter().map(|&(x, y)| (x, -y)).collect()
+            } else {
+                base.clone()
+            };
+            copies.push((p.name.clone(), mirrored, area(&pts), pts));
+        }
+    }
+    // 面積の大きい順（同じなら元の順）
+    copies.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut fabric = Fabric {
+        rows: vec![Vec::new(); nrows],
+    };
+    let mut placed = Vec::new();
+    let mut total_area = 0.0;
+    for (name, mirrored, a, pts) in copies {
+        total_area += a;
+        let mut best: Option<Candidate> = None;
+        for rotated in [false, true] {
+            if rotated && one_way {
+                continue;
+            }
+            let shape_pts = to_origin(if rotated {
+                pts.iter().map(|&(x, y)| (-x, -y)).collect()
+            } else {
+                pts.clone()
+            });
+            let shape = raster(&shape_pts);
+            if shape.len() > nrows {
+                return Err(format!(
+                    "{name} が使える幅 {} mm に入りません",
+                    crate::Expr::mm(usable_width).text
+                ));
+            }
+            let right = shape.iter().map(|s| s.1).max().unwrap_or(0);
+            for oy in 0..=(nrows - shape.len()) {
+                let x = fabric.min_x(&shape, oy);
+                let key = (x + right, x, oy, rotated);
+                if best.as_ref().is_none_or(|b| key < b.0) {
+                    best = Some((key, x, shape_pts.clone(), shape.clone()));
+                }
+            }
+        }
+        let ((_, _, oy, rotated), ox, shape_pts, shape) = best.ok_or("並べられませんでした")?;
+        fabric.put(&shape, ox, oy);
+        let (dx, dy) = (ox as f64 * CELL, oy as f64 * CELL);
+        placed.push(Placed {
+            name,
+            outline: shape_pts.iter().map(|&(x, y)| (x + dx, y + dy)).collect(),
+            mirrored,
+            rotated,
+        });
+    }
+    let length = placed
+        .iter()
+        .flat_map(|p| p.outline.iter().map(|q| q.0))
+        .fold(0.0, f64::max);
+    let efficiency = if length > 0.0 {
+        total_area / (usable_width * length)
+    } else {
+        0.0
+    };
+    Ok(Layout {
+        length,
+        efficiency,
+        placed,
+    })
+}
+
+/// 並べた図の 1 ページの PDF（A4 横、縮小）。注記は英数字だけ。
+pub fn marker_pdf(l: &Layout, fabric_width: f64) -> Vec<u8> {
+    const PT: f64 = 72.0 / 25.4;
+    let (page_w, page_h) = (297.0, 210.0);
+    let (area_w, area_h) = (page_w - 20.0, page_h - 50.0);
+    let scale = [5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0]
+        .into_iter()
+        .find(|s| l.length / s <= area_w && fabric_width / s <= area_h)
+        .unwrap_or(500.0);
+    let (ox, oy) = (10.0, 15.0);
+    let f = |(x, y): P| ((ox + x / scale) * PT, (oy + y / scale) * PT);
+    let mut s = String::new();
+    // 生地の外形と耳の線
+    let len = l.length.max(1.0);
+    s.push_str("0.6 w\n");
+    stroke(
+        &mut s,
+        &[vec![
+            (0.0, 0.0),
+            (len, 0.0),
+            (len, fabric_width),
+            (0.0, fabric_width),
+            (0.0, 0.0),
+        ]],
+        f,
+    );
+    s.push_str("0.3 w [2 2] 0 d\n");
+    stroke(
+        &mut s,
+        &[
+            vec![(0.0, SELVEDGE), (len, SELVEDGE)],
+            vec![
+                (0.0, fabric_width - SELVEDGE),
+                (len, fabric_width - SELVEDGE),
+            ],
+        ],
+        f,
+    );
+    s.push_str("[] 0 d 0.4 w\n");
+    let shifted: Vec<Vec<P>> = l
+        .placed
+        .iter()
+        .map(|p| {
+            let mut v: Vec<P> = p.outline.iter().map(|&(x, y)| (x, y + SELVEDGE)).collect();
+            v.push(v[0]);
+            v
+        })
+        .collect();
+    stroke(&mut s, &shifted, f);
+    for (p, pts) in l.placed.iter().zip(&shifted) {
+        let n = pts.len() as f64;
+        let c = (
+            pts.iter().map(|q| q.0).sum::<f64>() / n,
+            pts.iter().map(|q| q.1).sum::<f64>() / n,
+        );
+        let (x, y) = f(c);
+        let name = if p.mirrored {
+            format!("{} (R)", p.name)
+        } else {
+            p.name.clone()
+        };
+        label(&mut s, x - 12.0, y, 6.0, &name);
+    }
+    let mut text = String::new();
+    let _ = write!(
+        text,
+        "Marker: fabric width {} mm (usable {} mm), length {} mm = {:.1} m, efficiency {}%",
+        fabric_width.round(),
+        usable_width(fabric_width).round(),
+        l.length.ceil(),
+        meters(l.length),
+        (l.efficiency * 100.0).round()
+    );
+    label(&mut s, 10.0 * PT, (page_h - 12.0) * PT, 10.0, &text);
+    let note = format!(
+        "Scale 1:{scale}. Not for cutting. One layer, face up. (R) = mirrored copy. Grain runs left-right."
+    );
+    label(&mut s, 10.0 * PT, (page_h - 19.0) * PT, 8.0, &note);
+    write_pdf_sized(&[s], "841.89 595.28")
+}
+
+#[cfg(test)]
+#[path = "marker_tests.rs"]
+mod tests;
