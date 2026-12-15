@@ -1,0 +1,6 @@
+{
+  "entry": "set-size",
+  "design": "drafted-9-bad-size7.sc",
+  "params": {"size": "7"},
+  "expect": {"error": "invalid_input", "message": "7 号のサイズ表の値では製図できません"}
+}
