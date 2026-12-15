@@ -1,0 +1,268 @@
+use super::*;
+
+fn pts(p: &Path) -> &[Pt] {
+    match &p.curve {
+        Curve::Polyline { pts, .. } | Curve::Spline { pts } => pts,
+    }
+}
+
+fn xy(p: &Pt) -> (f64, f64) {
+    (p.x.value, p.y.value)
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+fn len(a: (f64, f64), b: (f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// 出来上がり線の 6 本: 中心、衿ぐり、肩線、袖ぐり、脇線、ウエスト線。
+fn stitch(piece: &Piece) -> Vec<&Path> {
+    piece
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .collect()
+}
+
+fn one(piece: &Piece, role: Role) -> &Path {
+    piece.paths.iter().find(|p| p.role == role).unwrap()
+}
+
+/// 前と後ろ（後ろは x のずらしを引いた座標）。
+fn pieces(m: &BodiceMeasurements) -> (Piece, Piece, f64) {
+    let p = bodice_block(m).unwrap();
+    let dx = (m.bust + m.bust_ease) / 4.0 + 105.0;
+    (p[0].clone(), p[1].clone(), dx)
+}
+
+fn sizes() -> Vec<BodiceMeasurements> {
+    let mut v: Vec<_> = SIZES
+        .iter()
+        .zip(BUST_SIZES)
+        .map(|((_, w, _), (_, b))| BodiceMeasurements {
+            waist: *w,
+            bust: b,
+            ..BodiceMeasurements::default()
+        })
+        .collect();
+    v.push(BodiceMeasurements {
+        bust: 980.0,
+        waist: 800.0,
+        back_length: 400.0,
+        shoulder_width: 420.0,
+        neck: 400.0,
+        ..BodiceMeasurements::default()
+    });
+    v
+}
+
+#[test]
+fn back_key_points_follow_the_formulas() {
+    let m = BodiceMeasurements::default();
+    let (_, back, dx) = pieces(&m);
+    let s = stitch(&back);
+    let n = 370.0 / (2.0 * std::f64::consts::PI) + 10.0;
+    let snp = xy(&pts(s[1])[2]);
+    assert!(
+        near(snp.0 - dx, n, 1e-9) && near(snp.1, 380.0 + 0.28 * n, 1e-9),
+        "{snp:?}"
+    );
+    let sp = xy(&pts(s[2])[1]);
+    assert!(near(sp.0 - dx, 190.0, 1e-9) && near(sp.1, snp.1 - 0.36 * (190.0 - n), 1e-9));
+    let under = xy(&pts(s[3])[3]);
+    assert!(
+        near(under.0 - dx, 227.5, 1e-9) && near(under.1, 172.5, 1e-9),
+        "{under:?}"
+    );
+}
+
+#[test]
+fn front_centre_waist_is_lower_and_neck_is_deeper() {
+    let m = BodiceMeasurements::default();
+    let (front, ..) = pieces(&m);
+    let c = pts(stitch(&front)[0]);
+    assert!(near(c[0].y.value, -20.75, 1e-9));
+    let n = 370.0 / (2.0 * std::f64::consts::PI) + 10.0;
+    assert!(near(c[1].y.value, 380.0 - 1.15 * n, 1e-9));
+}
+
+#[test]
+fn neck_curves_bow_away_from_their_chord() {
+    let m = BodiceMeasurements::default();
+    let (front, back, _) = pieces(&m);
+    for (piece, min) in [(&front, 10.0), (&back, 2.0)] {
+        let p = pts(stitch(piece)[1]);
+        let (a, b, c) = (xy(&p[0]), xy(&p[1]), xy(&p[2]));
+        // 通過点と弦 a-c の距離
+        let d = ((c.0 - a.0) * (a.1 - b.1) - (a.0 - b.0) * (c.1 - a.1)).abs() / len(a, c);
+        assert!(d >= min, "{}: sag {d}", piece.name);
+    }
+}
+
+#[test]
+fn front_dart_legs_are_equal() {
+    for m in sizes() {
+        let (front, back, _) = pieces(&m);
+        for piece in [&front, &back] {
+            let d = pts(one(piece, Role::Dart));
+            let (o, a, i) = (xy(&d[0]), xy(&d[1]), xy(&d[2]));
+            assert!(near(len(o, a), len(i, a), 1e-9), "{}", piece.name);
+        }
+    }
+}
+
+#[test]
+fn side_and_shoulder_seams_match() {
+    for m in sizes() {
+        let (front, back, _) = pieces(&m);
+        let seam = |p: &Piece, k: usize| {
+            let v = pts(stitch(p)[k]);
+            len(xy(&v[0]), xy(&v[1]))
+        };
+        assert!(
+            (seam(&front, 4) - seam(&back, 4)).abs() <= 3.0,
+            "side {m:?}"
+        );
+        assert!(
+            near(seam(&front, 2), seam(&back, 2) - 3.0, 1e-6),
+            "shoulder {m:?}"
+        );
+    }
+}
+
+#[test]
+fn waist_takes_in_to_the_waist_measurement() {
+    for m in sizes() {
+        let (front, back, dx) = pieces(&m);
+        let wq = (m.waist + m.waist_ease) / 4.0;
+        // 後ろ: ウエスト線の長さ − ダーツの口の幅
+        let w = pts(stitch(&back)[5]);
+        let d = pts(one(&back, Role::Dart));
+        let total = w[0].x.value - dx;
+        let mouth = d[0].x.value - d[2].x.value;
+        assert!(near(total - mouth, wq, 1e-9));
+        // 前: 折れ線に沿った長さ − ダーツの口（Po から Pi の区間）
+        let w = pts(stitch(&front)[5]);
+        let along = len(xy(&w[0]), xy(&w[1])) + len(xy(&w[2]), xy(&w[3]));
+        assert!(near(along, wq, 2.0), "front waist {along} vs {wq}");
+    }
+}
+
+#[test]
+fn grain_and_label_stay_clear_of_the_dart() {
+    for m in sizes() {
+        let (front, back, _) = pieces(&m);
+        for piece in [&front, &back] {
+            let d = pts(one(piece, Role::Dart));
+            let (lo, hi) = (d[2].x.value, d[0].x.value);
+            let apex = d[1].y.value;
+            let g = pts(one(piece, Role::Grain))[0].x.value;
+            assert!(g < lo - 5.0, "{}: grain {g} vs dart {lo}", piece.name);
+            let l = &piece.labels[0];
+            assert!(
+                l.at.y.value - l.height > apex,
+                "{}: label over the dart",
+                piece.name
+            );
+            let _ = hi;
+        }
+    }
+}
+
+#[test]
+fn invalid_measurements_name_their_field() {
+    let d = BodiceMeasurements::default;
+    let cases: Vec<(BodiceMeasurements, &str)> = vec![
+        (BodiceMeasurements { bust: 0.0, ..d() }, "bust"),
+        (
+            BodiceMeasurements {
+                waist: 900.0,
+                ..d()
+            },
+            "waist",
+        ),
+        (
+            BodiceMeasurements {
+                back_length: 300.0,
+                ..d()
+            },
+            "back_length",
+        ),
+        (
+            BodiceMeasurements {
+                shoulder_width: 200.0,
+                ..d()
+            },
+            "shoulder_width",
+        ),
+        (
+            BodiceMeasurements {
+                shoulder_width: 420.0,
+                ..d()
+            },
+            "shoulder_width",
+        ),
+        (BodiceMeasurements { neck: 200.0, ..d() }, "neck"),
+        (
+            BodiceMeasurements {
+                seam_allowance: 31.0,
+                ..d()
+            },
+            "seam_allowance",
+        ),
+        (
+            BodiceMeasurements {
+                bust: 2100.0,
+                ..d()
+            },
+            "bust",
+        ),
+    ];
+    for (m, field) in cases {
+        assert_eq!(bodice_block(&m).unwrap_err().0, field, "{m:?}");
+    }
+    assert!(bodice_block(&d()).is_ok());
+}
+
+#[test]
+fn warnings_for_unusual_values() {
+    let m = BodiceMeasurements {
+        bust: 1400.0,
+        waist: 640.0,
+        shoulder_width: 400.0,
+        ..BodiceMeasurements::default()
+    };
+    let w: Vec<String> = warnings_bodice(&m).into_iter().map(|(f, _)| f).collect();
+    assert!(
+        w.contains(&"bust".to_string()) && w.contains(&"waist".to_string()),
+        "{w:?}"
+    );
+    assert!(warnings_bodice(&BodiceMeasurements::default()).is_empty());
+}
+
+#[test]
+fn params_reference_the_size_table() {
+    let m = BodiceMeasurements::default();
+    let ps = bodice_params(&m, Some("9"));
+    let find = |n: &str| ps.iter().find(|p| p.name == n).unwrap();
+    assert_eq!(find("bust").expression_text(), "size9_bust");
+    assert_eq!(find("waist").expression_text(), "size9_waist");
+    assert_eq!(find("size11_bust").expression_text(), "860 mm");
+    assert_eq!(find("neck").expression_text(), "370 mm");
+    assert!(
+        ps.iter()
+            .all(|p| p.name != "hip" && !p.name.ends_with("_hip"))
+    );
+    let custom = bodice_params(&m, None);
+    assert_eq!(
+        custom
+            .iter()
+            .find(|p| p.name == "bust")
+            .unwrap()
+            .expression_text(),
+        "830 mm"
+    );
+}

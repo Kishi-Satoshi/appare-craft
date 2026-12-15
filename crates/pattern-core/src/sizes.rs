@@ -14,3 +14,6 @@ pub fn size(name: &str) -> Option<(f64, f64)> {
         .find(|(n, _, _)| *n == name)
         .map(|&(_, w, h)| (w, h))
 }
+
+/// 号ごとの胸囲（mm、身頃原型用。仮置き）。
+pub const BUST_SIZES: [(&str, f64); 3] = [("7", 800.0), ("9", 830.0), ("11", 860.0)];
