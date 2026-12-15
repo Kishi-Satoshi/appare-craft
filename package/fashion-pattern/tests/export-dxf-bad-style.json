@@ -1,0 +1,11 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-9.sc",
+  "params": {
+    "style": "aama"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "style"
+  }
+}

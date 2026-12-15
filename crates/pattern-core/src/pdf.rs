@@ -49,6 +49,8 @@ pub fn dxf_entities(text: &str) -> Result<Vec<DxfPath>, String> {
                 need(50)?,
                 need(51)?,
             )),
+            // 文字図形は線ではないので読み飛ばす（役割別の DXF のパーツ名）
+            "TEXT" => {}
             other => return Err(format!("unsupported DXF entity {other}")),
         }
     }
@@ -56,7 +58,7 @@ pub fn dxf_entities(text: &str) -> Result<Vec<DxfPath>, String> {
 }
 
 /// ENTITIES 節の図形: 種類と、数値として読めたグループコードの値。
-fn raw_entities(text: &str) -> Vec<(String, Vec<(i32, f64)>)> {
+pub(crate) fn raw_entities(text: &str) -> Vec<(String, Vec<(i32, f64)>)> {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let mut out: Vec<(String, Vec<(i32, f64)>)> = Vec::new();
     let mut inside = false;

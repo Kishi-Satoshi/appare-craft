@@ -5,6 +5,7 @@ wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 use craft::plugin::types::{FieldFailure, PluginError};
 use craft::plugin::{commands, files};
 use exports::craft::plugin::entry::Guest;
+use pattern_core::dxf::{Layer, Text, assign_layers, curve_ends, read_entities, write_dxf};
 use pattern_core::pdf::{dxf_entities, tiled_pdf};
 use pattern_core::{
     SIZES, SkirtMeasurements, emit, params as param_defs, tight_skirt, validate, warnings,
@@ -251,17 +252,81 @@ fn sketch_dxf(sketch: &str) -> Result<String, PluginError> {
 }
 
 /// 各パーツの DXF を許可フォルダ `output` に `<prefix>-<号>-<パーツ名>.dxf` で書く。
+/// `style: "plain"`（既定）は本体の出力そのまま、`"roles"` は線の役割ごとに層を分け、パーツ名と号の TEXT を足す。
 fn export_dxf(params: &Value) -> Result<Value, PluginError> {
     let prefix = file_prefix(params)?;
+    let style = params
+        .get("style")
+        .and_then(Value::as_str)
+        .unwrap_or("plain");
+    if style != "plain" && style != "roles" {
+        return Err(invalid(
+            "style",
+            format!("style `{style}` はありません（plain、roles）"),
+        ));
+    }
     let size = drafted_size()?;
     let mut written = Vec::new();
+    let mut counts: std::collections::BTreeMap<&str, usize> =
+        Layer::ALL.iter().map(|l| (l.name(), 0)).collect();
     for sketch in SKETCHES {
         let text = sketch_dxf(sketch)?;
+        let text = if style == "roles" {
+            roles_dxf(sketch, &size, &text, &mut counts)?
+        } else {
+            text
+        };
         let file = format!("{prefix}-{size}-{sketch}.dxf");
         files::write_file("output", &file, text.as_bytes())?;
         written.push(file);
     }
-    Ok(json!({"size": size, "files": written}))
+    let mut reply = json!({"size": size, "style": style, "files": written});
+    if style == "roles" {
+        let unknown = counts.get(Layer::Unknown.name()).copied().unwrap_or(0);
+        reply["layers"] = json!(counts);
+        reply["warnings"] = if unknown > 0 {
+            json!([{"field": "style", "reason": format!("役割が分からない図形が {unknown} 個あり、層 UNKNOWN に置きました")}])
+        } else {
+            json!([])
+        };
+    }
+    Ok(reply)
+}
+
+/// 本体の DXF を、`sketch.inspect` の線の役割で層分けして書き直す。
+fn roles_dxf(
+    sketch: &str,
+    size: &str,
+    plain: &str,
+    counts: &mut std::collections::BTreeMap<&'static str, usize>,
+) -> Result<String, PluginError> {
+    let inspect = run("sketch.inspect", &json!({"sketch": sketch}))?;
+    let curves = curve_ends(&inspect);
+    let ents =
+        read_entities(plain).map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))?;
+    let layers = assign_layers(&ents, &curves);
+    for l in &layers {
+        *counts.entry(l.name()).or_default() += 1;
+    }
+    let label_at = inspect["links"].as_array().and_then(|links| {
+        links.iter().find(|l| l["kind"] == "text").and_then(|l| {
+            Some((
+                l["source"]["at"][0].as_f64()?,
+                l["source"]["at"][1].as_f64()?,
+            ))
+        })
+    });
+    let mut texts = Vec::new();
+    if let Some((x, y)) = label_at {
+        texts.push(Text {
+            at: (x, y + 12.0),
+            height: 5.0,
+            text: format!("{sketch} SIZE {}", size.to_uppercase()),
+        });
+        *counts.entry(Layer::Annotation.name()).or_default() += 1;
+    }
+    let pairs: Vec<_> = ents.into_iter().zip(layers).collect();
+    write_dxf(&pairs, &texts).map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))
 }
 
 /// 各スケッチの DXF を読み、A4 分割の実寸 PDF を許可フォルダ `output` に書く。
