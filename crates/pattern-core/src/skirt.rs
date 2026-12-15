@@ -422,7 +422,11 @@ fn body(v: &Vars, b: Body) -> Piece {
 }
 
 fn waistband(v: &Vars) -> Piece {
-    let (l, h, y0) = (v.belt_len.clone(), v.belt_h.clone(), v.belt_y0.clone());
+    waistband_piece(v.belt_len.clone(), v.belt_h.clone(), v.belt_y0.clone())
+}
+
+/// ウエストベルト（長さ `l`、高さ `h`、下端の y が `y0` の長方形）。スカートとパンツで使う。
+pub(crate) fn waistband_piece(l: Expr, h: Expr, y0: Expr) -> Piece {
     let zero = || Expr::mm(0.0);
     let rect = |role: Role| {
         polyline(

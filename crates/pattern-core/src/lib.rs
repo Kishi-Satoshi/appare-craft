@@ -7,6 +7,7 @@ pub mod dxf;
 pub mod emit;
 pub mod expr;
 pub mod model;
+pub mod pants;
 pub mod pdf;
 pub mod sizes;
 pub mod skirt;
@@ -23,6 +24,7 @@ pub use collar::{
 pub use emit::{Command, emit, script_json};
 pub use expr::Expr;
 pub use model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
+pub use pants::{PantsMeasurements, pants, pants_params, validate_pants, warnings_pants};
 pub use sizes::SIZES;
 pub use skirt::{SkirtMeasurements, params, tight_skirt, validate, warnings};
 pub use sleeve::{
