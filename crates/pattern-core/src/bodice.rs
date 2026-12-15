@@ -1,0 +1,450 @@
+//! 身頃原型（前身頃・後ろ身頃、袖なし）の製図式（独自定義）。
+//!
+//! 座標は各パーツのウエスト線の高さが y = 0、上が +y、x は中心から脇へ。式は計画
+//! `docs/superpowers/plans/2026-12-15-bodice-block.md` の「製図式」のとおり。特定の原型の係数は使わない。
+
+use crate::expr::Expr;
+use crate::model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
+use crate::sizes::{BUST_SIZES, SIZES};
+
+/// 身頃原型の採寸値と設定（mm）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct BodiceMeasurements {
+    pub bust: f64,
+    pub waist: f64,
+    pub back_length: f64,
+    pub shoulder_width: f64,
+    pub neck: f64,
+    pub bust_ease: f64,
+    pub waist_ease: f64,
+    pub seam_allowance: f64,
+}
+
+impl Default for BodiceMeasurements {
+    fn default() -> Self {
+        BodiceMeasurements {
+            bust: 830.0,
+            waist: 640.0,
+            back_length: 380.0,
+            shoulder_width: 380.0,
+            neck: 370.0,
+            bust_ease: 100.0,
+            waist_ease: 30.0,
+            seam_allowance: 10.0,
+        }
+    }
+}
+
+impl BodiceMeasurements {
+    /// 項目名、値、日本語名。順はパラメータの順。
+    pub fn fields(&self) -> [(&'static str, f64, &'static str); 8] {
+        [
+            ("bust", self.bust, "胸囲"),
+            ("waist", self.waist, "ウエスト"),
+            ("back_length", self.back_length, "背丈"),
+            ("shoulder_width", self.shoulder_width, "肩幅"),
+            ("neck", self.neck, "首回り"),
+            ("bust_ease", self.bust_ease, "胸囲のゆとり"),
+            ("waist_ease", self.waist_ease, "ウエストのゆとり"),
+            ("seam_allowance", self.seam_allowance, "縫い代"),
+        ]
+    }
+
+    /// 値の置き場所（プラグインが入力やデザインから読むとき用）。
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 8] {
+        [
+            ("bust", &mut self.bust),
+            ("waist", &mut self.waist),
+            ("back_length", &mut self.back_length),
+            ("shoulder_width", &mut self.shoulder_width),
+            ("neck", &mut self.neck),
+            ("bust_ease", &mut self.bust_ease),
+            ("waist_ease", &mut self.waist_ease),
+            ("seam_allowance", &mut self.seam_allowance),
+        ]
+    }
+
+    fn q(&self) -> f64 {
+        (self.bust + self.bust_ease) / 4.0
+    }
+    fn neck_width(&self) -> f64 {
+        self.neck / (2.0 * std::f64::consts::PI) + 10.0
+    }
+    fn chest_y(&self) -> f64 {
+        self.back_length - self.bust / 4.0
+    }
+    fn waist_q(&self) -> f64 {
+        (self.waist + self.waist_ease) / 4.0
+    }
+}
+
+/// 肩線の傾き（後ろ、前）。前は後ろより急にする。
+const BACK_SLOPE: f64 = 0.36;
+const FRONT_SLOPE: f64 = 0.45;
+/// 前の肩線を後ろより短くする量（後ろの肩をいせる分）。
+const SHOULDER_EASE: f64 = 3.0;
+
+fn err(field: &str, reason: impl Into<String>) -> (String, String) {
+    (field.to_string(), reason.into())
+}
+
+/// 製図できない採寸値を、項目名と理由で返す。
+pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
+    for (name, v, ja) in m.fields() {
+        if !v.is_finite() {
+            return Err(err(name, format!("{ja}が数値ではありません")));
+        }
+        if v <= 0.0 {
+            return Err(err(name, format!("{ja}は 0 より大きくしてください")));
+        }
+    }
+    if m.bust > 2000.0 {
+        return Err(err("bust", "胸囲は 2000 mm 以下にしてください"));
+    }
+    if m.back_length > 800.0 {
+        return Err(err("back_length", "背丈は 800 mm 以下にしてください"));
+    }
+    if !(250.0..=600.0).contains(&m.neck) {
+        return Err(err("neck", "首回りは 250〜600 mm にしてください"));
+    }
+    if m.seam_allowance > 30.0 {
+        return Err(err("seam_allowance", "縫い代は 30 mm 以下にしてください"));
+    }
+    let bw = m.q() - 5.0;
+    if bw - m.waist_q() < 6.0 {
+        return Err(err(
+            "waist",
+            "ウエスト（ゆとり込み）は胸囲（ゆとり込み）より 24 mm 以上小さくしてください",
+        ));
+    }
+    if m.chest_y() < 120.0 {
+        return Err(err(
+            "back_length",
+            format!(
+                "背丈は 胸囲 / 4 + 120 = {} mm 以上にしてください",
+                Expr::mm(m.bust / 4.0 + 120.0).text
+            ),
+        ));
+    }
+    let half = m.shoulder_width / 2.0;
+    if half < m.neck_width() + 40.0 {
+        return Err(err(
+            "shoulder_width",
+            "肩幅が首回りに対して狭すぎます（肩線が 40 mm 未満になります）",
+        ));
+    }
+    if half + 25.0 > bw {
+        return Err(err(
+            "shoulder_width",
+            "肩幅が胸囲に対して広すぎます（袖ぐりの幅が足りません）",
+        ));
+    }
+    Ok(())
+}
+
+/// 製図はできるが一般的な範囲を外れる値。
+pub fn warnings_bodice(m: &BodiceMeasurements) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let (lo, hi) = (0.7 * BUST_SIZES[0].1, 1.5 * BUST_SIZES[2].1);
+    if m.bust < lo || m.bust > hi {
+        out.push(err(
+            "bust",
+            format!(
+                "胸囲が一般的な範囲（{}〜{} mm）を外れています",
+                Expr::mm(lo).text,
+                Expr::mm(hi).text
+            ),
+        ));
+    }
+    if !(300.0..=500.0).contains(&m.back_length) {
+        out.push(err(
+            "back_length",
+            "背丈が一般的な範囲（300〜500 mm）を外れています",
+        ));
+    }
+    let ef = m.q() + 5.0 - m.waist_q();
+    if 2.0 * ef / 3.0 > 80.0 {
+        out.push(err(
+            "waist",
+            format!(
+                "前のダーツの幅が {} mm と大きくなります",
+                Expr::mm((2.0 * ef / 3.0 * 10.0).round() / 10.0).text
+            ),
+        ));
+    }
+    out
+}
+
+/// SolidCraft に足すパラメータ。先頭にサイズ表（号ごとのウエストと胸囲）、続いて採寸値。
+/// `size` が表にある号なら `waist` と `bust` はその号のパラメータを参照する。
+pub fn bodice_params(m: &BodiceMeasurements, size_name: Option<&str>) -> Vec<ParamDef> {
+    let mut out = Vec::new();
+    for ((n, w, _), (_, b)) in SIZES.iter().zip(BUST_SIZES) {
+        out.push(ParamDef {
+            name: format!("size{n}_waist"),
+            value_mm: *w,
+            expression: None,
+            comment: format!("{n} 号のウエスト"),
+        });
+        out.push(ParamDef {
+            name: format!("size{n}_bust"),
+            value_mm: b,
+            expression: None,
+            comment: format!("{n} 号の胸囲"),
+        });
+    }
+    let sized = size_name.filter(|s| SIZES.iter().any(|(n, _, _)| n == s));
+    for (name, v, ja) in m.fields() {
+        let expression = match (name, sized) {
+            ("waist" | "bust", Some(s)) => Some(format!("size{s}_{name}")),
+            _ => None,
+        };
+        out.push(ParamDef {
+            name: name.to_string(),
+            value_mm: v,
+            expression,
+            comment: ja.to_string(),
+        });
+    }
+    out
+}
+
+fn pt(x: Expr, y: Expr) -> Pt {
+    Pt { x, y }
+}
+
+fn polyline(role: Role, pts: Vec<Pt>) -> Path {
+    Path {
+        role,
+        curve: Curve::Polyline { pts, closed: false },
+    }
+}
+
+fn spline(role: Role, pts: Vec<Pt>) -> Path {
+    Path {
+        role,
+        curve: Curve::Spline { pts },
+    }
+}
+
+/// 製図に使う式。
+struct Vars {
+    bl: Expr,
+    q: Expr,
+    yc: Expr,
+    n: Expr,
+    r: Expr,
+    d: Expr,
+    half_sw: Expr,
+    wq: Expr,
+    drop: Expr,
+}
+
+impl Vars {
+    fn new(m: &BodiceMeasurements) -> Vars {
+        let p = |n: &str, v: f64| Expr::param(n, v);
+        let bust = p("bust", m.bust);
+        let n = p("neck", m.neck).scale(1.0 / (2.0 * std::f64::consts::PI)) + Expr::mm(10.0);
+        Vars {
+            bl: p("back_length", m.back_length),
+            q: (bust.clone() + p("bust_ease", m.bust_ease)).scale(0.25),
+            yc: p("back_length", m.back_length) - bust.clone().scale(0.25),
+            r: n.clone().scale(0.28),
+            d: n.clone().scale(1.15),
+            n,
+            half_sw: p("shoulder_width", m.shoulder_width).scale(0.5),
+            wq: (p("waist", m.waist) + p("waist_ease", m.waist_ease)).scale(0.25),
+            drop: bust.scale(1.0 / 40.0),
+        }
+    }
+}
+
+/// 1 枚の身頃。`front` で前、そうでなければ後ろ。`dx` は x のずらし。
+fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
+    let zero = || Expr::mm(0.0);
+    let x = |e: Expr| {
+        if dx.text == "0" { e } else { dx.clone() + e }
+    };
+    let at = |ex: Expr, ey: Expr| pt(x(ex), ey);
+    let width = if front {
+        v.q.clone() + Expr::mm(5.0)
+    } else {
+        v.q.clone() - Expr::mm(5.0)
+    };
+    let excess = width.clone() - v.wq.clone();
+    let side_waist_x = width.clone() - excess.clone().scale(1.0 / 3.0);
+    let half_dart = excess.clone().scale(1.0 / 3.0);
+    // 首の横、肩先
+    let (snp, sp) = if front {
+        let snp = (
+            v.n.clone() - Expr::mm(4.0),
+            v.bl.clone() + v.r.clone() - Expr::mm(4.0),
+        );
+        let back_len =
+            (v.half_sw.clone() - v.n.clone()).scale((1.0 + BACK_SLOPE * BACK_SLOPE).sqrt());
+        let span = (back_len - Expr::mm(SHOULDER_EASE))
+            .scale(1.0 / (1.0 + FRONT_SLOPE * FRONT_SLOPE).sqrt());
+        let sp = (
+            snp.0.clone() + span.clone(),
+            snp.1.clone() - span.scale(FRONT_SLOPE),
+        );
+        (snp, sp)
+    } else {
+        let snp = (v.n.clone(), v.bl.clone() + v.r.clone());
+        let sp = (
+            v.half_sw.clone(),
+            snp.1.clone() - (v.half_sw.clone() - v.n.clone()).scale(BACK_SLOPE),
+        );
+        (snp, sp)
+    };
+    let center_bottom = if front {
+        zero() - v.drop.clone()
+    } else {
+        zero()
+    };
+    let center_top = if front {
+        v.bl.clone() - v.d.clone()
+    } else {
+        v.bl.clone()
+    };
+    // 衿ぐりの通過点: 中心で水平、首の横で立ち上がる 1/4 楕円に近い位置
+    let neck_pass = (
+        snp.0.clone().scale(0.7),
+        center_top.clone() + (snp.1.clone() - center_top.clone()).scale(0.3),
+    );
+    // 袖ぐり: 肩先 → 背幅（胸幅）の点 → 脇の手前 → 脇の上
+    let cross_x = v.half_sw.clone() - Expr::mm(if front { 30.0 } else { 15.0 });
+    let cross = (
+        cross_x.clone(),
+        v.yc.clone() + (sp.1.clone() - v.yc.clone()).scale(0.5),
+    );
+    let under = (
+        width.clone() - (width.clone() - cross_x).scale(0.3),
+        v.yc.clone() + Expr::mm(12.0),
+    );
+    // ダーツ
+    let (dart_c, apex_y) = if front {
+        (v.q.clone().scale(0.45), v.yc.clone() - Expr::mm(30.0))
+    } else {
+        (width.clone().scale(0.5), v.yc.clone() - Expr::mm(20.0))
+    };
+    let inner_x = dart_c.clone() - half_dart.clone();
+    let mouth_y = if front {
+        // 前中心 (0, −drop) とウエストの脇 (xs, 0) を結ぶ直線上
+        zero() - v.drop.clone() * (Expr::mm(1.0) - inner_x.clone() / side_waist_x.clone())
+    } else {
+        zero()
+    };
+    let inner = (inner_x, mouth_y.clone());
+    let outer = (dart_c.clone() + half_dart, mouth_y);
+
+    let outline = |role: Role| {
+        let mut waist = vec![at(side_waist_x.clone(), zero())];
+        if front {
+            waist.push(at(outer.0.clone(), outer.1.clone()));
+            waist.push(at(inner.0.clone(), inner.1.clone()));
+        }
+        waist.push(at(zero(), center_bottom.clone()));
+        vec![
+            polyline(
+                role,
+                vec![
+                    at(zero(), center_bottom.clone()),
+                    at(zero(), center_top.clone()),
+                ],
+            ),
+            spline(
+                role,
+                vec![
+                    at(zero(), center_top.clone()),
+                    at(neck_pass.0.clone(), neck_pass.1.clone()),
+                    at(snp.0.clone(), snp.1.clone()),
+                ],
+            ),
+            polyline(
+                role,
+                vec![
+                    at(snp.0.clone(), snp.1.clone()),
+                    at(sp.0.clone(), sp.1.clone()),
+                ],
+            ),
+            spline(
+                role,
+                vec![
+                    at(sp.0.clone(), sp.1.clone()),
+                    at(cross.0.clone(), cross.1.clone()),
+                    at(under.0.clone(), under.1.clone()),
+                    at(width.clone(), v.yc.clone()),
+                ],
+            ),
+            polyline(
+                role,
+                vec![
+                    at(width.clone(), v.yc.clone()),
+                    at(side_waist_x.clone(), zero()),
+                ],
+            ),
+            polyline(role, waist),
+        ]
+    };
+    let mut paths = outline(Role::Stitch);
+    paths.extend(outline(Role::AllowanceBase));
+    paths.push(polyline(
+        Role::Dart,
+        vec![
+            at(outer.0.clone(), outer.1.clone()),
+            at(dart_c, apex_y),
+            at(inner.0.clone(), inner.1.clone()),
+        ],
+    ));
+    let gx = v.q.clone().scale(0.2);
+    paths.push(polyline(
+        Role::Grain,
+        vec![
+            at(gx.clone(), Expr::mm(30.0)),
+            at(gx, v.yc.clone() - Expr::mm(30.0)),
+        ],
+    ));
+    // 合印: 脇線の中点から内へ 5
+    let mid = (
+        width.clone() - excess.scale(1.0 / 6.0),
+        v.yc.clone().scale(0.5),
+    );
+    paths.push(polyline(
+        Role::Notch,
+        vec![
+            at(mid.0.clone(), mid.1.clone()),
+            at(mid.0 - Expr::mm(5.0), mid.1),
+        ],
+    ));
+    let (en, ja, name) = if front {
+        ("FRONT BODICE", "前身頃", "FrontBodice")
+    } else {
+        ("BACK BODICE", "後ろ身頃", "BackBodice")
+    };
+    Piece {
+        name: name.into(),
+        paths,
+        labels: vec![Label {
+            at: at(v.q.clone().scale(0.4), v.yc.clone() + Expr::mm(45.0)),
+            text_en: en.into(),
+            text_ja: ja.into(),
+            height: 8.0,
+        }],
+        outside: (dx.value - 100.0, -100.0),
+    }
+}
+
+/// 身頃原型の型紙: 前身頃、後ろ身頃の順。後ろは前の右に `Fw + 100` ずらす。
+pub fn bodice_block(m: &BodiceMeasurements) -> Result<Vec<Piece>, (String, String)> {
+    validate_bodice(m)?;
+    let v = Vars::new(m);
+    let front = piece(&v, true, &Expr::mm(0.0));
+    let dx = v.q.clone() + Expr::mm(5.0) + Expr::mm(100.0);
+    let back = piece(&v, false, &dx);
+    Ok(vec![front, back])
+}
+
+#[cfg(test)]
+#[path = "bodice_tests.rs"]
+mod tests;

@@ -1,6 +1,7 @@
 //! 採寸値から型紙を製図する、SolidCraft に依存しない純粋な Rust のライブラリ。
 
 pub mod aline;
+pub mod bodice;
 pub mod dxf;
 pub mod emit;
 pub mod expr;
@@ -10,6 +11,9 @@ pub mod sizes;
 pub mod skirt;
 
 pub use aline::{ALineOptions, a_line_params, a_line_skirt, max_flare, validate_a_line};
+pub use bodice::{
+    BodiceMeasurements, bodice_block, bodice_params, validate_bodice, warnings_bodice,
+};
 pub use emit::{Command, emit, script_json};
 pub use expr::Expr;
 pub use model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
