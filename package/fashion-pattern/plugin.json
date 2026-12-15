@@ -1,0 +1,193 @@
+{
+  "id": "fashion-pattern",
+  "name": "型紙製図",
+  "version": "0.1.0",
+  "description": "採寸値からタイトスカートの型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替える。",
+  "capabilities": [
+    "commands@0.2"
+  ],
+  "runtime": {
+    "module": "fashion-pattern.wasm",
+    "commands": [
+      "parameters.add",
+      "parameters.change",
+      "parameters.list",
+      "sketch.create",
+      "sketch.line",
+      "sketch.spline.fit_point",
+      "sketch.offset",
+      "sketch.text",
+      "sketch.finish"
+    ],
+    "entries": [
+      {
+        "name": "tight-skirt",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "string",
+              "title": "サイズ",
+              "default": "9",
+              "oneOf": [
+                {
+                  "const": "7",
+                  "title": "7 号"
+                },
+                {
+                  "const": "9",
+                  "title": "9 号"
+                },
+                {
+                  "const": "11",
+                  "title": "11 号"
+                },
+                {
+                  "const": "custom",
+                  "title": "採寸値を入れる"
+                }
+              ]
+            },
+            "waist": {
+              "type": "number",
+              "title": "ウエスト",
+              "default": 640,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "size",
+                "eq": "custom"
+              },
+              "minimum": 1
+            },
+            "hip": {
+              "type": "number",
+              "title": "ヒップ",
+              "default": 910,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "size",
+                "eq": "custom"
+              },
+              "minimum": 1
+            },
+            "hip_depth": {
+              "type": "number",
+              "title": "腰丈",
+              "default": 180,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "length": {
+              "type": "number",
+              "title": "スカート丈",
+              "default": 600,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "hip_ease": {
+              "type": "number",
+              "title": "ヒップゆとり",
+              "default": 40,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "waist_ease": {
+              "type": "number",
+              "title": "ウエストゆとり",
+              "default": 10,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "seam_allowance": {
+              "type": "number",
+              "title": "縫い代",
+              "default": 10,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "hem_allowance": {
+              "type": "number",
+              "title": "裾の折り代",
+              "default": 40,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "belt_width": {
+              "type": "number",
+              "title": "ベルト幅",
+              "default": 30,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "side_curve_adj": {
+              "type": "number",
+              "title": "脇の曲線の調整",
+              "default": 0,
+              "unit": "mm"
+            },
+            "waist_curve_adj": {
+              "type": "number",
+              "title": "ウエスト線の調整",
+              "default": 0,
+              "unit": "mm",
+              "minimum": -15,
+              "maximum": 15
+            },
+            "label_font": {
+              "type": "string",
+              "title": "ラベルの日本語フォント（空なら英字）",
+              "default": "",
+              "x-solidcraft-font": true
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Pattern"
+          }
+        ]
+      },
+      {
+        "name": "set-size",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "string",
+              "title": "サイズ",
+              "default": "9",
+              "oneOf": [
+                {
+                  "const": "7",
+                  "title": "7 号"
+                },
+                {
+                  "const": "9",
+                  "title": "9 号"
+                },
+                {
+                  "const": "11",
+                  "title": "11 号"
+                }
+              ]
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Pattern"
+          }
+        ]
+      }
+    ],
+    "limits": {
+      "fuel": 1000000000,
+      "memory_mib": 32,
+      "deadline_ms": 5000
+    }
+  }
+}

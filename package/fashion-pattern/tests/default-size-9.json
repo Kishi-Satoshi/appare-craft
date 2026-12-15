@@ -1,0 +1,10 @@
+{
+  "entry": "tight-skirt",
+  "params": {},
+  "expect": {"reply": {"result": {
+    "pieces": ["FrontSkirt", "BackSkirt", "Waistband"],
+    "size": "9",
+    "measurements": {"waist": 640, "hip": 910},
+    "warnings": []
+  }}}
+}

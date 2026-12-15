@@ -1,0 +1,5 @@
+{
+  "entry": "tight-skirt",
+  "params": {"label_font": "No Such Font"},
+  "expect": {"error": "command_failed", "message": "unknown font"}
+}

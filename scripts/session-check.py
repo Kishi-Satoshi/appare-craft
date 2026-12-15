@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""続けて操作する手順を solidcraft mcp --headless の 1 セッションで確かめる。
+
+plugin test は 1 件ごとに新しいセッションで 1 つの entry を走らせるので、2 回目の製図の拒否で
+デザインが変わらないこと、元に戻す 1 回で実行が丸ごと戻ることなどはここで確かめる。
+
+使い方: scripts/build-plugin.sh の後に
+    SOLIDCRAFT_CLI=<solidcraft-cli の実行ファイル> python3 scripts/session-check.py
+"""
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CLI = os.environ.get("SOLIDCRAFT_CLI", "solidcraft")
+ZIP = os.path.join(ROOT, "dist", "fashion-pattern.zip")
+
+
+class Session:
+    """コマンドを溜めて、1 つの MCP セッションでまとめて流す。"""
+
+    def __init__(self):
+        self.calls = []
+
+    def call(self, command, params):
+        self.calls.append((command, params))
+        return len(self.calls) - 1
+
+    def run(self):
+        msgs = [
+            {"jsonrpc": "2.0", "id": 0, "method": "initialize",
+             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                        "clientInfo": {"name": "session-check", "version": "0"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        ]
+        for i, (command, params) in enumerate(self.calls):
+            msgs.append({"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call",
+                         "params": {"name": "call_command", "arguments": {"id": command, "params": params}}})
+        proc = subprocess.run([CLI, "mcp", "--headless", "--allow-any-path"],
+                              input="\n".join(json.dumps(m) for m in msgs) + "\n",
+                              capture_output=True, text=True, timeout=120)
+        replies = {}
+        for line in proc.stdout.splitlines():
+            d = json.loads(line)
+            if d.get("id", 0) >= 100:
+                res = d.get("result") or {}
+                text = (res.get("content") or [{}])[0].get("text", json.dumps(d.get("error")))
+                try:
+                    body = json.loads(text)
+                except ValueError:
+                    body = text
+                replies[d["id"] - 100] = {"error": bool(res.get("isError")) or "error" in d, "body": body}
+        return replies
+
+
+def install(s):
+    return s.call("plugin.install", {"path": ZIP, "replace": True, "approve": {}})
+
+
+def main():
+    # 1 回目のセッションで承認の値を得る
+    s = Session()
+    i = install(s)
+    inst = s.run()[i]["body"]
+    plugin = {"path": inst["folder"], "approval": inst["approval"]}
+
+    def entry(s, name, params):
+        return s.call("plugin.run", dict(plugin, entry=name, params=params))
+
+    def params_of(reply):
+        return {p["name"]: (p["expression"], p["value"]) for p in reply["body"]["parameters"]}
+
+    s = Session()
+    install(s)
+    first = entry(s, "tight-skirt", {})
+    after_first = s.call("parameters.list", {"filter": "user"})
+    second = entry(s, "tight-skirt", {"size": "11"})
+    after_second = s.call("parameters.list", {"filter": "user"})
+    resize = entry(s, "set-size", {"size": "11"})
+    after_resize = s.call("parameters.list", {"filter": "user"})
+    undo_resize = s.call("edit.undo", {})
+    after_undo = s.call("parameters.list", {"filter": "user"})
+    undo_draft = s.call("edit.undo", {})
+    after_undo_draft = s.call("parameters.list", {"filter": "user"})
+    r = s.run()
+
+    failures = []
+
+    def check(ok, what):
+        print(("ok    " if ok else "FAIL  ") + what)
+        if not ok:
+            failures.append(what)
+
+    check(not r[first]["error"], "tight-skirt drafts: %s" % r[first]["body"])
+    commands = r[first]["body"]["result"]["commands"] if not r[first]["error"] else None
+    check(commands is not None and commands <= 200, "commands per run: %s (at most 200)" % commands)
+    check(r[second]["error"] and "すでに製図済み" in str(r[second]["body"]),
+          "second tight-skirt is refused: %s" % r[second]["body"])
+    check(params_of(r[after_second]) == params_of(r[after_first]), "the refused run changes nothing")
+    p = params_of(r[after_resize])
+    check(p["waist"] == ("size11_waist", 670.0) and p["hip"] == ("size11_hip", 950.0),
+          "set-size 11 points waist and hip at size 11: %s %s" % (p["waist"], p["hip"]))
+    check(not r[undo_resize]["error"], "undo set-size: %s" % r[undo_resize]["body"])
+    p = params_of(r[after_undo])
+    check(p["waist"] == ("size9_waist", 640.0), "one undo goes back to size 9: %s" % (p["waist"],))
+    check(not r[undo_draft]["error"] and params_of(r[after_undo_draft]) == {},
+          "one more undo removes the whole draft")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
