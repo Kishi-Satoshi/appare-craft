@@ -1,0 +1,8 @@
+[package]
+name = "pattern-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Pattern drafting from body measurements, independent of SolidCraft."
+
+[dependencies]
