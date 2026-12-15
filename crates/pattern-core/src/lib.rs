@@ -2,6 +2,10 @@
 
 pub mod expr;
 pub mod model;
+pub mod sizes;
+pub mod skirt;
 
 pub use expr::Expr;
 pub use model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
+pub use sizes::SIZES;
+pub use skirt::{SkirtMeasurements, params, tight_skirt, validate, warnings};
