@@ -230,4 +230,9 @@ fn stitch_spline_length_finds_exactly_one_curve() {
     let len = stitch_spline_length(&insp, &dxf, 3).unwrap();
     assert!((len - (5.0 + 3.0 + 18f64.sqrt())).abs() < 1e-9);
     assert!(stitch_spline_length(&insp, &dxf, 4).is_err());
+    assert_eq!(
+        stitch_spline_lengths(&insp, &dxf, 4).unwrap(),
+        Vec::<f64>::new()
+    );
+    assert_eq!(stitch_spline_lengths(&insp, &dxf, 3).unwrap().len(), 1);
 }

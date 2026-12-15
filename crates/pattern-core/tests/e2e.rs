@@ -1083,3 +1083,115 @@ fn sleeve_cap_matches_the_armhole_after_calibration() {
         );
     }
 }
+
+/// 身頃と衿を引き、(付け線 − 衿ぐり一周, 実測の後ろ衿ぐり, 結果, 衿の結果の位置) を返す。
+fn collar_run(
+    m: &BodiceMeasurements,
+    o: &CollarOptions,
+    k: f64,
+    name: &str,
+) -> (f64, f64, Vec<Value>, usize) {
+    use pattern_core::dxf::{stitch_spline_length, stitch_spline_lengths};
+    let mut cmds = bodice_cmds(m, None);
+    cmds.extend(emit(
+        &collar_params(m, o, k),
+        &[collar_piece(m, o, k).unwrap()],
+        None,
+    ));
+    let from = push_bodice_inspect_and_export(&mut cmds);
+    cmds.push(c("sketch.inspect", json!({"sketch": "Collar"})));
+    cmds.push(export("Collar"));
+    let r = run(&cmds, name, &[]);
+    for (cmd, res) in cmds
+        .iter()
+        .zip(&r)
+        .filter(|(c, _)| c.command == "sketch.offset")
+    {
+        assert_eq!(
+            res["sides"].as_array().unwrap().len(),
+            1,
+            "{name}: {}",
+            cmd.params
+        );
+    }
+    let neck: Vec<f64> = (0..2)
+        .map(|k| stitch_spline_length(&r[from + 2 * k], dxf_of(&r, from + 2 * k + 1), 3).unwrap())
+        .collect();
+    let curves = stitch_spline_lengths(&r[from + 4], dxf_of(&r, from + 5), 3).unwrap();
+    assert_eq!(curves.len(), 2, "{name}");
+    let s = collar_sizes(m, o, k).straight;
+    let attach = 2.0 * s + curves.iter().sum::<f64>();
+    // 前の衿ぐりは front、後ろは back（bodice の順は前、後ろ）
+    (attach - 2.0 * (neck[0] + neck[1]), neck[1], r, from + 4)
+}
+
+/// 衿: 実測で k を合わせると付け線が衿ぐり一周に ±1 mm で合う。肩の合印は実測の後ろ衿ぐりから 1.5 mm 以内。
+/// 衿の線はすべて役割が分かり、裁ち線は 1 本の閉じた線。
+#[test]
+#[ignore]
+fn collar_matches_the_neckline_after_calibration() {
+    use pattern_core::dxf::*;
+    let d = BodiceMeasurements::default();
+    let mut cases: Vec<(BodiceMeasurements, CollarOptions, String)> = Vec::new();
+    for (n, b) in pattern_core::sizes::BUST_SIZES {
+        cases.push((
+            BodiceMeasurements {
+                bust: b,
+                ..d.clone()
+            },
+            CollarOptions::default(),
+            format!("size {n}"),
+        ));
+    }
+    for (neck, h, r) in [
+        (250.0, 60.0, 30.0),
+        (600.0, 20.0, 0.0),
+        (600.0, 60.0, 30.0),
+        (250.0, 20.0, 10.0),
+    ] {
+        let m = BodiceMeasurements {
+            neck,
+            shoulder_width: 400.0,
+            ..d.clone()
+        };
+        let o = CollarOptions {
+            collar_height: h,
+            collar_rise: r,
+        };
+        if validate_collar(&m, &o, 0.0).is_ok() {
+            cases.push((m, o, format!("neck {neck} height {h} rise {r}")));
+        }
+    }
+    assert!(cases.len() >= 6);
+    for (i, (m, o, what)) in cases.iter().enumerate() {
+        let (r0, _, _, _) = collar_run(m, o, 0.0, &format!("collar-{i}-0"));
+        let k1 = collar_adjust_step(0.0, r0);
+        let (mut r1, mut back, mut res, mut at) = collar_run(m, o, k1, &format!("collar-{i}-1"));
+        eprintln!("{what}: r0 {r0:.3} k1 {k1:.3} r1 {r1:.3}");
+        if r1.abs() > 0.5 {
+            let k2 = collar_adjust_secant(0.0, r0, k1, r1);
+            (r1, back, res, at) = collar_run(m, o, k2, &format!("collar-{i}-2"));
+            eprintln!("{what}: k2 {k2:.3} r2 {r1:.3}");
+        }
+        assert!(r1.abs() <= 1.0, "{what}: residual {r1}");
+        let s = collar_sizes(m, o, 0.0).straight;
+        assert!(
+            (s - back).abs() < 1.5,
+            "{what}: shoulder notch {s} vs back neck {back}"
+        );
+        let ents = read_entities(dxf_of(&res, at + 1)).unwrap();
+        let layers = assign_layers(&ents, &curve_ends(&res[at]));
+        assert!(
+            layers.iter().all(|l| *l != Layer::Unknown),
+            "{what}: UNKNOWN"
+        );
+        let cut: Vec<_> = ents
+            .iter()
+            .cloned()
+            .zip(layers)
+            .filter(|(_, l)| *l == Layer::Cut)
+            .collect();
+        let paths = pattern_core::pdf::dxf_entities(&write_dxf(&cut, &[]).unwrap()).unwrap();
+        assert!(paths.len() == 1 && paths[0].closed, "{what}: cut");
+    }
+}
