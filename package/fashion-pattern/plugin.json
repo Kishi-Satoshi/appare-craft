@@ -18,7 +18,8 @@
       "sketch.offset",
       "sketch.text",
       "sketch.finish",
-      "sketch.export_dxf"
+      "sketch.export_dxf",
+      "sketch.inspect"
     ],
     "entries": [
       {
@@ -224,6 +225,21 @@
               "default": "skirt",
               "minLength": 1,
               "maxLength": 64
+            },
+            "style": {
+              "type": "string",
+              "title": "層の分け方",
+              "default": "plain",
+              "oneOf": [
+                {
+                  "const": "plain",
+                  "title": "分けない（本体の出力のまま）"
+                },
+                {
+                  "const": "roles",
+                  "title": "線の役割ごとに層を分ける"
+                }
+              ]
             }
           },
           "title": "DXF を出力"

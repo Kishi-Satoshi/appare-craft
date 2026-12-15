@@ -1,0 +1,24 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-9.sc",
+  "params": {
+    "style": "roles"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "size": "9",
+        "style": "roles",
+        "warnings": [],
+        "layers": {
+          "UNKNOWN": 0
+        }
+      }
+    },
+    "files": [
+      "output/skirt-9-FrontSkirt.dxf",
+      "output/skirt-9-BackSkirt.dxf",
+      "output/skirt-9-Waistband.dxf"
+    ]
+  }
+}

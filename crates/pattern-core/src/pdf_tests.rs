@@ -259,8 +259,11 @@ fn dxf_entities_joins_lines_and_arcs_into_closed_path() {
 fn dxf_entities_reports_unknown_entities() {
     let d = dxf(&[dline((0.0, 0.0), (1.0, 0.0)), line("SPLINE", &[(10, 0.0)])]);
     assert!(dxf_entities(&d).unwrap_err().contains("SPLINE"));
-    let d = dxf(&[line("TEXT", &[(10, 0.0)])]);
-    assert!(dxf_entities(&d).unwrap_err().contains("TEXT"));
+    let d = dxf(&[line("POINT", &[(10, 0.0)])]);
+    assert!(dxf_entities(&d).unwrap_err().contains("POINT"));
+    // 文字図形は線ではないので読み飛ばす
+    let d = dxf(&[dline((0.0, 0.0), (1.0, 0.0)), line("TEXT", &[(10, 0.0)])]);
+    assert_eq!(dxf_entities(&d).unwrap().len(), 1);
 }
 
 #[test]

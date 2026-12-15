@@ -67,11 +67,12 @@ PR はタスクごとに 1 本（これまでと同じ）。
   - 案 B（形で見分ける）: Task 9 の通し試験と同じ規則（裁ち線 = 範囲が最大の閉じた線、地の目線 = 長さ `length − 300` の縦線（ベルトは横線）、合印 = 長さ 5 の 2 点の線、ダーツ = 3 点の開いた線、出来上がり線 = 残りの開いた線とベルトの 2 番目に大きい閉じた線、ラベル = 残りの閉じた線）。当てはまらない線は `UNKNOWN`。
 - 返り値: `{size, style, files, layers: {"CUT": n, ...}}`（層ごとの図形数。`UNKNOWN` が 0 でなければ `warnings` にも入れる）。
 
-- [ ] **Step 0:** 案 A の突き合わせ（DXF の図形の両端 ↔ inspect の `start_at` / `end_at`）が 3 パーツすべてで取りこぼしなくできることと、日本語フォントのラベルで inspect の返り値が 1 MiB 未満であることを solidcraft-cli 0.65.0 で確かめる。できなければ案 B にして計画に書く。
-- [ ] **Step 1:** `dxf.rs` の単体試験を書く: 役割つきの線から DXF を書き、`dxf_entities` で読み戻すと点が一致する（`dxf_entities` は TEXT を読み飛ばすよう直す）。各図形の層コード 8 が表の層名で、使った層がすべて TABLES の LAYER にある。TEXT の文字と高さ。英数字以外を含む文字は書かずに `Err`。
-- [ ] **Step 2:** テストケース: `drafted-9.sc` で `export-dxf {style:"roles"}` → 3 ファイル、返り値の `layers` の `UNKNOWN` が 0。既定（`plain`）は今の返り値と同じ。未知の `style` → `invalid_input`。
-- [ ] **Step 3:** 通し試験: 9 号と、7 号の採寸値の端（`side_curve_adj` を上限、`waist_curve_adj` を ±15）で、前スカートの `CUT` の幅、`GRAIN` 1 本の長さ、`NOTCH` 1 本、`DART` 2 本、`UNKNOWN` 0 本。
-- [ ] **Step 4:** 実装し、`plugin check`・`plugin test`・`session-check.py`・clippy・全試験を通す。ezdxf で層ごとの図形数を数えて確かめる。コミットする。
+- [x] **Step 0:** 案 A の突き合わせ（DXF の図形の両端 ↔ inspect の `start_at` / `end_at`）が 3 パーツすべてで取りこぼしなくできることと、日本語フォントのラベルで inspect の返り値が 1 MiB 未満であることを solidcraft-cli 0.65.0 で確かめる。できなければ案 B にして計画に書く。
+  - 結果: 案 A で決まった。3 パーツ・9 号と 7 号の調整値の端・日本語フォント（IPAGothic）のラベルで `UNKNOWN` は 0、inspect の返り値は 1 MiB 未満。線どうしは点の ID を共有してつながるので、スプラインの役割は同じまとまりの `st` 線から決まる（`s1` などの ID は本体が振るため頭では決められない）。ezdxf で 11 号の 3 ファイルを読み、層の宣言と層ごとの図形数を確かめた。
+- [x] **Step 1:** `dxf.rs` の単体試験を書く: 役割つきの線から DXF を書き、`dxf_entities` で読み戻すと点が一致する（`dxf_entities` は TEXT を読み飛ばすよう直す）。各図形の層コード 8 が表の層名で、使った層がすべて TABLES の LAYER にある。TEXT の文字と高さ。英数字以外を含む文字は書かずに `Err`。
+- [x] **Step 2:** テストケース: `drafted-9.sc` で `export-dxf {style:"roles"}` → 3 ファイル、返り値の `layers` の `UNKNOWN` が 0。既定（`plain`）は今の返り値と同じ。未知の `style` → `invalid_input`。
+- [x] **Step 3:** 通し試験: 9 号と、7 号の採寸値の端（`side_curve_adj` を上限、`waist_curve_adj` を ±15）で、前スカートの `CUT` の幅、`GRAIN` 1 本の長さ、`NOTCH` 1 本、`DART` 2 本、`UNKNOWN` 0 本。
+- [x] **Step 4:** 実装し、`plugin check`・`plugin test`・`session-check.py`・clippy・全試験を通す。ezdxf で層ごとの図形数を数えて確かめる。コミットする。
 
 ### Task 13: 型ごとの製図関数と A ラインスカートの製図式
 

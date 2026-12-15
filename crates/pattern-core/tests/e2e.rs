@@ -502,3 +502,127 @@ fn dxf_roles_read_back_by_shape() {
         );
     }
 }
+
+/// パーツ名、層つきの図形、inspect の返り値の大きさ（バイト）。
+type PieceLayers = (
+    String,
+    Vec<(pattern_core::dxf::Ent, pattern_core::dxf::Layer)>,
+    usize,
+);
+
+/// 役割別の層: 各パーツを inspect と export_dxf で読み、図形の層を決める。
+fn role_layers(
+    m: &SkirtMeasurements,
+    size: Option<&str>,
+    font: Option<&str>,
+    name: &str,
+) -> Vec<PieceLayers> {
+    use pattern_core::dxf::*;
+    let mut cmds = draft(m, size, font);
+    let pieces = ["FrontSkirt", "BackSkirt", "Waistband"];
+    for n in pieces {
+        cmds.push(c("sketch.inspect", json!({"sketch": n})));
+        cmds.push(export(n));
+    }
+    let r = run(&cmds, name, &[]);
+    let n = cmds.len();
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(k, piece)| {
+            let insp = &r[n - 6 + 2 * k];
+            let bytes = insp.to_string().len();
+            let ents = read_entities(dxf_of(&r, n - 5 + 2 * k)).unwrap();
+            let layers = assign_layers(&ents, &curve_ends(insp));
+            (
+                piece.to_string(),
+                ents.into_iter().zip(layers).collect(),
+                bytes,
+            )
+        })
+        .collect()
+}
+
+fn ent_points(e: &pattern_core::dxf::Ent) -> Vec<(f64, f64)> {
+    match *e {
+        pattern_core::dxf::Ent::Line(a, b) => vec![a, b],
+        pattern_core::dxf::Ent::Arc { c, r, a0, a1 } => {
+            let sweep = (a1 - a0).rem_euclid(360.0);
+            (0..=36)
+                .map(|i| {
+                    let t = (a0 + sweep * i as f64 / 36.0).to_radians();
+                    (c.0 + r * t.cos(), c.1 + r * t.sin())
+                })
+                .collect()
+        }
+    }
+}
+
+fn check_front_roles(m: &SkirtMeasurements, size: Option<&str>, font: Option<&str>, name: &str) {
+    use pattern_core::dxf::{Ent, Layer};
+    let all = role_layers(m, size, font, name);
+    for (piece, ents, bytes) in &all {
+        let unknown = ents.iter().filter(|(_, l)| *l == Layer::Unknown).count();
+        assert_eq!(unknown, 0, "{piece}: {unknown} UNKNOWN");
+        assert!(*bytes < 1 << 20, "{piece}: inspect reply {bytes} bytes");
+        assert!(
+            ents.iter().any(|(_, l)| *l == Layer::Label),
+            "{piece}: no label"
+        );
+    }
+    let front = &all[0].1;
+    let of = |layer: Layer| {
+        front
+            .iter()
+            .filter(move |(_, l)| *l == layer)
+            .map(|(e, _)| e)
+    };
+    let pts: Vec<_> = of(Layer::Cut).flat_map(ent_points).collect();
+    let (x0, x1, ..) = path_bbox(&pts);
+    let h = (m.hip + m.hip_ease) / 4.0;
+    assert!(
+        near(x1 - x0, h + 5.0 + 2.0 * m.seam_allowance, 0.01),
+        "cut width {}",
+        x1 - x0
+    );
+    let grain: Vec<_> = of(Layer::Grain).collect();
+    assert_eq!(grain.len(), 1);
+    let Ent::Line(a, b) = grain[0] else {
+        panic!("grain is not a line")
+    };
+    assert!(near((b.1 - a.1).abs(), m.length - 300.0, 0.01) && near(a.0, b.0, 1e-6));
+    assert_eq!(of(Layer::Notch).count(), 1);
+    assert_eq!(of(Layer::Dart).count(), 4, "two darts of two lines");
+    assert!(of(Layer::Stitch).count() > 4);
+}
+
+#[test]
+#[ignore]
+fn role_layers_cover_every_entity() {
+    check_front_roles(&SkirtMeasurements::default(), Some("9"), None, "roles9");
+    // 7 号で曲線の調整を端まで
+    let (_, w, h) = SIZES[0];
+    let base = SkirtMeasurements {
+        waist: w,
+        hip: h,
+        ..SkirtMeasurements::default()
+    };
+    let d = (h + base.hip_ease) / 4.0 - (w + base.waist_ease) / 4.0;
+    for (side, waist) in [(0.04 * d, 15.0), (0.04 * d, -15.0), (-0.2 * d, 15.0)] {
+        let m = SkirtMeasurements {
+            side_curve_adj: side,
+            waist_curve_adj: waist,
+            ..base.clone()
+        };
+        check_front_roles(&m, Some("7"), None, &format!("roles7-{waist}"));
+    }
+    match std::env::var("PATTERN_JA_FONT") {
+        Ok(font) => check_front_roles(
+            &SkirtMeasurements::default(),
+            Some("9"),
+            Some(&font),
+            "rolesja",
+        ),
+        Err(_) => eprintln!("PATTERN_JA_FONT is not set: Japanese label inspect size not checked"),
+    }
+}
