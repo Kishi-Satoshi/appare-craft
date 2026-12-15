@@ -234,12 +234,13 @@ fn warns_but_drafts_for_unusual_hip() { /* hip 1500 → validate は Ok、warnin
 
 - 各 `ParamDef` → `parameters.add {name, expression, comment}`。`expression` は `ParamDef.expression` があればそれ、なければ `"<値> mm"`。参照先が先に追加されるよう `params` の順に出す。
 - 各 `Piece` → `sketch.create {plane:"XY", name}` … `sketch.finish {}`。
+- （実装で変更）スケッチ内の順は、出来上がり線 → ダーツ・地の目線・合印 → `AllowanceBase` → オフセット → ラベル。直線は ID を指定して引き（`st…`、`dt…`、`gr…`、`nt…`、`ab…`）、元線の直線は出来上がり線の点とつながらないよう `connect: false`。スプラインは ID を指定できないので、オフセットより前に引いてスケッチごとの連番 `s1…` を予測する。以下は当初の記述。
 - スケッチ内では `AllowanceBase` を最初に出す。直線は `sketch.line {points, construction:true}`、曲線は `sketch.spline.fit_point {points, construction:true}`。点は `[x.text, y.text]`。
 - 連続する曲線の始点は座標を書かず、直前の曲線の終点 ID（`"l3.end"`、`"s1.end"`）を渡す。輪郭を閉じる最後の点は最初の曲線の始点 ID（`"l1.start"`）を渡す。ID はスケッチごとに種類別の連番（直線 `l1…`、スプライン `s1…`）なので、変換側で数える。
 - 続けて `sketch.offset {curves:["l1"], distance:"seam_allowance", side:[outside.0, outside.1], param:"sa_<パーツ名の小文字>"}`。
 - その後に `Stitch`（construction なし）、`Dart`、`Grain`、`Notch` を出し、ラベルを `sketch.text {at, text, height, align:"center"}`（日本語のときは `font` も）で出す。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
 ```rust
 #[test]
@@ -274,7 +275,7 @@ fn stays_under_200_commands() {
 }
 ```
 
-- [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** 通ることを確認する。 **Step 5:** コミットする。
+- [x] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** 通ることを確認する。 **Step 5:** コミットする。
 
 ### Task 4: solidcraft-cli での通し試験
 

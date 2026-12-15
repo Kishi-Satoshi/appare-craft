@@ -254,7 +254,13 @@ struct Body {
 }
 
 fn body(v: &Vars, b: Body) -> Piece {
-    let x = |e: Expr| b.dx.clone() + e;
+    let x = |e: Expr| {
+        if b.dx.text == "0" {
+            e
+        } else {
+            b.dx.clone() + e
+        }
+    };
     let at = |ex: Expr, ey: Expr| pt(x(ex), ey);
     let zero = || Expr::mm(0.0);
     let hip_y = v.length.clone() - v.hip_depth.clone();

@@ -6,3 +6,4 @@ publish = false
 description = "Pattern drafting from body measurements, independent of SolidCraft."
 
 [dependencies]
+serde_json = "1"
