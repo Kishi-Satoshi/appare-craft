@@ -474,9 +474,10 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 **Files:**
 - Create: `README.md`
 
-- [ ] **Step 1:** README（日本語）を書く: 何ができるか、ビルド方法（`scripts/build-plugin.sh`）、SolidCraft への入れ方（Preferences › Plugins から `dist/fashion-pattern.zip`、出力フォルダの許可）、4 つのコマンドの使い方、採寸パラメータの一覧と既定値、曲線の調整値の使い方、サイズごとの値の書き換え方、`warnings` の見方、製図式の説明、既知の制限（縫い代の角が丸い、PDF の注記は英数字のみ、日本語ラベルには日本語フォント名の指定が要る、DXF のパーツ名は文字ではなく輪郭線、スカート 1 型のみ、プラグイン基盤が実験的、DXF は業界規格の適合を確かめていない）、PDF 印刷時は「実際のサイズ」で刷り、ページ配置図に従って貼り合わせ、100 mm 正方形を測ること。採寸入力から印刷までを通しで説明し、タイトスカートの完成例の画像を載せる（R7）。
-- [ ] **Step 2:** README の手順どおりに、まっさらな状態から zip を作り、`solidcraft plugin install` の `dry_run: true` で内容が表示されることを確かめる。
-- [ ] **Step 3:** `cargo test --workspace`、`cargo clippy --workspace -- -D warnings`、通し試験（`-- --ignored`）、`plugin test` をすべて実行し、結果を確かめてからコミットする。
+- [x] **Step 1:** README（日本語）を書く: 何ができるか、ビルド方法（`scripts/build-plugin.sh`）、SolidCraft への入れ方（Preferences › Plugins から `dist/fashion-pattern.zip`、出力フォルダの許可）、4 つのコマンドの使い方、採寸パラメータの一覧と既定値、曲線の調整値の使い方、サイズごとの値の書き換え方、`warnings` の見方、製図式の説明、既知の制限（縫い代の角が丸い、PDF の注記は英数字のみ、日本語ラベルには日本語フォント名の指定が要る、DXF のパーツ名は文字ではなく輪郭線、スカート 1 型のみ、プラグイン基盤が実験的、DXF は業界規格の適合を確かめていない）、PDF 印刷時は「実際のサイズ」で刷り、ページ配置図に従って貼り合わせ、100 mm 正方形を測ること。採寸入力から印刷までを通しで説明し、タイトスカートの完成例の画像を載せる（R7）。
+- [x] **Step 2:** README の手順どおりに、まっさらな状態から zip を作り、`solidcraft plugin install` の `dry_run: true` で内容が表示されることを確かめる。
+  - 結果: 追跡ファイルだけを空のフォルダに写してビルドし、`plugin.install {dry_run: true}` が名前・版・権限（`file` グループと `output` への書き込み）と 4 つの entry のボタン名を返した。あわせて、ボタン名が 4 つとも「Pattern」になっていたので、各 entry の `ribbon` スロットを `Model` にして日本語の `label` と schema の `title` をつけた。
+- [x] **Step 3:** `cargo test --workspace`、`cargo clippy --workspace -- -D warnings`、通し試験（`-- --ignored`）、`plugin test` をすべて実行し、結果を確かめてからコミットする。
 - [ ] **Step 4:** 依頼者が決めた試用者に README だけで採寸入力から印刷まで進めてもらい、詰まった箇所を README に反映する。
 
 ## Task 0 の結果
