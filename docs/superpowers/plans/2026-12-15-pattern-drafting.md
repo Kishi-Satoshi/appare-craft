@@ -107,7 +107,7 @@ pattern-drafting/
   - `pub struct Piece { pub name: String, pub paths: Vec<Path>, pub labels: Vec<Label>, pub outside: (f64, f64) }`（`outside` は縫い代を付ける側にある数値の点）
   - `pub struct ParamDef { pub name: String, pub value_mm: f64, pub expression: Option<String>, pub comment: String }`（`expression` が `Some` なら他のパラメータを参照する式。`None` なら `"<value_mm> mm"`）
 
-- [ ] **Step 1: 失敗するテストを書く**（`expr.rs` 内）
+- [x] **Step 1: 失敗するテストを書く**（`expr.rs` 内）
 
 ```rust
 #[test]
@@ -126,10 +126,10 @@ fn sub_is_parenthesised() {
 }
 ```
 
-- [ ] **Step 2:** `cargo test -p pattern-core` を実行し、未定義で失敗することを確認する。
-- [ ] **Step 3:** `expr.rs` と `model.rs` を上の Interfaces どおりに実装する。数値の text は末尾の不要な `.0` を付けない。
-- [ ] **Step 4:** `cargo test -p pattern-core` が通ることを確認する。
-- [ ] **Step 5:** コミットする（`git commit -m "Add expression values and pattern model"`）。
+- [x] **Step 2:** `cargo test -p pattern-core` を実行し、未定義で失敗することを確認する。
+- [x] **Step 3:** `expr.rs` と `model.rs` を上の Interfaces どおりに実装する。数値の text は末尾の不要な `.0` を付けない。
+- [x] **Step 4:** `cargo test -p pattern-core` が通ることを確認する。
+- [x] **Step 5:** コミットする（`git commit -m "Add expression values and pattern model"`）。
 
 ### Task 2: タイトスカートの製図式
 
