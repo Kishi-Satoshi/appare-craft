@@ -336,3 +336,53 @@ fn measurements_survive_save_and_reopen() {
     let (x0, x1, ..) = dxf_bbox(dxf_of(&r, 1));
     assert!(near(x1 - x0, 272.5, 0.01), "width after reopen {}", x1 - x0);
 }
+
+/// 文字列を 1 つだけ置いたスケッチの輪郭: (曲線の数, DXF の範囲)。`font` が `None` なら標準フォント。
+fn glyphs(text: &str, font: Option<&str>, name: &str) -> (usize, (f64, f64, f64, f64)) {
+    let mut t = json!({"text": text, "at": [0, 0], "height": 8});
+    if let Some(f) = font {
+        t["font"] = json!(f);
+    }
+    let cmds = vec![
+        c("sketch.create", json!({"plane": "XY", "name": "Glyphs"})),
+        c("sketch.text", t),
+        c("sketch.finish", json!({})),
+        export("Glyphs"),
+    ];
+    let r = run(&cmds, name, &[]);
+    let curves = r[1]["created"]["curves"].as_array().map_or(0, Vec::len);
+    (curves, dxf_bbox(dxf_of(&r, 3)))
+}
+
+fn same_outline(a: &(usize, (f64, f64, f64, f64)), b: &(usize, (f64, f64, f64, f64))) -> bool {
+    let (ba, bb) = (a.1, b.1);
+    a.0 == b.0
+        && near(ba.0, bb.0, 1e-6)
+        && near(ba.1, bb.1, 1e-6)
+        && near(ba.2, bb.2, 1e-6)
+        && near(ba.3, bb.3, 1e-6)
+}
+
+#[test]
+#[ignore]
+fn missing_glyphs_look_like_question_marks() {
+    // 判定そのものが効くことの確認: 日本語の字形を持たない標準フォントでは「前スカート」が「?????」と同じ輪郭になる。
+    let ja = glyphs("前スカート", None, "glyph-std-ja");
+    let q = glyphs("?????", None, "glyph-std-q");
+    assert!(same_outline(&ja, &q), "built-in font: {ja:?} vs {q:?}");
+}
+
+#[test]
+#[ignore]
+fn japanese_font_draws_real_glyphs() {
+    let Ok(font) = std::env::var("PATTERN_JA_FONT") else {
+        eprintln!("skipped: set PATTERN_JA_FONT to an installed Japanese font family");
+        return;
+    };
+    let ja = glyphs("前スカート", Some(&font), "glyph-ja");
+    let q = glyphs("?????", Some(&font), "glyph-q");
+    assert!(
+        !same_outline(&ja, &q),
+        "{font} has no Japanese glyphs: {ja:?} vs {q:?}"
+    );
+}
