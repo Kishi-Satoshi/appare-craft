@@ -57,6 +57,10 @@ pub struct CurveEnds {
     pub layer: Layer,
     pub a: P,
     pub b: P,
+    /// `inspect` の線の ID（`st1`、`s2` など）。
+    pub id: String,
+    /// スプラインの通過点の数（スプラインでなければ 0）。
+    pub fit_points: usize,
 }
 
 fn pt(v: &Value) -> Option<P> {
@@ -155,8 +159,19 @@ pub fn curve_ends(inspect: &Value) -> Vec<CurveEnds> {
             Some(ps) if !ps.is_empty() => ps.first().and_then(pt).zip(ps.last().and_then(pt)),
             _ => pt(&c["start_at"]).zip(pt(&c["end_at"])),
         };
+        let fit_points = if c["type"] == "spline" {
+            c["points"].as_array().map_or(0, Vec::len)
+        } else {
+            0
+        };
         if let Some((a, b)) = ends {
-            out.push(CurveEnds { layer, a, b });
+            out.push(CurveEnds {
+                layer,
+                a,
+                b,
+                id: c["id"].as_str().unwrap_or_default().to_string(),
+                fit_points,
+            });
         }
     }
     out
@@ -181,6 +196,20 @@ impl Ent {
                     )
                 };
                 (at(a0), at(a1))
+            }
+        }
+    }
+
+    /// 長さ（mm）。ARC は反時計回りに a0 から a1 まで。
+    pub fn length(&self) -> f64 {
+        match *self {
+            Ent::Line(a, b) => (b.0 - a.0).hypot(b.1 - a.1),
+            Ent::Arc { r, a0, a1, .. } => {
+                let mut sweep = (a1 - a0).rem_euclid(360.0);
+                if sweep == 0.0 {
+                    sweep = 360.0;
+                }
+                r * sweep.to_radians()
             }
         }
     }
@@ -213,9 +242,9 @@ fn key(p: P) -> Key {
     ((p.0 * 1000.0).round() as i64, (p.1 * 1000.0).round() as i64)
 }
 
-/// 各図形の層。線の端点以外でちょうど 2 本が集まる点でだけ図形をつなぎ、つないだ列の両端
-/// （閉じていればその点）を線の端点と突き合わせる。当てはまる線の層が 1 つに決まらなければ `Unknown`。
-pub fn assign_layers(ents: &[Ent], curves: &[CurveEnds]) -> Vec<Layer> {
+/// 図形をつないだ列と、その両端に当てはまる線（`curves` の添字）。線の端点以外でちょうど 2 本が
+/// 集まる点でだけ図形をつなぎ、つないだ列の両端（閉じていればその点）を線の端点と突き合わせる。
+fn chains(ents: &[Ent], curves: &[CurveEnds]) -> Vec<(Vec<usize>, Vec<usize>)> {
     let stops: std::collections::HashSet<Key> =
         curves.iter().flat_map(|c| [key(c.a), key(c.b)]).collect();
     let ends: Vec<(Key, Key)> = ents
@@ -230,8 +259,8 @@ pub fn assign_layers(ents: &[Ent], curves: &[CurveEnds]) -> Vec<Layer> {
         at.entry(*a).or_default().push(i);
         at.entry(*b).or_default().push(i);
     }
-    let mut layer = vec![Layer::Unknown; ents.len()];
     let mut used = vec![false; ents.len()];
+    let mut out = Vec::new();
     for start in 0..ents.len() {
         if used[start] {
             continue;
@@ -263,16 +292,28 @@ pub fn assign_layers(ents: &[Ent], curves: &[CurveEnds]) -> Vec<Layer> {
                 }
             }
         }
-        let found: std::collections::BTreeSet<Layer> = curves
+        let found: Vec<usize> = curves
             .iter()
-            .filter(|c| {
+            .enumerate()
+            .filter(|(_, c)| {
                 let (a, b) = (key(c.a), key(c.b));
                 (a == head && b == tail) || (a == tail && b == head)
             })
-            .map(|c| c.layer)
+            .map(|(i, _)| i)
             .collect();
-        let l = if found.len() == 1 {
-            *found.iter().next().unwrap_or(&Layer::Unknown)
+        out.push((chain, found));
+    }
+    out
+}
+
+/// 各図形の層。図形の列の両端に当てはまる線の層が 1 つに決まらなければ `Unknown`。
+pub fn assign_layers(ents: &[Ent], curves: &[CurveEnds]) -> Vec<Layer> {
+    let mut layer = vec![Layer::Unknown; ents.len()];
+    for (chain, found) in chains(ents, curves) {
+        let set: std::collections::BTreeSet<Layer> =
+            found.iter().map(|&i| curves[i].layer).collect();
+        let l = if set.len() == 1 {
+            *set.iter().next().unwrap_or(&Layer::Unknown)
         } else {
             Layer::Unknown
         };
@@ -281,6 +322,40 @@ pub fn assign_layers(ents: &[Ent], curves: &[CurveEnds]) -> Vec<Layer> {
         }
     }
     layer
+}
+
+/// 線ごとの長さ（mm）: 両端がその線だけに当てはまる図形の列の長さの和。当てはまる列が無ければ `None`。
+pub fn curve_lengths(ents: &[Ent], curves: &[CurveEnds]) -> Vec<Option<f64>> {
+    let mut out: Vec<Option<f64>> = vec![None; curves.len()];
+    for (chain, found) in chains(ents, curves) {
+        if let [i] = found[..] {
+            let len: f64 = chain.iter().map(|&e| ents[e].length()).sum();
+            *out[i].get_or_insert(0.0) += len;
+        }
+    }
+    out
+}
+
+/// 出来上がり線のうち、通過点が `fit_points` 個のスプラインの長さ（mm）。身頃の袖ぐり（4 点）と袖山（7 点）を
+/// 測る。`inspect` は `sketch.inspect`、`dxf` は同じスケッチの既定の `sketch.export_dxf`。当てはまる線が
+/// ちょうど 1 本でなければエラー。
+pub fn stitch_spline_length(inspect: &Value, dxf: &str, fit_points: usize) -> Result<f64, String> {
+    let curves = curve_ends(inspect);
+    let hits: Vec<usize> = curves
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.layer == Layer::Stitch && c.fit_points == fit_points)
+        .map(|(i, _)| i)
+        .collect();
+    let [i] = hits[..] else {
+        return Err(format!(
+            "expected one stitch spline with {fit_points} fit points, found {}",
+            hits.len()
+        ));
+    };
+    let ents = read_entities(dxf)?;
+    curve_lengths(&ents, &curves)[i]
+        .ok_or_else(|| format!("no DXF entities found for curve {}", curves[i].id))
 }
 
 /// TEXT 図形（中央揃え）。

@@ -116,6 +116,52 @@ fn curve_roles_follow_ids_links_and_connections() {
     );
     assert_eq!(c[1].a, (10.0, 0.0));
     assert_eq!(c[1].b, (10.0, 10.0));
+    assert_eq!((c[1].id.as_str(), c[1].fit_points), ("s1", 3));
+    assert_eq!((c[0].id.as_str(), c[0].fit_points), ("st1", 0));
+}
+
+#[test]
+fn curve_lengths_sum_the_pieces_of_each_curve() {
+    let curves = curve_ends(&inspect_fixture());
+    let ents = vec![
+        Ent::Line((0.0, 0.0), (10.0, 0.0)),
+        // s1 を 3 本に
+        Ent::Line((10.0, 0.0), (13.0, 4.0)),
+        Ent::Line((13.0, 4.0), (13.0, 7.0)),
+        Ent::Line((13.0, 7.0), (10.0, 10.0)),
+        // l1 を 4 分の 1 円 2 つで（半径 6、中心 (5,-6)、0°〜180° に分けて）
+        Ent::Arc {
+            c: (5.0, -6.0),
+            r: 6.0,
+            a0: 90.0,
+            a1: 180.0,
+        },
+        Ent::Arc {
+            c: (5.0, -6.0),
+            r: 6.0,
+            a0: 0.0,
+            a1: 90.0,
+        },
+    ];
+    let len = curve_lengths(&ents, &curves);
+    assert_eq!(len[0], Some(10.0));
+    assert!((len[1].unwrap() - (5.0 + 3.0 + 18f64.sqrt())).abs() < 1e-9);
+    // l1 の端点 (-1,-6) と (11,-6) は円弧の端点 → 半円
+    assert!((len[3].unwrap() - 6.0 * std::f64::consts::PI).abs() < 1e-9);
+    // 図形の無い線
+    assert_eq!(len[2], None);
+    assert_eq!(len[4], None);
+}
+
+#[test]
+fn arc_length_wraps_past_zero_degrees() {
+    let a = Ent::Arc {
+        c: (0.0, 0.0),
+        r: 2.0,
+        a0: 270.0,
+        a1: 0.0,
+    };
+    assert!((a.length() - std::f64::consts::PI).abs() < 1e-12);
 }
 
 #[test]
@@ -152,13 +198,36 @@ fn ambiguous_ends_are_unknown() {
             layer: Layer::Stitch,
             a: (0.0, 0.0),
             b: (1.0, 0.0),
+            id: "st1".into(),
+            fit_points: 0,
         },
         CurveEnds {
             layer: Layer::Cut,
             a: (1.0, 0.0),
             b: (0.0, 0.0),
+            id: "l1".into(),
+            fit_points: 0,
         },
     ];
     let ents = vec![Ent::Line((0.0, 0.0), (1.0, 0.0))];
     assert_eq!(assign_layers(&ents, &curves), [Layer::Unknown]);
+}
+
+#[test]
+fn stitch_spline_length_finds_exactly_one_curve() {
+    let insp = inspect_fixture();
+    let dxf = write_dxf(
+        &[
+            (Ent::Line((0.0, 0.0), (10.0, 0.0)), Layer::Cut),
+            (Ent::Line((10.0, 0.0), (13.0, 4.0)), Layer::Cut),
+            (Ent::Line((13.0, 4.0), (13.0, 7.0)), Layer::Cut),
+            (Ent::Line((13.0, 7.0), (10.0, 10.0)), Layer::Cut),
+        ],
+        &[],
+    )
+    .unwrap();
+    // s1（出来上がり線、3 点）だけ。s2 は裁ち線
+    let len = stitch_spline_length(&insp, &dxf, 3).unwrap();
+    assert!((len - (5.0 + 3.0 + 18f64.sqrt())).abs() < 1e-9);
+    assert!(stitch_spline_length(&insp, &dxf, 4).is_err());
 }

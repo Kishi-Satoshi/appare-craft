@@ -9,6 +9,7 @@ pub mod model;
 pub mod pdf;
 pub mod sizes;
 pub mod skirt;
+pub mod sleeve;
 
 pub use aline::{ALineOptions, a_line_params, a_line_skirt, max_flare, validate_a_line};
 pub use bodice::{
@@ -19,3 +20,7 @@ pub use expr::Expr;
 pub use model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
 pub use sizes::SIZES;
 pub use skirt::{SkirtMeasurements, params, tight_skirt, validate, warnings};
+pub use sleeve::{
+    SleeveOptions, SleeveSizes, cap_adjust_secant, cap_adjust_step, sleeve_params, sleeve_piece,
+    sleeve_sizes, validate_sleeve,
+};

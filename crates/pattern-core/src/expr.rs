@@ -36,6 +36,22 @@ impl Expr {
             value: self.value * k,
         }
     }
+
+    /// `hypot(a, b)`（√(a² + b²)）。SolidCraft の式の関数。
+    pub fn hypot(a: Expr, b: Expr) -> Expr {
+        Expr {
+            text: format!("hypot({}, {})", a.text, b.text),
+            value: a.value.hypot(b.value),
+        }
+    }
+
+    /// `sqrt(a)`。中が負にならないことは呼ぶ側が `validate` で保証する。
+    pub fn sqrt(self) -> Expr {
+        Expr {
+            text: format!("sqrt({})", self.text),
+            value: self.value.sqrt(),
+        }
+    }
 }
 
 impl Add for Expr {
@@ -117,6 +133,16 @@ mod tests {
         let e = (f.clone() * f) / (Expr::param("length", 600.0) - Expr::mm(180.0)).scale(2.0);
         assert!((e.value - 1600.0 / 840.0).abs() < 1e-12);
         assert_eq!(e.text, "((flare * flare) / ((length - 180) * 2))");
+    }
+
+    #[test]
+    fn hypot_and_sqrt_keep_text_and_value() {
+        let h = Expr::hypot(Expr::param("a", 3.0), Expr::mm(4.0) - Expr::mm(0.0));
+        assert_eq!(h.value, 5.0);
+        assert_eq!(h.text, "hypot(a, (4 - 0))");
+        let s = (Expr::param("a", 3.0) * Expr::param("a", 3.0) + Expr::mm(16.0)).sqrt();
+        assert_eq!(s.value, 5.0);
+        assert_eq!(s.text, "sqrt(((a * a) + 16))");
     }
 
     #[test]

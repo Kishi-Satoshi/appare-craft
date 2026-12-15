@@ -259,23 +259,18 @@ impl Vars {
     }
 }
 
-/// 1 枚の身頃。`front` で前、そうでなければ後ろ。`dx` は x のずらし。
-fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
-    let zero = || Expr::mm(0.0);
-    let x = |e: Expr| {
-        if dx.text == "0" { e } else { dx.clone() + e }
-    };
-    let at = |ex: Expr, ey: Expr| pt(x(ex), ey);
-    let width = if front {
+/// 身頃の幅（前は Q + 5、後ろは Q − 5）。
+fn piece_width(v: &Vars, front: bool) -> Expr {
+    if front {
         v.q.clone() + Expr::mm(5.0)
     } else {
         v.q.clone() - Expr::mm(5.0)
-    };
-    let excess = width.clone() - v.wq.clone();
-    let side_waist_x = width.clone() - excess.clone().scale(1.0 / 3.0);
-    let half_dart = excess.clone().scale(1.0 / 3.0);
-    // 首の横、肩先
-    let (snp, sp) = if front {
+    }
+}
+
+/// 首の横の点と肩先（パーツの座標、x のずらしなし）。
+fn shoulder(v: &Vars, front: bool) -> ((Expr, Expr), (Expr, Expr)) {
+    if front {
         let snp = (
             v.n.clone() - Expr::mm(4.0),
             v.bl.clone() + v.r.clone() - Expr::mm(4.0),
@@ -296,7 +291,42 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
             snp.1.clone() - (v.half_sw.clone() - v.n.clone()).scale(BACK_SLOPE),
         );
         (snp, sp)
+    }
+}
+
+/// 袖ぐりの通過点: 肩先 → 背幅（胸幅）の点 → 脇の手前 → 脇の上（パーツの座標、x のずらしなし）。
+fn armhole(v: &Vars, front: bool) -> [(Expr, Expr); 4] {
+    let (_, sp) = shoulder(v, front);
+    let width = piece_width(v, front);
+    let cross_x = v.half_sw.clone() - Expr::mm(if front { 30.0 } else { 15.0 });
+    let cross = (
+        cross_x.clone(),
+        v.yc.clone() + (sp.1.clone() - v.yc.clone()).scale(0.5),
+    );
+    let under = (
+        width.clone() - (width.clone() - cross_x).scale(0.3),
+        v.yc.clone() + Expr::mm(12.0),
+    );
+    [sp, cross, under, (width, v.yc.clone())]
+}
+
+/// 袖ぐりの 4 つの通過点の式（袖の製図用）。`front` で前身頃、そうでなければ後ろ身頃。
+pub fn armhole_points(m: &BodiceMeasurements, front: bool) -> [(Expr, Expr); 4] {
+    armhole(&Vars::new(m), front)
+}
+
+/// 1 枚の身頃。`front` で前、そうでなければ後ろ。`dx` は x のずらし。
+fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
+    let zero = || Expr::mm(0.0);
+    let x = |e: Expr| {
+        if dx.text == "0" { e } else { dx.clone() + e }
     };
+    let at = |ex: Expr, ey: Expr| pt(x(ex), ey);
+    let width = piece_width(v, front);
+    let excess = width.clone() - v.wq.clone();
+    let side_waist_x = width.clone() - excess.clone().scale(1.0 / 3.0);
+    let half_dart = excess.clone().scale(1.0 / 3.0);
+    let (snp, sp) = shoulder(v, front);
     let center_bottom = if front {
         zero() - v.drop.clone()
     } else {
@@ -312,16 +342,7 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
         snp.0.clone().scale(0.7),
         center_top.clone() + (snp.1.clone() - center_top.clone()).scale(0.3),
     );
-    // 袖ぐり: 肩先 → 背幅（胸幅）の点 → 脇の手前 → 脇の上
-    let cross_x = v.half_sw.clone() - Expr::mm(if front { 30.0 } else { 15.0 });
-    let cross = (
-        cross_x.clone(),
-        v.yc.clone() + (sp.1.clone() - v.yc.clone()).scale(0.5),
-    );
-    let under = (
-        width.clone() - (width.clone() - cross_x).scale(0.3),
-        v.yc.clone() + Expr::mm(12.0),
-    );
+    let [_, cross, under, _] = armhole(v, front);
     // ダーツ
     let (dart_c, apex_y) = if front {
         (v.q.clone().scale(0.45), v.yc.clone() - Expr::mm(30.0))
