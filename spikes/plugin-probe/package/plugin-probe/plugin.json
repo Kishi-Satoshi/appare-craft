@@ -1,0 +1,26 @@
+{
+  "id": "plugin-probe",
+  "name": "Pattern Probe",
+  "version": "0.0.1",
+  "description": "Task 0 spike: checks that pattern drafting commands work through the plugin runtime.",
+  "capabilities": ["commands@0.2"],
+  "runtime": {
+    "module": "plugin-probe.wasm",
+    "commands": [
+      "parameters.add", "parameters.change", "parameters.list",
+      "sketch.create", "sketch.line", "sketch.spline.fit_point", "sketch.offset",
+      "sketch.text", "sketch.finish", "sketch.export_dxf"
+    ],
+    "entries": [{
+      "name": "probe",
+      "effect": "edit",
+      "input_schema": {"type": "object", "properties": {
+        "fail": {"type": "boolean", "title": "Fail at the end", "default": false},
+        "write": {"type": "boolean", "title": "Write files", "default": true}
+      }},
+      "slots": [{"kind": "ribbon", "name": "Pattern"}]
+    }],
+    "permissions": {"command_groups": ["file"], "files": [{"name": "output", "write": true}]},
+    "limits": {"fuel": 1000000000, "memory_mib": 32, "deadline_ms": 5000}
+  }
+}

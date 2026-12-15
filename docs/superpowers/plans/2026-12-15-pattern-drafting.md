@@ -32,10 +32,10 @@
 
 1. ウエストがヒップ以上、または 0 以下・極端に大きい採寸値 → 型紙を作らず、どの値が不正かを示すエラーを返す（Task 2）。
 2. 同じデザインで製図コマンドを 2 回実行 → パラメータ名の重複で壊れず、2 回目は「すでに製図済み」のエラーを返し何も変えない（Task 6）。
-3. 日本語ラベルが標準フォントで字形にならない → 文字が空や豆腐にならないことを確かめ、ならない場合はラベルを英字（FRONT / BACK / WAISTBAND）にする（Task 5）。
+3. 日本語ラベルが標準フォントで字形にならない（Task 0 で「?」になると確認）→ ラベルは英字（FRONT / BACK / WAISTBAND）を既定にし、利用者が日本語フォント名を入れたときだけ日本語にする。無いフォント名は何も変えずに失敗する（Task 5、Task 6）。
 4. 家庭用プリンタで PDF が拡大縮小される → 各ページに 100 mm の確認用正方形と貼り合わせ用の十字マークを入れ、ページ配置図を付ける（Task 7、R1）。
 5. 大きいサイズで型紙が A4 何十枚にもなる、または出力先フォルダが未許可 → ページ数を返り値で知らせ、未許可は権限エラーをそのまま伝える（Task 7、Task 8、Task 9）。
-6. DXF の曲線が PDF から抜け落ちる → Task 0 で DXF に出る図形の種類を確かめ、`dxf_entities` がそのすべてを読むことを試験する（Task 7）。
+6. DXF の曲線が PDF から抜け落ちる → Task 0 で既定の DXF は `LINE` と `ARC` だけと確認した。`dxf_entities` がその両方を読み、それ以外は黙って捨てずにエラーにすることを試験する（Task 7）。
 7. サイズを切り替えると利用者の補正が消える → サイズ表をパラメータとして持ち、切り替えは参照先を替えるだけにする（Task 10、R6）。
 
 ## File Structure
@@ -74,8 +74,8 @@ pattern-drafting/
 **Files:**
 - Create: `spikes/plugin-probe/`（Task 6 と同じ梱包の形で、entry を 1 つだけ持つ最小プラグイン）
 
-- [ ] **Step 1:** entry `probe` を作る。中身は次の順に呼ぶだけ: `parameters.add {name:"w", expression:"100 mm"}` → `sketch.create` → 式 `"w"` を使った直線 3 本とスプライン 1 本の閉じた輪郭 → `sketch.offset`（距離 10）→ `sketch.text {text:"前スカート"}` → `sketch.finish` → `sketch.export_dxf` → 許可フォルダへのファイル書き込み。
-- [ ] **Step 2:** `solidcraft plugin test` で実行し、次を記録する。
+- [x] **Step 1:** entry `probe` を作る。中身は次の順に呼ぶだけ: `parameters.add {name:"w", expression:"100 mm"}` → `sketch.create` → 式 `"w"` を使った直線 3 本とスプライン 1 本の閉じた輪郭 → `sketch.offset`（距離 10）→ `sketch.text {text:"前スカート"}` → `sketch.finish` → `sketch.export_dxf` → 許可フォルダへのファイル書き込み。
+- [x] **Step 2:** `solidcraft plugin test` で実行し、次を記録する。
   - 各コマンドが通るか、呼び出し回数と所要時間。
   - DXF に出る図形の種類（LINE、ARC、SPLINE、LWPOLYLINE など）。オフセットした曲線がどの種類で出るか。
   - 線の役割（補助線、通常線、文字）が DXF でどう出るか: 層名や色の違いで区別できるか、`sketch.text` の文字が TEXT か曲線か。
@@ -84,9 +84,9 @@ pattern-drafting/
   - 1 回の実行が SolidCraft の「元に戻す」1 回で丸ごと戻るか。
   - 途中のコマンドを故意に失敗させたとき、それまでの変更がデザインに残るか（残る場合は Task 6 で実行前の検査を厚くする）。
   - パラメータ `w` を変えたとき形が追従するか。
-- [ ] **Step 3:** 結果をこの計画の末尾「Task 0 の結果」に書き、Task 6〜9 の前提と違う点があれば該当タスクを直す。
+- [x] **Step 3:** 結果をこの計画の末尾「Task 0 の結果」に書き、Task 6〜9 の前提と違う点があれば該当タスクを直す。
   どれかが不可能なら、設計書の「最初に確かめること」に従い設計を見直してから先へ進む。
-- [ ] **Step 4:** コミットする。
+- [x] **Step 4:** コミットする。
 
 ### Task 1: 式つきの値と型紙モデル
 
@@ -103,7 +103,7 @@ pattern-drafting/
   - `pub enum Curve { Polyline { pts: Vec<Pt>, closed: bool }, Spline { pts: Vec<Pt> } }`
   - `pub enum Role { Stitch, AllowanceBase, Dart, Grain, Notch }`
   - `pub struct Path { pub role: Role, pub curve: Curve }`
-  - `pub struct Label { pub at: Pt, pub text: String, pub height: f64 }`
+  - `pub struct Label { pub at: Pt, pub text_en: String, pub text_ja: String, pub height: f64 }`（`at` は文字列の中央の基準点。`sketch.text {align:"center"}` で置く）
   - `pub struct Piece { pub name: String, pub paths: Vec<Path>, pub labels: Vec<Label>, pub outside: (f64, f64) }`（`outside` は縫い代を付ける側にある数値の点）
   - `pub struct ParamDef { pub name: String, pub value_mm: f64, pub expression: Option<String>, pub comment: String }`（`expression` が `Some` なら他のパラメータを参照する式。`None` なら `"<value_mm> mm"`）
 
@@ -163,7 +163,7 @@ fn sub_is_parenthesised() {
 - `Role::AllowanceBase`: Stitch と同じ輪郭で、裾だけ `y = −(hem_allowance − seam_allowance)` に下げたもの。これに一律 `seam_allowance` のオフセットを掛けると、裾は折り代、他は縫い代になる。
 - `Role::Grain`: 各身頃の中央に縦の直線（x = 幅/2、y = 150 から `length − 150`）。ベルトは横方向。
 - `Role::Notch`: ヒップ線の脇位置（`y = length − hip_depth`）に、輪郭から内側へ長さ 5 の短い直線。
-- ラベル: `FrontSkirt` に「前スカート」、`BackSkirt` に「後ろスカート」、`Waistband` に「ウエストベルト」。高さ 12。地の目線の右 20 に置く。
+- ラベル: `FrontSkirt` に `FRONT` /「前スカート」、`BackSkirt` に `BACK` /「後ろスカート」、`Waistband` に `WAISTBAND` /「ウエストベルト」。高さ 8。身頃は地の目線上、ヒップ線から 60 上を中央に、ベルトは長方形の中央に置く（`align: "center"`）。日本語は字の幅が高さの約 1.3 倍になるので、7 号でも出来上がり線の内側に収まることを Task 4 の通し試験で確かめる。
 - `outside`: 各パーツ原点の左下外側（数値で、原点から `(-100, -100)`）。
 - `validate` が拒否する条件: いずれかの値が 0 以下（調整値 2 つは除く）、`waist + waist_ease >= hip + hip_ease`、`hip_depth >= length`、`hip > 2000`、`length > 1500`、`seam_allowance > hem_allowance`、`side_curve_adj` が `−0.2×D` 未満か `0.05×D` 超、`waist_curve_adj` の絶対値が 15 超（既定サイズで脇線が `Wf` を越えない範囲。越えないことは Task 4 の通し試験で確かめる）。
 - `warnings` が返す条件（R3。製図は続ける）: `waist` または `hip` が、`SIZES` の 7 号の値の 0.7 倍未満か 11 号の値の 1.5 倍超。`length` が 300 未満か 1000 超。理由は日本語（例「ヒップが一般的な範囲（609〜1425 mm）を外れています」）。
@@ -227,7 +227,7 @@ fn warns_but_drafts_for_unusual_hip() { /* hip 1500 → validate は Ok、warnin
 - Consumes: `ParamDef`、`Piece`、`Path`、`Role`、`Curve`、`Label`。
 - Produces:
   - `pub struct Command { pub command: String, pub params: serde_json::Value }`
-  - `pub fn emit(params: &[ParamDef], pieces: &[Piece]) -> Vec<Command>`
+  - `pub fn emit(params: &[ParamDef], pieces: &[Piece], label_font: Option<&str>) -> Vec<Command>`: `label_font` が `None` か空文字なら `Label.text_en` を標準フォントで、`Some(font)` なら `Label.text_ja` を `sketch.text {font}` で出す（Task 0 で、標準フォントでは日本語が「?」の字形になると分かったため）。
   - `pub fn script_json(cmds: &[Command]) -> String`（`{"commands":[{"command":…,"params":…}]}`）
 
 **変換規則（事前検証で動作を確認済みの形）**
@@ -237,7 +237,7 @@ fn warns_but_drafts_for_unusual_hip() { /* hip 1500 → validate は Ok、warnin
 - スケッチ内では `AllowanceBase` を最初に出す。直線は `sketch.line {points, construction:true}`、曲線は `sketch.spline.fit_point {points, construction:true}`。点は `[x.text, y.text]`。
 - 連続する曲線の始点は座標を書かず、直前の曲線の終点 ID（`"l3.end"`、`"s1.end"`）を渡す。輪郭を閉じる最後の点は最初の曲線の始点 ID（`"l1.start"`）を渡す。ID はスケッチごとに種類別の連番（直線 `l1…`、スプライン `s1…`）なので、変換側で数える。
 - 続けて `sketch.offset {curves:["l1"], distance:"seam_allowance", side:[outside.0, outside.1], param:"sa_<パーツ名の小文字>"}`。
-- その後に `Stitch`（construction なし）、`Dart`、`Grain`、`Notch` を出し、ラベルを `sketch.text {at, text, height}` で出す。
+- その後に `Stitch`（construction なし）、`Dart`、`Grain`、`Notch` を出し、ラベルを `sketch.text {at, text, height, align:"center"}`（日本語のときは `font` も）で出す。
 
 - [ ] **Step 1: 失敗するテストを書く**
 
@@ -245,11 +245,11 @@ fn warns_but_drafts_for_unusual_hip() { /* hip 1500 → validate は Ok、warnin
 #[test]
 fn emits_params_first_then_one_sketch_per_piece() {
     let m = SkirtMeasurements::default();
-    let cmds = emit(&params(&m, None), &tight_skirt(&m).unwrap());
+    let cmds = emit(&params(&m, None), &tight_skirt(&m).unwrap(), None);
     assert_eq!(cmds[0].command, "parameters.add");
     let waist = cmds.iter().find(|c| c.params["name"] == "waist").unwrap();
     assert_eq!(waist.params["expression"], "640 mm");
-    let cmds9 = emit(&params(&m, Some("9")), &tight_skirt(&m).unwrap());
+    let cmds9 = emit(&params(&m, Some("9")), &tight_skirt(&m).unwrap(), None);
     let waist9 = cmds9.iter().find(|c| c.params["name"] == "waist").unwrap();
     assert_eq!(waist9.params["expression"], "size9_waist");
     assert_eq!(count(&cmds, "sketch.create"), 3);
@@ -263,7 +263,15 @@ fn offset_follows_the_seam_allowance_parameter() {
 #[test]
 fn allowance_base_is_construction_and_closes_on_l1_start() { /* … */ }
 #[test]
-fn stays_under_200_commands() { assert!(cmds.len() <= 200); }
+fn labels_are_english_without_font_and_japanese_with_font() {
+    /* None → text == "FRONT"、font キーなし。Some("Yu Gothic") → text == "前スカート"、font == "Yu Gothic" */
+}
+#[test]
+fn stays_under_200_commands() {
+    // プラグインが足す parameters.list（1〜2 回）と出力時のファイル書き込みも host_calls に数えられるので、
+    // 製図コマンドは 200 以下にして余裕を残す（Task 0 の試作では 18 コマンドで host_calls 21）。
+    assert!(cmds.len() <= 200);
+}
 ```
 
 - [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** 通ることを確認する。 **Step 5:** コミットする。
@@ -275,7 +283,7 @@ fn stays_under_200_commands() { assert!(cmds.len() <= 200); }
 
 **Interfaces:**
 - Consumes: `emit`、`script_json`、`tight_skirt`、`params`。
-- Produces: `pattern-script [--waist N] [--hip N] …` が標準出力にコマンドスクリプト JSON を出す実行ファイル。環境変数 `SOLIDCRAFT_CLI` が CLI の場所。
+- Produces: `pattern-script [--waist N] [--hip N] … [--label-font NAME]` が標準出力にコマンドスクリプト JSON を出す実行ファイル。環境変数 `SOLIDCRAFT_CLI` が CLI の場所。
 
 - [ ] **Step 1: 失敗するテストを書く**（すべて `#[ignore]`、`SOLIDCRAFT_CLI` が無ければ理由つきで失敗）
 
@@ -290,6 +298,11 @@ fn dxf_is_true_scale_and_follows_hip() {
     // sketch.export_dxf {sketch:"FrontSkirt"} の座標範囲の幅が 242.5 + 2×10 = 262.5（±0.01）。
     // parameters.change {name:"hip", expression:"950 mm"} の後は 272.5（±0.01）。
     // 高さは 610 + 40 + 10 = 660（±0.01）。
+}
+#[test] #[ignore]
+fn labels_stay_inside_the_stitch_line_at_size_7() {
+    // 7 号で英字ラベルの輪郭の範囲が出来上がり線の範囲の内側にある。環境変数 PATTERN_JA_FONT（日本語フォントの
+    // ファミリー名）があれば日本語ラベルでも同じことを確かめ、無ければその半分は理由を出して飛ばす。
 }
 #[test] #[ignore]
 fn seam_allowance_change_moves_cut_line_only() {
@@ -310,14 +323,17 @@ fn measurements_survive_save_and_reopen() {
 - [ ] **Step 3:** `pattern-script` を実装し、試験が通るまで `emit` を直す。スプラインの自由度が残って形が追従しない場合は、中間点を `sketch.constraint.fix` ではなく式つきの寸法（`sketch.dimension` を原点から水平・垂直に）で止める。
 - [ ] **Step 4:** 試験が通ることを確認する。 **Step 5:** コミットする。
 
-### Task 5: ラベルの字形確認
+### Task 5: 日本語フォントで字形が出ることの確認
+
+ラベルの英字・日本語の切り替えは Task 1〜3 に入れてある。ここでは日本語フォントを指定したときに本当に字形が出るかを試験で固める。
+Task 0 で、字形が無いと「?」の輪郭になり曲線の数だけでは見分けられないと分かったので、同じフォントの「?????」と比べる。
 
 **Files:**
-- Modify: `crates/pattern-core/src/skirt.rs`、`crates/pattern-core/tests/e2e.rs`
+- Modify: `crates/pattern-core/tests/e2e.rs`
 
-- [ ] **Step 1:** 通し試験を足す: `sketch.text` に「前スカート」を渡したとき、返り値 `created.curves` の数が、同じ高さの `"FRONT"` より多いこと（空や単一の代替字形でないこと）。`sketch.export_svg` を保存し、目で字形を確かめる。
-- [ ] **Step 2:** 字形が出ない場合は `Label.text` を `FRONT` / `BACK` / `WAISTBAND` に変え、Task 2 のラベルのテストも合わせて直す。出る場合は何も変えない。
-- [ ] **Step 3:** 結果（日本語が出たか）を README 用のメモとしてコミットメッセージに書き、コミットする。
+- [ ] **Step 1:** 通し試験（`#[ignore]`）を足す: 環境変数 `PATTERN_JA_FONT`（インストール済みのフォントのファミリー名。ファイルパスはプラグインの入力では使わないので試験でも使わない）があるときだけ、そのフォントで `sketch.text` に「前スカート」と「?????」を同じ高さで出し、`created.curves` の数か `sketch.export_dxf` の範囲が違うこと。無いときは理由を出して飛ばす。
+- [ ] **Step 2:** 日本語の字形を持たないフォント（例: 標準の Liberation Sans）では、この比較で同じになることも確かめる（判定そのものが効くことの確認）。
+- [ ] **Step 3:** 通ることを確認し、結果を README 用のメモとしてコミットメッセージに書き、コミットする。
 
 ### Task 6: プラグイン本体
 
@@ -330,18 +346,22 @@ fn measurements_survive_save_and_reopen() {
   - `tight_skirt`（effect: edit）: 入力は `size`（enum `"7" | "9" | "11" | "custom"`、既定 `"9"`）と、`SkirtMeasurements` の各項目（title は Task 2 の日本語名、unit `mm`、既定値は Default）。`size` が `custom` 以外ならウエストとヒップは `SIZES` の値を使う。
   - `set_size`（effect: edit）: 入力 `size`（enum `"7" | "9" | "11"`）。`parameters.change` で `waist` と `hip` の式を `"size<号>_waist"` と `"size<号>_hip"` に替える（数値は書き込まない）。検証は Task 10 で足す。
   - `tight_skirt` の返り値に `warnings`（R3）を入れる。
+  - `tight_skirt` の入力に `label_font`（string、既定 `""`、`"x-solidcraft-font": true` でインストール済みフォントの一覧から選ぶ、title「ラベルの日本語フォント（空なら英字）」）を足し、`emit` に渡す。MCP やスクリプトからは任意の文字列が来るので、無いフォント名は `sketch.text` が `unknown font` で失敗し、実行全体が取り消される。日本語の字形を持たないフォントを選ぶと「?」が出ることを README に書く。
 - マニフェスト: `id` は `fashion-pattern`、`name` は `型紙製図`、`capabilities` は `["commands@0.2"]`、`runtime.commands` は実際に呼ぶコマンドだけ（`parameters.add`、`parameters.change`、`parameters.list`、`sketch.create`、`sketch.line`、`sketch.spline.fit_point`、`sketch.offset`、`sketch.text`、`sketch.finish`）、`slots` は `[{"kind":"ribbon","name":"Pattern"}]`、`limits` は `fuel 1000000000, memory_mib 32, deadline_ms 5000`。
 
 - [ ] **Step 1:** `package/fashion-pattern/tests/` に失敗するテストケースを書く（形式は `docs/plugins.md` のテストの節に従う）。
   - `tight_skirt` を既定値で実行 → 成功し、パラメータ `hip` が 910、スケッチ `FrontSkirt`・`BackSkirt`・`Waistband` がある。
-  - `tight_skirt` を `size: "custom", waist: 950` で実行 → `invalid-input`、field は `waist`。
+  - `tight_skirt` を `size: "custom", waist: 950` で実行 → `invalid_input`、field は `waist`。
   - `tight_skirt` を `size: "custom", hip: 1500` で実行 → 成功し、返り値の `warnings` に `hip` がある。
-  - `tight_skirt` を 2 回実行 → 2 回目は `invalid-input`（理由「すでに製図済みです。サイズ変更は set_size を使ってください」）で、デザインは変わらない。
-  - `set_size {"size":"11"}` → `hip` が 950、`waist` が 670。
+  - `tight_skirt` を `label_font: "No Such Font"` で実行 → `command_failed`、メッセージに `unknown font`。
+  - 製図済みのデザイン（`tests/drafted-9.sc`）の上で `tight_skirt` → `invalid_input`（理由「すでに製図済みです。サイズ変更は set_size を使ってください」）。
+  - `tests/drafted-9.sc` の上で `set_size {"size":"11"}` → `hip` が 950、`waist` が 670。
+  - テストケースは 1 件ごとに新しいセッションで 1 つの entry を走らせる形式なので、2 回目以降の操作はケースの `design` に製図済みの `.sc` を置いて試す。`tests/drafted-9.sc` は既定値のケースを `plugin test --out` で走らせて保存したものを使う（Task 0 のレビューで、こうして保存した `.sc` がそのまま使えると確認済み）。
+  - 「デザインが変わらない」ことと、続けて何回も操作する手順は、`scripts/session-check.py`（Task 0 の `check-undo.py` と同じく `solidcraft mcp --headless` の 1 セッションで流す）で確かめる: `tight_skirt` を 2 回 → 2 回目の後も `parameters.list` が 1 回目の後と同じ。
 - [ ] **Step 2:** `scripts/build-plugin.sh` を書く: `cargo build -p pattern-plugin --release --target wasm32-unknown-unknown` → `wasm-tools component new` → `package/fashion-pattern/fashion-pattern.wasm` → tests を除いて `dist/fashion-pattern.zip`。
 - [ ] **Step 3:** `solidcraft plugin test package/fashion-pattern --json --require-cases` を実行し、失敗を確認する。
 - [ ] **Step 4:** `lib.rs` を実装する。`execute` は entry 名で分岐し、`tight_skirt` は最初に `parameters.list` で `waist` の有無を見て 2 回目を拒否し、`validate` の失敗を `PluginError::InvalidInput(FieldFailure { field, reason })` に変換し、`emit` の結果を順に `commands::run` へ渡す。返り値は `{"pieces":[…], "commands": 件数, "warnings":[{"field":…, "reason":…}]}`（R3）。
-- [ ] **Step 5:** `solidcraft plugin check package/fashion-pattern` と `plugin test … --require-cases` が通ることを確認する。
+- [ ] **Step 5:** `solidcraft plugin check package/fashion-pattern` と `plugin test … --require-cases`、`scripts/session-check.py` が通ることを確認する。
 - [ ] **Step 6:** コミットする。
 
 ### Task 7: A4 分割の実寸 PDF
@@ -353,11 +373,10 @@ fn measurements_survive_save_and_reopen() {
 - Consumes: `Piece`（座標は `Expr.value` を使う）。
 - Produces:
   - `pub struct Tiling { pub pages: usize, pub cols: usize, pub rows: usize }`
-  - `pub fn tiled_pdf(pieces: &[Piece], cut_lines: &[Vec<(f64, f64)>]) -> (Vec<u8>, Tiling)`
-  - `cut_lines` は縫い代線の折れ線（mm）。呼び出し側が `sketch.export_dxf` の返り値から読み取って渡す。
-  - `pub enum DxfEntity { Path { kind: String, layer: String, pts: Vec<(f64, f64)>, closed: bool }, Text { layer: String, at: (f64, f64), text: String } }`
-  - `pub fn dxf_entities(text: &str) -> Result<Vec<DxfEntity>, String>`: Task 0 で確かめた図形の種類（LINE、ARC、SPLINE、LWPOLYLINE、TEXT / MTEXT など）をすべて読む。曲線は弦の誤差 0.1 mm 以下の折れ線にし、端でつながる線は 1 本の `Path` に連結する。読めない種類が来たら黙って捨てず、その種類名を `Err` で返す。
-  - `pub fn cut_lines(entities: &[DxfEntity]) -> Vec<Vec<(f64, f64)>>`: 線だけを取り出す（文字は除く）。PDF にはこれを渡す。
+  - `pub fn tiled_pdf(paths: &[Vec<(f64, f64)>]) -> (Vec<u8>, Tiling)`: 描く線はすべて `sketch.export_dxf` から読んだ折れ線（mm）で、`Piece` からは描かない（二重に描かないため）。範囲もこの折れ線から求める。
+  - `pub struct DxfPath { pub pts: Vec<(f64, f64)>, pub closed: bool }`（既定の出力は層がすべて `0` なので層は持たない）
+  - `pub fn dxf_entities(text: &str) -> Result<Vec<DxfPath>, String>`: Task 0 で確かめたとおり、既定の `sketch.export_dxf`（`curves`・`join`・`layers` を指定しない）は `LINE` と `ARC` だけを出す。この 2 種類を読み、`ARC` は弦の誤差 0.1 mm 以下の折れ線にし、端でつながる線は 1 本の `DxfPath` に連結する。連結は、ちょうど 2 本の線が集まる点（誤差 0.001 mm）でだけ行い、3 本以上が集まる点（脇線と合印の付け根など）では切る。それ以外の種類（`SPLINE`、`LWPOLYLINE`、`TEXT` など）が来たら黙って捨てず、その種類名を `Err` で返す。
+  - ラベルは文字図形ではなく輪郭線として来るので、PDF にもそのまま描かれる（日本語フォントを指定すれば PDF に日本語のラベルが載る）。PDF 自身が書く注記（ページ番号、「100 mm」、「Print at 100% / Actual size」）だけが Helvetica の英数字。
 - 仕様: A4 縦（210 × 297 mm）、余白 10 mm、有効範囲 190 × 277 mm。1 pt = 25.4/72 mm。全パーツの範囲を左下から格子に割る。各ページに、四隅の貼り合わせ用十字マーク、`列-行` のページ番号、左下に 100 × 100 mm の確認用正方形と「100 mm」の文字、上端に「Print at 100% / Actual size」を入れる。最初のページは、全ページの並びと番号を縮小して示すページ配置図にする（R1）。線が 1 本も掛からないページは出さない。外部クレートを使わず、PDF 1.4 を直接書く（線と標準フォント Helvetica の英数字だけ）。
 
 - [ ] **Step 1: 失敗するテストを書く**
@@ -378,15 +397,17 @@ fn check_square_is_100mm() {
 #[test]
 fn first_page_is_the_page_map() { /* 1 ページ目に全ページの "列-行" 番号がある */ }
 #[test]
-fn dxf_entities_joins_line_entities() { /* 2 本の LINE → 連結した 1 本の Path */ }
+fn dxf_entities_joins_line_entities() { /* 2 本の LINE → 連結した 1 本の DxfPath */ }
+#[test]
+fn dxf_entities_splits_at_t_junctions() { /* 閉じた四角の 1 辺の途中から短い線が出る → 閉じた 1 本と開いた線に分かれ、閉じた方は closed のまま */ }
 #[test]
 fn hundred_mm_line_is_283_46pt() { /* 長さ 100 の裁ち線 → 内容に 283.46 pt の線分がある（正方形とは別経路の確認） */ }
 #[test]
-fn dxf_entities_reads_curve_entities() { /* Task 0 で見た曲線の種類 → 端点と中間点が元の曲線と ±0.1 で一致 */ }
+fn dxf_entities_reads_arcs() { /* 半径 10 の 90° の ARC → 端点が ±0.001、全点が円から 0.1 以内 */ }
 #[test]
-fn dxf_entities_reads_text() { /* TEXT → Text、cut_lines には含まれない */ }
+fn dxf_entities_joins_lines_and_arcs_into_closed_path() { /* LINE と ARC が交互の閉じた輪郭 → closed な 1 本 */ }
 #[test]
-fn dxf_entities_reports_unknown_entities() { /* 未知の種類 → Err にその種類名 */ }
+fn dxf_entities_reports_unknown_entities() { /* SPLINE や TEXT → Err にその種類名 */ }
 #[test]
 fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages == 2 */ }
 ```
@@ -402,12 +423,14 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 - Delete: `spikes/plugin-probe/`
 
 **Interfaces:**
-- Consumes: `tiled_pdf`、`dxf_entities`、`cut_lines`、WIT の `files::write_file(grant, path, data)`。
+- Consumes: `tiled_pdf`、`dxf_entities`、WIT の `files::write_file(grant, path, data)`。
 - Produces（entries）:
-  - `export_pdf`（effect: read）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、その DXF 文字列から `tiled_pdf` を作って許可フォルダ `output` に `<prefix>.pdf` を書く。返り値に `pages`、`cols`、`rows`。
-- マニフェストに `sketch.export_dxf` と、名前つきフォルダ `output` への書き込み権限を足す（書式は `docs/plugins.md` の Permissions に従う）。
+  - `export_pdf`（effect: edit）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、その DXF 文字列から `tiled_pdf` を作って許可フォルダ `output` に `<prefix>.pdf` を書く。返り値に `pages`、`cols`、`rows`。
+- マニフェストに `sketch.export_dxf` と、名前つきフォルダ `output` への書き込み権限を足す（書式は `docs/plugins.md` の Permissions に従う）。`sketch.export_dxf` は DXF を本文で受け取る場合も `file` グループのコマンドなので、`runtime.permissions.command_groups` に `"file"` も足す（Task 0）。`sketch.export_dxf` には `curves`・`join`・`layers` を渡さない（`dxf_entities` が読む `LINE` と `ARC` だけにするため）。
+- `files::write_file` も host_calls に数えられる（Task 0）。書いたファイルは実行が成功したときだけ現れる。
+- `effect: read` の entry は `sketch.export_dxf` も `write-file` も拒否される（Task 0 のレビューで確認）ので、出力の entry は `edit` にする。出力の実行が空の「元に戻す」1 回分を残すかを確かめ、残るなら README に書く。
 
-- [ ] **Step 1:** テストケースを足す: 製図後に `export_pdf` → 先頭 8 バイトが `%PDF-1.4`、返り値の `pages` が 2 以上。フォルダ未許可で実行 → `permission-denied`。製図前に実行 → `invalid-input`（理由「先に型紙を製図してください」）。
+- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export_pdf` → `expect.files` に `output/skirt.pdf`、返り値の `pages` が 2 以上。フォルダ未許可で実行 → `permission_denied`。`grants: {}`（`file` グループ未許可）で実行 → `permission_denied`、メッセージに `sketch.export_dxf`。空のデザインで実行 → `invalid_input`（理由「先に型紙を製図してください」）。PDF の先頭 8 バイトが `%PDF-1.4` であることは `--out` に残したファイルで確かめる。
 - [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** `plugin check` と `plugin test` が通ることを確認する。
 - [ ] **Step 5:** 出力した PDF の 2 ページ目を画像にし、確認用正方形と十字マーク、裁ち線の曲線が載っていることを目で確かめる。依頼者に印刷と実測（100 mm ± 1 mm）を頼む。
 - [ ] **Step 6:** 試作 `spikes/plugin-probe/` を消し、コミットする。
@@ -419,13 +442,14 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 
 **Interfaces:**
 - Produces（entries）:
-  - `export_dxf`（effect: read）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、`<prefix>-<パーツ名>.dxf` として書く。
+  - `export_dxf`（effect: edit。理由は Task 8）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、`<prefix>-<パーツ名>.dxf` として書く。
 - 地の目線・合印・パーツ名が DXF に載るよう、Task 0 の結果に合わせて `emit` を直す（補助線は DXF に出ないので、地の目線と合印は construction にしない）。
 - サイズは型紙の中の文字にせず（`set_size` の後に古いまま残るため）、出力時に `parameters.list` で `waist` の参照先から号を読み、ファイル名 `<prefix>-<号>-<パーツ名>.dxf`（custom は `custom`）に入れる。
-- 読み戻しで線の役割を見分ける方法は Task 0 の結果で決める。層名で区別できなければ形で判定する（裁ち線は最外周の閉じた線、地の目線は長さ `length − 300` の縦線、合印は長さ 5 の線）。
+- Task 0 で、`sketch.export_dxf` は線の役割を層名でも色でも区別しないと分かった（既定はすべて層 `0`、`layers: "roles"` は外周か内側かだけ）。読み戻しでは形で判定する: 裁ち線は範囲が最も大きい閉じた線、地の目線と合印は 2 点だけの開いた線のうち、長さ `length − 300` の縦線と長さ 5 の線。ラベルは出来上がり線の内側にある閉じた線の集まり。
+- パーツ名は DXF の文字図形（`TEXT`）にならず、字形の輪郭線として出る。他の CAD がパーツ名を文字として読めないことを README の既知の制限に書く。AAMA / ASTM 対応（R2）を始めるときに、プラグインが DXF を自分で書き直して `TEXT` を入れるかを決める。
 - AAMA / ASTM 形式は、設計書の未決事項「最初に DXF を渡す相手の CAD」が決まるまで着手しない（R2）。
 
-- [ ] **Step 1:** テストケースを足す: `export_dxf` → 3 ファイルができる。フォルダ未許可 → `permission-denied`、製図前 → `invalid-input`。通し試験で `skirt-9-FrontSkirt.dxf` を `dxf_entities` で読み戻し、裁ち線の幅が 262.5、地の目線の長さが `length − 300`、合印が 1 本（ヒップ線の脇）、文字にパーツ名があること。
+- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export_dxf` → 3 ファイルができる。フォルダ未許可 → `permission_denied`、空のデザイン → `invalid_input`。通し試験で `skirt-9-FrontSkirt.dxf` を `dxf_entities` で読み戻し、裁ち線の幅が 262.5、地の目線の長さが `length − 300`、合印が 1 本（ヒップ線の脇）、ラベルの位置に閉じた輪郭線があり、その範囲が出来上がり線の内側にあること（英字ラベル。日本語は Task 5 の比較で確かめる）。
 - [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** すべての試験が通ることを確認する。
 - [ ] **Step 5:** 無料の DXF ビューアで開き、実寸が合うことを目で確かめる（規格適合の確認ではない）。コミットする。
 
@@ -436,10 +460,10 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 
 **Interfaces:**
 - サイズ表パラメータと参照式は Task 2〜3 ですでに出している。`set_size` も Task 6 で参照先の付け替えになっている。ここでは利用者の補正が残ることを試験で固め、検証を足す（R6）。
-- 付け替える前に `parameters.list` で全採寸値を読み、付け替え後の値で `validate` と `warnings` を通す。不正なら何も変えずに `invalid-input`、警告は返り値の `warnings` に入れる。
+- 付け替える前に `parameters.list` で全採寸値を読み、付け替え後の値で `validate` と `warnings` を通す。不正なら何も変えずに `invalid_input`、警告は返り値の `warnings` に入れる。
 - 上書きできるのは採寸値だけ。グレード後の点の補正は対象外。7・9・11 号の値は仮置き。
 
-- [ ] **Step 1:** テストケースを足す: 9 号で製図 → `size11_hip` を 960 に変える → `set_size {"size":"11"}` → `hip` が 960。`set_size {"size":"9"}` → `hip` が 910 に戻り、`size11_hip` は 960 のまま。`size7_hip` を `waist` 以下に書き換えてから `set_size {"size":"7"}` → `invalid-input` で何も変わらない。
+- [ ] **Step 1:** テストケースを足す: 9 号で製図 → `size11_hip` を 960 に変える → `set_size {"size":"11"}` → `hip` が 960。`set_size {"size":"9"}` → `hip` が 910 に戻り、`size11_hip` は 960 のまま。`size7_hip` を `waist` 以下に書き換えてから `set_size {"size":"7"}` → `invalid_input` で何も変わらない。この一連の操作は 1 つのテストケースに書けないので、`scripts/session-check.py` に足す（単発の `set_size` だけは `tests/drafted-9.sc` を使うケースにも置く）。
 - [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** 通ることを確認する。 **Step 5:** コミットする。
 
 ### Task 11: 導入手順と使い方（区切り C）
@@ -447,11 +471,48 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 **Files:**
 - Create: `README.md`
 
-- [ ] **Step 1:** README（日本語）を書く: 何ができるか、ビルド方法（`scripts/build-plugin.sh`）、SolidCraft への入れ方（Preferences › Plugins から `dist/fashion-pattern.zip`、出力フォルダの許可）、4 つのコマンドの使い方、採寸パラメータの一覧と既定値、曲線の調整値の使い方、サイズごとの値の書き換え方、`warnings` の見方、製図式の説明、既知の制限（縫い代の角が丸い、PDF は英数字のみ、スカート 1 型のみ、プラグイン基盤が実験的、DXF は業界規格の適合を確かめていない）、PDF 印刷時は「実際のサイズ」で刷り、ページ配置図に従って貼り合わせ、100 mm 正方形を測ること。採寸入力から印刷までを通しで説明し、タイトスカートの完成例の画像を載せる（R7）。
+- [ ] **Step 1:** README（日本語）を書く: 何ができるか、ビルド方法（`scripts/build-plugin.sh`）、SolidCraft への入れ方（Preferences › Plugins から `dist/fashion-pattern.zip`、出力フォルダの許可）、4 つのコマンドの使い方、採寸パラメータの一覧と既定値、曲線の調整値の使い方、サイズごとの値の書き換え方、`warnings` の見方、製図式の説明、既知の制限（縫い代の角が丸い、PDF の注記は英数字のみ、日本語ラベルには日本語フォント名の指定が要る、DXF のパーツ名は文字ではなく輪郭線、スカート 1 型のみ、プラグイン基盤が実験的、DXF は業界規格の適合を確かめていない）、PDF 印刷時は「実際のサイズ」で刷り、ページ配置図に従って貼り合わせ、100 mm 正方形を測ること。採寸入力から印刷までを通しで説明し、タイトスカートの完成例の画像を載せる（R7）。
 - [ ] **Step 2:** README の手順どおりに、まっさらな状態から zip を作り、`solidcraft plugin install` の `dry_run: true` で内容が表示されることを確かめる。
 - [ ] **Step 3:** `cargo test --workspace`、`cargo clippy --workspace -- -D warnings`、通し試験（`-- --ignored`）、`plugin test` をすべて実行し、結果を確かめてからコミットする。
 - [ ] **Step 4:** 依頼者が決めた試用者に README だけで採寸入力から印刷まで進めてもらい、詰まった箇所を README に反映する。
 
 ## Task 0 の結果
 
-（Task 0 の Step 3 で記入する）
+2026-12-15、solidcraft-cli 0.65.0、Rust 1.99.1、wit-bindgen 0.63、wasm-tools 1.264.0 で実施。
+試作は `spikes/plugin-probe/`。テストケース 4 件（`plugin test --require-cases`）がすべて通る。
+エラー時の取り消しと「元に戻す」は `spikes/plugin-probe/check-undo.py` が `solidcraft mcp --headless` の 1 セッションで `plugin.run` → `parameters.list` → `edit.undo` を流して確かめた。
+
+| 確かめたこと | 結果 |
+|---|---|
+| 各コマンドがプラグインから通るか | 通る。`parameters.add`・`parameters.change`・`parameters.list`・`sketch.create`・`sketch.line`・`sketch.spline.fit_point`・`sketch.offset`・`sketch.text`・`sketch.finish`・`sketch.export_dxf`、`files::write_file` |
+| 呼び出し回数と所要時間 | コマンド 18 回 + ファイル書き込み 3 回 = host_calls 21（上限 256）。`plugin.run` 全体 約 180 ms、うちプラグイン側の計算 12 ms。fuel 7,770 万（上限 10 億）、メモリ最大 2.7 MB |
+| `sketch.export_dxf` の権限 | **計画に無かった制約。** パスを渡さず本文で受け取る場合も、マニフェストの `runtime.permissions.command_groups` に `"file"` が要る。無いと `plugin check` がエラーにする。許可が無い実行は `permission_denied` |
+| DXF の図形の種類（既定） | `LINE` と `ARC` だけ。スプラインとその縫い代は細かい `LINE` の列、縫い代の丸い角は `ARC` |
+| DXF の図形の種類（`curves: "exact"`） | `SPLINE`・`LINE`・`ARC` |
+| DXF の図形の種類（`layers: "roles", join: true`） | `LWPOLYLINE` だけ。最外周が層 `OUTLINE`、それ以外の閉じた線（出来上がり線、文字の輪郭）はすべて層 `CUT` |
+| 線の役割の区別 | **層名や色では区別できない。** 既定ではすべて層 `0`、色の指定なし。`roles` も外周か内側かの区別だけ。補助線は出力されない（事前検証どおり） |
+| `sketch.text` の文字 | `TEXT` 図形ではなく輪郭線。DXF には `LINE`（`exact` では `SPLINE`）として出る |
+| 日本語ラベル | **標準フォント（Liberation Sans）では「?????」の字形になる。** 曲線の数は多いので、Task 5 の当初の判定（曲線が FRONT より多い）では誤って合格する。`font` にインストール済みの日本語フォント名（試験では WenQuanYi Zen Hei）を渡すと正しく出る。無いフォント名は `unknown font` で失敗する |
+| スプラインを ID でつなぐ | 通る。返り値 `curves[0]`（`s1`）を使い、次のスプラインの始点に `"s1.end"`、終点に `"a.start"` を渡して閉じた輪郭になった |
+| パラメータの参照と付け替え | 通る。`w2 = "w"`（100）→ `parameters.change` で `"w3"` に替えると 120。`parameters.list` で式と値が読める |
+| 採寸値の変更に追従するか | 追従する。`w` を 100 → 200 mm にすると、縫い代込みの範囲が 120 × 120 → 220 × 220 mm |
+| 1 回の実行が「元に戻す」1 回で戻るか | 戻る。`edit.undo` 1 回（`"undone": "Run Plugin"`）でパラメータ 3 個とスケッチが消え、実行前の状態に戻った |
+| 途中で失敗したとき | 何も残らない。実行前に足したパラメータだけが残り、プラグインが足したものと書きかけのファイルは消えた（`command_failed`）。文書にも「プラグインがエラーを捕まえても実行全体が取り消される」とあるので、失敗を捕まえて別の手を試すことはできない。2 回目の製図の拒否などは、Task 6 の計画どおり先に `parameters.list` で調べる |
+| 書いたファイルが現れる時点 | 実行が成功したときだけ。失敗した実行の書きかけは残らない（文書の記載どおり） |
+| DXF の大きさ | 既定の出力で 117 KB（試作の輪郭 + 日本語 5 文字の輪郭）。返り値の上限 1 MiB に対し、1 スケッチずつ取れば余裕がある |
+| `effect: read` の entry から出力できるか | **できない**（試作は `edit` で動かしたので見落とし、Fable のレビューで確認した）。`read` の entry は `sketch.export_dxf` を「edit command」として拒否され、`write-file` も拒否される。出力の entry は `edit` にする |
+| テストケースの形 | 1 件ごとに新しいセッションで 1 つの entry を走らせる。続けて操作する試験は、ケースの `design` に `plugin test --out` で保存した `.sc` を置くか、`check-undo.py` のように MCP の 1 セッションで流す |
+| 曲線が PDF に載るか | 載る。既定の DXF（`LINE` と `ARC`）を読んで 1 ページに 1:1 で描いた試作 PDF で、スプライン、丸い角の縫い代、文字の輪郭が見えた。ページの大きさは図形の範囲 + 余白どおり（140 × 160 mm = 396.83 × 453.54 pt） |
+
+### 後のタスクへの反映
+
+- Task 1〜4: ラベルを英字と日本語の 2 つ持ち、`emit` が `label_font` で選ぶ。ラベルは中央揃えで置き、7 号でも出来上がり線の内側に収まることを試験する。
+- Task 5: 日本語フォントで本当に字形が出るかを、同じフォントの「?????」と比べて確かめる試験だけにした。
+- Task 6: `tight_skirt` に入力 `label_font`（フォント一覧から選ぶ）を足す。2 回目の操作の試験は製図済みの `.sc` か MCP の 1 セッションで行う。
+- Task 7: `dxf_entities` が読むのは `LINE` と `ARC`。文字は輪郭線で来るので `DxfEntity::Text` をやめ、PDF は DXF の線だけから描く。3 本以上が集まる点では連結しない。
+- Task 8: マニフェストに `command_groups: ["file"]` を足す。出力の entry は `edit`。ファイル書き込みも host_calls に数える。
+- Task 9: 線の役割は層名で区別できないので、形で判定する。パーツ名は DXF の文字図形にならないため、読み戻し試験の方法を変える。出力の entry は `edit`。
+- Task 10: 続けて操作する試験は MCP の 1 セッションで行う。
+- 試験の期待値のエラー名は `plugin test` の綴り（`invalid_input`、`permission_denied`、`command_failed`）にそろえた。
+
+この修正は Fable（claude-fable-5-2）のレビューを受け、指摘をすべて反映した。
