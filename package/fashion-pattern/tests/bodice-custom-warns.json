@@ -1,0 +1,24 @@
+{
+  "entry": "bodice-block",
+  "params": {
+    "size": "custom",
+    "bust": 1300,
+    "waist": 950,
+    "back_length": 460,
+    "shoulder_width": 440
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "measurements": {
+          "bust": 1300
+        },
+        "warnings": [
+          {
+            "field": "bust"
+          }
+        ]
+      }
+    }
+  }
+}

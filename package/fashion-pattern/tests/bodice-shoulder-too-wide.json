@@ -1,0 +1,10 @@
+{
+  "entry": "bodice-block",
+  "params": {
+    "shoulder_width": 420
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "肩幅"
+  }
+}

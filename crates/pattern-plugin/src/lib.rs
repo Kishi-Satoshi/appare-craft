@@ -7,9 +7,11 @@ use craft::plugin::{commands, files};
 use exports::craft::plugin::entry::Guest;
 use pattern_core::dxf::{Layer, Text, assign_layers, curve_ends, read_entities, write_dxf};
 use pattern_core::pdf::{dxf_entities, tiled_pdf};
+use pattern_core::sizes::BUST_SIZES;
 use pattern_core::{
-    ALineOptions, SIZES, SkirtMeasurements, a_line_params, a_line_skirt, emit,
-    params as param_defs, tight_skirt, validate, warnings,
+    ALineOptions, BodiceMeasurements, SIZES, SkirtMeasurements, a_line_params, a_line_skirt,
+    bodice_block, bodice_params, emit, params as param_defs, tight_skirt, validate,
+    validate_bodice, warnings, warnings_bodice,
 };
 use serde_json::{Value, json};
 
@@ -21,6 +23,7 @@ impl Guest for Plugin {
         let reply = match entry.as_str() {
             "tight-skirt" => draft_skirt(&params, false),
             "a-line-skirt" => draft_skirt(&params, true),
+            "bodice-block" => draft_bodice(&params),
             "set-size" => set_size(&params),
             "export-pdf" => export_pdf(&params),
             "export-dxf" => export_dxf(&params),
@@ -169,62 +172,176 @@ fn draft_skirt(params: &Value, a_line: bool) -> Result<Value, PluginError> {
     }))
 }
 
-/// `waist` と `hip` の参照先をその号のサイズ表パラメータに替える（数値は書き込まないので、
+/// 製図前に出力やサイズ変更を押したときの理由。
+const NOT_DRAFTED: &str =
+    "先に型紙を製図してください（タイトスカート、A ラインスカート、身頃原型のどれか）";
+
+/// デザインに製図されている型。
+#[derive(Clone, Copy, PartialEq)]
+enum Garment {
+    Skirt,
+    Bodice,
+}
+
+impl Garment {
+    /// デザインのパラメータから判断する: `waist` が無ければ製図前、`bust` があれば身頃、なければスカート。
+    fn of(rows: &[(String, f64)]) -> Option<Garment> {
+        value_of(rows, "waist")?;
+        Some(if value_of(rows, "bust").is_some() {
+            Garment::Bodice
+        } else {
+            Garment::Skirt
+        })
+    }
+
+    /// 型紙のスケッチ（製図関数が作る順）。
+    fn sketches(self) -> &'static [&'static str] {
+        match self {
+            Garment::Skirt => &["FrontSkirt", "BackSkirt", "Waistband"],
+            Garment::Bodice => &["FrontBodice", "BackBodice"],
+        }
+    }
+
+    /// 出力ファイル名の頭の既定。
+    fn default_prefix(self) -> &'static str {
+        match self {
+            Garment::Skirt => "skirt",
+            Garment::Bodice => "bodice",
+        }
+    }
+}
+
+/// 号のサイズ表パラメータの値。無ければ `invalid_input`。
+fn table_value(rows: &[(String, f64)], size: &str, field: &str) -> Result<f64, PluginError> {
+    let table = format!("size{size}_{field}");
+    value_of(rows, &table).ok_or_else(|| {
+        invalid(
+            "design",
+            format!("サイズ表のパラメータ `{table}` がありません"),
+        )
+    })
+}
+
+/// `waist` と `hip`（身頃は `waist` と `bust`）の参照先をその号のサイズ表パラメータに替える（数値は書き込まないので、
 /// 利用者がサイズ表の値を書き換えていればそれが使われる）。付け替える前に、デザインの採寸値と
 /// その号の値で検証し、不正なら何も変えない。
 fn set_size(params: &Value) -> Result<Value, PluginError> {
     let size = size_param(params, false)?;
     let rows = user_params()?;
-    if value_of(&rows, "waist").is_none() {
-        return Err(invalid(
-            "design",
-            "先に型紙を製図してください（タイトスカートか A ラインスカート）",
-        ));
-    }
-    let mut m = SkirtMeasurements::default();
-    for (name, slot) in fields_mut(&mut m) {
-        if let Some(v) = value_of(&rows, name) {
-            *slot = v;
-        }
-    }
-    for (field, slot) in [("waist", &mut m.waist), ("hip", &mut m.hip)] {
-        let table = format!("size{size}_{field}");
-        *slot = value_of(&rows, &table).ok_or_else(|| {
-            invalid(
-                "design",
-                format!("サイズ表のパラメータ `{table}` がありません"),
-            )
-        })?;
-    }
-    validate(&m).map_err(|(field, reason)| {
+    let refused = |field: String, reason: String| {
         invalid(
             &field,
             format!("{size} 号のサイズ表の値では製図できません: {reason}"),
         )
-    })?;
-    run(
-        "parameters.change",
-        &json!({"changes": {"waist": format!("size{size}_waist"), "hip": format!("size{size}_hip")}}),
-    )?;
-    let rows = user_params()?;
+    };
+    match Garment::of(&rows).ok_or_else(|| invalid("design", NOT_DRAFTED))? {
+        Garment::Skirt => {
+            let mut m = SkirtMeasurements::default();
+            for (name, slot) in fields_mut(&mut m) {
+                if let Some(v) = value_of(&rows, name) {
+                    *slot = v;
+                }
+            }
+            m.waist = table_value(&rows, &size, "waist")?;
+            m.hip = table_value(&rows, &size, "hip")?;
+            validate(&m).map_err(|(f, r)| refused(f, r))?;
+            run(
+                "parameters.change",
+                &json!({"changes": {"waist": format!("size{size}_waist"), "hip": format!("size{size}_hip")}}),
+            )?;
+            let rows = user_params()?;
+            Ok(json!({
+                "size": size,
+                "waist": value_of(&rows, "waist"),
+                "hip": value_of(&rows, "hip"),
+                "warnings": warning_list(&m),
+            }))
+        }
+        Garment::Bodice => {
+            let mut m = BodiceMeasurements::default();
+            for (name, slot) in m.fields_mut() {
+                if let Some(v) = value_of(&rows, name) {
+                    *slot = v;
+                }
+            }
+            m.waist = table_value(&rows, &size, "waist")?;
+            m.bust = table_value(&rows, &size, "bust")?;
+            validate_bodice(&m).map_err(|(f, r)| refused(f, r))?;
+            run(
+                "parameters.change",
+                &json!({"changes": {"waist": format!("size{size}_waist"), "bust": format!("size{size}_bust")}}),
+            )?;
+            let rows = user_params()?;
+            Ok(json!({
+                "size": size,
+                "waist": value_of(&rows, "waist"),
+                "bust": value_of(&rows, "bust"),
+                "warnings": bodice_warning_list(&m),
+            }))
+        }
+    }
+}
+
+/// 身頃原型を製図する。
+fn draft_bodice(params: &Value) -> Result<Value, PluginError> {
+    let size = size_param(params, true)?;
+    let mut m = BodiceMeasurements::default();
+    for (name, slot) in m.fields_mut() {
+        match params.get(name) {
+            None | Some(Value::Null) => {}
+            Some(v) => {
+                *slot = v
+                    .as_f64()
+                    .ok_or_else(|| invalid(name, "数値を入れてください"))?
+            }
+        }
+    }
+    if let (Some((_, w, _)), Some((_, b))) = (
+        SIZES.iter().find(|(n, _, _)| *n == size),
+        BUST_SIZES.iter().find(|(n, _)| *n == size),
+    ) {
+        m.waist = *w;
+        m.bust = *b;
+    }
+    validate_bodice(&m).map_err(|(field, reason)| invalid(&field, reason))?;
+    if value_of(&user_params()?, "waist").is_some() {
+        return Err(invalid(
+            "design",
+            "すでに製図済みです。サイズ変更は set-size を使ってください",
+        ));
+    }
+    let pieces = bodice_block(&m).map_err(|(field, reason)| invalid(&field, reason))?;
+    let font = params.get("label_font").and_then(Value::as_str);
+    let sized = (size != "custom").then_some(size.as_str());
+    let cmds = emit(&bodice_params(&m, sized), &pieces, font);
+    for c in &cmds {
+        run(&c.command, &c.params)?;
+    }
     Ok(json!({
+        "style": "bodice",
+        "pieces": pieces.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
         "size": size,
-        "waist": value_of(&rows, "waist"),
-        "hip": value_of(&rows, "hip"),
-        "warnings": warning_list(&m),
+        "measurements": {"bust": m.bust, "waist": m.waist},
+        "commands": cmds.len(),
+        "warnings": bodice_warning_list(&m),
     }))
 }
 
-/// 型紙のスケッチ（`tight_skirt` が作る順）。
-const SKETCHES: [&str; 3] = ["FrontSkirt", "BackSkirt", "Waistband"];
+fn bodice_warning_list(m: &BodiceMeasurements) -> Vec<Value> {
+    warnings_bodice(m)
+        .into_iter()
+        .map(|(field, reason)| json!({"field": field, "reason": reason}))
+        .collect()
+}
 
 /// 出力ファイル名の頭。許可フォルダの直下に置く普通の名前だけを受ける。
-fn file_prefix(params: &Value) -> Result<String, PluginError> {
+fn file_prefix(params: &Value, default: &str) -> Result<String, PluginError> {
     let prefix = params
         .get("file_prefix")
         .and_then(Value::as_str)
-        .unwrap_or("skirt")
-        .trim();
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or(default);
     let plain = !prefix.is_empty()
         && prefix.chars().count() <= 64
         && !prefix.starts_with('.')
@@ -241,25 +358,28 @@ fn file_prefix(params: &Value) -> Result<String, PluginError> {
     }
 }
 
-/// 製図済みかを確かめ、`waist` の参照先から号を返す（`size9_waist` なら `9`、数値なら `custom`）。
-fn drafted_size() -> Result<String, PluginError> {
+/// 製図済みかを確かめ、`waist` の参照先から号（`size9_waist` なら `9`、数値なら `custom`）と型を返す。
+fn drafted() -> Result<(String, Garment), PluginError> {
     let list = run("parameters.list", &json!({"filter": "user"}))?;
-    let waist = list["parameters"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|r| r["name"] == "waist"))
-        .ok_or_else(|| {
-            invalid(
-                "design",
-                "先に型紙を製図してください（タイトスカートか A ラインスカート）",
-            )
-        })?;
+    let rows = list["parameters"].as_array().cloned().unwrap_or_default();
+    let has = |name: &str| rows.iter().any(|r| r["name"] == name);
+    let waist = rows
+        .iter()
+        .find(|r| r["name"] == "waist")
+        .ok_or_else(|| invalid("design", NOT_DRAFTED))?;
     let expr = waist["expression"].as_str().unwrap_or("").trim();
-    Ok(SIZES
+    let size = SIZES
         .iter()
         .map(|(n, _, _)| *n)
         .find(|n| expr == format!("size{n}_waist"))
         .unwrap_or("custom")
-        .to_string())
+        .to_string();
+    let garment = if has("bust") {
+        Garment::Bodice
+    } else {
+        Garment::Skirt
+    };
+    Ok((size, garment))
 }
 
 /// スケッチの既定の DXF（mm、LINE と ARC だけ）。
@@ -277,7 +397,6 @@ fn sketch_dxf(sketch: &str) -> Result<String, PluginError> {
 /// 各パーツの DXF を許可フォルダ `output` に `<prefix>-<号>-<パーツ名>.dxf` で書く。
 /// `style: "plain"`（既定）は本体の出力そのまま、`"roles"` は線の役割ごとに層を分け、パーツ名と号の TEXT を足す。
 fn export_dxf(params: &Value) -> Result<Value, PluginError> {
-    let prefix = file_prefix(params)?;
     let style = params
         .get("style")
         .and_then(Value::as_str)
@@ -288,11 +407,12 @@ fn export_dxf(params: &Value) -> Result<Value, PluginError> {
             format!("style `{style}` はありません（plain、roles）"),
         ));
     }
-    let size = drafted_size()?;
+    let (size, garment) = drafted()?;
+    let prefix = file_prefix(params, garment.default_prefix())?;
     let mut written = Vec::new();
     let mut counts: std::collections::BTreeMap<&str, usize> =
         Layer::ALL.iter().map(|l| (l.name(), 0)).collect();
-    for sketch in SKETCHES {
+    for &sketch in garment.sketches() {
         let text = sketch_dxf(sketch)?;
         let text = if style == "roles" {
             roles_dxf(sketch, &size, &text, &mut counts)?
@@ -354,10 +474,10 @@ fn roles_dxf(
 
 /// 各スケッチの DXF を読み、A4 分割の実寸 PDF を許可フォルダ `output` に書く。
 fn export_pdf(params: &Value) -> Result<Value, PluginError> {
-    let prefix = file_prefix(params)?;
-    drafted_size()?;
+    let (_, garment) = drafted()?;
+    let prefix = file_prefix(params, garment.default_prefix())?;
     let mut lines = Vec::new();
-    for sketch in SKETCHES {
+    for &sketch in garment.sketches() {
         let text = sketch_dxf(sketch)?;
         let paths =
             dxf_entities(&text).map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))?;

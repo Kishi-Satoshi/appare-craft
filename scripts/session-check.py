@@ -173,6 +173,29 @@ def main():
           "a-line export-dxf roles has no UNKNOWN: %s" % r[dxf]["body"])
     check(all(not r[u]["error"] for u in undos) and params_of(r[after]) == {},
           "three undos remove the a-line draft: %s" % [r[u]["body"] for u in undos])
+
+    # 身頃原型: 製図 → set-size 7 → export-pdf → export-dxf → 元に戻す 2 回で製図前に戻る
+    s = Session()
+    install(s)
+    draft = entry(s, "bodice-block", {})
+    to7 = entry(s, "set-size", {"size": "7"})
+    pdf = entry(s, "export-pdf", {})
+    dxf = entry(s, "export-dxf", {"style": "roles"})
+    undos = [s.call("edit.undo", {}) for _ in range(2)]
+    after = s.call("parameters.list", {"filter": "user"})
+    r = s.run()
+    body = r[draft]["body"]
+    check(not r[draft]["error"] and body["result"]["style"] == "bodice" and body["result"]["commands"] <= 200,
+          "bodice-block drafts within 200 commands: %s" % (body.get("result") if isinstance(body, dict) else body))
+    check(not r[to7]["error"] and r[to7]["body"]["result"]["bust"] == 800,
+          "bodice set-size 7: %s" % r[to7]["body"])
+    check(not r[pdf]["error"] and r[pdf]["body"]["result"]["file"] == "bodice.pdf"
+          and os.path.exists(os.path.join(OUT, "bodice.pdf")), "bodice export-pdf: %s" % r[pdf]["body"])
+    check(not r[dxf]["error"] and r[dxf]["body"]["result"]["layers"]["UNKNOWN"] == 0
+          and os.path.exists(os.path.join(OUT, "bodice-7-FrontBodice.dxf")),
+          "bodice export-dxf roles: %s" % r[dxf]["body"])
+    check(all(not r[u]["error"] for u in undos) and params_of(r[after]) == {},
+          "two undos remove the bodice draft: %s" % [r[u]["body"] for u in undos])
     sys.exit(1 if failures else 0)
 
 

@@ -812,3 +812,158 @@ fn a_line_follows_flare_and_length_changes() {
         "after length 500, flare 80",
     );
 }
+
+fn bodice_cmds(m: &BodiceMeasurements, size: Option<&str>) -> Vec<Command> {
+    emit(&bodice_params(m, size), &bodice_block(m).unwrap(), None)
+}
+
+fn push_bodice_inspect_and_export(cmds: &mut Vec<Command>) -> usize {
+    let from = cmds.len();
+    for n in ["FrontBodice", "BackBodice"] {
+        cmds.push(c("sketch.inspect", json!({"sketch": n})));
+        cmds.push(export(n));
+    }
+    from
+}
+
+/// 身頃の前と後ろ: 役割の分からない線が無い、裁ち線が 1 本の閉じた線で出来上がり線から縫い代以上離れる、
+/// 出来上がり線が脇の線 x = 幅 より外へふくらまない（袖ぐりが脇の上で収まる）。
+fn check_bodice(m: &BodiceMeasurements, r: &[Value], from: usize, what: &str) {
+    use pattern_core::dxf::*;
+    let q = (m.bust + m.bust_ease) / 4.0;
+    for (k, width) in [(0usize, q + 5.0), (1, q - 5.0)] {
+        let insp = &r[from + 2 * k];
+        let ents = read_entities(dxf_of(r, from + 2 * k + 1)).unwrap();
+        let layers = assign_layers(&ents, &curve_ends(insp));
+        let piece: Vec<_> = ents.into_iter().zip(layers).collect();
+        assert!(
+            piece.iter().all(|(_, l)| *l != Layer::Unknown),
+            "{what}: UNKNOWN in {k}"
+        );
+        let cut: Vec<_> = piece
+            .iter()
+            .filter(|(_, l)| *l == Layer::Cut)
+            .cloned()
+            .collect();
+        let paths = pattern_core::pdf::dxf_entities(&write_dxf(&cut, &[]).unwrap()).unwrap();
+        assert!(
+            paths.len() == 1 && paths[0].closed,
+            "{what}: piece {k} cut is not one closed line"
+        );
+        let segs: Vec<((f64, f64), (f64, f64))> = cut
+            .iter()
+            .flat_map(|(e, _)| {
+                let p = ent_points(e);
+                p.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
+            })
+            .collect();
+        let stitch: Vec<(f64, f64)> = piece
+            .iter()
+            .filter(|(_, l)| *l == Layer::Stitch)
+            .flat_map(|(e, _)| ent_points(e))
+            .collect();
+        for &p in &stitch {
+            let d = segs
+                .iter()
+                .map(|(a, b)| seg_dist(p, *a, *b))
+                .fold(f64::MAX, f64::min);
+            // 0.05: 曲線を折れ線にした弦の誤差（縫い代 30 の円弧で約 0.03）
+            assert!(
+                d >= m.seam_allowance - 0.05,
+                "{what}: piece {k} stitch {p:?} is {d} from the cut"
+            );
+        }
+        let (x0, x1, ..) = path_bbox(&stitch);
+        assert!(
+            near(x1 - x0, width, 0.05),
+            "{what}: piece {k} stitch width {} vs {width}",
+            x1 - x0
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn bodice_drafts_cleanly_at_every_size_and_near_the_limits() {
+    let mut cases: Vec<(BodiceMeasurements, Option<&str>, String)> = Vec::new();
+    for ((n, w, _), (_, b)) in SIZES.iter().zip(pattern_core::sizes::BUST_SIZES) {
+        cases.push((
+            BodiceMeasurements {
+                waist: *w,
+                bust: b,
+                ..BodiceMeasurements::default()
+            },
+            Some(n),
+            format!("size {n}"),
+        ));
+    }
+    let d = BodiceMeasurements::default();
+    let bw = (d.bust + d.bust_ease) / 4.0 - 5.0;
+    cases.push((
+        BodiceMeasurements {
+            shoulder_width: 2.0 * (bw - 25.0),
+            ..d.clone()
+        },
+        None,
+        "widest shoulder".into(),
+    ));
+    cases.push((
+        BodiceMeasurements {
+            back_length: d.bust / 4.0 + 121.0,
+            ..d.clone()
+        },
+        None,
+        "shortest back".into(),
+    ));
+    cases.push((
+        BodiceMeasurements {
+            seam_allowance: 30.0,
+            neck: 600.0,
+            shoulder_width: 400.0,
+            ..d.clone()
+        },
+        None,
+        "widest allowance and neck".into(),
+    ));
+    for (k, (m, size, what)) in cases.iter().enumerate() {
+        let mut cmds = bodice_cmds(m, *size);
+        let from = push_bodice_inspect_and_export(&mut cmds);
+        let r = run(&cmds, &format!("bodice-{k}"), &[]);
+        for (cmd, res) in cmds
+            .iter()
+            .zip(&r)
+            .filter(|(c, _)| c.command == "sketch.offset")
+        {
+            assert_eq!(
+                res["sides"].as_array().unwrap().len(),
+                1,
+                "{what}: {}",
+                cmd.params
+            );
+        }
+        check_bodice(m, &r, from, what);
+    }
+}
+
+#[test]
+#[ignore]
+fn bodice_follows_bust_and_back_length_changes() {
+    let m = BodiceMeasurements::default();
+    let mut cmds = bodice_cmds(&m, Some("9"));
+    cmds.push(c(
+        "parameters.change",
+        json!({"name": "size9_bust", "expression": "900 mm"}),
+    ));
+    cmds.push(c(
+        "parameters.change",
+        json!({"name": "back_length", "expression": "420 mm"}),
+    ));
+    let from = push_bodice_inspect_and_export(&mut cmds);
+    let r = run(&cmds, "bodice-change", &[]);
+    let changed = BodiceMeasurements {
+        bust: 900.0,
+        back_length: 420.0,
+        ..m
+    };
+    check_bodice(&changed, &r, from, "after bust 900, back length 420");
+}

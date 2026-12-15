@@ -1,0 +1,21 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-bodice-9.sc",
+  "params": {
+    "style": "roles"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "warnings": [],
+        "layers": {
+          "UNKNOWN": 0
+        }
+      }
+    },
+    "files": [
+      "output/bodice-9-FrontBodice.dxf",
+      "output/bodice-9-BackBodice.dxf"
+    ]
+  }
+}
