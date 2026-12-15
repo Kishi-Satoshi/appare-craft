@@ -96,6 +96,10 @@ pub fn validate(m: &SkirtMeasurements) -> Result<(), (String, String)> {
     if m.hip > 2000.0 {
         return Err(err("hip", "ヒップは 2000 mm 以下にしてください"));
     }
+    // 地の目線は裾から 150 の高さから 丈 − 150 まで引くので、丈が短すぎると線にならない
+    if m.length < 350.0 {
+        return Err(err("length", "スカート丈は 350 mm 以上にしてください"));
+    }
     if m.length > 1500.0 {
         return Err(err("length", "スカート丈は 1500 mm 以下にしてください"));
     }

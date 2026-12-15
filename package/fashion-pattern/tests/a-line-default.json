@@ -1,0 +1,18 @@
+{
+  "entry": "a-line-skirt",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "style": "a-line",
+        "size": "9",
+        "pieces": [
+          "FrontSkirt",
+          "BackSkirt",
+          "Waistband"
+        ],
+        "warnings": []
+      }
+    }
+  }
+}
