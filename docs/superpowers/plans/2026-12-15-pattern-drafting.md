@@ -342,28 +342,28 @@ Task 0 で、字形が無いと「?」の輪郭になり曲線の数だけでは
 - Create: `crates/pattern-plugin/Cargo.toml`（`crate-type = ["cdylib"]`、release は `opt-level = "s"`, `lto = true`, `strip = true`）、`crates/pattern-plugin/src/lib.rs`、`crates/pattern-plugin/wit/plugin.wit`、`package/fashion-pattern/plugin.json`、`package/fashion-pattern/tests/*.json`、`scripts/build-plugin.sh`
 
 **Interfaces:**
-- Consumes: `pattern-core` の `SkirtMeasurements`、`validate`、`params`、`tight_skirt`、`emit`、`SIZES`。
-- Produces（マニフェストの entries）:
-  - `tight_skirt`（effect: edit）: 入力は `size`（enum `"7" | "9" | "11" | "custom"`、既定 `"9"`）と、`SkirtMeasurements` の各項目（title は Task 2 の日本語名、unit `mm`、既定値は Default）。`size` が `custom` 以外ならウエストとヒップは `SIZES` の値を使う。
-  - `set_size`（effect: edit）: 入力 `size`（enum `"7" | "9" | "11"`）。`parameters.change` で `waist` と `hip` の式を `"size<号>_waist"` と `"size<号>_hip"` に替える（数値は書き込まない）。検証は Task 10 で足す。
-  - `tight_skirt` の返り値に `warnings`（R3）を入れる。
-  - `tight_skirt` の入力に `label_font`（string、既定 `""`、`"x-solidcraft-font": true` でインストール済みフォントの一覧から選ぶ、title「ラベルの日本語フォント（空なら英字）」）を足し、`emit` に渡す。MCP やスクリプトからは任意の文字列が来るので、無いフォント名は `sketch.text` が `unknown font` で失敗し、実行全体が取り消される。日本語の字形を持たないフォントを選ぶと「?」が出ることを README に書く。
+- Consumes: `pattern-core` の `SkirtMeasurements`、`validate`、`params`、`tight-skirt`、`emit`、`SIZES`。
+- Produces（マニフェストの entries。entry 名は小文字・数字・ダッシュだけなので `tight-skirt` のようにダッシュでつなぐ。`plugin check` が下線を拒否した）:
+  - `tight-skirt`（effect: edit）: 入力は `size`（enum `"7" | "9" | "11" | "custom"`、既定 `"9"`）と、`SkirtMeasurements` の各項目（title は Task 2 の日本語名、unit `mm`、既定値は Default）。`size` が `custom` 以外ならウエストとヒップは `SIZES` の値を使う。
+  - `set-size`（effect: edit）: 入力 `size`（enum `"7" | "9" | "11"`）。`parameters.change` で `waist` と `hip` の式を `"size<号>_waist"` と `"size<号>_hip"` に替える（数値は書き込まない）。検証は Task 10 で足す。
+  - `tight-skirt` の返り値に `warnings`（R3）を入れる。
+  - `tight-skirt` の入力に `label_font`（string、既定 `""`、`"x-solidcraft-font": true` でインストール済みフォントの一覧から選ぶ、title「ラベルの日本語フォント（空なら英字）」）を足し、`emit` に渡す。MCP やスクリプトからは任意の文字列が来るので、無いフォント名は `sketch.text` が `unknown font` で失敗し、実行全体が取り消される。日本語の字形を持たないフォントを選ぶと「?」が出ることを README に書く。
 - マニフェスト: `id` は `fashion-pattern`、`name` は `型紙製図`、`capabilities` は `["commands@0.2"]`、`runtime.commands` は実際に呼ぶコマンドだけ（`parameters.add`、`parameters.change`、`parameters.list`、`sketch.create`、`sketch.line`、`sketch.spline.fit_point`、`sketch.offset`、`sketch.text`、`sketch.finish`）、`slots` は `[{"kind":"ribbon","name":"Pattern"}]`、`limits` は `fuel 1000000000, memory_mib 32, deadline_ms 5000`。
 
-- [ ] **Step 1:** `package/fashion-pattern/tests/` に失敗するテストケースを書く（形式は `docs/plugins.md` のテストの節に従う）。
-  - `tight_skirt` を既定値で実行 → 成功し、パラメータ `hip` が 910、スケッチ `FrontSkirt`・`BackSkirt`・`Waistband` がある。
-  - `tight_skirt` を `size: "custom", waist: 950` で実行 → `invalid_input`、field は `waist`。
-  - `tight_skirt` を `size: "custom", hip: 1500` で実行 → 成功し、返り値の `warnings` に `hip` がある。
-  - `tight_skirt` を `label_font: "No Such Font"` で実行 → `command_failed`、メッセージに `unknown font`。
-  - 製図済みのデザイン（`tests/drafted-9.sc`）の上で `tight_skirt` → `invalid_input`（理由「すでに製図済みです。サイズ変更は set_size を使ってください」）。
-  - `tests/drafted-9.sc` の上で `set_size {"size":"11"}` → `hip` が 950、`waist` が 670。
+- [x] **Step 1:** `package/fashion-pattern/tests/` に失敗するテストケースを書く（形式は `docs/plugins.md` のテストの節に従う）。
+  - `tight-skirt` を既定値で実行 → 成功し、パラメータ `hip` が 910、スケッチ `FrontSkirt`・`BackSkirt`・`Waistband` がある。
+  - `tight-skirt` を `size: "custom", waist: 950` で実行 → `invalid_input`、field は `waist`。
+  - `tight-skirt` を `size: "custom", hip: 1500` で実行 → 成功し、返り値の `warnings` に `hip` がある。
+  - `tight-skirt` を `label_font: "No Such Font"` で実行 → `command_failed`、メッセージに `unknown font`。
+  - 製図済みのデザイン（`tests/drafted-9.sc`）の上で `tight-skirt` → `invalid_input`（理由「すでに製図済みです。サイズ変更は set-size を使ってください」）。
+  - `tests/drafted-9.sc` の上で `set-size {"size":"11"}` → `hip` が 950、`waist` が 670。
   - テストケースは 1 件ごとに新しいセッションで 1 つの entry を走らせる形式なので、2 回目以降の操作はケースの `design` に製図済みの `.sc` を置いて試す。`tests/drafted-9.sc` は既定値のケースを `plugin test --out` で走らせて保存したものを使う（Task 0 のレビューで、こうして保存した `.sc` がそのまま使えると確認済み）。
-  - 「デザインが変わらない」ことと、続けて何回も操作する手順は、`scripts/session-check.py`（Task 0 の `check-undo.py` と同じく `solidcraft mcp --headless` の 1 セッションで流す）で確かめる: `tight_skirt` を 2 回 → 2 回目の後も `parameters.list` が 1 回目の後と同じ。
-- [ ] **Step 2:** `scripts/build-plugin.sh` を書く: `cargo build -p pattern-plugin --release --target wasm32-unknown-unknown` → `wasm-tools component new` → `package/fashion-pattern/fashion-pattern.wasm` → tests を除いて `dist/fashion-pattern.zip`。
-- [ ] **Step 3:** `solidcraft plugin test package/fashion-pattern --json --require-cases` を実行し、失敗を確認する。
-- [ ] **Step 4:** `lib.rs` を実装する。`execute` は entry 名で分岐し、`tight_skirt` は最初に `parameters.list` で `waist` の有無を見て 2 回目を拒否し、`validate` の失敗を `PluginError::InvalidInput(FieldFailure { field, reason })` に変換し、`emit` の結果を順に `commands::run` へ渡す。返り値は `{"pieces":[…], "commands": 件数, "warnings":[{"field":…, "reason":…}]}`（R3）。
-- [ ] **Step 5:** `solidcraft plugin check package/fashion-pattern` と `plugin test … --require-cases`、`scripts/session-check.py` が通ることを確認する。
-- [ ] **Step 6:** コミットする。
+  - 「デザインが変わらない」ことと、続けて何回も操作する手順は、`scripts/session-check.py`（Task 0 の `check-undo.py` と同じく `solidcraft mcp --headless` の 1 セッションで流す）で確かめる: `tight-skirt` を 2 回 → 2 回目の後も `parameters.list` が 1 回目の後と同じ。
+- [x] **Step 2:** `scripts/build-plugin.sh` を書く: `cargo build -p pattern-plugin --release --target wasm32-unknown-unknown` → `wasm-tools component new` → `package/fashion-pattern/fashion-pattern.wasm` → tests を除いて `dist/fashion-pattern.zip`。
+- [x] **Step 3:** `solidcraft plugin test package/fashion-pattern --json --require-cases` を実行し、失敗を確認する。
+- [x] **Step 4:** `lib.rs` を実装する。`execute` は entry 名で分岐し、`tight-skirt` は最初に `parameters.list` で `waist` の有無を見て 2 回目を拒否し、`validate` の失敗を `PluginError::InvalidInput(FieldFailure { field, reason })` に変換し、`emit` の結果を順に `commands::run` へ渡す。返り値は `{"pieces":[…], "commands": 件数, "warnings":[{"field":…, "reason":…}]}`（R3）。
+- [x] **Step 5:** `solidcraft plugin check package/fashion-pattern` と `plugin test … --require-cases`、`scripts/session-check.py` が通ることを確認する。
+- [x] **Step 6:** コミットする。
 
 ### Task 7: A4 分割の実寸 PDF
 
@@ -426,12 +426,12 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 **Interfaces:**
 - Consumes: `tiled_pdf`、`dxf_entities`、WIT の `files::write_file(grant, path, data)`。
 - Produces（entries）:
-  - `export_pdf`（effect: edit）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、その DXF 文字列から `tiled_pdf` を作って許可フォルダ `output` に `<prefix>.pdf` を書く。返り値に `pages`、`cols`、`rows`。
+  - `export-pdf`（effect: edit）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、その DXF 文字列から `tiled_pdf` を作って許可フォルダ `output` に `<prefix>.pdf` を書く。返り値に `pages`、`cols`、`rows`。
 - マニフェストに `sketch.export_dxf` と、名前つきフォルダ `output` への書き込み権限を足す（書式は `docs/plugins.md` の Permissions に従う）。`sketch.export_dxf` は DXF を本文で受け取る場合も `file` グループのコマンドなので、`runtime.permissions.command_groups` に `"file"` も足す（Task 0）。`sketch.export_dxf` には `curves`・`join`・`layers` を渡さない（`dxf_entities` が読む `LINE` と `ARC` だけにするため）。
 - `files::write_file` も host_calls に数えられる（Task 0）。書いたファイルは実行が成功したときだけ現れる。
 - `effect: read` の entry は `sketch.export_dxf` も `write-file` も拒否される（Task 0 のレビューで確認）ので、出力の entry は `edit` にする。出力の実行が空の「元に戻す」1 回分を残すかを確かめ、残るなら README に書く。
 
-- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export_pdf` → `expect.files` に `output/skirt.pdf`、返り値の `pages` が 2 以上。フォルダ未許可で実行 → `permission_denied`。`grants: {}`（`file` グループ未許可）で実行 → `permission_denied`、メッセージに `sketch.export_dxf`。空のデザインで実行 → `invalid_input`（理由「先に型紙を製図してください」）。PDF の先頭 8 バイトが `%PDF-1.4` であることは `--out` に残したファイルで確かめる。
+- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export-pdf` → `expect.files` に `output/skirt.pdf`、返り値の `pages` が 2 以上。フォルダ未許可で実行 → `permission_denied`。`grants: {}`（`file` グループ未許可）で実行 → `permission_denied`、メッセージに `sketch.export_dxf`。空のデザインで実行 → `invalid_input`（理由「先に型紙を製図してください」）。PDF の先頭 8 バイトが `%PDF-1.4` であることは `--out` に残したファイルで確かめる。
 - [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** `plugin check` と `plugin test` が通ることを確認する。
 - [ ] **Step 5:** 出力した PDF の 2 ページ目を画像にし、確認用正方形と十字マーク、裁ち線の曲線が載っていることを目で確かめる。依頼者に印刷と実測（100 mm ± 1 mm）を頼む。
 - [ ] **Step 6:** 試作 `spikes/plugin-probe/` を消し、コミットする。
@@ -443,14 +443,14 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 
 **Interfaces:**
 - Produces（entries）:
-  - `export_dxf`（effect: edit。理由は Task 8）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、`<prefix>-<パーツ名>.dxf` として書く。
+  - `export-dxf`（effect: edit。理由は Task 8）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、`<prefix>-<パーツ名>.dxf` として書く。
 - 地の目線・合印・パーツ名が DXF に載るよう、Task 0 の結果に合わせて `emit` を直す（補助線は DXF に出ないので、地の目線と合印は construction にしない）。
-- サイズは型紙の中の文字にせず（`set_size` の後に古いまま残るため）、出力時に `parameters.list` で `waist` の参照先から号を読み、ファイル名 `<prefix>-<号>-<パーツ名>.dxf`（custom は `custom`）に入れる。
+- サイズは型紙の中の文字にせず（`set-size` の後に古いまま残るため）、出力時に `parameters.list` で `waist` の参照先から号を読み、ファイル名 `<prefix>-<号>-<パーツ名>.dxf`（custom は `custom`）に入れる。
 - Task 0 で、`sketch.export_dxf` は線の役割を層名でも色でも区別しないと分かった（既定はすべて層 `0`、`layers: "roles"` は外周か内側かだけ）。読み戻しでは形で判定する: 裁ち線は範囲が最も大きい閉じた線、地の目線と合印は 2 点だけの開いた線のうち、長さ `length − 300` の縦線と長さ 5 の線。ラベルは出来上がり線の内側にある閉じた線の集まり。
 - パーツ名は DXF の文字図形（`TEXT`）にならず、字形の輪郭線として出る。他の CAD がパーツ名を文字として読めないことを README の既知の制限に書く。AAMA / ASTM 対応（R2）を始めるときに、プラグインが DXF を自分で書き直して `TEXT` を入れるかを決める。
 - AAMA / ASTM 形式は、設計書の未決事項「最初に DXF を渡す相手の CAD」が決まるまで着手しない（R2）。
 
-- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export_dxf` → 3 ファイルができる。フォルダ未許可 → `permission_denied`、空のデザイン → `invalid_input`。通し試験で `skirt-9-FrontSkirt.dxf` を `dxf_entities` で読み戻し、裁ち線の幅が 262.5、地の目線の長さが `length − 300`、合印が 1 本（ヒップ線の脇）、ラベルの位置に閉じた輪郭線があり、その範囲が出来上がり線の内側にあること（英字ラベル。日本語は Task 5 の比較で確かめる）。
+- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export-dxf` → 3 ファイルができる。フォルダ未許可 → `permission_denied`、空のデザイン → `invalid_input`。通し試験で `skirt-9-FrontSkirt.dxf` を `dxf_entities` で読み戻し、裁ち線の幅が 262.5、地の目線の長さが `length − 300`、合印が 1 本（ヒップ線の脇）、ラベルの位置に閉じた輪郭線があり、その範囲が出来上がり線の内側にあること（英字ラベル。日本語は Task 5 の比較で確かめる）。
 - [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** すべての試験が通ることを確認する。
 - [ ] **Step 5:** 無料の DXF ビューアで開き、実寸が合うことを目で確かめる（規格適合の確認ではない）。コミットする。
 
@@ -460,11 +460,11 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 - Modify: `crates/pattern-plugin/src/lib.rs`、`package/fashion-pattern/tests/`
 
 **Interfaces:**
-- サイズ表パラメータと参照式は Task 2〜3 ですでに出している。`set_size` も Task 6 で参照先の付け替えになっている。ここでは利用者の補正が残ることを試験で固め、検証を足す（R6）。
+- サイズ表パラメータと参照式は Task 2〜3 ですでに出している。`set-size` も Task 6 で参照先の付け替えになっている。ここでは利用者の補正が残ることを試験で固め、検証を足す（R6）。
 - 付け替える前に `parameters.list` で全採寸値を読み、付け替え後の値で `validate` と `warnings` を通す。不正なら何も変えずに `invalid_input`、警告は返り値の `warnings` に入れる。
 - 上書きできるのは採寸値だけ。グレード後の点の補正は対象外。7・9・11 号の値は仮置き。
 
-- [ ] **Step 1:** テストケースを足す: 9 号で製図 → `size11_hip` を 960 に変える → `set_size {"size":"11"}` → `hip` が 960。`set_size {"size":"9"}` → `hip` が 910 に戻り、`size11_hip` は 960 のまま。`size7_hip` を `waist` 以下に書き換えてから `set_size {"size":"7"}` → `invalid_input` で何も変わらない。この一連の操作は 1 つのテストケースに書けないので、`scripts/session-check.py` に足す（単発の `set_size` だけは `tests/drafted-9.sc` を使うケースにも置く）。
+- [ ] **Step 1:** テストケースを足す: 9 号で製図 → `size11_hip` を 960 に変える → `set-size {"size":"11"}` → `hip` が 960。`set-size {"size":"9"}` → `hip` が 910 に戻り、`size11_hip` は 960 のまま。`size7_hip` を `waist` 以下に書き換えてから `set-size {"size":"7"}` → `invalid_input` で何も変わらない。この一連の操作は 1 つのテストケースに書けないので、`scripts/session-check.py` に足す（単発の `set-size` だけは `tests/drafted-9.sc` を使うケースにも置く）。
 - [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** 通ることを確認する。 **Step 5:** コミットする。
 
 ### Task 11: 導入手順と使い方（区切り C）

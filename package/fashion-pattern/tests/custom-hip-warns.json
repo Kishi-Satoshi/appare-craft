@@ -1,0 +1,5 @@
+{
+  "entry": "tight-skirt",
+  "params": {"size": "custom", "hip": 1500},
+  "expect": {"reply": {"result": {"measurements": {"hip": 1500}, "warnings": [{"field": "hip"}]}}}
+}
