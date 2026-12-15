@@ -141,12 +141,14 @@
               "default": "",
               "x-solidcraft-font": true
             }
-          }
+          },
+          "title": "タイトスカートを製図"
         },
         "slots": [
           {
             "kind": "ribbon",
-            "name": "Pattern"
+            "name": "Model",
+            "label": "タイトスカートを製図"
           }
         ]
       },
@@ -175,12 +177,14 @@
                 }
               ]
             }
-          }
+          },
+          "title": "サイズを切り替え"
         },
         "slots": [
           {
             "kind": "ribbon",
-            "name": "Pattern"
+            "name": "Model",
+            "label": "サイズを切り替え"
           }
         ]
       },
@@ -197,12 +201,14 @@
               "minLength": 1,
               "maxLength": 64
             }
-          }
+          },
+          "title": "実寸 PDF を出力"
         },
         "slots": [
           {
             "kind": "ribbon",
-            "name": "Pattern"
+            "name": "Model",
+            "label": "実寸 PDF を出力"
           }
         ]
       },
@@ -219,12 +225,14 @@
               "minLength": 1,
               "maxLength": 64
             }
-          }
+          },
+          "title": "DXF を出力"
         },
         "slots": [
           {
             "kind": "ribbon",
-            "name": "Pattern"
+            "name": "Model",
+            "label": "DXF を出力"
           }
         ]
       }
