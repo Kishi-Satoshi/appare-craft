@@ -165,7 +165,7 @@ fn sub_is_parenthesised() {
 - `Role::Notch`: ヒップ線の脇位置（`y = length − hip_depth`）に、輪郭から内側へ長さ 5 の短い直線。
 - ラベル: `FrontSkirt` に `FRONT` /「前スカート」、`BackSkirt` に `BACK` /「後ろスカート」、`Waistband` に `WAISTBAND` /「ウエストベルト」。高さ 8。身頃は地の目線上、ヒップ線から 60 上を中央に、ベルトは長方形の中央に置く（`align: "center"`）。日本語は字の幅が高さの約 1.3 倍になるので、7 号でも出来上がり線の内側に収まることを Task 4 の通し試験で確かめる。
 - `outside`: 各パーツ原点の左下外側（数値で、原点から `(-100, -100)`）。
-- `validate` が拒否する条件: いずれかの値が 0 以下（調整値 2 つは除く）、`waist + waist_ease >= hip + hip_ease`、`hip_depth >= length`、`hip > 2000`、`length > 1500`、`seam_allowance > hem_allowance`、`side_curve_adj` が `−0.2×D` 未満か `0.05×D` 超、`waist_curve_adj` の絶対値が 15 超（既定サイズで脇線が `Wf` を越えない範囲。越えないことは Task 4 の通し試験で確かめる）。
+- `validate` が拒否する条件: いずれかの値が 0 以下（調整値 2 つは除く）、`waist + waist_ease >= hip + hip_ease`、`hip_depth >= length`、`hip > 2000`、`length > 1500`、`seam_allowance > hem_allowance`、`side_curve_adj` が `−0.2×D` 未満か `0.04×D` 超（Task 4 で 0.05×D だと脇の線が 0.1 mm 外へふくらんだため下げた）、`waist_curve_adj` の絶対値が 15 超（既定サイズで脇線が `Wf` を越えない範囲。越えないことは Task 4 の通し試験で確かめる）。
 - `warnings` が返す条件（R3。製図は続ける）: `waist` または `hip` が、`SIZES` の 7 号の値の 0.7 倍未満か 11 号の値の 1.5 倍超。`length` が 300 未満か 1000 超。理由は日本語（例「ヒップが一般的な範囲（609〜1425 mm）を外れています」）。
 
 - [x] **Step 1: 失敗するテストを書く**
@@ -206,7 +206,7 @@ fn side_curve_adj_moves_only_the_mid_point() { /* side_curve_adj 3 → 脇曲線
 #[test]
 fn darts_sit_on_the_waist_curve() { /* waist_curve_adj 8 → 各ダーツの口の中心がウエスト線の通過点と一致 */ }
 #[test]
-fn rejects_out_of_range_adjustments() { /* side_curve_adj 0.06×D → "side_curve_adj"、waist_curve_adj 16 → "waist_curve_adj" */ }
+fn rejects_out_of_range_adjustments() { /* side_curve_adj 0.045×D → "side_curve_adj"、waist_curve_adj 16 → "waist_curve_adj" */ }
 #[test]
 fn size_table_params_and_references() { /* params(&m, Some("9")) で waist の expression が "size9_waist"、size11_hip の value_mm が 950 */ }
 #[test]
@@ -286,7 +286,7 @@ fn stays_under_200_commands() {
 - Consumes: `emit`、`script_json`、`tight_skirt`、`params`。
 - Produces: `pattern-script [--waist N] [--hip N] … [--label-font NAME]` が標準出力にコマンドスクリプト JSON を出す実行ファイル。環境変数 `SOLIDCRAFT_CLI` が CLI の場所。
 
-- [ ] **Step 1: 失敗するテストを書く**（すべて `#[ignore]`、`SOLIDCRAFT_CLI` が無ければ理由つきで失敗）
+- [x] **Step 1: 失敗するテストを書く**（すべて `#[ignore]`、`SOLIDCRAFT_CLI` が無ければ理由つきで失敗）
 
 ```rust
 #[test] #[ignore]
@@ -298,7 +298,7 @@ fn script_runs_and_every_piece_has_one_cut_profile() {
 fn dxf_is_true_scale_and_follows_hip() {
     // sketch.export_dxf {sketch:"FrontSkirt"} の座標範囲の幅が 242.5 + 2×10 = 262.5（±0.01）。
     // parameters.change {name:"hip", expression:"950 mm"} の後は 272.5（±0.01）。
-    // 高さは 610 + 40 + 10 = 660（±0.01）。
+    // 高さは 610 + 40 + 10 = 660（±0.05。上端は縫い代の丸い角の頂点で、ウエスト線が中心へ下がるぶん 0.011 低い）。
 }
 #[test] #[ignore]
 fn labels_stay_inside_the_stitch_line_at_size_7() {
@@ -311,7 +311,7 @@ fn seam_allowance_change_moves_cut_line_only() {
 }
 #[test] #[ignore]
 fn side_line_stays_inside_wf_at_the_adjustment_limit() {
-    // side_curve_adj = 0.05×D で製図し、FrontSkirt の DXF の幅が 262.5（±0.01）のまま。
+    // side_curve_adj = 0.04×D（上限）で製図し、FrontSkirt の DXF の幅が 262.5（±0.01）のまま。
 }
 #[test] #[ignore]
 fn measurements_survive_save_and_reopen() {
@@ -320,9 +320,9 @@ fn measurements_survive_save_and_reopen() {
 }
 ```
 
-- [ ] **Step 2:** `SOLIDCRAFT_CLI=$(which solidcraft) cargo test -p pattern-core -- --ignored` で失敗を確認する。
-- [ ] **Step 3:** `pattern-script` を実装し、試験が通るまで `emit` を直す。スプラインの自由度が残って形が追従しない場合は、中間点を `sketch.constraint.fix` ではなく式つきの寸法（`sketch.dimension` を原点から水平・垂直に）で止める。
-- [ ] **Step 4:** 試験が通ることを確認する。 **Step 5:** コミットする。
+- [x] **Step 2:** `SOLIDCRAFT_CLI=$(which solidcraft) cargo test -p pattern-core -- --ignored` で失敗を確認する。
+- [x] **Step 3:** `pattern-script` を実装し、試験が通るまで `emit` を直す。スプラインの自由度が残って形が追従しない場合は、中間点を `sketch.constraint.fix` ではなく式つきの寸法（`sketch.dimension` を原点から水平・垂直に）で止める。
+- [x] **Step 4:** 試験が通ることを確認する。 **Step 5:** コミットする。
 
 ### Task 5: 日本語フォントで字形が出ることの確認
 

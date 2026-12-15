@@ -282,6 +282,16 @@ fn dart_lengths() {
 fn rejects_out_of_range_adjustments() {
     let d = 75.0;
     let m = SkirtMeasurements {
+        side_curve_adj: 0.045 * d,
+        ..Default::default()
+    };
+    assert_eq!(validate(&m).unwrap_err().0, "side_curve_adj");
+    let m = SkirtMeasurements {
+        side_curve_adj: 0.04 * d,
+        ..Default::default()
+    };
+    assert!(validate(&m).is_ok());
+    let m = SkirtMeasurements {
         side_curve_adj: 0.06 * d,
         ..Default::default()
     };
