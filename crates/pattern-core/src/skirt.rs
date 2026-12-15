@@ -252,6 +252,8 @@ struct Body {
     /// ダーツの長さ: 脇側、中心側。
     darts: (f64, f64),
     label: (&'static str, &'static str),
+    /// A ラインの裾の脇の広がり（`None` ならタイトスカート）。
+    flare: Option<Expr>,
 }
 
 fn body(v: &Vars, b: Body) -> Piece {
@@ -305,8 +307,8 @@ fn body(v: &Vars, b: Body) -> Piece {
     };
     // 裾 → 脇直線 → 脇曲線 → ウエスト線 → 中心。hem_y は裾の高さ。
     let outline = |role: Role, hem_y: Expr| {
-        vec![
-            polyline(
+        let mut first = match &b.flare {
+            None => vec![polyline(
                 role,
                 vec![
                     at(zero(), hem_y.clone()),
@@ -314,7 +316,48 @@ fn body(v: &Vars, b: Body) -> Piece {
                     at(b.width.clone(), hip_y.clone()),
                 ],
                 false,
-            ),
+            )],
+            Some(flare) => {
+                // 裾の脇の点 (幅 + flare, rise)。rise は脇の線の長さを広がりの無いときに近く保つ上げ分。
+                // 縫い代の元線（hem_y < 0）は、脇の線をその延長上で hem_y + rise まで伸ばす。
+                let rise = (flare.clone() * flare.clone()) / hip_y.clone().scale(2.0);
+                let drop = hip_y.clone() - rise.clone();
+                let side_x = if hem_y.text == "0" {
+                    b.width.clone() + flare.clone()
+                } else {
+                    b.width.clone()
+                        + (flare.clone() * (drop.clone() - hem_y.clone())) / drop.clone()
+                };
+                let side_y = if hem_y.text == "0" {
+                    rise.clone()
+                } else {
+                    hem_y.clone() + rise.clone()
+                };
+                vec![
+                    spline(
+                        role,
+                        vec![
+                            at(zero(), hem_y.clone()),
+                            at(
+                                side_x.clone().scale(0.5),
+                                if hem_y.text == "0" {
+                                    rise.clone().scale(0.25)
+                                } else {
+                                    hem_y.clone() + rise.clone().scale(0.25)
+                                },
+                            ),
+                            at(side_x.clone(), side_y.clone()),
+                        ],
+                    ),
+                    polyline(
+                        role,
+                        vec![at(side_x, side_y), at(b.width.clone(), hip_y.clone())],
+                        false,
+                    ),
+                ]
+            }
+        };
+        first.extend([
             side_curve(role),
             waist_line(role),
             polyline(
@@ -322,9 +365,9 @@ fn body(v: &Vars, b: Body) -> Piece {
                 vec![at(zero(), b.center_top.clone()), at(zero(), hem_y)],
                 false,
             ),
-        ]
+        ]);
+        first
     };
-
     let mut paths = outline(Role::Stitch, zero());
     paths.extend(outline(Role::AllowanceBase, v.hem_drop.clone()));
 
@@ -416,6 +459,11 @@ fn waistband(v: &Vars) -> Piece {
 /// タイトスカートの型紙: 前スカート、後ろスカート、ウエストベルトの順。
 pub fn tight_skirt(m: &SkirtMeasurements) -> Result<Vec<Piece>, (String, String)> {
     validate(m)?;
+    Ok(skirt_pieces(m, None))
+}
+
+/// スカートの 3 パーツ。`flare` があれば A ライン（`crate::aline`）。
+pub(crate) fn skirt_pieces(m: &SkirtMeasurements, flare: Option<Expr>) -> Vec<Piece> {
     let v = Vars::new(m);
     let front = body(
         &v,
@@ -426,6 +474,7 @@ pub fn tight_skirt(m: &SkirtMeasurements) -> Result<Vec<Piece>, (String, String)
             dx: Expr::mm(0.0),
             darts: (80.0, 90.0),
             label: ("FRONT", "前スカート"),
+            flare: flare.clone(),
         },
     );
     let back = body(
@@ -434,12 +483,16 @@ pub fn tight_skirt(m: &SkirtMeasurements) -> Result<Vec<Piece>, (String, String)
             name: "BackSkirt",
             width: v.wb.clone(),
             center_top: v.length.clone() - Expr::mm(10.0),
-            dx: v.wf.clone() + Expr::mm(100.0),
+            dx: match &flare {
+                None => v.wf.clone() + Expr::mm(100.0),
+                Some(f) => v.wf.clone() + f.clone() + Expr::mm(100.0),
+            },
             darts: (115.0, 130.0),
             label: ("BACK", "後ろスカート"),
+            flare,
         },
     );
-    Ok(vec![front, back, waistband(&v)])
+    vec![front, back, waistband(&v)]
 }
 
 #[cfg(test)]

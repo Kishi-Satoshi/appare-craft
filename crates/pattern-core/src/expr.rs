@@ -3,7 +3,7 @@
 //! 製図の座標は、SolidCraft に渡す式（`text`）と、その式を今の採寸値で計算した値（`value`、mm）を
 //! いつも組で持つ。式を渡せば採寸値の変更に型紙が追従し、値は検証と PDF に使う。
 
-use std::ops::{Add, Sub};
+use std::ops::{Add, Div, Mul, Sub};
 
 /// 式と、その式の今の値（mm）。
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +58,28 @@ impl Sub for Expr {
     }
 }
 
+impl Mul for Expr {
+    type Output = Expr;
+    /// 式どうしの積（例 `flare * flare`）。SolidCraft は長さ × 長さ / 長さ を長さとして計算する。
+    fn mul(self, rhs: Expr) -> Expr {
+        Expr {
+            text: format!("({} * {})", self.text, rhs.text),
+            value: self.value * rhs.value,
+        }
+    }
+}
+
+impl Div for Expr {
+    type Output = Expr;
+    /// 式どうしの商。割る式が 0 にならないことは呼ぶ側が `validate` で保証する。
+    fn div(self, rhs: Expr) -> Expr {
+        Expr {
+            text: format!("({} / {})", self.text, rhs.text),
+            value: self.value / rhs.value,
+        }
+    }
+}
+
 /// 数値の式の文字列。小数第 9 位で丸め（`0.1 + 0.2` を `0.3` にする）、`-0` は `0` にする。
 fn number_text(v: f64) -> String {
     let r = (v * 1e9).round() / 1e9;
@@ -87,6 +109,14 @@ mod tests {
         let e = Expr::mm(10.0) - (Expr::mm(4.0) - Expr::mm(1.0));
         assert_eq!(e.value, 7.0);
         assert_eq!(e.text, "(10 - (4 - 1))");
+    }
+
+    #[test]
+    fn mul_and_div_are_parenthesised() {
+        let f = Expr::param("flare", 40.0);
+        let e = (f.clone() * f) / (Expr::param("length", 600.0) - Expr::mm(180.0)).scale(2.0);
+        assert!((e.value - 1600.0 / 840.0).abs() < 1e-12);
+        assert_eq!(e.text, "((flare * flare) / ((length - 180) * 2))");
     }
 
     #[test]
