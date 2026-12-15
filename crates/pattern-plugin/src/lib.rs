@@ -8,7 +8,8 @@ use exports::craft::plugin::entry::Guest;
 use pattern_core::dxf::{Layer, Text, assign_layers, curve_ends, read_entities, write_dxf};
 use pattern_core::pdf::{dxf_entities, tiled_pdf};
 use pattern_core::{
-    SIZES, SkirtMeasurements, emit, params as param_defs, tight_skirt, validate, warnings,
+    ALineOptions, SIZES, SkirtMeasurements, a_line_params, a_line_skirt, emit,
+    params as param_defs, tight_skirt, validate, warnings,
 };
 use serde_json::{Value, json};
 
@@ -18,7 +19,8 @@ impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         let params: Value = serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
         let reply = match entry.as_str() {
-            "tight-skirt" => draft_tight_skirt(&params),
+            "tight-skirt" => draft_skirt(&params, false),
+            "a-line-skirt" => draft_skirt(&params, true),
             "set-size" => set_size(&params),
             "export-pdf" => export_pdf(&params),
             "export-dxf" => export_dxf(&params),
@@ -123,7 +125,8 @@ fn warning_list(m: &SkirtMeasurements) -> Vec<Value> {
         .collect()
 }
 
-fn draft_tight_skirt(params: &Value) -> Result<Value, PluginError> {
+/// タイトスカート（`a_line` が偽）か A ラインスカートを製図する。
+fn draft_skirt(params: &Value, a_line: bool) -> Result<Value, PluginError> {
     let size = size_param(params, true)?;
     let m = measurements(params, &size)?;
     validate(&m).map_err(|(field, reason)| invalid(&field, reason))?;
@@ -134,15 +137,30 @@ fn draft_tight_skirt(params: &Value) -> Result<Value, PluginError> {
             "すでに製図済みです。サイズ変更は set-size を使ってください",
         ));
     }
-    let pieces = tight_skirt(&m).map_err(|(field, reason)| invalid(&field, reason))?;
     let font = params.get("label_font").and_then(Value::as_str);
     let sized = (size != "custom").then_some(size.as_str());
-    let cmds = emit(&param_defs(&m, sized), &pieces, font);
+    let (defs, pieces) = if a_line {
+        let o = ALineOptions {
+            flare: match params.get("flare") {
+                None | Some(Value::Null) => ALineOptions::default().flare,
+                Some(v) => v
+                    .as_f64()
+                    .ok_or_else(|| invalid("flare", "数値を入れてください"))?,
+            },
+        };
+        let pieces = a_line_skirt(&m, &o).map_err(|(field, reason)| invalid(&field, reason))?;
+        (a_line_params(&m, &o, sized), pieces)
+    } else {
+        let pieces = tight_skirt(&m).map_err(|(field, reason)| invalid(&field, reason))?;
+        (param_defs(&m, sized), pieces)
+    };
+    let cmds = emit(&defs, &pieces, font);
     for c in &cmds {
         run(&c.command, &c.params)?;
     }
     let warnings = warning_list(&m);
     Ok(json!({
+        "style": if a_line { "a-line" } else { "tight" },
         "pieces": pieces.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
         "size": size,
         "measurements": {"waist": m.waist, "hip": m.hip},
@@ -160,7 +178,7 @@ fn set_size(params: &Value) -> Result<Value, PluginError> {
     if value_of(&rows, "waist").is_none() {
         return Err(invalid(
             "design",
-            "先に型紙を製図してください（tight-skirt）",
+            "先に型紙を製図してください（タイトスカートか A ラインスカート）",
         ));
     }
     let mut m = SkirtMeasurements::default();
@@ -229,7 +247,12 @@ fn drafted_size() -> Result<String, PluginError> {
     let waist = list["parameters"]
         .as_array()
         .and_then(|rows| rows.iter().find(|r| r["name"] == "waist"))
-        .ok_or_else(|| invalid("design", "先に型紙を製図してください（tight-skirt）"))?;
+        .ok_or_else(|| {
+            invalid(
+                "design",
+                "先に型紙を製図してください（タイトスカートか A ラインスカート）",
+            )
+        })?;
     let expr = waist["expression"].as_str().unwrap_or("").trim();
     Ok(SIZES
         .iter()

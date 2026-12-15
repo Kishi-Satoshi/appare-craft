@@ -626,3 +626,189 @@ fn role_layers_cover_every_entity() {
         Err(_) => eprintln!("PATTERN_JA_FONT is not set: Japanese label inspect size not checked"),
     }
 }
+
+fn draft_a_line(m: &SkirtMeasurements, flare: f64) -> Vec<Command> {
+    let o = ALineOptions { flare };
+    emit(
+        &a_line_params(m, &o, None),
+        &a_line_skirt(m, &o).unwrap(),
+        None,
+    )
+}
+
+fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 == 0.0 {
+        0.0
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
+    };
+    ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
+}
+
+/// 各パーツの層つき図形（inspect と export_dxf を続けて流した結果から）。
+fn layered(
+    r: &[Value],
+    from: usize,
+) -> Vec<Vec<(pattern_core::dxf::Ent, pattern_core::dxf::Layer)>> {
+    use pattern_core::dxf::*;
+    (0..3)
+        .map(|k| {
+            let insp = &r[from + 2 * k];
+            let ents = read_entities(dxf_of(r, from + 2 * k + 1)).unwrap();
+            let layers = assign_layers(&ents, &curve_ends(insp));
+            ents.into_iter().zip(layers).collect()
+        })
+        .collect()
+}
+
+fn push_inspect_and_export(cmds: &mut Vec<Command>) -> usize {
+    let from = cmds.len();
+    for n in ["FrontSkirt", "BackSkirt", "Waistband"] {
+        cmds.push(c("sketch.inspect", json!({"sketch": n})));
+        cmds.push(export(n));
+    }
+    from
+}
+
+/// A ラインの前と後ろを確かめる: 裁ち線が 1 本の閉じた線、幅が式どおり、出来上がり線から縫い代以上離れる、
+/// 前と後ろが重ならない、裾の中心の傾きが 1° 以下。
+fn check_a_line(
+    m: &SkirtMeasurements,
+    flare: f64,
+    pieces: &[Vec<(pattern_core::dxf::Ent, pattern_core::dxf::Layer)>],
+    what: &str,
+) {
+    use pattern_core::dxf::{Ent, Layer, write_dxf};
+    let mut ranges = Vec::new();
+    for (k, piece) in pieces.iter().take(2).enumerate() {
+        assert!(
+            piece.iter().all(|(_, l)| *l != Layer::Unknown),
+            "{what}: UNKNOWN in piece {k}"
+        );
+        let cut: Vec<_> = piece
+            .iter()
+            .filter(|(_, l)| *l == Layer::Cut)
+            .cloned()
+            .collect();
+        let paths = pattern_core::pdf::dxf_entities(&write_dxf(&cut, &[]).unwrap()).unwrap();
+        assert!(
+            paths.len() == 1 && paths[0].closed,
+            "{what}: cut is not one closed line"
+        );
+        let cut_pts: Vec<_> = cut.iter().flat_map(|(e, _)| ent_points(e)).collect();
+        let segs: Vec<((f64, f64), (f64, f64))> = cut
+            .iter()
+            .flat_map(|(e, _)| {
+                let p = ent_points(e);
+                p.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
+            })
+            .collect();
+        for (e, _) in piece.iter().filter(|(_, l)| *l == Layer::Stitch) {
+            for p in ent_points(e) {
+                let d = segs
+                    .iter()
+                    .map(|(a, b)| seg_dist(p, *a, *b))
+                    .fold(f64::MAX, f64::min);
+                assert!(
+                    d >= m.seam_allowance - 0.01,
+                    "{what}: stitch point {p:?} is {d} from the cut line"
+                );
+            }
+        }
+        let b = path_bbox(&cut_pts);
+        ranges.push(b);
+        // 幅: 中心の縫い代から、縫い代の元線の裾の脇の角 + 縫い代まで
+        let h = (m.hip + m.hip_ease) / 4.0;
+        let w = if k == 0 { h + 5.0 } else { h - 5.0 };
+        let hip_y = m.length - m.hip_depth;
+        let rise = flare * flare / (2.0 * hip_y);
+        let drop = hip_y - rise;
+        let hem_drop = -(m.hem_allowance - m.seam_allowance);
+        let xb = w + flare * (drop - hem_drop) / drop;
+        assert!(
+            near(b.1 - b.0, xb + 2.0 * m.seam_allowance, 0.02),
+            "{what}: piece {k} cut width {} vs {}",
+            b.1 - b.0,
+            xb + 20.0
+        );
+        // 裾の中心での傾き
+        let x0 = b.0 + m.seam_allowance;
+        let hem_start = piece
+            .iter()
+            .filter(|(_, l)| *l == Layer::Stitch)
+            .find_map(|(e, _)| match *e {
+                Ent::Line(a, c)
+                    if near(a.0, x0, 1e-6) && near(a.1, 0.0, 1e-6) && !near(c.0, x0, 1e-6) =>
+                {
+                    Some((a, c))
+                }
+                Ent::Line(c, a)
+                    if near(a.0, x0, 1e-6) && near(a.1, 0.0, 1e-6) && !near(c.0, x0, 1e-6) =>
+                {
+                    Some((a, c))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{what}: no hem segment at the centre"));
+        let slope = ((hem_start.1.1 - hem_start.0.1) / (hem_start.1.0 - hem_start.0.0))
+            .atan()
+            .to_degrees()
+            .abs();
+        assert!(slope <= 1.0, "{what}: hem slope at the centre {slope}°");
+    }
+    assert!(
+        ranges[0].1 < ranges[1].0,
+        "{what}: front {:?} overlaps back {:?}",
+        ranges[0],
+        ranges[1]
+    );
+}
+
+#[test]
+#[ignore]
+fn a_line_cut_lines_hold_at_the_flare_limits() {
+    let d0 = SkirtMeasurements::default();
+    let d = (d0.hip + d0.hip_ease) / 4.0 - (d0.waist + d0.waist_ease) / 4.0;
+    for length in [600.0, 350.0] {
+        for side in [0.04 * d, -0.2 * d] {
+            let m = SkirtMeasurements {
+                length,
+                side_curve_adj: side,
+                ..SkirtMeasurements::default()
+            };
+            for flare in [0.0, max_flare(&m)] {
+                let what = format!("length {length} side {side} flare {flare}");
+                let mut cmds = draft_a_line(&m, flare);
+                let from = push_inspect_and_export(&mut cmds);
+                let r = run(&cmds, &format!("aline-{length}-{side}-{flare}"), &[]);
+                check_a_line(&m, flare, &layered(&r, from), &what);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn a_line_follows_flare_and_length_changes() {
+    let m = SkirtMeasurements::default();
+    let mut cmds = draft_a_line(&m, 40.0);
+    cmds.push(c(
+        "parameters.change",
+        json!({"name": "length", "expression": "500 mm"}),
+    ));
+    cmds.push(c(
+        "parameters.change",
+        json!({"name": "flare", "expression": "80 mm"}),
+    ));
+    let from = push_inspect_and_export(&mut cmds);
+    let r = run(&cmds, "aline-change", &[]);
+    let changed = SkirtMeasurements { length: 500.0, ..m };
+    check_a_line(
+        &changed,
+        80.0,
+        &layered(&r, from),
+        "after length 500, flare 80",
+    );
+}

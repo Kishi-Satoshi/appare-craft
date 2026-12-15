@@ -105,10 +105,11 @@ PR はタスクごとに 1 本（これまでと同じ）。
 - 製図済みの判定は今と同じ（`waist` があれば拒否）。`tight-skirt` で製図済みのデザインで `a-line-skirt` を押しても拒否、逆も同じ。
 - `set-size`、`export-pdf`、`export-dxf` はそのまま使える（パーツ名が同じため）。コマンド数が 200 以下に収まることを確かめる。
 
-- [ ] **Step 1:** テストケース: 既定で製図 → `pieces` 3 つ、`commands` ≤ 200。`flare` 範囲外 → `invalid_input`。製図済み（`drafted-9.sc`）→ 拒否。A ラインで製図した `.sc` を `drafted-aline-9.sc` として保存し、その上で `export-pdf` と `export-dxf` が通る。
-- [ ] **Step 2:** 通し試験: スケッチが解け（`sketch.solve` が `solved`）、各スケッチのオフセットが 1 輪郭。前の裁ち線の幅を式から計算した値と比べる（脇の延長ぶん `262.5 + flare` より少し広い）。裁ち線が出来上がり線から `seam_allowance − 0.01` 以上外にある。前と後ろの範囲が重ならない。これを `flare` 0 と上限、`side_curve_adj` の両端、短い丈（300）の組み合わせで行う。製図後に `flare` と `length` を変えても裁ち線が 1 輪郭のまま追従する。裾の中心での傾きが 1° 以下。
-- [ ] **Step 3:** `session-check.py` に A ラインの製図 → `set-size 7` → `set-size 11` → `export-pdf`（ページ数を確認）→ `export-dxf` → 元に戻す 3 回で製図前に戻る、を足す。
-- [ ] **Step 4:** 実装し、すべて通す。PDF の 1 ページ目を画像にして目で確かめる。コミットする。
+- [x] **Step 1:** テストケース: 既定で製図 → `pieces` 3 つ、`commands` ≤ 200。`flare` 範囲外 → `invalid_input`。製図済み（`drafted-9.sc`）→ 拒否。A ラインで製図した `.sc` を `drafted-aline-9.sc` として保存し、その上で `export-pdf` と `export-dxf` が通る。
+- [x] **Step 2:** 通し試験: スケッチが解け（`sketch.solve` が `solved`）、各スケッチのオフセットが 1 輪郭。前の裁ち線の幅を式から計算した値と比べる（脇の延長ぶん `262.5 + flare` より少し広い）。裁ち線が出来上がり線から `seam_allowance − 0.01` 以上外にある。前と後ろの範囲が重ならない。これを `flare` 0 と上限、`side_curve_adj` の両端、短い丈（300）の組み合わせで行う。製図後に `flare` と `length` を変えても裁ち線が 1 輪郭のまま追従する。裾の中心での傾きが 1° 以下。
+  - 結果: 丈 300 では地の目線（裾から 150〜丈 − 150）の長さが 0 になり製図できなかったので、`validate` で丈を 350 mm 以上にした（タイトスカートも同じ）。試験は丈 600 と 350 で行う。
+- [x] **Step 3:** `session-check.py` に A ラインの製図 → `set-size 7` → `set-size 11` → `export-pdf`（ページ数を確認）→ `export-dxf` → 元に戻す 3 回で製図前に戻る、を足す。
+- [x] **Step 4:** 実装し、すべて通す。PDF の 1 ページ目を画像にして目で確かめる。コミットする。
 
 ### Task 15: README の更新
 

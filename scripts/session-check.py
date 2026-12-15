@@ -150,6 +150,29 @@ def main():
     check(r[to7]["error"] and "7 号のサイズ表の値では製図できません" in str(r[to7]["body"]),
           "set-size 7 with size7_hip below the waist is refused: %s" % r[to7]["body"])
     check(params_of(r[after7]) == params_of(r[before7]), "the refused set-size changes nothing")
+
+    # A ライン: 製図 → set-size 7 → set-size 11 → export-pdf → export-dxf → 元に戻す 3 回で製図前に戻る
+    s = Session()
+    install(s)
+    draft = entry(s, "a-line-skirt", {})
+    to7 = entry(s, "set-size", {"size": "7"})
+    to11 = entry(s, "set-size", {"size": "11"})
+    pdf = entry(s, "export-pdf", {"file_prefix": "aline"})
+    dxf = entry(s, "export-dxf", {"file_prefix": "aline", "style": "roles"})
+    undos = [s.call("edit.undo", {}) for _ in range(3)]
+    after = s.call("parameters.list", {"filter": "user"})
+    r = s.run()
+    body = r[draft]["body"]
+    check(not r[draft]["error"] and body["result"]["style"] == "a-line" and body["result"]["commands"] <= 200,
+          "a-line-skirt drafts within 200 commands: %s" % (body.get("result") if isinstance(body, dict) else body))
+    check(not r[to7]["error"] and not r[to11]["error"] and r[to11]["body"]["result"]["hip"] == 950,
+          "a-line set-size 7 then 11: %s / %s" % (r[to7]["body"], r[to11]["body"]))
+    check(not r[pdf]["error"] and r[pdf]["body"]["result"]["pages"] >= 2,
+          "a-line export-pdf pages: %s" % r[pdf]["body"])
+    check(not r[dxf]["error"] and r[dxf]["body"]["result"]["layers"]["UNKNOWN"] == 0,
+          "a-line export-dxf roles has no UNKNOWN: %s" % r[dxf]["body"])
+    check(all(not r[u]["error"] for u in undos) and params_of(r[after]) == {},
+          "three undos remove the a-line draft: %s" % [r[u]["body"] for u in undos])
     sys.exit(1 if failures else 0)
 
 

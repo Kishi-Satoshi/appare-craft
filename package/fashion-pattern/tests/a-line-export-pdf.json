@@ -1,0 +1,17 @@
+{
+  "entry": "export-pdf",
+  "design": "drafted-aline-9.sc",
+  "params": {
+    "file_prefix": "aline"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "file": "aline.pdf"
+      }
+    },
+    "files": [
+      "output/aline.pdf"
+    ]
+  }
+}

@@ -402,3 +402,17 @@ fn tight_skirt_commands_are_unchanged_by_the_a_line_split() {
         include_str!("../tests/golden/tight-skirt-custom.json").trim_end()
     );
 }
+
+#[test]
+fn too_short_a_skirt_has_no_grain_line_and_is_refused() {
+    let m = SkirtMeasurements {
+        length: 349.0,
+        ..SkirtMeasurements::default()
+    };
+    assert_eq!(validate(&m).unwrap_err().0, "length");
+    let ok = SkirtMeasurements {
+        length: 350.0,
+        ..SkirtMeasurements::default()
+    };
+    assert!(validate(&ok).is_ok());
+}

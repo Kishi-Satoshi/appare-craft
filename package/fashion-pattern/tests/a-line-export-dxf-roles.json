@@ -1,0 +1,24 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-aline-9.sc",
+  "params": {
+    "style": "roles",
+    "file_prefix": "aline"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "size": "9",
+        "warnings": [],
+        "layers": {
+          "UNKNOWN": 0
+        }
+      }
+    },
+    "files": [
+      "output/aline-9-FrontSkirt.dxf",
+      "output/aline-9-BackSkirt.dxf",
+      "output/aline-9-Waistband.dxf"
+    ]
+  }
+}
