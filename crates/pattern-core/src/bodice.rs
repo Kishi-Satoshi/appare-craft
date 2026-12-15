@@ -310,6 +310,27 @@ fn armhole(v: &Vars, front: bool) -> [(Expr, Expr); 4] {
     [sp, cross, under, (width, v.yc.clone())]
 }
 
+/// 衿ぐりの通過点: 中心 → 通過点 → 首の横（パーツの座標、x のずらしなし）。通過点は中心で水平、首の横で
+/// 立ち上がる 1/4 楕円に近い位置。
+fn neckline(v: &Vars, front: bool) -> [(Expr, Expr); 3] {
+    let (snp, _) = shoulder(v, front);
+    let center_top = if front {
+        v.bl.clone() - v.d.clone()
+    } else {
+        v.bl.clone()
+    };
+    let neck_pass = (
+        snp.0.clone().scale(0.7),
+        center_top.clone() + (snp.1.clone() - center_top.clone()).scale(0.3),
+    );
+    [(Expr::mm(0.0), center_top), neck_pass, snp]
+}
+
+/// 衿ぐりの 3 つの通過点の式（衿の製図用）。`front` で前身頃、そうでなければ後ろ身頃。
+pub fn neck_points(m: &BodiceMeasurements, front: bool) -> [(Expr, Expr); 3] {
+    neckline(&Vars::new(m), front)
+}
+
 /// 袖ぐりの 4 つの通過点の式（袖の製図用）。`front` で前身頃、そうでなければ後ろ身頃。
 pub fn armhole_points(m: &BodiceMeasurements, front: bool) -> [(Expr, Expr); 4] {
     armhole(&Vars::new(m), front)
@@ -332,16 +353,7 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
     } else {
         zero()
     };
-    let center_top = if front {
-        v.bl.clone() - v.d.clone()
-    } else {
-        v.bl.clone()
-    };
-    // 衿ぐりの通過点: 中心で水平、首の横で立ち上がる 1/4 楕円に近い位置
-    let neck_pass = (
-        snp.0.clone().scale(0.7),
-        center_top.clone() + (snp.1.clone() - center_top.clone()).scale(0.3),
-    );
+    let [(_, center_top), neck_pass, _] = neckline(v, front);
     let [_, cross, under, _] = armhole(v, front);
     // ダーツ
     let (dart_c, apex_y) = if front {

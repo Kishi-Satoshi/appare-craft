@@ -336,26 +336,34 @@ pub fn curve_lengths(ents: &[Ent], curves: &[CurveEnds]) -> Vec<Option<f64>> {
     out
 }
 
-/// 出来上がり線のうち、通過点が `fit_points` 個のスプラインの長さ（mm）。身頃の袖ぐり（4 点）と袖山（7 点）を
-/// 測る。`inspect` は `sketch.inspect`、`dxf` は同じスケッチの既定の `sketch.export_dxf`。当てはまる線が
-/// ちょうど 1 本でなければエラー。
-pub fn stitch_spline_length(inspect: &Value, dxf: &str, fit_points: usize) -> Result<f64, String> {
+/// 出来上がり線のうち、通過点が `fit_points` 個のスプラインの長さ（mm）を、`inspect` の線の順にすべて返す。
+/// `inspect` は `sketch.inspect`、`dxf` は同じスケッチの既定の `sketch.export_dxf`。図形が見つからない線はエラー。
+pub fn stitch_spline_lengths(
+    inspect: &Value,
+    dxf: &str,
+    fit_points: usize,
+) -> Result<Vec<f64>, String> {
     let curves = curve_ends(inspect);
-    let hits: Vec<usize> = curves
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.layer == Layer::Stitch && c.fit_points == fit_points)
-        .map(|(i, _)| i)
-        .collect();
-    let [i] = hits[..] else {
-        return Err(format!(
-            "expected one stitch spline with {fit_points} fit points, found {}",
-            hits.len()
-        ));
-    };
     let ents = read_entities(dxf)?;
-    curve_lengths(&ents, &curves)[i]
-        .ok_or_else(|| format!("no DXF entities found for curve {}", curves[i].id))
+    let lengths = curve_lengths(&ents, &curves);
+    curves
+        .iter()
+        .zip(lengths)
+        .filter(|(c, _)| c.layer == Layer::Stitch && c.fit_points == fit_points)
+        .map(|(c, len)| len.ok_or_else(|| format!("no DXF entities found for curve {}", c.id)))
+        .collect()
+}
+
+/// 出来上がり線のうち、通過点が `fit_points` 個のスプラインの長さ（mm）。身頃の袖ぐり（4 点）、衿ぐり（3 点）、
+/// 袖山（7 点）を測る。当てはまる線がちょうど 1 本でなければエラー。
+pub fn stitch_spline_length(inspect: &Value, dxf: &str, fit_points: usize) -> Result<f64, String> {
+    match stitch_spline_lengths(inspect, dxf, fit_points)?[..] {
+        [len] => Ok(len),
+        ref other => Err(format!(
+            "expected one stitch spline with {fit_points} fit points, found {}",
+            other.len()
+        )),
+    }
 }
 
 /// TEXT 図形（中央揃え）。

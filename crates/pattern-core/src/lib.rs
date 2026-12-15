@@ -2,6 +2,7 @@
 
 pub mod aline;
 pub mod bodice;
+pub mod collar;
 pub mod dxf;
 pub mod emit;
 pub mod expr;
@@ -14,6 +15,10 @@ pub mod sleeve;
 pub use aline::{ALineOptions, a_line_params, a_line_skirt, max_flare, validate_a_line};
 pub use bodice::{
     BodiceMeasurements, bodice_block, bodice_params, validate_bodice, warnings_bodice,
+};
+pub use collar::{
+    CollarOptions, CollarSizes, collar_adjust_secant, collar_adjust_step, collar_params,
+    collar_piece, collar_sizes, validate_collar, warnings_collar,
 };
 pub use emit::{Command, emit, script_json};
 pub use expr::Expr;
