@@ -347,6 +347,38 @@ def main():
     r = s.run()
     check(not r[gone]["error"] and r[dxf]["error"] and "衿のスケッチ" in str(r[dxf]["body"]),
           "export-dxf without the Collar sketch is refused: %s" % r[dxf]["body"])
+    # パンツ: 製図 → 2 回目は拒否 → set-size 7 → 出力 → 元に戻す 2 回で空に戻る
+    s = Session()
+    install(s)
+    pa = entry(s, "pants", {})
+    after_pa = s.call("parameters.list", {"filter": "user"})
+    again = entry(s, "pants", {"size": "11"})
+    after_again = s.call("parameters.list", {"filter": "user"})
+    to7 = entry(s, "set-size", {"size": "7"})
+    pdf = entry(s, "export-pdf", {})
+    dxf = entry(s, "export-dxf", {"style": "roles"})
+    undos = [s.call("edit.undo", {}) for _ in range(2)]
+    after = s.call("parameters.list", {"filter": "user"})
+    doc = s.call("document.inspect", {})
+    r = s.run()
+    res = result(pa)
+    check(isinstance(res, dict) and res["style"] == "pants" and res["warnings"] == []
+          and res["commands"] <= 200, "pants drafts: %s" % res)
+    check(r[again]["error"] and "すでに製図済み" in str(r[again]["body"])
+          and params_of(r[after_again]) == params_of(r[after_pa]),
+          "second pants is refused and changes nothing: %s" % r[again]["body"])
+    res = result(to7)
+    check(isinstance(res, dict) and res["waist"] == 610 and res["hip"] == 870,
+          "pants set-size 7: %s" % res)
+    check(not r[pdf]["error"] and os.path.exists(os.path.join(OUT, "pants.pdf")),
+          "pants export-pdf: %s" % result(pdf))
+    res = result(dxf)
+    check(isinstance(res, dict) and res["layers"]["UNKNOWN"] == 0
+          and os.path.exists(os.path.join(OUT, "pants-7-FrontPants.dxf")),
+          "pants export-dxf roles: %s" % res)
+    sketches = [k["name"] for k in r[doc]["body"]["sketches"]]
+    check(all(not r[u]["error"] for u in undos) and params_of(r[after]) == {} and sketches == [],
+          "two undos remove set-size and the whole pants draft: %s" % sketches)
     sys.exit(1 if failures else 0)
 
 

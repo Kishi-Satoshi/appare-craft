@@ -21,6 +21,7 @@ use pattern_core::{
     CollarOptions, collar_adjust_secant, collar_adjust_step, collar_params, collar_piece,
     collar_sizes, validate_collar, warnings_collar,
 };
+use pattern_core::{PantsMeasurements, pants, pants_params, validate_pants, warnings_pants};
 use serde_json::{Value, json};
 
 struct Plugin;
@@ -34,6 +35,7 @@ impl Guest for Plugin {
             "bodice-block" => draft_bodice(&params),
             "sleeve" => draft_sleeve(&params),
             "collar" => draft_collar(&params),
+            "pants" => draft_pants(&params),
             "set-size" => set_size(&params),
             "export-pdf" => export_pdf(&params),
             "export-dxf" => export_dxf(&params),
@@ -184,12 +186,13 @@ fn draft_skirt(params: &Value, a_line: bool) -> Result<Value, PluginError> {
 
 /// 製図前に出力やサイズ変更を押したときの理由。
 const NOT_DRAFTED: &str =
-    "先に型紙を製図してください（タイトスカート、A ラインスカート、身頃原型のどれか）";
+    "先に型紙を製図してください（タイトスカート、A ラインスカート、身頃原型、パンツのどれか）";
 
 /// デザインに製図されている型。
 #[derive(Clone, Copy, PartialEq)]
 enum Garment {
     Skirt,
+    Pants,
     /// 身頃原型。`sleeve` は袖（`sleeve_length` がある）、`collar` は衿（`collar_height` がある）も製図済み。
     Bodice {
         sleeve: bool,
@@ -208,6 +211,8 @@ impl Garment {
                 sleeve: has("sleeve_length"),
                 collar: has("collar_height"),
             }
+        } else if has("crotch_depth") {
+            Garment::Pants
         } else {
             Garment::Skirt
         })
@@ -221,6 +226,7 @@ impl Garment {
     fn sketches(self) -> Vec<&'static str> {
         match self {
             Garment::Skirt => vec!["FrontSkirt", "BackSkirt", "Waistband"],
+            Garment::Pants => vec!["FrontPants", "BackPants", "Waistband"],
             Garment::Bodice { sleeve, collar } => {
                 let mut v = vec!["FrontBodice", "BackBodice"];
                 if sleeve {
@@ -238,6 +244,7 @@ impl Garment {
     fn default_prefix(self) -> &'static str {
         match self {
             Garment::Skirt => "skirt",
+            Garment::Pants => "pants",
             Garment::Bodice { .. } => "bodice",
         }
     }
@@ -311,6 +318,23 @@ fn set_size(params: &Value) -> Result<Value, PluginError> {
                 "waist": value_of(&rows, "waist"),
                 "hip": value_of(&rows, "hip"),
                 "warnings": warning_list(&m),
+            }))
+        }
+        Garment::Pants => {
+            let mut m = pants_of(&rows);
+            m.waist = table_value(&rows, &size, "waist")?;
+            m.hip = table_value(&rows, &size, "hip")?;
+            validate_pants(&m).map_err(|(f, r)| refused(f, r))?;
+            run(
+                "parameters.change",
+                &json!({"changes": {"waist": format!("size{size}_waist"), "hip": format!("size{size}_hip")}}),
+            )?;
+            let rows = user_params()?;
+            Ok(json!({
+                "size": size,
+                "waist": value_of(&rows, "waist"),
+                "hip": value_of(&rows, "hip"),
+                "warnings": pair_list(warnings_pants(&m)),
             }))
         }
         g @ Garment::Bodice { sleeve, collar } => {
@@ -592,6 +616,57 @@ fn read_fields<'a>(
         }
     }
     Ok(())
+}
+
+/// (項目名, 理由) の一覧を返り値の形にする。
+fn pair_list(list: Vec<(String, String)>) -> Vec<Value> {
+    list.into_iter()
+        .map(|(field, reason)| json!({"field": field, "reason": reason}))
+        .collect()
+}
+
+/// デザインのパラメータから読んだパンツの採寸値（無い項目は既定値）。
+fn pants_of(rows: &[(String, f64)]) -> PantsMeasurements {
+    let mut m = PantsMeasurements::default();
+    for (name, slot) in m.fields_mut() {
+        if let Some(v) = value_of(rows, name) {
+            *slot = v;
+        }
+    }
+    m
+}
+
+/// パンツを製図する。
+fn draft_pants(params: &Value) -> Result<Value, PluginError> {
+    let size = size_param(params, true)?;
+    let mut m = PantsMeasurements::default();
+    read_fields(params, m.fields_mut())?;
+    if let Some(&(_, w, h)) = SIZES.iter().find(|(n, _, _)| *n == size) {
+        m.waist = w;
+        m.hip = h;
+    }
+    validate_pants(&m).map_err(|(field, reason)| invalid(&field, reason))?;
+    if value_of(&user_params()?, "waist").is_some() {
+        return Err(invalid(
+            "design",
+            "すでに製図済みです。サイズ変更は set-size を使ってください",
+        ));
+    }
+    let pieces = pants(&m).map_err(|(field, reason)| invalid(&field, reason))?;
+    let font = params.get("label_font").and_then(Value::as_str);
+    let sized = (size != "custom").then_some(size.as_str());
+    let cmds = emit(&pants_params(&m, sized), &pieces, font);
+    for c in &cmds {
+        run(&c.command, &c.params)?;
+    }
+    Ok(json!({
+        "style": "pants",
+        "pieces": pieces.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        "size": size,
+        "measurements": {"waist": m.waist, "hip": m.hip},
+        "commands": cmds.len(),
+        "warnings": pair_list(warnings_pants(&m)),
+    }))
 }
 
 /// 身頃原型を製図したデザインに衿を足す。

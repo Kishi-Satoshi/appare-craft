@@ -1,0 +1,1 @@
+{"entry": "export-pdf", "design": "drafted-pants-9.sc", "params": {}, "expect": {"reply": {"result": {"file": "pants.pdf"}}, "files": ["output/pants.pdf"]}}

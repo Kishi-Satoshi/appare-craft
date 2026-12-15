@@ -2,7 +2,7 @@
   "id": "fashion-pattern",
   "name": "型紙製図",
   "version": "0.1.0",
-  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型・袖・衿の型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
+  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型・袖・衿・パンツの型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
   "capabilities": [
     "commands@0.2"
   ],
@@ -491,6 +491,144 @@
             "kind": "ribbon",
             "name": "Model",
             "label": "衿を製図"
+          }
+        ]
+      },
+      {
+        "name": "pants",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "string",
+              "title": "サイズ",
+              "default": "9",
+              "oneOf": [
+                {
+                  "const": "7",
+                  "title": "7 号"
+                },
+                {
+                  "const": "9",
+                  "title": "9 号"
+                },
+                {
+                  "const": "11",
+                  "title": "11 号"
+                },
+                {
+                  "const": "custom",
+                  "title": "採寸値を入れる"
+                }
+              ]
+            },
+            "waist": {
+              "type": "number",
+              "title": "ウエスト",
+              "default": 640,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "size",
+                "eq": "custom"
+              },
+              "minimum": 1
+            },
+            "hip": {
+              "type": "number",
+              "title": "ヒップ",
+              "default": 910,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "size",
+                "eq": "custom"
+              },
+              "minimum": 1
+            },
+            "hip_depth": {
+              "type": "number",
+              "title": "腰丈",
+              "default": 180,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "crotch_depth": {
+              "type": "number",
+              "title": "股上",
+              "default": 260,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "length": {
+              "type": "number",
+              "title": "パンツ丈",
+              "default": 950,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "hem_width": {
+              "type": "number",
+              "title": "裾幅",
+              "default": 400,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "hip_ease": {
+              "type": "number",
+              "title": "ヒップゆとり",
+              "default": 60,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "waist_ease": {
+              "type": "number",
+              "title": "ウエストゆとり",
+              "default": 10,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "crotch_ease": {
+              "type": "number",
+              "title": "股上ゆとり",
+              "default": 15,
+              "unit": "mm",
+              "minimum": 0
+            },
+            "seam_allowance": {
+              "type": "number",
+              "title": "縫い代",
+              "default": 10,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "hem_allowance": {
+              "type": "number",
+              "title": "裾の折り代",
+              "default": 30,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "belt_width": {
+              "type": "number",
+              "title": "ベルト幅",
+              "default": 30,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "label_font": {
+              "type": "string",
+              "title": "ラベルの日本語フォント（空なら英字）",
+              "default": "",
+              "x-solidcraft-font": true
+            }
+          },
+          "title": "タイトスカートを製図"
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Model",
+            "label": "パンツを製図"
           }
         ]
       },

@@ -28,7 +28,6 @@ struct Num {
     h: f64,
     yc: f64,
     ef: f64,
-    eb: f64,
 }
 
 fn num(m: &PantsMeasurements) -> Num {
@@ -38,7 +37,6 @@ fn num(m: &PantsMeasurements) -> Num {
         h: hip / 4.0,
         yc: m.length - m.crotch_depth - m.crotch_ease,
         ef: 0.3 * t,
-        eb: 0.7 * t,
     }
 }
 

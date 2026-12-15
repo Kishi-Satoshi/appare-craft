@@ -1,0 +1,11 @@
+{
+  "entry": "pants",
+  "params": {},
+  "expect": {"reply": {"result": {
+    "style": "pants",
+    "pieces": ["FrontPants", "BackPants", "Waistband"],
+    "size": "9",
+    "measurements": {"waist": 640, "hip": 910},
+    "warnings": []
+  }}}
+}

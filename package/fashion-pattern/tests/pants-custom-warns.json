@@ -1,0 +1,5 @@
+{
+  "entry": "pants",
+  "params": {"size": "custom", "crotch_depth": 340},
+  "expect": {"reply": {"result": {"size": "custom", "warnings": [{"field": "crotch_depth"}]}}}
+}
