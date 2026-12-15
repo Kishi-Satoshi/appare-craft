@@ -168,7 +168,7 @@ fn sub_is_parenthesised() {
 - `validate` が拒否する条件: いずれかの値が 0 以下（調整値 2 つは除く）、`waist + waist_ease >= hip + hip_ease`、`hip_depth >= length`、`hip > 2000`、`length > 1500`、`seam_allowance > hem_allowance`、`side_curve_adj` が `−0.2×D` 未満か `0.05×D` 超、`waist_curve_adj` の絶対値が 15 超（既定サイズで脇線が `Wf` を越えない範囲。越えないことは Task 4 の通し試験で確かめる）。
 - `warnings` が返す条件（R3。製図は続ける）: `waist` または `hip` が、`SIZES` の 7 号の値の 0.7 倍未満か 11 号の値の 1.5 倍超。`length` が 300 未満か 1000 超。理由は日本語（例「ヒップが一般的な範囲（609〜1425 mm）を外れています」）。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
 ```rust
 #[test]
@@ -213,10 +213,10 @@ fn size_table_params_and_references() { /* params(&m, Some("9")) で waist の e
 fn warns_but_drafts_for_unusual_hip() { /* hip 1500 → validate は Ok、warnings に "hip" */ }
 ```
 
-- [ ] **Step 2:** `cargo test -p pattern-core skirt` を実行し、失敗を確認する。
-- [ ] **Step 3:** `skirt.rs` と `sizes.rs` を上の製図式どおりに実装する。すべての座標は `Expr` の演算で組み立て、数値の直書きは定数（5、10、90 など）だけにする。
-- [ ] **Step 4:** テストが通ることを確認する。
-- [ ] **Step 5:** コミットする。
+- [x] **Step 2:** `cargo test -p pattern-core skirt` を実行し、失敗を確認する。
+- [x] **Step 3:** `skirt.rs` と `sizes.rs` を上の製図式どおりに実装する。すべての座標は `Expr` の演算で組み立て、数値の直書きは定数（5、10、90 など）だけにする。
+- [x] **Step 4:** テストが通ることを確認する。
+- [x] **Step 5:** コミットする。
 
 ### Task 3: コマンド列への変換
 

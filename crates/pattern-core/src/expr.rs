@@ -58,9 +58,9 @@ impl Sub for Expr {
     }
 }
 
-/// 数値の式の文字列。小数第 6 位で丸め（`0.1 + 0.2` を `0.3` にする）、`-0` は `0` にする。
+/// 数値の式の文字列。小数第 9 位で丸め（`0.1 + 0.2` を `0.3` にする）、`-0` は `0` にする。
 fn number_text(v: f64) -> String {
-    let r = (v * 1e6).round() / 1e6;
+    let r = (v * 1e9).round() / 1e9;
     let r = if r == 0.0 { 0.0 } else { r };
     if r < 0.0 {
         format!("({r})")
@@ -96,5 +96,10 @@ mod tests {
         assert_eq!(Expr::mm(-3.0).text, "(-3)");
         assert_eq!(Expr::mm(0.1 + 0.2).text, "0.3");
         assert_eq!((Expr::param("w", 10.0) + Expr::mm(-3.0)).text, "(w + (-3))");
+        // 1/3 倍は 9 桁残す（6 桁だと 200 mm で 0.0001 mm ずれる）
+        assert_eq!(
+            Expr::param("w", 1.0).scale(1.0 / 3.0).text,
+            "(w * 0.333333333)"
+        );
     }
 }
