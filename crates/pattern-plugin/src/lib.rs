@@ -78,9 +78,9 @@ fn size_param(params: &Value, allow_custom: bool) -> Result<String, PluginError>
     }
 }
 
-fn measurements(params: &Value, size: &str) -> Result<SkirtMeasurements, PluginError> {
-    let mut m = SkirtMeasurements::default();
-    let fields: [(&str, &mut f64); 11] = [
+/// 採寸値の項目（デザインのパラメータ名と同じ）と、その値の置き場所。
+fn fields_mut(m: &mut SkirtMeasurements) -> [(&'static str, &mut f64); 11] {
+    [
         ("waist", &mut m.waist),
         ("hip", &mut m.hip),
         ("hip_depth", &mut m.hip_depth),
@@ -92,8 +92,12 @@ fn measurements(params: &Value, size: &str) -> Result<SkirtMeasurements, PluginE
         ("belt_width", &mut m.belt_width),
         ("side_curve_adj", &mut m.side_curve_adj),
         ("waist_curve_adj", &mut m.waist_curve_adj),
-    ];
-    for (name, slot) in fields {
+    ]
+}
+
+fn measurements(params: &Value, size: &str) -> Result<SkirtMeasurements, PluginError> {
+    let mut m = SkirtMeasurements::default();
+    for (name, slot) in fields_mut(&mut m) {
         match params.get(name) {
             None | Some(Value::Null) => {}
             Some(v) => {
@@ -108,6 +112,14 @@ fn measurements(params: &Value, size: &str) -> Result<SkirtMeasurements, PluginE
         m.hip = h;
     }
     Ok(m)
+}
+
+/// 返り値に入れる警告。
+fn warning_list(m: &SkirtMeasurements) -> Vec<Value> {
+    warnings(m)
+        .into_iter()
+        .map(|(field, reason)| json!({"field": field, "reason": reason}))
+        .collect()
 }
 
 fn draft_tight_skirt(params: &Value) -> Result<Value, PluginError> {
@@ -128,10 +140,7 @@ fn draft_tight_skirt(params: &Value) -> Result<Value, PluginError> {
     for c in &cmds {
         run(&c.command, &c.params)?;
     }
-    let warnings: Vec<Value> = warnings(&m)
-        .into_iter()
-        .map(|(field, reason)| json!({"field": field, "reason": reason}))
-        .collect();
+    let warnings = warning_list(&m);
     Ok(json!({
         "pieces": pieces.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
         "size": size,
@@ -142,21 +151,49 @@ fn draft_tight_skirt(params: &Value) -> Result<Value, PluginError> {
 }
 
 /// `waist` と `hip` の参照先をその号のサイズ表パラメータに替える（数値は書き込まないので、
-/// 利用者がサイズ表の値を書き換えていればそれが使われる）。
+/// 利用者がサイズ表の値を書き換えていればそれが使われる）。付け替える前に、デザインの採寸値と
+/// その号の値で検証し、不正なら何も変えない。
 fn set_size(params: &Value) -> Result<Value, PluginError> {
     let size = size_param(params, false)?;
-    if value_of(&user_params()?, "waist").is_none() {
+    let rows = user_params()?;
+    if value_of(&rows, "waist").is_none() {
         return Err(invalid(
             "design",
             "先に型紙を製図してください（tight-skirt）",
         ));
     }
+    let mut m = SkirtMeasurements::default();
+    for (name, slot) in fields_mut(&mut m) {
+        if let Some(v) = value_of(&rows, name) {
+            *slot = v;
+        }
+    }
+    for (field, slot) in [("waist", &mut m.waist), ("hip", &mut m.hip)] {
+        let table = format!("size{size}_{field}");
+        *slot = value_of(&rows, &table).ok_or_else(|| {
+            invalid(
+                "design",
+                format!("サイズ表のパラメータ `{table}` がありません"),
+            )
+        })?;
+    }
+    validate(&m).map_err(|(field, reason)| {
+        invalid(
+            &field,
+            format!("{size} 号のサイズ表の値では製図できません: {reason}"),
+        )
+    })?;
     run(
         "parameters.change",
         &json!({"changes": {"waist": format!("size{size}_waist"), "hip": format!("size{size}_hip")}}),
     )?;
     let rows = user_params()?;
-    Ok(json!({"size": size, "waist": value_of(&rows, "waist"), "hip": value_of(&rows, "hip")}))
+    Ok(json!({
+        "size": size,
+        "waist": value_of(&rows, "waist"),
+        "hip": value_of(&rows, "hip"),
+        "warnings": warning_list(&m),
+    }))
 }
 
 /// 型紙のスケッチ（`tight_skirt` が作る順）。

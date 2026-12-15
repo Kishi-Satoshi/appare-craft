@@ -465,8 +465,9 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 - 付け替える前に `parameters.list` で全採寸値を読み、付け替え後の値で `validate` と `warnings` を通す。不正なら何も変えずに `invalid_input`、警告は返り値の `warnings` に入れる。
 - 上書きできるのは採寸値だけ。グレード後の点の補正は対象外。7・9・11 号の値は仮置き。
 
-- [ ] **Step 1:** テストケースを足す: 9 号で製図 → `size11_hip` を 960 に変える → `set-size {"size":"11"}` → `hip` が 960。`set-size {"size":"9"}` → `hip` が 910 に戻り、`size11_hip` は 960 のまま。`size7_hip` を `waist` 以下に書き換えてから `set-size {"size":"7"}` → `invalid_input` で何も変わらない。この一連の操作は 1 つのテストケースに書けないので、`scripts/session-check.py` に足す（単発の `set-size` だけは `tests/drafted-9.sc` を使うケースにも置く）。
-- [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** 通ることを確認する。 **Step 5:** コミットする。
+- [x] **Step 1:** テストケースを足す: 9 号で製図 → `size11_hip` を 960 に変える → `set-size {"size":"11"}` → `hip` が 960。`set-size {"size":"9"}` → `hip` が 910 に戻り、`size11_hip` は 960 のまま。`size7_hip` をゆとり込みで `waist` 以下（550）に書き換えてから `set-size {"size":"7"}` → `invalid_input` で何も変わらない。この一連の操作は 1 つのテストケースに書けないので、`scripts/session-check.py` に足す（単発の `set-size` だけは `tests/drafted-9.sc` を使うケースにも置く）。
+  - 結果: 単発の拒否は `tests/drafted-9-bad-size7.sc`（`size7_hip` = 550）と `set-size-invalid-table` で確かめる。600 ではゆとり込みのヒップ 640 がウエスト 620 を上回り、製図できてしまう。
+- [x] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** 通ることを確認する。 **Step 5:** コミットする。
 
 ### Task 11: 導入手順と使い方（区切り C）
 

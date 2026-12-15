@@ -122,6 +122,29 @@ def main():
     check(p["waist"] == ("size9_waist", 640.0), "one undo goes back to size 9: %s" % (p["waist"],))
     check(not r[undo_draft]["error"] and params_of(r[after_undo_draft]) == {},
           "one more undo removes the whole draft")
+
+    # サイズ表の補正が残ること（R6）: 9 号で製図 → size11_hip を 960 に → set-size 11 → hip 960。
+    # set-size 9 → hip 910 に戻り size11_hip は 960 のまま。size7_hip をゆとり込みで waist 以下（550）にして set-size 7 → 拒否、何も変わらない。
+    s = Session()
+    install(s)
+    entry(s, "tight-skirt", {})
+    s.call("parameters.change", {"name": "size11_hip", "expression": "960 mm"})
+    to11 = entry(s, "set-size", {"size": "11"})
+    to9 = entry(s, "set-size", {"size": "9"})
+    after9 = s.call("parameters.list", {"filter": "user"})
+    s.call("parameters.change", {"name": "size7_hip", "expression": "550 mm"})
+    before7 = s.call("parameters.list", {"filter": "user"})
+    to7 = entry(s, "set-size", {"size": "7"})
+    after7 = s.call("parameters.list", {"filter": "user"})
+    r = s.run()
+    check(not r[to11]["error"] and r[to11]["body"]["result"]["hip"] == 960,
+          "edited size11_hip is used by set-size 11: %s" % r[to11]["body"])
+    p = params_of(r[after9])
+    check(not r[to9]["error"] and p["hip"] == ("size9_hip", 910.0) and p["size11_hip"][1] == 960.0,
+          "set-size 9 goes back to 910 and keeps size11_hip 960: %s %s" % (p["hip"], p["size11_hip"]))
+    check(r[to7]["error"] and "7 号のサイズ表の値では製図できません" in str(r[to7]["body"]),
+          "set-size 7 with size7_hip below the waist is refused: %s" % r[to7]["body"])
+    check(params_of(r[after7]) == params_of(r[before7]), "the refused set-size changes nothing")
     sys.exit(1 if failures else 0)
 
 
