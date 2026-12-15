@@ -967,3 +967,119 @@ fn bodice_follows_bust_and_back_length_changes() {
     };
     check_bodice(&changed, &r, from, "after bust 900, back length 420");
 }
+
+/// 身頃と袖を引き、袖ぐり（前・後ろ）と袖山の曲線を測る。返り値は (実際のいせ分 − cap_ease, 結果, 袖の結果の位置)。
+fn sleeve_run(
+    m: &BodiceMeasurements,
+    o: &SleeveOptions,
+    k: f64,
+    name: &str,
+) -> (f64, Vec<Value>, usize) {
+    use pattern_core::dxf::stitch_spline_length;
+    let mut cmds = bodice_cmds(m, None);
+    cmds.extend(emit(
+        &sleeve_params(m, o, k),
+        &[sleeve_piece(m, o, k).unwrap()],
+        None,
+    ));
+    let from = push_bodice_inspect_and_export(&mut cmds);
+    cmds.push(c("sketch.inspect", json!({"sketch": "Sleeve"})));
+    cmds.push(export("Sleeve"));
+    let r = run(&cmds, name, &[]);
+    for (cmd, res) in cmds
+        .iter()
+        .zip(&r)
+        .filter(|(c, _)| c.command == "sketch.offset")
+    {
+        assert_eq!(
+            res["sides"].as_array().unwrap().len(),
+            1,
+            "{name}: {}",
+            cmd.params
+        );
+    }
+    let armhole: f64 = (0..2)
+        .map(|k| stitch_spline_length(&r[from + 2 * k], dxf_of(&r, from + 2 * k + 1), 4).unwrap())
+        .sum();
+    let cap = stitch_spline_length(&r[from + 4], dxf_of(&r, from + 5), 7).unwrap();
+    (cap - armhole - o.cap_ease, r, from + 4)
+}
+
+/// 袖: 実測で k を合わせると袖山 − 袖ぐり が cap_ease ±1 mm に入る。袖の線はすべて役割が分かり、裁ち線は
+/// 1 本の閉じた線で、袖口の裁ち線は袖口の折り代だけ下にある。
+#[test]
+#[ignore]
+fn sleeve_cap_matches_the_armhole_after_calibration() {
+    use pattern_core::dxf::*;
+    let d = BodiceMeasurements::default();
+    let bw = (d.bust + d.bust_ease) / 4.0 - 5.0;
+    let mut cases: Vec<(BodiceMeasurements, SleeveOptions, String)> = Vec::new();
+    for (n, b) in pattern_core::sizes::BUST_SIZES {
+        cases.push((
+            BodiceMeasurements {
+                bust: b,
+                ..d.clone()
+            },
+            SleeveOptions::default(),
+            format!("size {n}"),
+        ));
+    }
+    cases.push((
+        BodiceMeasurements {
+            shoulder_width: 2.0 * (bw - 25.0),
+            ..d.clone()
+        },
+        SleeveOptions {
+            cap_ease: 30.0,
+            ..SleeveOptions::default()
+        },
+        "widest shoulder, most ease".into(),
+    ));
+    cases.push((
+        BodiceMeasurements {
+            back_length: d.bust / 4.0 + 121.0,
+            shoulder_width: 2.0 * ((d.neck / (2.0 * std::f64::consts::PI) + 10.0) + 40.0),
+            ..d.clone()
+        },
+        SleeveOptions {
+            cap_ease: 0.0,
+            ..SleeveOptions::default()
+        },
+        "shortest back, narrowest shoulder, no ease".into(),
+    ));
+    for (i, (m, o, what)) in cases.iter().enumerate() {
+        let (r0, _, _) = sleeve_run(m, o, 0.0, &format!("sleeve-{i}-0"));
+        let k1 = cap_adjust_step(0.0, r0);
+        let (mut r1, mut res, mut at) = sleeve_run(m, o, k1, &format!("sleeve-{i}-1"));
+        eprintln!("{what}: r0 {r0:.3} k1 {k1:.3} r1 {r1:.3}");
+        if r1.abs() > 0.5 {
+            let k2 = cap_adjust_secant(0.0, r0, k1, r1);
+            (r1, res, at) = sleeve_run(m, o, k2, &format!("sleeve-{i}-2"));
+            eprintln!("{what}: k2 {k2:.3} r2 {r1:.3}");
+        }
+        assert!(r1.abs() <= 1.0, "{what}: residual {r1}");
+        let ents = read_entities(dxf_of(&res, at + 1)).unwrap();
+        let layers = assign_layers(&ents, &curve_ends(&res[at]));
+        assert!(
+            layers.iter().all(|l| *l != Layer::Unknown),
+            "{what}: UNKNOWN"
+        );
+        let cut: Vec<_> = ents
+            .iter()
+            .cloned()
+            .zip(layers)
+            .filter(|(_, l)| *l == Layer::Cut)
+            .collect();
+        let paths = pattern_core::pdf::dxf_entities(&write_dxf(&cut, &[]).unwrap()).unwrap();
+        assert!(paths.len() == 1 && paths[0].closed, "{what}: cut");
+        let ymin = cut
+            .iter()
+            .flat_map(|(e, _)| ent_points(e))
+            .map(|p| p.1)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            near(ymin, -o.sleeve_hem_allowance, 0.01),
+            "{what}: hem {ymin}"
+        );
+    }
+}
