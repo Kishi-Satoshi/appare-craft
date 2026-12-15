@@ -1,0 +1,1 @@
+{"entry": "marking", "design": "drafted-bodice-sleeve-collar-9.sc", "params": {"fabric_width": "1100"}, "expect": {"reply": {"result": {"size": "9", "fabric_width": 1100, "file": "bodice-marker.pdf"}}, "files": ["output/bodice-marker.pdf"]}}

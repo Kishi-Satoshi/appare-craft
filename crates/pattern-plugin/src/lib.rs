@@ -9,6 +9,9 @@ use pattern_core::dxf::{
     Layer, Text, assign_layers, curve_ends, read_entities, stitch_spline_length,
     stitch_spline_lengths, write_dxf,
 };
+use pattern_core::marker::{
+    MarkerPiece, cut_counts, cut_outline, layout as marker_layout, marker_pdf, meters, usable_width,
+};
 use pattern_core::pdf::{dxf_entities, tiled_pdf};
 use pattern_core::sizes::BUST_SIZES;
 use pattern_core::{
@@ -39,6 +42,7 @@ impl Guest for Plugin {
             "set-size" => set_size(&params),
             "export-pdf" => export_pdf(&params),
             "export-dxf" => export_dxf(&params),
+            "marking" => marking(&params),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }?;
         Ok(reply.to_string())
@@ -903,6 +907,74 @@ fn export_pdf(params: &Value) -> Result<Value, PluginError> {
     Ok(
         json!({"file": file, "pages": tiling.pages, "cols": tiling.cols, "rows": tiling.rows, "bytes": pdf.len()}),
     )
+}
+
+/// 型紙を生地幅に並べて用尺を出し、並べた図を `<prefix>.pdf`（既定は型の名前 + `-marker`）に書く。デザインは変えない。
+fn marking(params: &Value) -> Result<Value, PluginError> {
+    let fabric_width = match params
+        .get("fabric_width")
+        .and_then(Value::as_str)
+        .unwrap_or("1100")
+    {
+        "custom" => {
+            let w = params
+                .get("custom_width")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| invalid("custom_width", "生地幅を数値で入れてください"))?;
+            if !(600.0..=2000.0).contains(&w) {
+                return Err(invalid(
+                    "custom_width",
+                    "生地幅は 600〜2000 mm にしてください",
+                ));
+            }
+            w
+        }
+        w @ ("900" | "1100" | "1400" | "1500") => w.parse::<f64>().unwrap_or(1100.0),
+        other => {
+            return Err(invalid(
+                "fabric_width",
+                format!("生地幅 `{other}` はありません（900、1100、1400、1500、custom）"),
+            ));
+        }
+    };
+    let one_way = params
+        .get("one_way")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let (size, garment) = drafted()?;
+    let default = format!("{}-marker", garment.default_prefix());
+    let prefix = file_prefix(params, &default)?;
+    let mut pieces = Vec::new();
+    for sketch in garment.sketches() {
+        let text = sketch_dxf(sketch)?;
+        let inspect = run("sketch.inspect", &json!({"sketch": sketch}))?;
+        let (outline, grain) = cut_outline(&text, &inspect)
+            .map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))?;
+        let (count, mirror_second) = cut_counts(sketch);
+        pieces.push(MarkerPiece {
+            name: sketch.to_string(),
+            outline,
+            grain,
+            count,
+            mirror_second,
+        });
+    }
+    let usable = usable_width(fabric_width);
+    let layout = marker_layout(&pieces, usable, one_way).map_err(|e| invalid("fabric_width", e))?;
+    let pdf = marker_pdf(&layout, fabric_width);
+    let file = format!("{prefix}.pdf");
+    files::write_file("output", &file, &pdf)?;
+    Ok(json!({
+        "size": size,
+        "fabric_width": fabric_width,
+        "usable_width": usable,
+        "one_way": one_way,
+        "length_mm": (layout.length * 10.0).round() / 10.0,
+        "meters": meters(layout.length),
+        "efficiency": (layout.efficiency * 1000.0).round() / 1000.0,
+        "pieces": pieces.iter().map(|p| json!({"name": p.name, "count": p.count})).collect::<Vec<_>>(),
+        "file": file,
+    }))
 }
 
 export!(Plugin);

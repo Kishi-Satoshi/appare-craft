@@ -1,0 +1,1 @@
+{"entry": "marking", "design": "drafted-pants-9.sc", "params": {"fabric_width": "custom", "custom_width": 500}, "expect": {"error": "invalid_input", "message": "600"}}

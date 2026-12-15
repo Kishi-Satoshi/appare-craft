@@ -9,6 +9,7 @@ plugin test は 1 件ごとに新しいセッションで 1 つの entry を走�
 """
 import json
 import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -379,6 +380,26 @@ def main():
     sketches = [k["name"] for k in r[doc]["body"]["sketches"]]
     check(all(not r[u]["error"] for u in undos) and params_of(r[after]) == {} and sketches == [],
           "two undos remove set-size and the whole pants draft: %s" % sketches)
+    # 用尺: 各型 × 生地幅で並べ、時間を計る。パンツは「元に戻す」1 回で製図前に戻る（用尺は段を残さない）
+    for draft in (["tight-skirt"], ["a-line-skirt"], ["bodice-block", "sleeve", "collar"], ["pants"]):
+        s = Session()
+        install(s)
+        for e in draft:
+            entry(s, e, {})
+        runs = [(w, entry(s, "marking", {"fabric_width": w})) for w in ("900", "1100", "1400", "1500")]
+        undo = s.call("edit.undo", {})
+        after = s.call("parameters.list", {"filter": "user"})
+        t0 = time.time()
+        r = s.run()
+        for w, i in runs:
+            res = result(i)
+            check(isinstance(res, dict) and res["meters"] > 0
+                  and os.path.exists(os.path.join(OUT, res["file"])),
+                  "%s marking %s: %s" % (draft[0], w, res))
+        if draft == ["pants"]:
+            check(not r[undo]["error"] and params_of(r[after]) == {},
+                  "one undo after marking removes the pants draft")
+        print("      session with %d marking runs took %.1f s" % (len(runs), time.time() - t0))
     sys.exit(1 if failures else 0)
 
 

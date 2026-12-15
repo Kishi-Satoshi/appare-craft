@@ -10,86 +10,9 @@ fn rect(name: &str, w: f64, h: f64, count: u32) -> MarkerPiece {
     }
 }
 
-/// 点が多角形の内側（境界を除く、少し内側）にあるか。
-fn strictly_inside(p: P, poly: &[P]) -> bool {
-    let n = poly.len();
-    let mut inside = false;
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
-        // 境界から 0.01 mm 以内は外とみなす
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-        if (a.0 + t * dx - p.0).hypot(a.1 + t * dy - p.1) < 0.01 {
-            return false;
-        }
-        if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) * dx / dy {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
-fn cross(a: P, b: P, c: P) -> f64 {
-    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
-}
-
-/// 2 つの線分が端以外で交わるか（接するだけは除く）。
-fn proper_cross(a: P, b: P, c: P, d: P) -> bool {
-    let (d1, d2, d3, d4) = (
-        cross(c, d, a),
-        cross(c, d, b),
-        cross(a, b, c),
-        cross(a, b, d),
-    );
-    d1 * d2 < -1e-6 && d3 * d4 < -1e-6
-}
-
-/// 置いた輪郭どうしが重ならず、すべて使える幅の中にあることを確かめる。
-pub(crate) fn assert_valid(l: &Layout, usable: f64) {
-    for p in &l.placed {
-        for q in &p.outline {
-            assert!(
-                q.0 >= -1e-9 && q.1 >= -1e-9 && q.1 <= usable + 1e-9,
-                "{} out of the fabric: {q:?}",
-                p.name
-            );
-        }
-    }
-    for (i, a) in l.placed.iter().enumerate() {
-        for b in &l.placed[i + 1..] {
-            for q in &a.outline {
-                assert!(
-                    !strictly_inside(*q, &b.outline),
-                    "{} inside {}",
-                    a.name,
-                    b.name
-                );
-            }
-            for q in &b.outline {
-                assert!(
-                    !strictly_inside(*q, &a.outline),
-                    "{} inside {}",
-                    b.name,
-                    a.name
-                );
-            }
-            let (na, nb) = (a.outline.len(), b.outline.len());
-            for i in 0..na {
-                for j in 0..nb {
-                    assert!(
-                        !proper_cross(
-                            a.outline[i],
-                            a.outline[(i + 1) % na],
-                            b.outline[j],
-                            b.outline[(j + 1) % nb]
-                        ),
-                        "{} crosses {}",
-                        a.name,
-                        b.name
-                    );
-                }
-            }
-        }
+fn assert_valid(l: &Layout, usable: f64) {
+    if let Err(e) = check_layout(l, usable) {
+        panic!("{e}");
     }
 }
 

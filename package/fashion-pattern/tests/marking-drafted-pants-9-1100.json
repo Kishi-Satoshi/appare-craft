@@ -1,0 +1,1 @@
+{"entry": "marking", "design": "drafted-pants-9.sc", "params": {"fabric_width": "1100"}, "expect": {"reply": {"result": {"size": "9", "fabric_width": 1100, "file": "pants-marker.pdf"}}, "files": ["output/pants-marker.pdf"]}}
