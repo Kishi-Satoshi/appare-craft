@@ -1,0 +1,1 @@
+{"entry": "marking", "design": "drafted-9.sc", "params": {"fabric_width": "1200"}, "expect": {"error": "invalid_input", "message": "1500"}}

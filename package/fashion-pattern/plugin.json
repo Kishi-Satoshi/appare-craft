@@ -2,7 +2,7 @@
   "id": "fashion-pattern",
   "name": "型紙製図",
   "version": "0.1.0",
-  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型・袖・衿・パンツの型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
+  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型・袖・衿・パンツの型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力し、生地幅に並べて用尺を出す。",
   "capabilities": [
     "commands@0.2"
   ],
@@ -724,6 +724,72 @@
             "kind": "ribbon",
             "name": "Model",
             "label": "DXF を出力"
+          }
+        ]
+      },
+      {
+        "name": "marking",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "fabric_width": {
+              "type": "string",
+              "title": "生地幅",
+              "default": "1100",
+              "oneOf": [
+                {
+                  "const": "900",
+                  "title": "90 cm（シングル幅）"
+                },
+                {
+                  "const": "1100",
+                  "title": "110 cm（普通幅）"
+                },
+                {
+                  "const": "1400",
+                  "title": "140 cm"
+                },
+                {
+                  "const": "1500",
+                  "title": "150 cm（ダブル幅）"
+                },
+                {
+                  "const": "custom",
+                  "title": "幅を入れる"
+                }
+              ]
+            },
+            "custom_width": {
+              "type": "number",
+              "title": "生地幅",
+              "default": 1100,
+              "unit": "mm",
+              "minimum": 600,
+              "maximum": 2000,
+              "x-solidcraft-visible-when": {
+                "field": "fabric_width",
+                "eq": "custom"
+              }
+            },
+            "one_way": {
+              "type": "boolean",
+              "title": "向きのある生地（パーツを逆さにしない）",
+              "default": false
+            },
+            "file_prefix": {
+              "type": "string",
+              "title": "ファイル名（拡張子なし。空なら skirt-marker など）",
+              "maxLength": 64
+            }
+          },
+          "title": "用尺を計算"
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Model",
+            "label": "用尺を計算"
           }
         ]
       }

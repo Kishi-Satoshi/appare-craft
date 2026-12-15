@@ -1308,3 +1308,113 @@ fn pants_draft_cleanly_at_every_size_and_near_the_limits() {
         }
     }
 }
+
+/// 用尺: 全型（タイト・A ライン・身頃・パンツ）× 7・9・11 号 × 4 幅で、実際の裁ち線を並べる。重ならない、
+/// 使える幅の中、用尺が 面積 / 幅 以上で 1 列に 1 枚ずつ並べた長さ以下。用尺の表を出す。
+#[test]
+#[ignore]
+fn marking_lays_out_every_garment_at_every_size_and_width() {
+    use pattern_core::marker::*;
+    for (n, w, h) in SIZES {
+        let skirt = SkirtMeasurements {
+            waist: w,
+            hip: h,
+            ..Default::default()
+        };
+        let bodice = BodiceMeasurements {
+            bust: pattern_core::sizes::BUST_SIZES
+                .iter()
+                .find(|(m, _)| *m == n)
+                .unwrap()
+                .1,
+            waist: w,
+            ..Default::default()
+        };
+        let pants_m = PantsMeasurements {
+            waist: w,
+            hip: h,
+            ..Default::default()
+        };
+        let a_line = ALineOptions::default();
+        let garments: Vec<(&str, Vec<Command>, Vec<&str>)> = vec![
+            (
+                "tight",
+                draft(&skirt, None, None),
+                vec!["FrontSkirt", "BackSkirt", "Waistband"],
+            ),
+            (
+                "a-line",
+                emit(
+                    &a_line_params(&skirt, &a_line, None),
+                    &a_line_skirt(&skirt, &a_line).unwrap(),
+                    None,
+                ),
+                vec!["FrontSkirt", "BackSkirt", "Waistband"],
+            ),
+            (
+                "bodice",
+                bodice_cmds(&bodice, None),
+                vec!["FrontBodice", "BackBodice"],
+            ),
+            (
+                "pants",
+                emit(
+                    &pants_params(&pants_m, None),
+                    &pants(&pants_m).unwrap(),
+                    None,
+                ),
+                vec!["FrontPants", "BackPants", "Waistband"],
+            ),
+        ];
+        for (g, mut cmds, sketches) in garments {
+            let from = cmds.len();
+            for s in &sketches {
+                cmds.push(c("sketch.inspect", json!({"sketch": s})));
+                cmds.push(export(s));
+            }
+            let r = run(&cmds, &format!("marking-{g}-{n}"), &[]);
+            let pieces: Vec<MarkerPiece> = sketches
+                .iter()
+                .enumerate()
+                .map(|(k, s)| {
+                    let (outline, grain) =
+                        cut_outline(dxf_of(&r, from + 2 * k + 1), &r[from + 2 * k]).unwrap();
+                    let (count, mirror_second) = cut_counts(s);
+                    MarkerPiece {
+                        name: s.to_string(),
+                        outline,
+                        grain,
+                        count,
+                        mirror_second,
+                    }
+                })
+                .collect();
+            let mut row = Vec::new();
+            for fabric in [900.0, 1100.0, 1400.0, 1500.0] {
+                let usable = usable_width(fabric);
+                let l = layout(&pieces, usable, false).unwrap();
+                check_layout(&l, usable).unwrap_or_else(|e| panic!("{g} {n} {fabric}: {e}"));
+                let total: f64 = l.placed.iter().map(|p| area(&p.outline)).sum();
+                // 1 列に 1 枚ずつ: 各枚の長さ方向の大きさの和（向きは地の目線で決まる）
+                let naive: f64 = l
+                    .placed
+                    .iter()
+                    .map(|p| {
+                        let xs = p.outline.iter().map(|q| q.0);
+                        xs.clone().fold(f64::NEG_INFINITY, f64::max)
+                            - xs.fold(f64::INFINITY, f64::min)
+                    })
+                    .sum::<f64>()
+                    + CELL * l.placed.len() as f64;
+                assert!(
+                    l.length >= total / usable - 1e-6 && l.length <= naive,
+                    "{g} {n} {fabric}: length {} (area bound {}, naive {naive})",
+                    l.length,
+                    total / usable
+                );
+                row.push(format!("{:.1} m", meters(l.length)));
+            }
+            println!("{g:7} size {n:2}: {}", row.join(" | "));
+        }
+    }
+}

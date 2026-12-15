@@ -221,7 +221,39 @@ impl Fabric {
 }
 
 /// パーツを使える幅 `usable_width` の生地に並べる。`one_way` なら 180° に回さない。
+///
+/// 置く順を 3 通り（面積、幅方向の大きさ、長さ方向の大きさの大きい順）試し、いちばん短いものを返す。
 pub fn layout(pieces: &[MarkerPiece], usable_width: f64, one_way: bool) -> Result<Layout, String> {
+    let mut best: Option<Layout> = None;
+    for order in 0..3 {
+        let l = layout_in_order(pieces, usable_width, one_way, order)?;
+        if best.as_ref().is_none_or(|b| l.length < b.length - 1e-9) {
+            best = Some(l);
+        }
+    }
+    best.ok_or_else(|| "並べられませんでした".to_string())
+}
+
+/// 横（長さ方向）と縦（幅方向）の大きさ。
+fn extent(pts: &[P]) -> (f64, f64) {
+    let span = |f: fn(&P) -> f64| {
+        let (lo, hi) = pts
+            .iter()
+            .map(f)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                (a.min(v), b.max(v))
+            });
+        hi - lo
+    };
+    (span(|p| p.0), span(|p| p.1))
+}
+
+fn layout_in_order(
+    pieces: &[MarkerPiece],
+    usable_width: f64,
+    one_way: bool,
+    order: u8,
+) -> Result<Layout, String> {
     let nrows = (usable_width / CELL + 1e-9).floor() as usize;
     // 1 枚ずつ: (名前, 反転, 向きごとの輪郭)
     let mut copies: Vec<(String, bool, f64, Vec<P>)> = Vec::new();
@@ -237,8 +269,13 @@ pub fn layout(pieces: &[MarkerPiece], usable_width: f64, one_way: bool) -> Resul
             copies.push((p.name.clone(), mirrored, area(&pts), pts));
         }
     }
-    // 面積の大きい順（同じなら元の順）
-    copies.sort_by(|a, b| b.2.total_cmp(&a.2));
+    // 大きい順（同じなら元の順）: 0 は面積、1 は幅方向、2 は長さ方向
+    let size_of = |c: &(String, bool, f64, Vec<P>)| match order {
+        0 => c.2,
+        1 => extent(&c.3).1,
+        _ => extent(&c.3).0,
+    };
+    copies.sort_by(|a, b| size_of(b).total_cmp(&size_of(a)));
     let mut fabric = Fabric {
         rows: vec![Vec::new(); nrows],
     };
@@ -296,6 +333,85 @@ pub fn layout(pieces: &[MarkerPiece], usable_width: f64, one_way: bool) -> Resul
         efficiency,
         placed,
     })
+}
+
+/// 点が多角形の内側（境界を除く、少し内側）にあるか。
+fn strictly_inside(p: P, poly: &[P]) -> bool {
+    let n = poly.len();
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        // 境界から 0.01 mm 以内は外とみなす
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        if (a.0 + t * dx - p.0).hypot(a.1 + t * dy - p.1) < 0.01 {
+            return false;
+        }
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) * dx / dy {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+fn cross(a: P, b: P, c: P) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+/// 2 つの線分が端以外で交わるか（接するだけは除く）。
+fn proper_cross(a: P, b: P, c: P, d: P) -> bool {
+    let (d1, d2, d3, d4) = (
+        cross(c, d, a),
+        cross(c, d, b),
+        cross(a, b, c),
+        cross(a, b, d),
+    );
+    d1 * d2 < -1e-6 && d3 * d4 < -1e-6
+}
+
+/// 置いた輪郭どうしが重ならず（接するのはよい）、すべて使える幅の中にあることを確かめる。試験用。
+pub fn check_layout(l: &Layout, usable: f64) -> Result<(), String> {
+    for p in &l.placed {
+        for q in &p.outline {
+            if !(q.0 >= -1e-9 && q.1 >= -1e-9 && q.1 <= usable + 1e-9) {
+                return Err(format!("{} out of the fabric: {q:?}", p.name));
+            }
+        }
+    }
+    for (i, a) in l.placed.iter().enumerate() {
+        for b in &l.placed[i + 1..] {
+            for q in &a.outline {
+                assert!(
+                    !strictly_inside(*q, &b.outline),
+                    "{} inside {}",
+                    a.name,
+                    b.name
+                );
+            }
+            for q in &b.outline {
+                assert!(
+                    !strictly_inside(*q, &a.outline),
+                    "{} inside {}",
+                    b.name,
+                    a.name
+                );
+            }
+            let (na, nb) = (a.outline.len(), b.outline.len());
+            for i in 0..na {
+                for j in 0..nb {
+                    if proper_cross(
+                        a.outline[i],
+                        a.outline[(i + 1) % na],
+                        b.outline[j],
+                        b.outline[(j + 1) % nb],
+                    ) {
+                        return Err(format!("{} crosses {}", a.name, b.name));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 並べた図の 1 ページの PDF（A4 横、縮小）。注記は英数字だけ。
