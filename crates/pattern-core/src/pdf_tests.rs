@@ -1,0 +1,272 @@
+use super::*;
+
+const PT_100: &str = "283.46";
+
+fn rect(x0: f64, y0: f64, w: f64, h: f64) -> Vec<(f64, f64)> {
+    vec![
+        (x0, y0),
+        (x0 + w, y0),
+        (x0 + w, y0 + h),
+        (x0, y0 + h),
+        (x0, y0),
+    ]
+}
+
+fn text(pdf: &[u8]) -> String {
+    String::from_utf8_lossy(pdf).into_owned()
+}
+
+/// ページの内容（ストリーム）を順に。
+fn streams(pdf: &[u8]) -> Vec<String> {
+    let t = text(pdf);
+    t.split(">>\nstream\n")
+        .skip(1)
+        .filter_map(|s| s.split("endstream").next())
+        .map(str::to_string)
+        .collect()
+}
+
+fn line(kind: &str, codes: &[(i32, f64)]) -> String {
+    let mut s = format!("0\n{kind}\n8\n0\n");
+    for (c, v) in codes {
+        s.push_str(&format!("{c}\n{v}\n"));
+    }
+    s
+}
+
+fn dxf(entities: &[String]) -> String {
+    format!(
+        "0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n",
+        entities.concat()
+    )
+}
+
+fn dline(a: (f64, f64), b: (f64, f64)) -> String {
+    line("LINE", &[(10, a.0), (20, a.1), (11, b.0), (21, b.1)])
+}
+
+#[test]
+fn front_skirt_tiles_to_2_by_3_pages() {
+    let (_, t) = tiled_pdf(&[rect(-10.0, -40.0, 262.5, 660.0)]);
+    assert_eq!((t.cols, t.rows), (2, 3));
+    assert!(t.pages <= 7 && t.pages >= 2, "{t:?}");
+}
+
+#[test]
+fn pdf_starts_and_ends_correctly_and_page_is_a4() {
+    let (pdf, t) = tiled_pdf(&[rect(0.0, 0.0, 50.0, 50.0)]);
+    assert!(pdf.starts_with(b"%PDF-1.4"));
+    assert!(pdf.ends_with(b"%%EOF\n"));
+    let s = text(&pdf);
+    assert!(s.contains("/MediaBox [0 0 595.28 841.89]"));
+    assert_eq!(s.matches("/Type /Page ").count(), t.pages);
+    // xref の位置が startxref と合う
+    let start: usize = s
+        .rsplit("startxref\n")
+        .next()
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(s[start..].starts_with("xref"));
+}
+
+#[test]
+fn check_square_is_100mm() {
+    let (pdf, _) = tiled_pdf(&[rect(0.0, 0.0, 50.0, 50.0)]);
+    let page = &streams(&pdf)[1];
+    assert!(
+        page.lines()
+            .any(|l| l.ends_with(" re S") && l.contains(&format!("{PT_100} {PT_100} re"))),
+        "{page}"
+    );
+    assert!(page.contains("(100 mm) Tj"));
+    assert!(page.contains("(Print at 100% / Actual size) Tj"));
+    assert!(page.contains("(1-1) Tj"));
+}
+
+#[test]
+fn first_page_is_the_page_map() {
+    let (pdf, t) = tiled_pdf(&[rect(-10.0, -40.0, 262.5, 660.0)]);
+    let map = &streams(&pdf)[0];
+    assert!(map.contains("(Page map) Tj"));
+    for c in 1..=t.cols {
+        for r in 1..=t.rows {
+            assert!(map.contains(&format!("({c}-{r}) Tj")), "missing {c}-{r}");
+        }
+    }
+}
+
+#[test]
+fn pages_without_lines_are_left_out() {
+    // L 字: 右上のタイルには線が掛からない
+    let l = vec![(0.0, 500.0), (0.0, 0.0), (350.0, 0.0)];
+    let (pdf, t) = tiled_pdf(&[l]);
+    assert_eq!((t.cols, t.rows), (2, 2));
+    assert_eq!(t.pages, 1 + 3);
+    let s = streams(&pdf);
+    assert!(!s[1..].iter().any(|p| p.contains("(2-2) Tj")));
+    assert!(!s[0].contains("(2-2) Tj"));
+}
+
+#[test]
+fn hundred_mm_line_is_283_46pt() {
+    let (pdf, _) = tiled_pdf(&[vec![(20.0, 150.0), (120.0, 150.0)]]);
+    let page = &streams(&pdf)[1];
+    let found = page.lines().any(|l| {
+        let n: Vec<f64> = l
+            .split_whitespace()
+            .filter_map(|w| w.parse().ok())
+            .collect();
+        l.ends_with(" l S") && n.len() == 4 && ((n[2] - n[0]) - 283.46).abs() < 0.01 && n[1] == n[3]
+    });
+    assert!(found, "{page}");
+}
+
+#[test]
+fn empty_input_gives_page_map_and_one_page_with_check_square_only() {
+    let (pdf, t) = tiled_pdf(&[]);
+    assert_eq!(t.pages, 2);
+    assert!(streams(&pdf)[1].contains(&format!("{PT_100} {PT_100} re")));
+}
+
+#[test]
+fn dxf_entities_joins_line_entities() {
+    let d = dxf(&[
+        dline((0.0, 0.0), (10.0, 0.0)),
+        dline((10.0, 0.0), (10.0, 5.0)),
+    ]);
+    let p = dxf_entities(&d).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].pts, vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0)]);
+    assert!(!p[0].closed);
+}
+
+#[test]
+fn dxf_entities_joins_reversed_lines() {
+    let d = dxf(&[
+        dline((0.0, 0.0), (10.0, 0.0)),
+        dline((10.0, 5.0), (10.0, 0.0)),
+    ]);
+    let p = dxf_entities(&d).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].pts.len(), 3);
+}
+
+#[test]
+fn dxf_entities_splits_at_t_junctions() {
+    let sq = [
+        dline((0.0, 0.0), (10.0, 0.0)),
+        dline((10.0, 0.0), (10.0, 10.0)),
+        dline((10.0, 10.0), (0.0, 10.0)),
+        dline((0.0, 10.0), (0.0, 0.0)),
+        dline((10.0, 0.0), (5.0, 0.0)),
+    ];
+    // 最後の線は角 (10,0) から出る短い線: その角は 3 本が集まるので連結しない
+    let p = dxf_entities(&dxf(&sq)).unwrap();
+    let closed: Vec<_> = p.iter().filter(|x| x.closed).collect();
+    let open: Vec<_> = p.iter().filter(|x| !x.closed).collect();
+    assert_eq!(closed.len(), 0, "{p:?}");
+    assert!(
+        open.iter()
+            .any(|x| x.pts.len() == 2 && x.pts.contains(&(5.0, 0.0)))
+    );
+    // 四角の 4 辺は、(10,0) で切れた 1 本の開いた線になる
+    assert!(open.iter().any(|x| x.pts.len() == 5));
+}
+
+#[test]
+fn dxf_entities_closes_a_square() {
+    let sq = [
+        dline((0.0, 0.0), (10.0, 0.0)),
+        dline((10.0, 0.0), (10.0, 10.0)),
+        dline((10.0, 10.0), (0.0, 10.0)),
+        dline((0.0, 10.0), (0.0, 0.0)),
+        dline((5.0, 5.0), (6.0, 5.0)),
+    ];
+    let p = dxf_entities(&dxf(&sq)).unwrap();
+    assert_eq!(p.len(), 2);
+    let sq = p.iter().find(|x| x.closed).unwrap();
+    assert_eq!(sq.pts.len(), 4);
+}
+
+#[test]
+fn dxf_entities_reads_arcs() {
+    let d = dxf(&[line(
+        "ARC",
+        &[(10, 0.0), (20, 0.0), (40, 10.0), (50, 0.0), (51, 90.0)],
+    )]);
+    let p = dxf_entities(&d).unwrap();
+    assert_eq!(p.len(), 1);
+    let pts = &p[0].pts;
+    let (a, b) = (pts[0], pts[pts.len() - 1]);
+    assert!((a.0 - 10.0).abs() < 1e-3 && a.1.abs() < 1e-3);
+    assert!(b.0.abs() < 1e-3 && (b.1 - 10.0).abs() < 1e-3);
+    for w in pts.windows(2) {
+        let m = ((w[0].0 + w[1].0) / 2.0, (w[0].1 + w[1].1) / 2.0);
+        assert!(10.0 - (m.0 * m.0 + m.1 * m.1).sqrt() <= 0.1);
+    }
+}
+
+#[test]
+fn dxf_entities_reads_arcs_across_zero_degrees() {
+    let d = dxf(&[line(
+        "ARC",
+        &[(10, 0.0), (20, 0.0), (40, 10.0), (50, 270.0), (51, 90.0)],
+    )]);
+    let p = dxf_entities(&d).unwrap();
+    // 270° → 360° → 90° を反時計回りに通るので、右側 (10, 0) を通る
+    assert!(
+        p[0].pts
+            .iter()
+            .any(|q| (q.0 - 10.0).abs() < 0.1 && q.1.abs() < 1.0)
+    );
+}
+
+#[test]
+fn dxf_entities_joins_lines_and_arcs_into_closed_path() {
+    // 角を丸めた四角（半径 2）
+    let e = [
+        dline((2.0, 0.0), (8.0, 0.0)),
+        line(
+            "ARC",
+            &[(10, 8.0), (20, 2.0), (40, 2.0), (50, 270.0), (51, 360.0)],
+        ),
+        dline((10.0, 2.0), (10.0, 8.0)),
+        line(
+            "ARC",
+            &[(10, 8.0), (20, 8.0), (40, 2.0), (50, 0.0), (51, 90.0)],
+        ),
+        dline((8.0, 10.0), (2.0, 10.0)),
+        line(
+            "ARC",
+            &[(10, 2.0), (20, 8.0), (40, 2.0), (50, 90.0), (51, 180.0)],
+        ),
+        dline((0.0, 8.0), (0.0, 2.0)),
+        line(
+            "ARC",
+            &[(10, 2.0), (20, 2.0), (40, 2.0), (50, 180.0), (51, 270.0)],
+        ),
+    ];
+    let p = dxf_entities(&dxf(&e)).unwrap();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].closed);
+}
+
+#[test]
+fn dxf_entities_reports_unknown_entities() {
+    let d = dxf(&[dline((0.0, 0.0), (1.0, 0.0)), line("SPLINE", &[(10, 0.0)])]);
+    assert!(dxf_entities(&d).unwrap_err().contains("SPLINE"));
+    let d = dxf(&[line("TEXT", &[(10, 0.0)])]);
+    assert!(dxf_entities(&d).unwrap_err().contains("TEXT"));
+}
+
+#[test]
+fn dxf_entities_reads_solidcraft_padding() {
+    // solidcraft の既定出力はグループコードに前置きの空白が無いが、他の書き手は "  0" のように揃える
+    let d = "  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\n0\n 10\n0.0\n 20\n0.0\n 11\n3.0\n 21\n4.0\n  0\nENDSEC\n  0\nEOF\n";
+    let p = dxf_entities(d).unwrap();
+    assert_eq!(p[0].pts, vec![(0.0, 0.0), (3.0, 4.0)]);
+}
