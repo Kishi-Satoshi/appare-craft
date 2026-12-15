@@ -1,0 +1,16 @@
+{
+  "entry": "sleeve",
+  "design": "drafted-bodice-9.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "style": "sleeve",
+        "pieces": [
+          "Sleeve"
+        ],
+        "warnings": []
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "entry": "export-pdf",
+  "design": "drafted-bodice-sleeve-9.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "file": "bodice.pdf"
+      }
+    },
+    "files": [
+      "output/bodice.pdf"
+    ]
+  }
+}

@@ -2,7 +2,7 @@
   "id": "fashion-pattern",
   "name": "型紙製図",
   "version": "0.1.0",
-  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型の型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
+  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型・袖の型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
   "capabilities": [
     "commands@0.2"
   ],
@@ -19,7 +19,8 @@
       "sketch.text",
       "sketch.finish",
       "sketch.export_dxf",
-      "sketch.inspect"
+      "sketch.inspect",
+      "document.inspect"
     ],
     "entries": [
       {
@@ -398,6 +399,59 @@
             "kind": "ribbon",
             "name": "Model",
             "label": "身頃原型を製図"
+          }
+        ]
+      },
+      {
+        "name": "sleeve",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "袖を製図",
+          "properties": {
+            "sleeve_length": {
+              "type": "number",
+              "title": "袖丈（肩先から手首）",
+              "default": 550,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "cuff_width": {
+              "type": "number",
+              "title": "袖口幅（一周）",
+              "default": 240,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "cap_ease": {
+              "type": "number",
+              "title": "袖山のいせ分",
+              "default": 10,
+              "unit": "mm",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "sleeve_hem_allowance": {
+              "type": "number",
+              "title": "袖口の折り代",
+              "default": 30,
+              "unit": "mm",
+              "minimum": 1,
+              "maximum": 60
+            },
+            "label_font": {
+              "type": "string",
+              "title": "ラベルの日本語フォント（空なら英字）",
+              "default": "",
+              "x-solidcraft-font": true
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Model",
+            "label": "袖を製図"
           }
         ]
       },
