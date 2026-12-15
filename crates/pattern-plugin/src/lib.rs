@@ -2,9 +2,10 @@
 
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
-use craft::plugin::commands;
 use craft::plugin::types::{FieldFailure, PluginError};
+use craft::plugin::{commands, files};
 use exports::craft::plugin::entry::Guest;
+use pattern_core::pdf::{dxf_entities, tiled_pdf};
 use pattern_core::{
     SIZES, SkirtMeasurements, emit, params as param_defs, tight_skirt, validate, warnings,
 };
@@ -18,6 +19,7 @@ impl Guest for Plugin {
         let reply = match entry.as_str() {
             "tight-skirt" => draft_tight_skirt(&params),
             "set-size" => set_size(&params),
+            "export-pdf" => export_pdf(&params),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }?;
         Ok(reply.to_string())
@@ -154,6 +156,70 @@ fn set_size(params: &Value) -> Result<Value, PluginError> {
     )?;
     let rows = user_params()?;
     Ok(json!({"size": size, "waist": value_of(&rows, "waist"), "hip": value_of(&rows, "hip")}))
+}
+
+/// 型紙のスケッチ（`tight_skirt` が作る順）。
+const SKETCHES: [&str; 3] = ["FrontSkirt", "BackSkirt", "Waistband"];
+
+/// 出力ファイル名の頭。許可フォルダの直下に置く普通の名前だけを受ける。
+fn file_prefix(params: &Value) -> Result<String, PluginError> {
+    let prefix = params
+        .get("file_prefix")
+        .and_then(Value::as_str)
+        .unwrap_or("skirt")
+        .trim();
+    let plain = !prefix.is_empty()
+        && prefix.chars().count() <= 64
+        && !prefix.starts_with('.')
+        && !prefix.chars().any(|c| {
+            matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+        });
+    if plain {
+        Ok(prefix.to_string())
+    } else {
+        Err(invalid(
+            "file_prefix",
+            "ファイル名は 64 文字以内で、/ \\ : * ? \" < > | を含まず、. で始まらない名前にしてください",
+        ))
+    }
+}
+
+/// 各スケッチの DXF を読み、A4 分割の実寸 PDF を許可フォルダ `output` に書く。
+fn export_pdf(params: &Value) -> Result<Value, PluginError> {
+    let prefix = file_prefix(params)?;
+    if value_of(&user_params()?, "waist").is_none() {
+        return Err(invalid(
+            "design",
+            "先に型紙を製図してください（tight-skirt）",
+        ));
+    }
+    let mut lines = Vec::new();
+    for sketch in SKETCHES {
+        let reply = run(
+            "sketch.export_dxf",
+            &json!({"sketch": sketch, "units": "mm"}),
+        )?;
+        let text = reply["dxf"]
+            .as_str()
+            .ok_or_else(|| invalid("sketch.export_dxf", "DXF の本文がありません"))?;
+        let paths =
+            dxf_entities(text).map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))?;
+        lines.extend(paths.into_iter().map(|p| {
+            let mut pts = p.pts;
+            if p.closed
+                && let Some(&first) = pts.first()
+            {
+                pts.push(first);
+            }
+            pts
+        }));
+    }
+    let (pdf, tiling) = tiled_pdf(&lines);
+    let file = format!("{prefix}.pdf");
+    files::write_file("output", &file, &pdf)?;
+    Ok(
+        json!({"file": file, "pages": tiling.pages, "cols": tiling.cols, "rows": tiling.rows, "bytes": pdf.len()}),
+    )
 }
 
 export!(Plugin);

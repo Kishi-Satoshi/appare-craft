@@ -1,0 +1,5 @@
+{
+  "entry": "export-pdf",
+  "params": {},
+  "expect": {"error": "invalid_input", "message": "先に型紙を製図してください"}
+}

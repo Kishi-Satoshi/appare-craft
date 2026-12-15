@@ -2,7 +2,7 @@
   "id": "fashion-pattern",
   "name": "型紙製図",
   "version": "0.1.0",
-  "description": "採寸値からタイトスカートの型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替える。",
+  "description": "採寸値からタイトスカートの型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF に出力する。",
   "capabilities": [
     "commands@0.2"
   ],
@@ -17,7 +17,8 @@
       "sketch.spline.fit_point",
       "sketch.offset",
       "sketch.text",
-      "sketch.finish"
+      "sketch.finish",
+      "sketch.export_dxf"
     ],
     "entries": [
       {
@@ -182,8 +183,41 @@
             "name": "Pattern"
           }
         ]
+      },
+      {
+        "name": "export-pdf",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "file_prefix": {
+              "type": "string",
+              "title": "ファイル名（拡張子なし）",
+              "default": "skirt",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Pattern"
+          }
+        ]
       }
     ],
+    "permissions": {
+      "command_groups": [
+        "file"
+      ],
+      "files": [
+        {
+          "name": "output",
+          "write": true
+        }
+      ]
+    },
     "limits": {
       "fuel": 1000000000,
       "memory_mib": 32,

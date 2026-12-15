@@ -1,0 +1,9 @@
+{
+  "entry": "export-pdf",
+  "design": "drafted-9.sc",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"file": "skirt.pdf", "pages": 13, "cols": 4, "rows": 3}},
+    "files": ["output/skirt.pdf"]
+  }
+}
