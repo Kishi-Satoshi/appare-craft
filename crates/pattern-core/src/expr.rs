@@ -45,6 +45,14 @@ impl Expr {
         }
     }
 
+    /// `min(a, b)`。SolidCraft の式の関数。
+    pub fn min(a: Expr, b: Expr) -> Expr {
+        Expr {
+            text: format!("min({}, {})", a.text, b.text),
+            value: a.value.min(b.value),
+        }
+    }
+
     /// `sqrt(a)`。中が負にならないことは呼ぶ側が `validate` で保証する。
     pub fn sqrt(self) -> Expr {
         Expr {
@@ -143,6 +151,9 @@ mod tests {
         let s = (Expr::param("a", 3.0) * Expr::param("a", 3.0) + Expr::mm(16.0)).sqrt();
         assert_eq!(s.value, 5.0);
         assert_eq!(s.text, "sqrt(((a * a) + 16))");
+        let m = Expr::min(Expr::param("a", 3.0).scale(0.4), Expr::mm(25.0));
+        assert!((m.value - 1.2).abs() < 1e-12);
+        assert_eq!(m.text, "min((a * 0.4), 25)");
     }
 
     #[test]

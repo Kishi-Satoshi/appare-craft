@@ -1195,3 +1195,116 @@ fn collar_matches_the_neckline_after_calibration() {
         assert!(paths.len() == 1 && paths[0].closed, "{what}: cut");
     }
 }
+
+/// パンツ: 7・9・11 号と検証の境界で、オフセットが 1 輪郭、役割の分からない線が無い、裁ち線が 1 本の閉じた線、
+/// 前の股ぐりが中心線の外へふくらまない（x ≤ 0.1）。
+#[test]
+#[ignore]
+fn pants_draft_cleanly_at_every_size_and_near_the_limits() {
+    use pattern_core::dxf::*;
+    let d = PantsMeasurements::default();
+    let mut cases: Vec<(PantsMeasurements, String)> = SIZES
+        .iter()
+        .map(|(n, w, h)| {
+            (
+                PantsMeasurements {
+                    waist: *w,
+                    hip: *h,
+                    ..d.clone()
+                },
+                format!("size {n}"),
+            )
+        })
+        .collect();
+    let t = 0.10 * (d.hip + d.hip_ease) + 0.12 * d.crotch_depth;
+    let need = (2.0 * 0.3 * t + 10.0).max(0.8 * 0.7 * t);
+    cases.push((
+        PantsMeasurements {
+            crotch_depth: d.hip_depth + need - d.crotch_ease + 1.0,
+            ..d.clone()
+        },
+        "shortest crotch".into(),
+    ));
+    cases.push((
+        PantsMeasurements {
+            crotch_depth: 330.0,
+            ..d.clone()
+        },
+        "deep crotch".into(),
+    ));
+    cases.push((
+        PantsMeasurements {
+            hem_width: 280.0,
+            ..d.clone()
+        },
+        "narrow hem".into(),
+    ));
+    cases.push((
+        PantsMeasurements {
+            hem_width: 480.0,
+            ..d.clone()
+        },
+        "wide hem".into(),
+    ));
+    cases.push((
+        PantsMeasurements {
+            waist: d.hip + d.hip_ease - 120.0 - d.waist_ease,
+            seam_allowance: 20.0,
+            ..d.clone()
+        },
+        "smallest hip-waist difference, widest allowance".into(),
+    ));
+    for (i, (m, what)) in cases.iter().enumerate() {
+        validate_pants(m).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let mut cmds = emit(&pants_params(m, None), &pants(m).unwrap(), None);
+        let from = cmds.len();
+        for n in ["FrontPants", "BackPants"] {
+            cmds.push(c("sketch.inspect", json!({"sketch": n})));
+            cmds.push(export(n));
+        }
+        let r = run(&cmds, &format!("pants-{i}"), &[]);
+        for (cmd, res) in cmds
+            .iter()
+            .zip(&r)
+            .filter(|(c, _)| c.command == "sketch.offset")
+        {
+            assert_eq!(
+                res["sides"].as_array().unwrap().len(),
+                1,
+                "{what}: {}",
+                cmd.params
+            );
+        }
+        let t = 0.10 * (m.hip + m.hip_ease) + 0.12 * m.crotch_depth;
+        let ef = 0.3 * t;
+        let yc = m.length - m.crotch_depth - m.crotch_ease;
+        for k in 0..2 {
+            let ents = read_entities(dxf_of(&r, from + 2 * k + 1)).unwrap();
+            let layers = assign_layers(&ents, &curve_ends(&r[from + 2 * k]));
+            let piece: Vec<_> = ents.into_iter().zip(layers).collect();
+            assert!(
+                piece.iter().all(|(_, l)| *l != Layer::Unknown),
+                "{what}: UNKNOWN in {k}"
+            );
+            let cut: Vec<_> = piece
+                .iter()
+                .filter(|(_, l)| *l == Layer::Cut)
+                .cloned()
+                .collect();
+            let paths = pattern_core::pdf::dxf_entities(&write_dxf(&cut, &[]).unwrap()).unwrap();
+            assert!(paths.len() == 1 && paths[0].closed, "{what}: piece {k} cut");
+            if k == 0 {
+                let dx = ef + 20.0;
+                let maxx = piece
+                    .iter()
+                    .filter(|(_, l)| *l == Layer::Stitch)
+                    .flat_map(|(e, _)| ent_points(e))
+                    .filter(|p| p.1 > yc + 0.5 && p.1 < yc + 2.0 * ef - 0.5 && p.0 < dx + 20.0)
+                    .map(|p| p.0 - dx)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                eprintln!("{what}: front crotch max x {maxx:.3}");
+                assert!(maxx <= 0.1, "{what}: front crotch bulges to {maxx}");
+            }
+        }
+    }
+}
