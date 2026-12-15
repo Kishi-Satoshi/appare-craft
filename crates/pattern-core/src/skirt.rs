@@ -19,7 +19,8 @@ pub struct SkirtMeasurements {
     pub seam_allowance: f64,
     pub hem_allowance: f64,
     pub belt_width: f64,
-    /// 脇の曲線の中間点を外へ動かす量（R5）。
+    /// 脇の曲線の中間点を外へ動かす量（R5）。上限 0.04 × D は、脇の線がヒップ線より外へふくらまない範囲
+    /// （solidcraft-cli 0.65.0 で 0.044 × D から 0.003 mm はみ出した）。
     pub side_curve_adj: f64,
     /// ウエスト線の中間点を上へ動かす量（R5）。
     pub waist_curve_adj: f64,
@@ -105,13 +106,13 @@ pub fn validate(m: &SkirtMeasurements) -> Result<(), (String, String)> {
         ));
     }
     let d = m.d();
-    if m.side_curve_adj < -0.2 * d || m.side_curve_adj > 0.05 * d {
+    if m.side_curve_adj < -0.2 * d || m.side_curve_adj > 0.04 * d {
         return Err(err(
             "side_curve_adj",
             format!(
                 "脇の曲線の調整は {:.1}〜{:.1} mm にしてください",
                 -0.2 * d,
-                0.05 * d
+                0.04 * d
             ),
         ));
     }

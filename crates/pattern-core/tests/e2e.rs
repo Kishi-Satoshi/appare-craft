@@ -1,0 +1,338 @@
+//! solidcraft-cli を使う通し試験。
+//!
+//! `SOLIDCRAFT_CLI=<solidcraft-cli の実行ファイル> cargo test -p pattern-core -- --ignored`
+//!
+//! pip の `solidcraft` は Python の入口で、試験が並列に呼ぶと止まったままになることがあった。
+//! 実行ファイル（例 `~/.cache/solidcraft/cli/0.65.0/solidcraft-cli`）を指定する。
+
+use pattern_core::*;
+use serde_json::{Value, json};
+use std::process::Command as Proc;
+
+fn cli() -> String {
+    std::env::var("SOLIDCRAFT_CLI").unwrap_or_else(|_| {
+        panic!("SOLIDCRAFT_CLI is not set: point it at solidcraft-cli (e.g. `$(which solidcraft)`) to run these tests")
+    })
+}
+
+fn c(command: &str, params: Value) -> Command {
+    Command {
+        command: command.into(),
+        params,
+    }
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("pattern-e2e-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// スクリプトを流し、各ステップの返り値を返す。`extra` は `run` に足す引数。
+fn run(cmds: &[Command], name: &str, extra: &[&str]) -> Vec<Value> {
+    let dir = scratch(name);
+    let script = dir.join("script.json");
+    std::fs::write(&script, script_json(cmds)).unwrap();
+    let out = Proc::new(cli())
+        .arg("run")
+        .arg(&script)
+        .arg("--results")
+        .args(extra)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn draft(m: &SkirtMeasurements, size: Option<&str>, font: Option<&str>) -> Vec<Command> {
+    emit(&params(m, size), &tight_skirt(m).unwrap(), font)
+}
+
+fn export(sketch: &str) -> Command {
+    c(
+        "sketch.export_dxf",
+        json!({"sketch": sketch, "units": "mm"}),
+    )
+}
+
+/// DXF の LINE と ARC の範囲（ARC は 1° ごとに点を取る）: (xmin, xmax, ymin, ymax)。
+fn dxf_bbox(text: &str) -> (f64, f64, f64, f64) {
+    let pts = dxf_points(text);
+    let f = |sel: fn(&(f64, f64)) -> f64, init: f64, op: fn(f64, f64) -> f64| {
+        pts.iter().map(sel).fold(init, op)
+    };
+    (
+        f(|p| p.0, f64::MAX, f64::min),
+        f(|p| p.0, f64::MIN, f64::max),
+        f(|p| p.1, f64::MAX, f64::min),
+        f(|p| p.1, f64::MIN, f64::max),
+    )
+}
+
+fn entities(text: &str) -> Vec<(String, Vec<(i32, f64)>)> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let mut out: Vec<(String, Vec<(i32, f64)>)> = Vec::new();
+    let mut inside = false;
+    for pair in lines.chunks(2) {
+        let [code, value] = pair else { break };
+        let code: i32 = code.parse().unwrap_or(-1);
+        if code == 2 && *value == "ENTITIES" {
+            inside = true;
+        } else if inside && code == 0 {
+            if *value == "ENDSEC" {
+                break;
+            }
+            out.push((value.to_string(), Vec::new()));
+        } else if inside
+            && let Some(e) = out.last_mut()
+            && let Ok(v) = value.parse()
+        {
+            e.1.push((code, v));
+        }
+    }
+    out
+}
+
+fn dxf_points(text: &str) -> Vec<(f64, f64)> {
+    let mut pts = Vec::new();
+    for (kind, codes) in entities(text) {
+        let g = |k: i32| {
+            codes
+                .iter()
+                .find(|(c, _)| *c == k)
+                .map(|(_, v)| *v)
+                .unwrap_or(0.0)
+        };
+        match kind.as_str() {
+            "LINE" => pts.extend([(g(10), g(20)), (g(11), g(21))]),
+            "ARC" => {
+                let (a0, mut a1) = (g(50), g(51));
+                if a1 < a0 {
+                    a1 += 360.0;
+                }
+                let n = (a1 - a0).ceil().max(1.0) as usize;
+                for i in 0..=n {
+                    let t = (a0 + (a1 - a0) * i as f64 / n as f64).to_radians();
+                    pts.push((g(10) + g(40) * t.cos(), g(20) + g(40) * t.sin()));
+                }
+            }
+            other => panic!("unexpected DXF entity {other}"),
+        }
+    }
+    pts
+}
+
+fn dxf_of(results: &[Value], i: usize) -> &str {
+    results[i]["dxf"].as_str().unwrap()
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+#[test]
+#[ignore]
+fn script_runs_and_every_piece_has_one_cut_profile() {
+    let m = SkirtMeasurements::default();
+    let mut cmds = draft(&m, Some("9"), None);
+    for n in ["FrontSkirt", "BackSkirt", "Waistband"] {
+        cmds.push(c("sketch.edit", json!({"sketch": n})));
+        cmds.push(c("sketch.solve", json!({})));
+        cmds.push(c("sketch.finish", json!({})));
+    }
+    let r = run(&cmds, "solve", &[]);
+    for i in [cmds.len() - 8, cmds.len() - 5, cmds.len() - 2] {
+        assert_eq!(r[i]["status"], "solved", "{}", r[i]);
+        assert_eq!(r[i]["failing"], json!([]), "{}", r[i]);
+    }
+    // 縫い代は元線の輪郭だけに掛かる: 各スケッチのオフセットが 1 つの輪郭
+    for (cmd, res) in cmds
+        .iter()
+        .zip(&r)
+        .filter(|(c, _)| c.command == "sketch.offset")
+    {
+        assert_eq!(res["sides"].as_array().unwrap().len(), 1, "{}", cmd.params);
+    }
+}
+
+#[test]
+#[ignore]
+fn dxf_is_true_scale_and_follows_hip() {
+    let m = SkirtMeasurements::default();
+    let mut cmds = draft(&m, Some("9"), None);
+    cmds.push(export("FrontSkirt"));
+    cmds.push(c(
+        "parameters.change",
+        json!({"name": "hip", "expression": "950 mm"}),
+    ));
+    cmds.push(export("FrontSkirt"));
+    let r = run(&cmds, "hip", &[]);
+    let n = cmds.len();
+    let (x0, x1, y0, y1) = dxf_bbox(dxf_of(&r, n - 3));
+    assert!(near(x1 - x0, 262.5, 0.01), "width {}", x1 - x0);
+    // 高さ: 裾の折り代 40 + 丈 600 + 脇の上端 10 + 縫い代 10。上端は縫い代の丸い角の頂点で、
+    // ウエスト線が中心へ下がるぶん 610 + 10 よりわずかに低い。
+    assert!(near(y0, -40.0, 0.01), "bottom {y0}");
+    assert!(near(y1 - y0, 660.0, 0.05), "height {}", y1 - y0);
+    let (x0, x1, ..) = dxf_bbox(dxf_of(&r, n - 1));
+    assert!(
+        near(x1 - x0, 272.5, 0.01),
+        "width after hip change {}",
+        x1 - x0
+    );
+}
+
+/// ラベルだけを別のスケッチに置いたときの範囲。
+fn label_bbox(
+    m: &SkirtMeasurements,
+    font: Option<&str>,
+    piece: usize,
+    name: &str,
+) -> (f64, f64, f64, f64) {
+    let all = draft(m, Some("7"), font);
+    let texts: Vec<_> = all
+        .iter()
+        .filter(|c| c.command == "sketch.text")
+        .cloned()
+        .collect();
+    let mut cmds: Vec<Command> = all
+        .into_iter()
+        .filter(|c| c.command == "parameters.add")
+        .collect();
+    cmds.push(c(
+        "sketch.create",
+        json!({"plane": "XY", "name": "LabelOnly"}),
+    ));
+    cmds.push(texts[piece].clone());
+    cmds.push(c("sketch.finish", json!({})));
+    cmds.push(export("LabelOnly"));
+    let r = run(&cmds, &format!("label-{name}"), &[]);
+    dxf_bbox(dxf_of(&r, cmds.len() - 1))
+}
+
+fn assert_labels_inside(font: Option<&str>) {
+    let m = SkirtMeasurements {
+        waist: 610.0,
+        hip: 870.0,
+        ..Default::default()
+    };
+    let pieces = tight_skirt(&m).unwrap();
+    for (i, piece) in pieces.iter().enumerate() {
+        let (lx0, lx1, ly0, ly1) = label_bbox(&m, font, i, &format!("{i}-{}", font.is_some()));
+        // 出来上がり線の範囲。身頃は脇が上で内へ入るので、幅はいちばん狭いウエストの脇端までで見る。
+        let pts: Vec<_> = piece
+            .paths
+            .iter()
+            .filter(|p| p.role == Role::Stitch)
+            .flat_map(|p| match &p.curve {
+                Curve::Polyline { pts, .. } | Curve::Spline { pts } => pts.clone(),
+            })
+            .collect();
+        let xmin = pts.iter().map(|p| p.x.value).fold(f64::MAX, f64::min);
+        let ymin = pts.iter().map(|p| p.y.value).fold(f64::MAX, f64::min);
+        let ymax = pts.iter().map(|p| p.y.value).fold(f64::MIN, f64::max);
+        let xmax = if i < 2 {
+            pts.iter()
+                .filter(|p| p.y.value > ymax - 15.0)
+                .map(|p| p.x.value)
+                .fold(f64::MIN, f64::max)
+        } else {
+            pts.iter().map(|p| p.x.value).fold(f64::MIN, f64::max)
+        };
+        assert!(
+            lx0 > xmin && lx1 < xmax && ly0 > ymin && ly1 < ymax,
+            "{} label ({lx0:.1}..{lx1:.1}, {ly0:.1}..{ly1:.1}) outside ({xmin:.1}..{xmax:.1}, {ymin:.1}..{ymax:.1})",
+            piece.name
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn labels_stay_inside_the_stitch_line_at_size_7() {
+    assert_labels_inside(None);
+    match std::env::var("PATTERN_JA_FONT") {
+        Ok(font) if !font.is_empty() => assert_labels_inside(Some(&font)),
+        _ => eprintln!(
+            "skipped the Japanese half: set PATTERN_JA_FONT to an installed Japanese font family"
+        ),
+    }
+}
+
+#[test]
+#[ignore]
+fn seam_allowance_change_moves_cut_line_only() {
+    let m = SkirtMeasurements::default();
+    let mut cmds = draft(&m, Some("9"), None);
+    cmds.push(c(
+        "parameters.change",
+        json!({"name": "seam_allowance", "expression": "15 mm"}),
+    ));
+    cmds.push(export("FrontSkirt"));
+    let r = run(&cmds, "seam", &[]);
+    let text = dxf_of(&r, cmds.len() - 1);
+    let (x0, x1, y0, _) = dxf_bbox(text);
+    assert!(near(x1 - x0, 272.5, 0.01), "width {}", x1 - x0);
+    // 裾の折り代は hem_allowance のまま（元線の裾が 25 上がり、縫い代が 15 になる）
+    assert!(near(y0, -40.0, 0.01), "bottom {y0}");
+    // 出来上がり線の裾 (0,0)-(242.5,0) は動かない
+    let hem = entities(text).into_iter().any(|(k, c)| {
+        let g = |n: i32| {
+            c.iter()
+                .find(|(k, _)| *k == n)
+                .map(|(_, v)| *v)
+                .unwrap_or(f64::NAN)
+        };
+        k == "LINE"
+            && near(g(20), 0.0, 1e-6)
+            && near(g(21), 0.0, 1e-6)
+            && near((g(11) - g(10)).abs(), 242.5, 1e-6)
+    });
+    assert!(hem, "stitch hem line moved");
+}
+
+#[test]
+#[ignore]
+fn side_line_stays_inside_wf_at_the_adjustment_limit() {
+    let d = (910.0 + 40.0) / 4.0 - (640.0 + 10.0) / 4.0;
+    let m = SkirtMeasurements {
+        side_curve_adj: 0.04 * d,
+        ..Default::default()
+    };
+    let mut cmds = draft(&m, Some("9"), None);
+    cmds.push(export("FrontSkirt"));
+    let r = run(&cmds, "adj", &[]);
+    let (x0, x1, ..) = dxf_bbox(dxf_of(&r, cmds.len() - 1));
+    assert!(near(x1 - x0, 262.5, 0.01), "width {}", x1 - x0);
+}
+
+#[test]
+#[ignore]
+fn measurements_survive_save_and_reopen() {
+    let m = SkirtMeasurements::default();
+    let mut cmds = draft(&m, Some("9"), None);
+    cmds.push(c(
+        "parameters.change",
+        json!({"name": "hip", "expression": "950 mm"}),
+    ));
+    let saved = scratch("save").join("skirt.sc");
+    run(&cmds, "save", &["--save", saved.to_str().unwrap()]);
+    let check = vec![
+        c("parameters.list", json!({"filter": "user"})),
+        export("FrontSkirt"),
+    ];
+    let r = run(&check, "reopen", &["--in", saved.to_str().unwrap()]);
+    let hip = r[0]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "hip")
+        .unwrap();
+    assert_eq!(hip["value"], 950.0);
+    let (x0, x1, ..) = dxf_bbox(dxf_of(&r, 1));
+    assert!(near(x1 - x0, 272.5, 0.01), "width after reopen {}", x1 - x0);
+}
