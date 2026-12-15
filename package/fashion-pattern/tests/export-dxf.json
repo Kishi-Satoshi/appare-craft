@@ -1,0 +1,22 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-9.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "size": "9",
+        "files": [
+          "skirt-9-FrontSkirt.dxf",
+          "skirt-9-BackSkirt.dxf",
+          "skirt-9-Waistband.dxf"
+        ]
+      }
+    },
+    "files": [
+      "output/skirt-9-FrontSkirt.dxf",
+      "output/skirt-9-BackSkirt.dxf",
+      "output/skirt-9-Waistband.dxf"
+    ]
+  }
+}

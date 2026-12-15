@@ -1,0 +1,13 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-9.sc",
+  "params": {},
+  "grants": {
+    "command_groups": [
+      "file"
+    ]
+  },
+  "expect": {
+    "error": "permission_denied"
+  }
+}

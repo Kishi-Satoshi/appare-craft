@@ -1,0 +1,9 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-custom.sc",
+  "params": {"file_prefix": "mine"},
+  "expect": {
+    "reply": {"result": {"size": "custom"}},
+    "files": ["output/mine-custom-FrontSkirt.dxf", "output/mine-custom-BackSkirt.dxf", "output/mine-custom-Waistband.dxf"]
+  }
+}
