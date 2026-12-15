@@ -1,0 +1,11 @@
+{
+  "entry": "sleeve",
+  "design": "drafted-bodice-9.sc",
+  "params": {
+    "cuff_width": 324.4
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "袖口幅は 120〜321"
+  }
+}

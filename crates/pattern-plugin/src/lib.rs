@@ -5,13 +5,16 @@ wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 use craft::plugin::types::{FieldFailure, PluginError};
 use craft::plugin::{commands, files};
 use exports::craft::plugin::entry::Guest;
-use pattern_core::dxf::{Layer, Text, assign_layers, curve_ends, read_entities, write_dxf};
+use pattern_core::dxf::{
+    Layer, Text, assign_layers, curve_ends, read_entities, stitch_spline_length, write_dxf,
+};
 use pattern_core::pdf::{dxf_entities, tiled_pdf};
 use pattern_core::sizes::BUST_SIZES;
 use pattern_core::{
-    ALineOptions, BodiceMeasurements, SIZES, SkirtMeasurements, a_line_params, a_line_skirt,
-    bodice_block, bodice_params, emit, params as param_defs, tight_skirt, validate,
-    validate_bodice, warnings, warnings_bodice,
+    ALineOptions, BodiceMeasurements, Expr, SIZES, SkirtMeasurements, SleeveOptions, a_line_params,
+    a_line_skirt, bodice_block, bodice_params, cap_adjust_secant, cap_adjust_step, emit,
+    params as param_defs, sleeve_params, sleeve_piece, tight_skirt, validate, validate_bodice,
+    validate_sleeve, warnings, warnings_bodice,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +27,7 @@ impl Guest for Plugin {
             "tight-skirt" => draft_skirt(&params, false),
             "a-line-skirt" => draft_skirt(&params, true),
             "bodice-block" => draft_bodice(&params),
+            "sleeve" => draft_sleeve(&params),
             "set-size" => set_size(&params),
             "export-pdf" => export_pdf(&params),
             "export-dxf" => export_dxf(&params),
@@ -180,7 +184,10 @@ const NOT_DRAFTED: &str =
 #[derive(Clone, Copy, PartialEq)]
 enum Garment {
     Skirt,
-    Bodice,
+    /// 身頃原型。`sleeve` は袖も製図済み（`sleeve_length` がある）。
+    Bodice {
+        sleeve: bool,
+    },
 }
 
 impl Garment {
@@ -188,7 +195,9 @@ impl Garment {
     fn of(rows: &[(String, f64)]) -> Option<Garment> {
         value_of(rows, "waist")?;
         Some(if value_of(rows, "bust").is_some() {
-            Garment::Bodice
+            Garment::Bodice {
+                sleeve: value_of(rows, "sleeve_length").is_some(),
+            }
         } else {
             Garment::Skirt
         })
@@ -198,7 +207,8 @@ impl Garment {
     fn sketches(self) -> &'static [&'static str] {
         match self {
             Garment::Skirt => &["FrontSkirt", "BackSkirt", "Waistband"],
-            Garment::Bodice => &["FrontBodice", "BackBodice"],
+            Garment::Bodice { sleeve: false } => &["FrontBodice", "BackBodice"],
+            Garment::Bodice { sleeve: true } => &["FrontBodice", "BackBodice", "Sleeve"],
         }
     }
 
@@ -206,7 +216,27 @@ impl Garment {
     fn default_prefix(self) -> &'static str {
         match self {
             Garment::Skirt => "skirt",
-            Garment::Bodice => "bodice",
+            Garment::Bodice { .. } => "bodice",
+        }
+    }
+
+    /// 型紙のスケッチがすべてデザインにあるか確かめる（本体のコマンドの失敗は捕まえられないので先に調べる）。
+    fn require_sketches(self) -> Result<(), PluginError> {
+        let doc = run("document.inspect", &json!({}))?;
+        let names: Vec<&str> = doc["sketches"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|s| s["name"].as_str()).collect())
+            .unwrap_or_default();
+        match self.sketches().iter().find(|n| !names.contains(n)) {
+            None => Ok(()),
+            Some(&"Sleeve") => Err(invalid(
+                "design",
+                "袖のスケッチ（Sleeve）がありません。袖のパラメータ（sleeve_ で始まるもの）が残っています",
+            )),
+            Some(n) => Err(invalid(
+                "design",
+                format!("型紙のスケッチ `{n}` がありません"),
+            )),
         }
     }
 }
@@ -257,27 +287,39 @@ fn set_size(params: &Value) -> Result<Value, PluginError> {
                 "warnings": warning_list(&m),
             }))
         }
-        Garment::Bodice => {
-            let mut m = BodiceMeasurements::default();
-            for (name, slot) in m.fields_mut() {
-                if let Some(v) = value_of(&rows, name) {
-                    *slot = v;
-                }
-            }
+        g @ Garment::Bodice { sleeve } => {
+            let mut m = bodice_of(&rows);
             m.waist = table_value(&rows, &size, "waist")?;
             m.bust = table_value(&rows, &size, "bust")?;
             validate_bodice(&m).map_err(|(f, r)| refused(f, r))?;
+            let (o, k) = sleeve_of(&rows);
+            if sleeve {
+                g.require_sketches()?;
+                validate_sleeve(&m, &o, k).map_err(|(f, r)| refused(f, r))?;
+            }
             run(
                 "parameters.change",
                 &json!({"changes": {"waist": format!("size{size}_waist"), "bust": format!("size{size}_bust")}}),
             )?;
+            let mut warnings = bodice_warning_list(&m);
+            let fit = if sleeve {
+                let fit = fit_cap(&m, &o, k, &refused)?;
+                warnings.extend(fit.warning(&o));
+                Some(fit)
+            } else {
+                None
+            };
             let rows = user_params()?;
-            Ok(json!({
+            let mut reply = json!({
                 "size": size,
                 "waist": value_of(&rows, "waist"),
                 "bust": value_of(&rows, "bust"),
-                "warnings": bodice_warning_list(&m),
-            }))
+                "warnings": warnings,
+            });
+            if let Some(fit) = fit {
+                reply["cap_ease_actual"] = json!(fit.actual(&o));
+            }
+            Ok(reply)
         }
     }
 }
@@ -324,6 +366,142 @@ fn draft_bodice(params: &Value) -> Result<Value, PluginError> {
         "measurements": {"bust": m.bust, "waist": m.waist},
         "commands": cmds.len(),
         "warnings": bodice_warning_list(&m),
+    }))
+}
+
+/// デザインのパラメータから読んだ身頃の採寸値（無い項目は既定値）。
+fn bodice_of(rows: &[(String, f64)]) -> BodiceMeasurements {
+    let mut m = BodiceMeasurements::default();
+    for (name, slot) in m.fields_mut() {
+        if let Some(v) = value_of(rows, name) {
+            *slot = v;
+        }
+    }
+    m
+}
+
+/// デザインのパラメータから読んだ袖の設定と `sleeve_cap_adjust`（無い項目は既定値、k は 0）。
+fn sleeve_of(rows: &[(String, f64)]) -> (SleeveOptions, f64) {
+    let mut o = SleeveOptions::default();
+    for (name, slot) in o.fields_mut() {
+        if let Some(v) = value_of(rows, name) {
+            *slot = v;
+        }
+    }
+    (o, value_of(rows, "sleeve_cap_adjust").unwrap_or(0.0))
+}
+
+/// 出来上がり線のスプラインの長さ（`fit_points` 個の通過点のもの）を、そのスケッチの DXF から測る。
+fn spline_length(sketch: &str, fit_points: usize) -> Result<f64, PluginError> {
+    let inspect = run("sketch.inspect", &json!({"sketch": sketch}))?;
+    let dxf = sketch_dxf(sketch)?;
+    stitch_spline_length(&inspect, &dxf, fit_points)
+        .map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))
+}
+
+/// 袖山を合わせた結果。`residual` は (袖山 − 袖ぐり) − cap_ease（mm）。
+struct CapFit {
+    k: f64,
+    residual: f64,
+}
+
+impl CapFit {
+    fn actual(&self, o: &SleeveOptions) -> f64 {
+        ((o.cap_ease + self.residual) * 100.0).round() / 100.0
+    }
+
+    fn warning(&self, o: &SleeveOptions) -> Option<Value> {
+        (self.residual.abs() > 1.0).then(|| {
+            json!({"field": "cap_ease", "reason": format!(
+                "袖山と袖ぐりの差が {} mm になりました（いせ分 {} mm から 1 mm 以上ずれています）",
+                Expr::mm(self.actual(o)).text,
+                Expr::mm(o.cap_ease).text
+            )})
+        })
+    }
+}
+
+fn set_cap_adjust(k: f64) -> Result<(), PluginError> {
+    run(
+        "parameters.change",
+        &json!({"changes": {"sleeve_cap_adjust": format!("{k:.6} mm")}}),
+    )?;
+    Ok(())
+}
+
+/// 袖山の曲線の長さ − 袖ぐり（前 + 後ろ）が `cap_ease` になるよう `sleeve_cap_adjust` を合わせる。`k` は今の値。
+/// 1 回目は傾き −1.96 で直し、残差が 0.5 mm を超えたら割線法でもう 1 回直す。補正で袖幅が変わるので、
+/// 新しい k を書き込む前に検証し、通らなければ `refuse` のエラーを返す（実行は丸ごと取り消される）。
+fn fit_cap(
+    m: &BodiceMeasurements,
+    o: &SleeveOptions,
+    k: f64,
+    refuse: &dyn Fn(String, String) -> PluginError,
+) -> Result<CapFit, PluginError> {
+    let armhole = spline_length("FrontBodice", 4)? + spline_length("BackBodice", 4)?;
+    let residual = |cap: f64| cap - armhole - o.cap_ease;
+    let apply = |k: f64| -> Result<f64, PluginError> {
+        validate_sleeve(m, o, k).map_err(|(f, r)| refuse(f, r))?;
+        set_cap_adjust(k)?;
+        Ok(residual(spline_length("Sleeve", 7)?))
+    };
+    let r0 = residual(spline_length("Sleeve", 7)?);
+    let k1 = cap_adjust_step(k, r0);
+    let r1 = apply(k1)?;
+    if r1.abs() <= 0.5 {
+        return Ok(CapFit {
+            k: k1,
+            residual: r1,
+        });
+    }
+    let k2 = cap_adjust_secant(k, r0, k1, r1);
+    let r2 = apply(k2)?;
+    Ok(CapFit {
+        k: k2,
+        residual: r2,
+    })
+}
+
+/// 身頃原型を製図したデザインに袖を足す。
+fn draft_sleeve(params: &Value) -> Result<Value, PluginError> {
+    let rows = user_params()?;
+    match Garment::of(&rows) {
+        Some(Garment::Bodice { sleeve: false }) => {}
+        Some(Garment::Bodice { sleeve: true }) => {
+            return Err(invalid(
+                "design",
+                "すでに袖を製図済みです。サイズ変更は set-size を使ってください",
+            ));
+        }
+        _ => return Err(invalid("design", "先に身頃原型を製図してください")),
+    }
+    let m = bodice_of(&rows);
+    let mut o = SleeveOptions::default();
+    for (name, slot) in o.fields_mut() {
+        match params.get(name) {
+            None | Some(Value::Null) => {}
+            Some(v) => {
+                *slot = v
+                    .as_f64()
+                    .ok_or_else(|| invalid(name, "数値を入れてください"))?
+            }
+        }
+    }
+    validate_sleeve(&m, &o, 0.0).map_err(|(field, reason)| invalid(&field, reason))?;
+    let piece = sleeve_piece(&m, &o, 0.0).map_err(|(field, reason)| invalid(&field, reason))?;
+    let font = params.get("label_font").and_then(Value::as_str);
+    let cmds = emit(&sleeve_params(&m, &o, 0.0), &[piece], font);
+    for c in &cmds {
+        run(&c.command, &c.params)?;
+    }
+    let fit = fit_cap(&m, &o, 0.0, &|field, reason| invalid(&field, reason))?;
+    Ok(json!({
+        "style": "sleeve",
+        "pieces": ["Sleeve"],
+        "commands": cmds.len(),
+        "cap_ease_actual": fit.actual(&o),
+        "sleeve_cap_adjust": (fit.k * 1000.0).round() / 1000.0,
+        "warnings": fit.warning(&o).into_iter().collect::<Vec<_>>(),
     }))
 }
 
@@ -375,10 +553,13 @@ fn drafted() -> Result<(String, Garment), PluginError> {
         .unwrap_or("custom")
         .to_string();
     let garment = if has("bust") {
-        Garment::Bodice
+        Garment::Bodice {
+            sleeve: has("sleeve_length"),
+        }
     } else {
         Garment::Skirt
     };
+    garment.require_sketches()?;
     Ok((size, garment))
 }
 

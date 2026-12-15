@@ -1,0 +1,9 @@
+{
+  "entry": "sleeve",
+  "design": "drafted-bodice-sleeve-9.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "すでに袖を製図済み"
+  }
+}

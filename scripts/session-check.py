@@ -196,6 +196,83 @@ def main():
           "bodice export-dxf roles: %s" % r[dxf]["body"])
     check(all(not r[u]["error"] for u in undos) and params_of(r[after]) == {},
           "two undos remove the bodice draft: %s" % [r[u]["body"] for u in undos])
+
+    # 袖: 身頃 → 袖 → 2 回目の袖は拒否（何も変えない）→ set-size 7 → export-pdf → export-dxf →
+    # 元に戻す 2 回（set-size、袖の順）で袖だけ消える
+    s = Session()
+    install(s)
+    entry(s, "bodice-block", {})
+    sleeve = entry(s, "sleeve", {})
+    after_sleeve = s.call("parameters.list", {"filter": "user"})
+    again = entry(s, "sleeve", {"sleeve_length": 600})
+    after_again = s.call("parameters.list", {"filter": "user"})
+    to7 = entry(s, "set-size", {"size": "7"})
+    pdf = entry(s, "export-pdf", {})
+    dxf = entry(s, "export-dxf", {"style": "roles"})
+    undos = [s.call("edit.undo", {}) for _ in range(2)]
+    after = s.call("parameters.list", {"filter": "user"})
+    doc = s.call("document.inspect", {})
+    r = s.run()
+
+    def result(i):
+        b = r[i]["body"]
+        return b.get("result") if isinstance(b, dict) and not r[i]["error"] else b
+
+    res = result(sleeve)
+    check(isinstance(res, dict) and res["style"] == "sleeve" and abs(res["cap_ease_actual"] - 10) <= 1
+          and res["warnings"] == [] and res["commands"] <= 200, "sleeve drafts, cap ease 10 +-1: %s" % res)
+    check(r[again]["error"] and "すでに袖を製図済み" in str(r[again]["body"])
+          and params_of(r[after_again]) == params_of(r[after_sleeve]),
+          "second sleeve is refused and changes nothing: %s" % r[again]["body"])
+    res = result(to7)
+    check(isinstance(res, dict) and res["bust"] == 800 and abs(res["cap_ease_actual"] - 10) <= 1,
+          "set-size 7 recalibrates the sleeve: %s" % res)
+    check(not r[pdf]["error"], "bodice + sleeve export-pdf: %s" % result(pdf))
+    res = result(dxf)
+    check(isinstance(res, dict) and res["layers"]["UNKNOWN"] == 0 and "bodice-7-Sleeve.dxf" in res["files"]
+          and os.path.exists(os.path.join(OUT, "bodice-7-Sleeve.dxf")),
+          "bodice + sleeve export-dxf roles: %s" % res)
+    p = params_of(r[after])
+    sketches = [k["name"] for k in r[doc]["body"]["sketches"]]
+    check(all(not r[u]["error"] for u in undos) and "bust" in p
+          and not any(n.startswith("sleeve_") or n == "cuff_width" for n in p)
+          and sketches == ["FrontBodice", "BackBodice"],
+          "two undos remove set-size and then only the sleeve: %s" % sketches)
+
+    # 身頃の境界の採寸値でも袖山が合う（いせ分 0 と 30）
+    d_bust, d_ease, d_neck = 830, 100, 370
+    bw = (d_bust + d_ease) / 4 - 5
+    narrow = 2 * (d_neck / (2 * 3.141592653589793) + 10 + 40) + 0.1
+    cases = [
+        ({"size": "custom", "bust": d_bust, "waist": 640, "shoulder_width": 2 * (bw - 25)}, {"cap_ease": 30}),
+        ({"size": "custom", "bust": d_bust, "waist": 640, "back_length": d_bust / 4 + 121,
+          "shoulder_width": narrow}, {"cap_ease": 0}),
+    ]
+    for body_params, sleeve_params in cases:
+        s = Session()
+        install(s)
+        b = entry(s, "bodice-block", body_params)
+        sl = entry(s, "sleeve", sleeve_params)
+        r = s.run()
+        res = result(sl)
+        check(not r[b]["error"] and isinstance(res, dict)
+              and abs(res["cap_ease_actual"] - sleeve_params["cap_ease"]) <= 1 and res["warnings"] == [],
+              "sleeve at bodice limits %s %s: %s" % (body_params, sleeve_params, res))
+
+    # 袖のスケッチを消すと、出力は分かる理由で断る
+    s = Session()
+    install(s)
+    entry(s, "bodice-block", {})
+    entry(s, "sleeve", {})
+    gone = s.call("timeline.delete", {"feature": "Sleeve"})
+    dxf = entry(s, "export-dxf", {})
+    resize = entry(s, "set-size", {"size": "11"})
+    r = s.run()
+    check(not r[gone]["error"], "Sleeve sketch deleted: %s" % r[gone]["body"])
+    check(r[dxf]["error"] and "袖のスケッチ" in str(r[dxf]["body"]),
+          "export-dxf without the Sleeve sketch is refused: %s" % r[dxf]["body"])
+    check(r[resize]["error"] and "袖のスケッチ" in str(r[resize]["body"]),
+          "set-size without the Sleeve sketch is refused: %s" % r[resize]["body"])
     sys.exit(1 if failures else 0)
 
 
