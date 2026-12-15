@@ -450,9 +450,10 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 - パーツ名は DXF の文字図形（`TEXT`）にならず、字形の輪郭線として出る。他の CAD がパーツ名を文字として読めないことを README の既知の制限に書く。AAMA / ASTM 対応（R2）を始めるときに、プラグインが DXF を自分で書き直して `TEXT` を入れるかを決める。
 - AAMA / ASTM 形式は、設計書の未決事項「最初に DXF を渡す相手の CAD」が決まるまで着手しない（R2）。
 
-- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export-dxf` → 3 ファイルができる。フォルダ未許可 → `permission_denied`、空のデザイン → `invalid_input`。通し試験で `skirt-9-FrontSkirt.dxf` を `dxf_entities` で読み戻し、裁ち線の幅が 262.5、地の目線の長さが `length − 300`、合印が 1 本（ヒップ線の脇）、ラベルの位置に閉じた輪郭線があり、その範囲が出来上がり線の内側にあること（英字ラベル。日本語は Task 5 の比較で確かめる）。
-- [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** すべての試験が通ることを確認する。
-- [ ] **Step 5:** 無料の DXF ビューアで開き、実寸が合うことを目で確かめる（規格適合の確認ではない）。コミットする。
+- [x] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export-dxf` → 3 ファイルができる。フォルダ未許可 → `permission_denied`、空のデザイン → `invalid_input`。通し試験で `skirt-9-FrontSkirt.dxf` を `dxf_entities` で読み戻し、裁ち線の幅が 262.5、地の目線の長さが `length − 300`、合印が 1 本（ヒップ線の脇）、ラベルの位置に閉じた輪郭線があり、その範囲が出来上がり線の内側にあること（英字ラベル。日本語は Task 5 の比較で確かめる）。
+- [x] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** すべての試験が通ることを確認する。
+- [x] **Step 5:** 無料の DXF ビューアで開き、実寸が合うことを目で確かめる（規格適合の確認ではない）。コミットする。
+  - 結果: ezdxf（無料の DXF ライブラリ）で 11 号の `skirt-11-FrontSkirt.dxf` を読み、単位 mm（`$INSUNITS` 4）、図形は LINE と ARC だけ、範囲 272.5 × 660 mm（ヒップ 950 の前の裁ち線と同じ）。画像に描いて地の目線・合印・ダーツ・ラベルを目で確かめた。custom で製図した型紙のファイル名は `<prefix>-custom-<パーツ名>.dxf`（テストケース `export-dxf-custom`）。
 
 ### Task 10: 補正を残せるサイズ展開（区切り B）
 

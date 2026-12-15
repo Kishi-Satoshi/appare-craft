@@ -84,6 +84,7 @@ def main():
     resize = entry(s, "set-size", {"size": "11"})
     after_resize = s.call("parameters.list", {"filter": "user"})
     export = entry(s, "export-pdf", {})
+    export_dxf = entry(s, "export-dxf", {})
     after_export = s.call("parameters.list", {"filter": "user"})
     undo_resize = s.call("edit.undo", {})
     after_undo = s.call("parameters.list", {"filter": "user"})
@@ -111,7 +112,10 @@ def main():
     pdf = os.path.join(OUT, "skirt.pdf")
     head = open(pdf, "rb").read(8) if os.path.exists(pdf) else b""
     check(head == b"%PDF-1.4", "output/skirt.pdf starts with %%PDF-1.4: %r (%s)" % (head, pdf))
-    check(params_of(r[after_export]) == params_of(r[after_resize]), "export-pdf changes no parameter")
+    names = ["skirt-11-%s.dxf" % n for n in ("FrontSkirt", "BackSkirt", "Waistband")]
+    check(not r[export_dxf]["error"] and all(os.path.exists(os.path.join(OUT, n)) for n in names),
+          "export-dxf after set-size 11 writes %s: %s" % (names, r[export_dxf]["body"]))
+    check(params_of(r[after_export]) == params_of(r[after_resize]), "export-pdf and export-dxf change no parameter")
     # 出力は「元に戻す」の段を残さない: 次の undo で set-size が戻る（下の size 9 の確認）
     check(not r[undo_resize]["error"], "undo after export-pdf undoes set-size: %s" % r[undo_resize]["body"])
     p = params_of(r[after_undo])

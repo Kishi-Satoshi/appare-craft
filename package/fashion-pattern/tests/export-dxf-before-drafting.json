@@ -1,0 +1,8 @@
+{
+  "entry": "export-dxf",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "先に型紙を製図してください"
+  }
+}

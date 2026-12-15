@@ -427,3 +427,78 @@ fn real_dxf_reads_and_tiles() {
     }
     eprintln!("tiling {t:?}");
 }
+
+fn path_bbox(p: &[(f64, f64)]) -> (f64, f64, f64, f64) {
+    p.iter().fold(
+        (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
+        |(a, b, c, d), &(x, y)| (a.min(x), b.max(x), c.min(y), d.max(y)),
+    )
+}
+
+fn area(b: (f64, f64, f64, f64)) -> f64 {
+    (b.1 - b.0) * (b.3 - b.2)
+}
+
+#[test]
+#[ignore]
+fn dxf_roles_read_back_by_shape() {
+    // export-dxf が書く skirt-9-FrontSkirt.dxf は sketch.export_dxf の本文そのものなので、ここでは同じ
+    // コマンドの出力を読む。DXF は線の役割を層でも色でも区別しないので、形で見分ける:
+    // 裁ち線 = 範囲が最も大きい閉じた線、出来上がり線 = 範囲が最も大きい開いた線（ダーツの点で切れる）、
+    // 2 点だけの開いた線のうち縦で長さ length − 300 が地の目線、長さ 5 が合印、
+    // 裁ち線以外の閉じた線がラベルの字形。
+    let m = SkirtMeasurements::default();
+    let mut cmds = draft(&m, Some("9"), None);
+    cmds.push(export("FrontSkirt"));
+    let r = run(&cmds, "roles", &[]);
+    let paths = pattern_core::pdf::dxf_entities(dxf_of(&r, cmds.len() - 1)).unwrap();
+    let largest = |closed: bool| {
+        paths
+            .iter()
+            .filter(|p| p.closed == closed)
+            .max_by(|a, b| area(path_bbox(&a.pts)).total_cmp(&area(path_bbox(&b.pts))))
+            .unwrap()
+    };
+    let cut = largest(true);
+    let (x0, x1, ..) = path_bbox(&cut.pts);
+    assert!(near(x1 - x0, 262.5, 0.01), "cut width {}", x1 - x0);
+    let stitch = path_bbox(&largest(false).pts);
+
+    let len = |p: &[(f64, f64)]| ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt();
+    let two: Vec<_> = paths
+        .iter()
+        .filter(|p| !p.closed && p.pts.len() == 2)
+        .collect();
+    let grain: Vec<_> = two
+        .iter()
+        .filter(|p| near(p.pts[0].0, p.pts[1].0, 1e-6) && near(len(&p.pts), m.length - 300.0, 0.01))
+        .collect();
+    assert_eq!(grain.len(), 1, "grain lines");
+    let notches: Vec<_> = two
+        .iter()
+        .filter(|p| near(len(&p.pts), 5.0, 0.01))
+        .collect();
+    assert_eq!(notches.len(), 1, "notches");
+    // 合印はヒップ線の高さで、出来上がり線の脇（右端）から内へ
+    let n = path_bbox(&notches[0].pts);
+    assert!(near(n.2, m.length - m.hip_depth, 0.01), "notch y {}", n.2);
+    assert!(
+        near(n.1, stitch.1, 0.01),
+        "notch x {} vs side {}",
+        n.1,
+        stitch.1
+    );
+
+    let labels: Vec<_> = paths
+        .iter()
+        .filter(|p| p.closed && !std::ptr::eq(*p, cut))
+        .collect();
+    assert!(!labels.is_empty(), "no label outlines");
+    for l in &labels {
+        let b = path_bbox(&l.pts);
+        assert!(
+            b.0 > stitch.0 && b.1 < stitch.1 && b.2 > stitch.2 && b.3 < stitch.3,
+            "label outline {b:?} outside stitch {stitch:?}"
+        );
+    }
+}

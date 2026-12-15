@@ -20,6 +20,7 @@ impl Guest for Plugin {
             "tight-skirt" => draft_tight_skirt(&params),
             "set-size" => set_size(&params),
             "export-pdf" => export_pdf(&params),
+            "export-dxf" => export_dxf(&params),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }?;
         Ok(reply.to_string())
@@ -184,26 +185,57 @@ fn file_prefix(params: &Value) -> Result<String, PluginError> {
     }
 }
 
+/// 製図済みかを確かめ、`waist` の参照先から号を返す（`size9_waist` なら `9`、数値なら `custom`）。
+fn drafted_size() -> Result<String, PluginError> {
+    let list = run("parameters.list", &json!({"filter": "user"}))?;
+    let waist = list["parameters"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["name"] == "waist"))
+        .ok_or_else(|| invalid("design", "先に型紙を製図してください（tight-skirt）"))?;
+    let expr = waist["expression"].as_str().unwrap_or("").trim();
+    Ok(SIZES
+        .iter()
+        .map(|(n, _, _)| *n)
+        .find(|n| expr == format!("size{n}_waist"))
+        .unwrap_or("custom")
+        .to_string())
+}
+
+/// スケッチの既定の DXF（mm、LINE と ARC だけ）。
+fn sketch_dxf(sketch: &str) -> Result<String, PluginError> {
+    let reply = run(
+        "sketch.export_dxf",
+        &json!({"sketch": sketch, "units": "mm"}),
+    )?;
+    reply["dxf"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| invalid("sketch.export_dxf", "DXF の本文がありません"))
+}
+
+/// 各パーツの DXF を許可フォルダ `output` に `<prefix>-<号>-<パーツ名>.dxf` で書く。
+fn export_dxf(params: &Value) -> Result<Value, PluginError> {
+    let prefix = file_prefix(params)?;
+    let size = drafted_size()?;
+    let mut written = Vec::new();
+    for sketch in SKETCHES {
+        let text = sketch_dxf(sketch)?;
+        let file = format!("{prefix}-{size}-{sketch}.dxf");
+        files::write_file("output", &file, text.as_bytes())?;
+        written.push(file);
+    }
+    Ok(json!({"size": size, "files": written}))
+}
+
 /// 各スケッチの DXF を読み、A4 分割の実寸 PDF を許可フォルダ `output` に書く。
 fn export_pdf(params: &Value) -> Result<Value, PluginError> {
     let prefix = file_prefix(params)?;
-    if value_of(&user_params()?, "waist").is_none() {
-        return Err(invalid(
-            "design",
-            "先に型紙を製図してください（tight-skirt）",
-        ));
-    }
+    drafted_size()?;
     let mut lines = Vec::new();
     for sketch in SKETCHES {
-        let reply = run(
-            "sketch.export_dxf",
-            &json!({"sketch": sketch, "units": "mm"}),
-        )?;
-        let text = reply["dxf"]
-            .as_str()
-            .ok_or_else(|| invalid("sketch.export_dxf", "DXF の本文がありません"))?;
+        let text = sketch_dxf(sketch)?;
         let paths =
-            dxf_entities(text).map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))?;
+            dxf_entities(&text).map_err(|e| PluginError::Unsupported(format!("{sketch}: {e}")))?;
         lines.extend(paths.into_iter().map(|p| {
             let mut pts = p.pts;
             if p.closed
