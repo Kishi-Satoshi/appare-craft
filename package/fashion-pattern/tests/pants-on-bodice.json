@@ -1,0 +1,1 @@
+{"entry": "pants", "design": "drafted-bodice-9.sc", "params": {}, "expect": {"error": "invalid_input", "message": "すでに製図済み"}}

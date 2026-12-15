@@ -1,0 +1,1 @@
+{"entry": "export-dxf", "design": "drafted-pants-9.sc", "params": {"style": "roles"}, "expect": {"reply": {"result": {"size": "9", "style": "roles", "warnings": [], "layers": {"UNKNOWN": 0}}}, "files": ["output/pants-9-FrontPants.dxf", "output/pants-9-BackPants.dxf", "output/pants-9-Waistband.dxf"]}}
