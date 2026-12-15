@@ -386,3 +386,44 @@ fn japanese_font_draws_real_glyphs() {
         "{font} has no Japanese glyphs: {ja:?} vs {q:?}"
     );
 }
+
+#[test]
+#[ignore]
+fn real_dxf_reads_and_tiles() {
+    // 実際の DXF（日本語ラベルなし）が dxf_entities で読め、A4 分割の PDF になる。PDF は
+    // PATTERN_PDF_OUT があればそこに書く（目で確かめる用）。
+    let m = SkirtMeasurements::default();
+    let mut cmds = draft(
+        &m,
+        Some("9"),
+        std::env::var("PATTERN_JA_FONT").ok().as_deref(),
+    );
+    for n in ["FrontSkirt", "BackSkirt", "Waistband"] {
+        cmds.push(export(n));
+    }
+    let r = run(&cmds, "pdf", &[]);
+    let n = cmds.len();
+    let mut lines = Vec::new();
+    for i in n - 3..n {
+        let paths = pattern_core::pdf::dxf_entities(dxf_of(&r, i)).unwrap();
+        // 前・後ろの裁ち線は閉じた 1 本
+        assert!(
+            paths.iter().any(|p| p.closed && p.pts.len() > 50),
+            "no closed cut line"
+        );
+        lines.extend(paths.into_iter().map(|p| {
+            let mut v = p.pts;
+            if p.closed {
+                v.push(v[0]);
+            }
+            v
+        }));
+    }
+    let (pdf, t) = pattern_core::pdf::tiled_pdf(&lines);
+    // 全体: x −10〜592.5+…, 前・後ろとベルトで 3 列 × 4 行の格子
+    assert!(t.pages >= 2, "{t:?}");
+    if let Ok(out) = std::env::var("PATTERN_PDF_OUT") {
+        std::fs::write(out, &pdf).unwrap();
+    }
+    eprintln!("tiling {t:?}");
+}

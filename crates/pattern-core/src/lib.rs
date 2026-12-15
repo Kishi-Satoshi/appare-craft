@@ -3,6 +3,7 @@
 pub mod emit;
 pub mod expr;
 pub mod model;
+pub mod pdf;
 pub mod sizes;
 pub mod skirt;
 
