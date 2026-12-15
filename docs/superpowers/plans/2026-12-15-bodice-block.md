@@ -100,10 +100,10 @@
 - 製図済みの判定: `waist` があれば、どの型の製図も拒否（今と同じ）。
 - `set-size`: `bust` があれば `bust` も `size<n>_bust` に付け替え、検証は `validate_bodice` で行う。`hip` が無いときは `hip` を替えない。身頃の返り値は `{size, waist, bust, warnings}`。スカートの返り値は今と同じ。
 
-- [ ] **Step 1:** テストケース: 既定で製図（`pieces` 2 つ）、custom の胸囲が大きすぎて警告、検証エラー（肩幅が広すぎる）、スカート製図済みのデザインで拒否、身頃製図済みの `.sc`（`drafted-bodice-9.sc`）で `set-size 11`（胸囲 860、ウエスト 670）、`export-pdf`、`export-dxf`（`plain` と `roles`、`UNKNOWN` 0、ファイル名 `bodice-9-FrontBodice.dxf`）、身頃製図済みで `tight-skirt` を拒否、`size11_bust` を壊した `.sc` で `set-size 11` を拒否。スカートの既存のテストケースは変えずに通す。
-- [ ] **Step 2:** 通し試験: 7・9・11 号と、検証の境界に近い値（肩幅を上限近く、背丈を下限近く）で、スケッチが解ける、各スケッチのオフセットが 1 輪郭、裁ち線が出来上がり線から縫い代以上離れる、袖ぐりが脇の線 Bw より内に収まる、役割別の層で `UNKNOWN` 0。製図後に胸囲と背丈を変えても同じ。
-- [ ] **Step 3:** `session-check.py`: 身頃の製図 → `set-size 7` → `export-pdf` → `export-dxf` → 元に戻す 2 回で製図前。コマンド数 200 以下。
-- [ ] **Step 4:** 実装して通す。PDF の 1 ページ目を画像にして目で確かめる。コミット。
+- [x] **Step 1:** テストケース: 既定で製図（`pieces` 2 つ）、custom の胸囲が大きすぎて警告、検証エラー（肩幅が広すぎる）、スカート製図済みのデザインで拒否、身頃製図済みの `.sc`（`drafted-bodice-9.sc`）で `set-size 11`（胸囲 860、ウエスト 670）、`export-pdf`、`export-dxf`（`plain` と `roles`、`UNKNOWN` 0、ファイル名 `bodice-9-FrontBodice.dxf`）、身頃製図済みで `tight-skirt` を拒否、`size11_bust` を壊した `.sc` で `set-size 11` を拒否。スカートの既存のテストケースは変えずに通す。
+- [x] **Step 2:** 通し試験: 7・9・11 号と、検証の境界に近い値（肩幅を上限近く、背丈を下限近く）で、スケッチが解ける、各スケッチのオフセットが 1 輪郭、裁ち線が出来上がり線から縫い代以上離れる、袖ぐりが脇の線 Bw より内に収まる、役割別の層で `UNKNOWN` 0。製図後に胸囲と背丈を変えても同じ。
+- [x] **Step 3:** `session-check.py`: 身頃の製図 → `set-size 7` → `export-pdf` → `export-dxf` → 元に戻す 2 回で製図前。コマンド数 200 以下。
+- [x] **Step 4:** 実装して通す。PDF の 1 ページ目を画像にして目で確かめる。コミット。
 
 ### Task 18: README
 

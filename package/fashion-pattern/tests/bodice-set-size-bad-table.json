@@ -1,0 +1,11 @@
+{
+  "entry": "set-size",
+  "design": "drafted-bodice-9-bad-size11.sc",
+  "params": {
+    "size": "11"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "11 号のサイズ表の値では製図できません"
+  }
+}

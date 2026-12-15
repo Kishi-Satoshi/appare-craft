@@ -1,0 +1,21 @@
+{
+  "entry": "bodice-block",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "style": "bodice",
+        "size": "9",
+        "pieces": [
+          "FrontBodice",
+          "BackBodice"
+        ],
+        "measurements": {
+          "bust": 830,
+          "waist": 640
+        },
+        "warnings": []
+      }
+    }
+  }
+}

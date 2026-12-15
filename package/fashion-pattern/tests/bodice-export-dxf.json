@@ -1,0 +1,20 @@
+{
+  "entry": "export-dxf",
+  "design": "drafted-bodice-9.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "size": "9",
+        "files": [
+          "bodice-9-FrontBodice.dxf",
+          "bodice-9-BackBodice.dxf"
+        ]
+      }
+    },
+    "files": [
+      "output/bodice-9-FrontBodice.dxf",
+      "output/bodice-9-BackBodice.dxf"
+    ]
+  }
+}

@@ -2,7 +2,7 @@
   "id": "fashion-pattern",
   "name": "型紙製図",
   "version": "0.1.0",
-  "description": "採寸値からタイトスカートと A ラインスカートの型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
+  "description": "採寸値からタイトスカート・A ラインスカート・身頃原型の型紙（縫い代・ダーツ・合印・地の目・ラベル付き）を製図し、サイズを切り替え、A4 分割の実寸 PDF とパーツごとの DXF に出力する。",
   "capabilities": [
     "commands@0.2"
   ],
@@ -292,6 +292,116 @@
         ]
       },
       {
+        "name": "bodice-block",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "身頃原型を製図",
+          "properties": {
+            "size": {
+              "type": "string",
+              "title": "サイズ",
+              "default": "9",
+              "oneOf": [
+                {
+                  "const": "7",
+                  "title": "7 号"
+                },
+                {
+                  "const": "9",
+                  "title": "9 号"
+                },
+                {
+                  "const": "11",
+                  "title": "11 号"
+                },
+                {
+                  "const": "custom",
+                  "title": "採寸値を入れる"
+                }
+              ]
+            },
+            "bust": {
+              "type": "number",
+              "title": "胸囲",
+              "default": 830,
+              "unit": "mm",
+              "minimum": 1,
+              "x-solidcraft-visible-when": {
+                "field": "size",
+                "eq": "custom"
+              }
+            },
+            "waist": {
+              "type": "number",
+              "title": "ウエスト",
+              "default": 640,
+              "unit": "mm",
+              "minimum": 1,
+              "x-solidcraft-visible-when": {
+                "field": "size",
+                "eq": "custom"
+              }
+            },
+            "back_length": {
+              "type": "number",
+              "title": "背丈",
+              "default": 380,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "shoulder_width": {
+              "type": "number",
+              "title": "肩幅",
+              "default": 380,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "neck": {
+              "type": "number",
+              "title": "首回り",
+              "default": 370,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "bust_ease": {
+              "type": "number",
+              "title": "胸囲のゆとり",
+              "default": 100,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "waist_ease": {
+              "type": "number",
+              "title": "ウエストのゆとり",
+              "default": 30,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "seam_allowance": {
+              "type": "number",
+              "title": "縫い代",
+              "default": 10,
+              "unit": "mm",
+              "minimum": 1
+            },
+            "label_font": {
+              "type": "string",
+              "title": "ラベルの日本語フォント（空なら英字）",
+              "default": "",
+              "x-solidcraft-font": true
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Model",
+            "label": "身頃原型を製図"
+          }
+        ]
+      },
+      {
         "name": "set-size",
         "effect": "edit",
         "input_schema": {
@@ -335,9 +445,7 @@
           "properties": {
             "file_prefix": {
               "type": "string",
-              "title": "ファイル名（拡張子なし）",
-              "default": "skirt",
-              "minLength": 1,
+              "title": "ファイル名（拡張子なし。空ならスカートは skirt、身頃は bodice）",
               "maxLength": 64
             }
           },
@@ -359,9 +467,7 @@
           "properties": {
             "file_prefix": {
               "type": "string",
-              "title": "ファイル名（拡張子なし）",
-              "default": "skirt",
-              "minLength": 1,
+              "title": "ファイル名（拡張子なし。空ならスカートは skirt、身頃は bodice）",
               "maxLength": 64
             },
             "style": {
