@@ -1,0 +1,6 @@
+{
+  "entry": "export-pdf",
+  "design": "drafted-9.sc",
+  "params": {"file_prefix": "../skirt"},
+  "expect": {"error": "invalid_input", "message": "ファイル名"}
+}

@@ -1,5 +1,0 @@
-{
-  "entry": "probe",
-  "params": {"fail": true},
-  "expect": {"error": "command_failed", "message": "already a parameter `w`"}
-}

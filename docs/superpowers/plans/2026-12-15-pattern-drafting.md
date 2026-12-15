@@ -60,7 +60,7 @@ pattern-drafting/
     plugin.json                 マニフェスト
     tests/                      プラグインのテストケース
   scripts/build-plugin.sh       wasm ビルドと component 化、zip 作成
-  spikes/plugin-probe/          Task 0 の使い捨て試作（区切り A の終わりに消す）
+  spikes/plugin-probe/          Task 0 の使い捨て試作（Task 8 で削除済み）
   README.md                     導入と使い方（日本語）
 ```
 
@@ -429,12 +429,12 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
   - `export-pdf`（effect: edit）: 入力 `file_prefix`（既定 `"skirt"`）。各スケッチを `sketch.export_dxf {sketch, units:"mm"}` で取り、その DXF 文字列から `tiled_pdf` を作って許可フォルダ `output` に `<prefix>.pdf` を書く。返り値に `pages`、`cols`、`rows`。
 - マニフェストに `sketch.export_dxf` と、名前つきフォルダ `output` への書き込み権限を足す（書式は `docs/plugins.md` の Permissions に従う）。`sketch.export_dxf` は DXF を本文で受け取る場合も `file` グループのコマンドなので、`runtime.permissions.command_groups` に `"file"` も足す（Task 0）。`sketch.export_dxf` には `curves`・`join`・`layers` を渡さない（`dxf_entities` が読む `LINE` と `ARC` だけにするため）。
 - `files::write_file` も host_calls に数えられる（Task 0）。書いたファイルは実行が成功したときだけ現れる。
-- `effect: read` の entry は `sketch.export_dxf` も `write-file` も拒否される（Task 0 のレビューで確認）ので、出力の entry は `edit` にする。出力の実行が空の「元に戻す」1 回分を残すかを確かめ、残るなら README に書く。
+- `effect: read` の entry は `sketch.export_dxf` も `write-file` も拒否される（Task 0 のレビューで確認）ので、出力の entry は `edit` にする。出力の実行が空の「元に戻す」1 回分を残すかを確かめ、残るなら README に書く。→ 残らない（`scripts/session-check.py` で、出力の後の undo が直前の `set-size` を戻すことを確認）。
 
-- [ ] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export-pdf` → `expect.files` に `output/skirt.pdf`、返り値の `pages` が 2 以上。フォルダ未許可で実行 → `permission_denied`。`grants: {}`（`file` グループ未許可）で実行 → `permission_denied`、メッセージに `sketch.export_dxf`。空のデザインで実行 → `invalid_input`（理由「先に型紙を製図してください」）。PDF の先頭 8 バイトが `%PDF-1.4` であることは `--out` に残したファイルで確かめる。
-- [ ] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** `plugin check` と `plugin test` が通ることを確認する。
-- [ ] **Step 5:** 出力した PDF の 2 ページ目を画像にし、確認用正方形と十字マーク、裁ち線の曲線が載っていることを目で確かめる。依頼者に印刷と実測（100 mm ± 1 mm）を頼む。
-- [ ] **Step 6:** 試作 `spikes/plugin-probe/` を消し、コミットする。
+- [x] **Step 1:** テストケースを足す: `tests/drafted-9.sc` の上で `export-pdf` → `expect.files` に `output/skirt.pdf`、返り値の `pages` が 2 以上。フォルダ未許可で実行 → `permission_denied`。`grants: {}`（`file` グループ未許可）で実行 → `permission_denied`、メッセージに `sketch.export_dxf`。空のデザインで実行 → `invalid_input`（理由「先に型紙を製図してください」）。PDF の先頭 8 バイトが `%PDF-1.4` であることは `--out` に残したファイルで確かめる。
+- [x] **Step 2:** 失敗を確認する。 **Step 3:** 実装する。 **Step 4:** `plugin check` と `plugin test` が通ることを確認する。
+- [x] **Step 5:** 出力した PDF の 2 ページ目を画像にし、確認用正方形と十字マーク、裁ち線の曲線が載っていることを目で確かめる。依頼者に印刷と実測（100 mm ± 1 mm）を頼む。
+- [x] **Step 6:** 試作 `spikes/plugin-probe/` を消し、コミットする。
 
 ### Task 9: DXF 出力コマンドと読み戻し試験（区切り B）
 
@@ -480,7 +480,7 @@ fn empty_input_gives_page_map_and_one_page_with_check_square_only() { /* pages =
 ## Task 0 の結果
 
 2026-12-15、solidcraft-cli 0.65.0、Rust 1.99.1、wit-bindgen 0.63、wasm-tools 1.264.0 で実施。
-試作は `spikes/plugin-probe/`。テストケース 4 件（`plugin test --require-cases`）がすべて通る。
+試作は `spikes/plugin-probe/`（Task 8 で削除。履歴は PR #2）。テストケース 4 件（`plugin test --require-cases`）がすべて通る。
 エラー時の取り消しと「元に戻す」は `spikes/plugin-probe/check-undo.py` が `solidcraft mcp --headless` の 1 セッションで `plugin.run` → `parameters.list` → `edit.undo` を流して確かめた。
 
 | 確かめたこと | 結果 |

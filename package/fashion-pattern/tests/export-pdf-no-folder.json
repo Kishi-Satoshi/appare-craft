@@ -1,5 +1,6 @@
 {
-  "entry": "probe",
+  "entry": "export-pdf",
+  "design": "drafted-9.sc",
   "params": {},
   "grants": {"command_groups": ["file"]},
   "expect": {"error": "permission_denied"}

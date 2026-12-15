@@ -1,6 +1,7 @@
 {
-  "entry": "probe",
-  "params": {"write": false},
+  "entry": "export-pdf",
+  "design": "drafted-9.sc",
+  "params": {},
   "grants": {},
   "expect": {"error": "permission_denied", "message": "sketch.export_dxf"}
 }

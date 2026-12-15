@@ -266,7 +266,13 @@ fn tile_page(paths: &[Vec<(f64, f64)>], (tx, ty): (f64, f64), c: usize, r: usize
     let (m, w, h) = (MARGIN * PT, AREA_W * PT, AREA_H * PT);
     // 型紙の線（余白の内側だけ）
     let _ = writeln!(s, "q {m:.2} {m:.2} {w:.2} {h:.2} re W n 0.6 w");
-    stroke(&mut s, paths, |(x, y)| {
+    // このページに掛かる線だけを描く（全ページに全部の線を書くと PDF が何倍にもなる）
+    let here: Vec<Vec<(f64, f64)>> = paths
+        .iter()
+        .filter(|p| touches(p, tx, ty, tx + AREA_W, ty + AREA_H))
+        .cloned()
+        .collect();
+    stroke(&mut s, &here, |(x, y)| {
         ((x - tx + MARGIN) * PT, (y - ty + MARGIN) * PT)
     });
     s.push_str("Q\n");
@@ -377,7 +383,7 @@ fn write_pdf(contents: &[String]) -> Vec<u8> {
     let xref = out.len();
     let _ = write!(out, "xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1);
     for off in offsets {
-        let _ = write!(out, "{off:010} 00000 n \n");
+        let _ = writeln!(out, "{off:010} 00000 n ");
     }
     let _ = write!(
         out,

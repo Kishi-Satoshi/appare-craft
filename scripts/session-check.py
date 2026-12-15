@@ -11,10 +11,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.environ.get("SOLIDCRAFT_CLI", "solidcraft")
 ZIP = os.path.join(ROOT, "dist", "fashion-pattern.zip")
+OUT = tempfile.mkdtemp(prefix="session-check-")
+APPROVE = {"command_groups": ["file"],
+           "folders": [{"name": "output", "path": OUT, "read": False, "write": True}]}
 
 
 class Session:
@@ -55,7 +59,7 @@ class Session:
 
 
 def install(s):
-    return s.call("plugin.install", {"path": ZIP, "replace": True, "approve": {}})
+    return s.call("plugin.install", {"path": ZIP, "replace": True, "approve": APPROVE})
 
 
 def main():
@@ -79,6 +83,8 @@ def main():
     after_second = s.call("parameters.list", {"filter": "user"})
     resize = entry(s, "set-size", {"size": "11"})
     after_resize = s.call("parameters.list", {"filter": "user"})
+    export = entry(s, "export-pdf", {})
+    after_export = s.call("parameters.list", {"filter": "user"})
     undo_resize = s.call("edit.undo", {})
     after_undo = s.call("parameters.list", {"filter": "user"})
     undo_draft = s.call("edit.undo", {})
@@ -101,7 +107,13 @@ def main():
     p = params_of(r[after_resize])
     check(p["waist"] == ("size11_waist", 670.0) and p["hip"] == ("size11_hip", 950.0),
           "set-size 11 points waist and hip at size 11: %s %s" % (p["waist"], p["hip"]))
-    check(not r[undo_resize]["error"], "undo set-size: %s" % r[undo_resize]["body"])
+    check(not r[export]["error"], "export-pdf writes: %s" % r[export]["body"])
+    pdf = os.path.join(OUT, "skirt.pdf")
+    head = open(pdf, "rb").read(8) if os.path.exists(pdf) else b""
+    check(head == b"%PDF-1.4", "output/skirt.pdf starts with %%PDF-1.4: %r (%s)" % (head, pdf))
+    check(params_of(r[after_export]) == params_of(r[after_resize]), "export-pdf changes no parameter")
+    # 出力は「元に戻す」の段を残さない: 次の undo で set-size が戻る（下の size 9 の確認）
+    check(not r[undo_resize]["error"], "undo after export-pdf undoes set-size: %s" % r[undo_resize]["body"])
     p = params_of(r[after_undo])
     check(p["waist"] == ("size9_waist", 640.0), "one undo goes back to size 9: %s" % (p["waist"],))
     check(not r[undo_draft]["error"] and params_of(r[after_undo_draft]) == {},
