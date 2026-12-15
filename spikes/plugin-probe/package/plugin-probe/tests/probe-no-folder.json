@@ -1,0 +1,6 @@
+{
+  "entry": "probe",
+  "params": {},
+  "grants": {"command_groups": ["file"]},
+  "expect": {"error": "permission_denied"}
+}

@@ -1,0 +1,6 @@
+{
+  "entry": "probe",
+  "params": {"write": false},
+  "grants": {},
+  "expect": {"error": "permission_denied", "message": "sketch.export_dxf"}
+}

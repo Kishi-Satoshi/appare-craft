@@ -1,0 +1,14 @@
+{
+  "entry": "probe",
+  "params": {},
+  "expect": {
+    "reply": {"result": {
+      "calls": 18,
+      "spline_ids": ["s1", "s2"],
+      "w2": {"before": {"expression": "w", "value": 100}, "after": {"expression": "w3", "value": 120}},
+      "bbox": {"w100": {"width": 120, "height": 120}, "w200": {"width": 220, "height": 220}}
+    }},
+    "files": ["output/probe.dxf", "output/probe-exact.dxf", "output/probe.pdf"],
+    "tolerance": 0.01
+  }
+}
