@@ -133,7 +133,7 @@ fn seg_cross(a: P, b: P, c: P, d: P) -> Option<P> {
     }
     let t = ((c.0 - a.0) * s.1 - (c.1 - a.1) * s.0) / den;
     let u = ((c.0 - a.0) * r.1 - (c.1 - a.1) * r.0) / den;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| (a.0 + t * r.0, a.1 + t * r.1))
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((a.0 + t * r.0, a.1 + t * r.1))
 }
 
 /// 閉じた折れ線の自己交差を、短い側の輪を切り落として取り除く。
