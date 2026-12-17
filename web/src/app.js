@@ -1,0 +1,516 @@
+{
+// ---- 製図の計算（pattern-core を wasm にしたもの） ----
+let wasm = null;
+async function loadWasm() {
+  const bin = Uint8Array.from(atob(WASM_BASE64), (c) => c.charCodeAt(0));
+  const { instance } = await WebAssembly.instantiate(bin, {});
+  wasm = instance.exports;
+}
+function call(req) {
+  try {
+    const bytes = new TextEncoder().encode(JSON.stringify(req));
+    const p = wasm.alloc(bytes.length);
+    new Uint8Array(wasm.memory.buffer, p, bytes.length).set(bytes);
+    const r = wasm.call(p, bytes.length);
+    const ptr = Number(r >> 32n), len = Number(r & 0xffffffffn);
+    const s = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, len).slice());
+    wasm.dealloc(ptr, len);
+    return JSON.parse(s);
+  } catch (e) {
+    // wasm の中で止まったら作り直す
+    loadWasm();
+    return { ok: false, field: "", reason: "計算が止まりました（" + (e && e.message) + "）。値を見直してください。" };
+  }
+}
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const cm1 = (mm) => (mm / 10).toFixed(1);
+const NS = "http://www.w3.org/2000/svg";
+const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿" };
+const LAYERS = [
+  ["stitch", "仕上がり線", "var(--stitch)", true], ["cut", "裁断線（縫い代）", "var(--cut)", true],
+  ["dart", "ダーツ", "var(--blue)", true], ["grain", "地の目線", "var(--blue)", true],
+  ["notch", "合印", "var(--stitch)", true], ["dim", "寸法線", "var(--mute)", true],
+  ["label", "パーツ名", "var(--stitch)", true], ["handle", "編集点", "var(--sel)", true], ["grid", "方眼", "var(--g2)", true],
+];
+const state = {
+  meta: null, garment: "tight", values: {}, size: {}, edits: {}, undo: [], redo: [],
+  layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])),
+  view: { cx: 300, cy: 300, s: 1 }, tool: "select", sel: null, measure: [], hover: null,
+  draft: null, geo: null, marker: null,
+};
+const G = () => state.meta.garments.find((g) => g.id === state.garment);
+
+// ---- 編集点: 製図直後の点から決める ----
+const key = (x, y) => x.toFixed(3) + "," + y.toFixed(3);
+function handlesOf(piece) {
+  const groups = new Map(), owner = new Map();
+  piece.paths.forEach((p, i) => {
+    if (p.role !== "Stitch" && p.role !== "Dart") return;
+    p.pts.forEach((q, j) => {
+      const k = key(q[0], q[1]);
+      if (!groups.has(k)) groups.set(k, { orig: q.slice(), refs: [] });
+    });
+  });
+  // 同じ位置の点（全部の線）。合印は 1 点でも重なれば全体。
+  piece.paths.forEach((p, i) => {
+    if (p.role === "Grain") return;
+    p.pts.forEach((q, j) => {
+      const g = groups.get(key(q[0], q[1]));
+      if (!g) return;
+      if (p.role === "Notch") { p.pts.forEach((_, jj) => { if (!owner.has(i + ":" + jj)) { g.refs.push([i, jj]); owner.set(i + ":" + jj, g); } }); return; }
+      if (!owner.has(i + ":" + j)) { g.refs.push([i, j]); owner.set(i + ":" + j, g); }
+    });
+  });
+  // 縫い代の元線の、重ならない点は最も近い仕上がり線の点へ（80 mm 以内）
+  const stitchGroups = [...groups.values()].filter((g) => g.refs.some(([i]) => piece.paths[i].role === "Stitch"));
+  piece.paths.forEach((p, i) => {
+    if (p.role !== "AllowanceBase") return;
+    p.pts.forEach((q, j) => {
+      if (owner.has(i + ":" + j)) return;
+      let best = null, bd = 80;
+      for (const g of stitchGroups) { const d = Math.hypot(g.orig[0] - q[0], g.orig[1] - q[1]); if (d < bd) { bd = d; best = g; } }
+      if (best) { best.refs.push([i, j]); owner.set(i + ":" + j, best); }
+    });
+  });
+  return [...groups.values()];
+}
+const ekey = (piece, i, j) => `${state.garment}|${piece}|${i}|${j}`;
+function edited(piece) {
+  const paths = piece.paths.map((p) => ({ ...p, pts: p.pts.map((q) => q.slice()) }));
+  let any = false;
+  paths.forEach((p, i) => p.pts.forEach((q, j) => {
+    const d = state.edits[ekey(piece.name, i, j)];
+    if (d) { q[0] += d[0]; q[1] += d[1]; any = true; }
+  }));
+  return { ...piece, paths, edited: any };
+}
+
+// ---- 製図と描画用の線 ----
+function readValues() {
+  const vals = {};
+  let bad = null;
+  for (const f of G().fields) {
+    const el = $("f-" + f.name);
+    el.removeAttribute("aria-invalid");
+    const v = parseFloat(el.value);
+    if (!Number.isFinite(v)) bad = bad || f.name;
+    vals[f.name] = v * 10;
+  }
+  return { vals, bad };
+}
+function redraft() {
+  const { vals, bad } = readValues();
+  state.values[state.garment] = vals;
+  if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); $("perr").textContent = "数値を入れてください"; return; }
+  const d = call({ op: "draft", garment: state.garment, values: vals });
+  if (!d.ok) {
+    if (d.field && $("f-" + d.field)) $("f-" + d.field).setAttribute("aria-invalid", "true");
+    $("perr").textContent = d.reason;
+    return;
+  }
+  $("perr").textContent = d.warnings.map((w) => w.reason).join("／");
+  const fi = [];
+  if (d.fit.cap_ease_actual != null) fi.push(`袖山は袖ぐりより ${cm1(d.fit.cap_ease_actual)} cm 長く合わせました（いせ分）。`);
+  if (d.fit.collar_residual != null) fi.push(`衿の付け線は衿ぐりに合わせました（差 ${cm1(d.fit.collar_residual)} cm）。`);
+  $("fitinfo").textContent = fi.join(" ");
+  d.pieces.forEach((p) => { p.handles = handlesOf(p); });
+  state.draft = d;
+  state.marker && (state.marker.stale = true);
+  rebuild();
+}
+function rebuild() {
+  if (!state.draft) return;
+  const pieces = state.draft.pieces.map(edited);
+  const r = call({ op: "render", seam: state.draft.seam, pieces: pieces.map(({ name, paths, labels }) => ({ name, paths, labels })) });
+  if (!r.ok) { msg(r.reason, true); return; }
+  const parts = r.parts.map((p, i) => {
+    const pc = pieces[i], src = state.draft.pieces[i];
+    const handles = src.handles.map((h) => { const [a, b] = h.refs[0]; return { ...h, piece: pc.name, pos: pc.paths[a].pts[b].slice() }; });
+    return { ...p, paths: pc.paths, edited: pc.edited, handles, ja: (p.labels[0] && p.labels[0].ja) || p.name };
+  });
+  state.geo = { parts };
+  if (state.marker) state.marker.stale = true;
+  $("undo").disabled = !state.undo.length; $("redo").disabled = !state.redo.length;
+  draw(); propPane(); markPane();
+}
+
+// ---- 表示 ----
+const cv = $("cv");
+let W = 1, H = 1;
+const toScreen = ([x, y]) => [(x - state.view.cx) * state.view.s + W / 2, (state.view.cy - y) * state.view.s + H / 2];
+const toWorld = (sx, sy) => [(sx - W / 2) / state.view.s + state.view.cx, state.view.cy - (sy - H / 2) / state.view.s];
+const dpath = (pts, closed) => pts.map((p, i) => { const [x, y] = toScreen(p); return (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1); }).join("") + (closed ? "Z" : "");
+function bboxOf(pts) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return { x0, y0, x1, y1 };
+}
+function fit() {
+  if (!state.geo) return;
+  const b = bboxOf(state.geo.parts.flatMap((r) => r.cut.length ? r.cut : r.stitch));
+  const pad = 40;
+  state.view.s = Math.min((W - pad * 2) / (b.x1 - b.x0), (H - pad * 2) / (b.y1 - b.y0));
+  state.view.cx = (b.x0 + b.x1) / 2; state.view.cy = (b.y0 + b.y1) / 2;
+  draw();
+}
+function dimLine(a, b, off, horiz) {
+  let [ax, ay] = toScreen(a), [bx, by] = toScreen(b);
+  if (horiz) { ay = by = Math.max(ay, by) + off; } else { ax = bx = Math.min(ax, bx) - off; }
+  const val = horiz ? Math.abs(b[0] - a[0]) : Math.abs(b[1] - a[1]);
+  const mx = (ax + bx) / 2, my = (ay + by) / 2, t = horiz ? 4 : 0, u = horiz ? 0 : 4;
+  return `<path d="M${ax} ${ay}L${bx} ${by}M${ax - u} ${ay - t}l${2 * u} ${2 * t}M${bx - u} ${by - t}l${2 * u} ${2 * t}" stroke="var(--mute)" fill="none"/>` +
+    `<text x="${horiz ? mx : mx - 6}" y="${horiz ? my - 5 : my}" font-size="12" fill="var(--mute)" text-anchor="middle" ${horiz ? "" : `transform="rotate(-90 ${mx - 6} ${my})"`}>${cm1(val)} cm</text>`;
+}
+function grid() {
+  if (!state.layers.grid) return "";
+  const [wx0, wy1] = toWorld(0, 0), [wx1, wy0] = toWorld(W, H);
+  let s = "";
+  for (const [step, col] of [[10, "var(--g1)"], [100, "var(--g2)"]]) {
+    if (step * state.view.s < 6) continue;
+    let d = "";
+    for (let x = Math.ceil(wx0 / step) * step; x <= wx1; x += step) { const [sx] = toScreen([x, 0]); d += `M${sx.toFixed(1)} 0V${H}`; }
+    for (let y = Math.ceil(wy0 / step) * step; y <= wy1; y += step) { const [, sy] = toScreen([0, y]); d += `M0 ${sy.toFixed(1)}H${W}`; }
+    s += `<path d="${d}" stroke="${col}" stroke-width="1"/>`;
+  }
+  return s;
+}
+function draw() {
+  if (!state.geo) return;
+  const L = state.layers;
+  let s = grid();
+  for (const r of state.geo.parts) {
+    const sel = state.sel && state.sel.piece === r.name && state.sel.kind === "piece";
+    s += `<path data-piece="${esc(r.name)}" d="${dpath(r.stitch, true)}" fill="${sel ? "var(--sel)" : "transparent"}" fill-opacity="${sel ? 0.12 : 0}" stroke="none"/>`;
+    if (L.cut && r.cut.length) s += `<path d="${dpath(r.cut, true)}" fill="none" stroke="var(--cut)" stroke-width="1" pointer-events="none"/>`;
+    if (L.stitch) s += `<path d="${dpath(r.stitch, true)}" fill="none" stroke="${sel ? "var(--sel)" : "var(--stitch)"}" stroke-width="${sel ? 2.2 : 1.6}" pointer-events="none"/>`;
+    if (L.dart) for (const p of r.darts) s += `<path d="${dpath(p)}" fill="none" stroke="var(--blue)" stroke-dasharray="5 3" pointer-events="none"/>`;
+    if (L.notch) for (const p of r.notch) s += `<path d="${dpath(p)}" stroke="var(--stitch)" stroke-width="1.6" fill="none" pointer-events="none"/>`;
+    if (L.grain) for (const p of r.grain) {
+      const [a, z] = [toScreen(p[0]), toScreen(p[p.length - 1])];
+      const vx = z[0] - a[0], vy = z[1] - a[1], l = Math.hypot(vx, vy) || 1, ux = vx / l, uy = vy / l, k = 9;
+      const hd = (q, g) => `M${q[0] - g * ux * k + uy * k * 0.45} ${q[1] - g * uy * k - ux * k * 0.45}L${q[0]} ${q[1]}L${q[0] - g * ux * k - uy * k * 0.45} ${q[1] - g * uy * k + ux * k * 0.45}`;
+      s += `<path d="M${a[0]} ${a[1]}L${z[0]} ${z[1]}${hd(z, 1)}${hd(a, -1)}" fill="none" stroke="var(--blue)" pointer-events="none"/>`;
+    }
+    if (L.dim) {
+      const b = bboxOf(r.stitch);
+      s += dimLine([b.x0, b.y0], [b.x1, b.y0], 22, true) + dimLine([b.x0, b.y0], [b.x0, b.y1], 22, false);
+    }
+    if (L.label) for (const lb of r.labels) {
+      const [lx, ly] = toScreen(lb.at);
+      const fs = Math.max(10, Math.min(22, 18 * state.view.s));
+      s += `<text x="${lx}" y="${ly}" font-size="${fs.toFixed(1)}" font-weight="600" text-anchor="middle" fill="var(--stitch)" stroke="var(--canvas)" stroke-width="4" paint-order="stroke" pointer-events="none">${esc(lb.ja)}${r.edited ? " *" : ""}</text>`;
+    }
+  }
+  const ms = state.measure;
+  if (ms.length) {
+    const w = ms[1] || state.hover || ms[0];
+    const [a, b] = [toScreen(ms[0]), toScreen(w)];
+    const dist = Math.hypot(w[0] - ms[0][0], w[1] - ms[0][1]);
+    s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" stroke="var(--sel)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+    s += `<circle cx="${a[0]}" cy="${a[1]}" r="4" fill="var(--sel)"/><circle cx="${b[0]}" cy="${b[1]}" r="4" fill="var(--sel)"/>`;
+    s += `<g transform="translate(${(a[0] + b[0]) / 2 + 8} ${(a[1] + b[1]) / 2 - 8})"><rect x="-4" y="-16" width="84" height="22" rx="4" fill="var(--chrome2)" stroke="var(--sel)"/><text x="38" y="0" font-size="13" font-weight="600" text-anchor="middle" fill="var(--ink)">${cm1(dist)} cm</text></g>`;
+  }
+  if (L.handle) {
+    const z = 4.5;
+    state.geo.parts.forEach((r, pi) => r.handles.forEach((h, hi) => {
+      const [x, y] = toScreen(h.pos);
+      const on = state.sel && state.sel.kind === "handle" && state.sel.piece === r.name && state.sel.hi === hi;
+      const moved = Math.hypot(h.pos[0] - h.orig[0], h.pos[1] - h.orig[1]) > 1e-6;
+      s += `<rect data-h="${pi}:${hi}" x="${x - z}" y="${y - z}" width="${2 * z}" height="${2 * z}" fill="${on ? "var(--sel)" : moved ? "var(--cut)" : "var(--canvas)"}" stroke="var(--sel)" stroke-width="1.4" style="cursor:${state.tool === "select" ? "move" : "inherit"}"/>`;
+    }));
+  }
+  cv.innerHTML = s;
+  $("sz").textContent = Math.round(state.view.s * 100) + "%";
+}
+
+// ---- パネル ----
+function patternPane() {
+  const g = G();
+  $("size").innerHTML = g.sizes.map((s) => `<option value="${esc(s.name)}">${esc(s.name)} 号</option>`).join("") + `<option value="custom">自分の寸法</option>`;
+  $("size").value = state.size[g.id] || "9";
+  const vals = state.values[g.id] || {};
+  let h = "", grp = null;
+  for (const f of g.fields) {
+    if (f.group !== grp) { grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}（cm）</h2>`; }
+    const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
+    h += `<label class="row"><span>${esc(f.ja)}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="0.1" value="${+(v / 10).toFixed(2)}"></label>`;
+  }
+  $("fields").innerHTML = h;
+}
+function applySize(name) {
+  const row = G().sizes.find((s) => s.name === name);
+  if (!row) return;
+  for (const [k, v] of Object.entries(row.values)) if ($("f-" + k)) $("f-" + k).value = v / 10;
+}
+function layersPane() {
+  $("tab-lay").innerHTML = "<h2>表示する線</h2>" + LAYERS.map(([k, ja, col]) =>
+    `<label class="chk"><input type="checkbox" data-layer="${k}" ${state.layers[k] ? "checked" : ""}><i style="border-color:${col}${k === "dart" ? ";border-top-style:dashed" : ""}"></i>${ja}</label>`).join("") +
+    `<p class="hint">裁断線は仕上がり線から縫い代の分だけ外側の線です。</p>`;
+}
+const segLen = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+function checks() {
+  const g = state.geo, by = (n) => g.parts.find((p) => p.name === n);
+  const out = [];
+  const st = (p) => p.paths.filter((q) => q.role === "Stitch");
+  const side = (p) => {
+    const s = st(p), c = p.curves;
+    return s.length === 4 ? segLen(s[0].pts[1], s[0].pts[2]) + c[1].len : c[1].len + c[2].len;
+  };
+  const fs = by("FrontSkirt"), bs = by("BackSkirt");
+  if (fs && bs) out.push(["前後の脇線の差", side(fs) - side(bs), 3, "前の脇線 − 後ろの脇線"]);
+  const fb = by("FrontBodice"), bb = by("BackBodice"), sl = by("Sleeve");
+  const curve = (p, n) => (p.curves.find((c) => c.kind === "spline" && c.n === n) || {}).len;
+  if (fb && bb && sl) {
+    const arm = curve(fb, 4) + curve(bb, 4), cap = curve(sl, 7);
+    out.push(["袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm`]);
+  }
+  return out;
+}
+function propPane() {
+  const el = $("tab-prop");
+  const g = state.geo, sel = state.sel;
+  if (!g) { el.innerHTML = ""; return; }
+  const get = (n) => g.parts.find((r) => r.name === n);
+  let h = "";
+  if (sel && sel.kind === "piece" && get(sel.piece)) {
+    const r = get(sel.piece), b = bboxOf(r.stitch);
+    const darts = r.paths.filter((p) => p.role === "Dart" && p.pts.length === 3).reduce((s, p) => s + segLen(p.pts[0], p.pts[2]), 0);
+    h += `<h2>${esc(r.ja)}${r.edited ? "（編集あり）" : ""}</h2><dl class="kv">`;
+    h += `<dt>幅 × 高さ</dt><dd>${cm1(b.x1 - b.x0)} × ${cm1(b.y1 - b.y0)} cm</dd><dt>仕上がり線の外周</dt><dd>${cm1(r.perimeter)} cm</dd><dt>面積</dt><dd>${(r.area / 100).toFixed(0)} cm²</dd>`;
+    if (darts) h += `<dt>ダーツ分の合計</dt><dd>${cm1(darts)} cm</dd>`;
+    h += `<dt>編集点</dt><dd>${r.handles.length}</dd></dl>`;
+  } else if (sel && sel.kind === "handle" && get(sel.piece) && get(sel.piece).handles[sel.hi]) {
+    const r = get(sel.piece), hd = r.handles[sel.hi];
+    h += `<h2>編集点（${esc(r.ja)}）</h2>`;
+    h += `<label class="row"><span>X（cm）</span><input id="px" type="number" step="0.1" value="${cm1(hd.pos[0])}"></label>`;
+    h += `<label class="row"><span>Y（cm）</span><input id="py" type="number" step="0.1" value="${cm1(hd.pos[1])}"></label>`;
+    h += `<dl class="kv"><dt>製図位置からのずれ</dt><dd>${cm1(hd.pos[0] - hd.orig[0])}, ${cm1(hd.pos[1] - hd.orig[1])} cm</dd></dl>`;
+    h += `<button class="tb" id="hreset" style="border-color:var(--line)">この点を製図位置に戻す</button>`;
+  } else {
+    h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。</p>`;
+  }
+  const c = checks();
+  if (c.length) {
+    h += `<h2>縫い合わせのチェック</h2><dl class="kv">`;
+    for (const [n, v, lim, note] of c) h += `<dt>${esc(n)}<br><small>${esc(note)}</small></dt><dd style="color:${lim != null && Math.abs(v) > lim ? "var(--cut)" : "inherit"}">${v >= 0 ? "+" : ""}${cm1(v)} cm</dd>`;
+    h += `</dl><p class="hint">点を動かすと長さが変わります。前後の脇線は差 0.3 cm を超えると赤で表示します。</p>`;
+  }
+  el.innerHTML = h;
+  const setPt = () => {
+    const hd = get(sel.piece).handles[sel.hi];
+    const x = parseFloat($("px").value) * 10, y = parseFloat($("py").value) * 10;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    snapshot(); moveHandle(hd, [x, y]); rebuild();
+  };
+  if ($("px")) { $("px").addEventListener("change", setPt); $("py").addEventListener("change", setPt); }
+  if ($("hreset")) $("hreset").addEventListener("click", () => { const hd = get(sel.piece).handles[sel.hi]; snapshot(); moveHandle(hd, hd.orig); rebuild(); });
+}
+const partsForOps = () => state.geo.parts.map(({ name, stitch, cut, darts, grain, notch, labels }) => ({ name, stitch, cut, darts, grain, notch, labels }));
+function markPane() {
+  const m = state.marker, el = $("mkres");
+  if (!m) { el.innerHTML = ""; return; }
+  if (m.error) { el.innerHTML = `<p class="warn">${esc(m.error)}</p>`; return; }
+  const len = m.length, uw = m.usable;
+  const sc = 280 / Math.max(len, 1);
+  const svg = m.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
+  el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div><dl class="kv"><dt>並べた長さ</dt><dd>${cm1(len)} cm</dd><dt>生地の使用率</dt><dd>${(m.efficiency * 100).toFixed(0)}%</dd><dt>パーツの枚数</dt><dd>${m.placed.length}</dd></dl>` +
+    `<svg id="mk" viewBox="-2 -2 ${(len * sc + 4).toFixed(0)} ${(uw * sc + 4).toFixed(0)}"><rect x="0" y="0" width="${(len * sc).toFixed(1)}" height="${(uw * sc).toFixed(1)}" fill="none" stroke="var(--mute)" stroke-dasharray="3 2"/>${svg}</svg>` +
+    (m.stale ? `<p class="warn">型紙が変わりました。もう一度計算してください。</p>` : "") +
+    `<button class="tb" id="mkpdf" style="border-color:var(--line)">マーキング図を PDF で保存</button></div>`;
+  $("mkpdf").addEventListener("click", () => save(`marker-${state.garment}-${$("fw").value}cm.pdf`, fromB64(m.pdf), "マーキング図の PDF"));
+}
+
+// ---- 編集 ----
+function moveHandle(h, to) {
+  const d = [to[0] - h.orig[0], to[1] - h.orig[1]];
+  const zero = Math.hypot(d[0], d[1]) < 1e-9;
+  for (const [i, j] of h.refs) { const k = ekey(h.piece, i, j); if (zero) delete state.edits[k]; else state.edits[k] = d; }
+}
+function snapshot() { state.undo.push(JSON.stringify(state.edits)); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
+function undoRedo(from, to) { if (!from.length) return; to.push(JSON.stringify(state.edits)); state.edits = JSON.parse(from.pop()); rebuild(); }
+function msg(t, err) { $("msg").textContent = t; $("msg").className = err ? "err" : ""; }
+
+// ---- 操作 ----
+let drag = null, space = false;
+const pt = (e) => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+function nearestHandle(sx, sy, r = 10) {
+  let best = null, bd = r;
+  state.geo.parts.forEach((p) => p.handles.forEach((h) => { const [x, y] = toScreen(h.pos); const d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; best = h; } }));
+  return best;
+}
+cv.addEventListener("pointerdown", (e) => {
+  if (!state.geo) return;
+  const [sx, sy] = pt(e);
+  cv.setPointerCapture(e.pointerId);
+  if (state.tool === "pan" || space || e.button === 1) { drag = { kind: "pan", sx, sy, cx: state.view.cx, cy: state.view.cy }; cv.style.cursor = "grabbing"; return; }
+  if (state.tool === "measure") {
+    const h = nearestHandle(sx, sy);
+    const w = h ? h.pos.slice() : toWorld(sx, sy);
+    state.measure = state.measure.length !== 1 ? [w] : [state.measure[0], w];
+    draw(); return;
+  }
+  const t = e.target;
+  if (t.dataset && t.dataset.h) {
+    const [pi, hi] = t.dataset.h.split(":").map(Number);
+    const r = state.geo.parts[pi];
+    state.sel = { kind: "handle", piece: r.name, hi };
+    snapshot();
+    drag = { kind: "handle", h: r.handles[hi], moved: false };
+    showTab("prop"); draw(); propPane(); return;
+  }
+  if (t.dataset && t.dataset.piece) { state.sel = { kind: "piece", piece: t.dataset.piece }; showTab("prop"); }
+  else { state.sel = null; drag = { kind: "pan", sx, sy, cx: state.view.cx, cy: state.view.cy }; }
+  draw(); propPane();
+});
+cv.addEventListener("pointermove", (e) => {
+  if (!state.geo) return;
+  const [sx, sy] = pt(e);
+  const w = toWorld(sx, sy);
+  $("sx").textContent = cm1(w[0]) + " cm"; $("sy").textContent = cm1(w[1]) + " cm";
+  if (state.tool === "measure" && state.measure.length === 1) { const h = nearestHandle(sx, sy); state.hover = h ? h.pos : w; draw(); }
+  if (!drag) return;
+  if (drag.kind === "pan") {
+    state.view.cx = drag.cx - (sx - drag.sx) / state.view.s; state.view.cy = drag.cy + (sy - drag.sy) / state.view.s; draw();
+  } else if (drag.kind === "handle") {
+    const to = e.shiftKey ? w : [Math.round(w[0]), Math.round(w[1])];
+    drag.moved = true;
+    moveHandle(drag.h, to);
+    rebuild();
+    msg(`点を移動中: 製図位置から ${cm1(to[0] - drag.h.orig[0])}, ${cm1(to[1] - drag.h.orig[1])} cm`);
+  }
+});
+const endDrag = () => {
+  if (drag && drag.kind === "handle") {
+    if (!drag.moved) state.undo.pop();
+    rebuild();
+    msg(TOOL_HINT.select);
+  }
+  drag = null; cv.style.cursor = state.tool === "pan" ? "grab" : state.tool === "measure" ? "crosshair" : "";
+};
+cv.addEventListener("pointerup", endDrag);
+cv.addEventListener("pointercancel", endDrag);
+cv.addEventListener("wheel", (e) => { e.preventDefault(); const [sx, sy] = pt(e); zoomAt(sx, sy, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+function zoomAt(sx, sy, k) {
+  const before = toWorld(sx, sy);
+  state.view.s = Math.min(20, Math.max(0.05, state.view.s * k));
+  const after = toWorld(sx, sy);
+  state.view.cx += before[0] - after[0]; state.view.cy += before[1] - after[1];
+  draw();
+}
+$("zin").addEventListener("click", () => zoomAt(W / 2, H / 2, 1.25));
+$("zout").addEventListener("click", () => zoomAt(W / 2, H / 2, 0.8));
+$("fit").addEventListener("click", fit);
+$("undo").addEventListener("click", () => undoRedo(state.undo, state.redo));
+$("redo").addEventListener("click", () => undoRedo(state.redo, state.undo));
+$("reset").addEventListener("click", () => {
+  const mine = Object.keys(state.edits).filter((k) => k.startsWith(state.garment + "|"));
+  if (!mine.length) return;
+  snapshot(); for (const k of mine) delete state.edits[k]; rebuild(); msg("このアイテムの点の編集をすべて取り消しました（元に戻すで復元できます）。");
+});
+
+const TOOL_JA = { select: "選択", pan: "画面の移動", measure: "計測" };
+const TOOL_HINT = { select: "点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。", pan: "ドラッグで画面を動かします。ホイールで拡大縮小。", measure: "2 点をクリックすると距離を測ります。編集点の近くでは点に吸い付きます。Esc で消去。" };
+function setTool(t) {
+  state.tool = t; state.measure = []; state.hover = null;
+  document.querySelectorAll("#tools button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
+  $("st").textContent = TOOL_JA[t]; msg(TOOL_HINT[t]);
+  cv.style.cursor = t === "pan" ? "grab" : t === "measure" ? "crosshair" : "";
+  draw();
+}
+document.querySelectorAll("#tools button").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+const typing = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA"); };
+window.addEventListener("keydown", (e) => {
+  if (typing()) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? undoRedo(state.redo, state.undo) : undoRedo(state.undo, state.redo); return; }
+  if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); undoRedo(state.redo, state.undo); return; }
+  if (mod) return;
+  const k = e.key.toLowerCase();
+  if (k === "v") setTool("select"); else if (k === "h") setTool("pan"); else if (k === "m") setTool("measure"); else if (k === "f") fit();
+  else if (e.key === "Escape") { state.measure = []; state.sel = null; draw(); propPane(); }
+  else if (e.key === " ") { space = true; cv.style.cursor = "grab"; e.preventDefault(); }
+});
+window.addEventListener("keyup", (e) => { if (e.key === " ") { space = false; cv.style.cursor = ""; } });
+
+function showTab(t) {
+  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
+  for (const n of ["pat", "lay", "prop", "mark"]) $("tab-" + n).hidden = n !== t;
+}
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$("tab-lay").addEventListener("change", (e) => { const k = e.target.dataset.layer; if (k) { state.layers[k] = e.target.checked; draw(); } });
+
+$("garment").addEventListener("change", () => {
+  state.garment = $("garment").value; state.sel = null; state.measure = []; state.marker = null;
+  patternPane(); redraft(); fit(); markPane();
+});
+$("size").addEventListener("change", () => { state.size[state.garment] = $("size").value; applySize($("size").value); redraft(); });
+$("fields").addEventListener("input", (e) => {
+  if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
+  redraft();
+});
+$("mkrun").addEventListener("click", () => {
+  if (!state.geo) return;
+  const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked });
+  state.marker = r.ok ? r : { error: r.reason };
+  markPane();
+});
+
+// ---- 保存 ----
+function baseName() { return `${state.garment}-${$("size").value}`; }
+async function save(filename, data, what) {
+  try {
+    const dl = window.claude && typeof window.claude.use === "function" ? await window.claude.use("downloads") : undefined;
+    if (dl) { await dl.save({ filename, data }); msg(`${what}を保存しました。`); return; }
+    if (dl === null) { msg("この表示では保存できません。claude.ai で開くと保存できます。", true); return; }
+    const url = URL.createObjectURL(new Blob([data]));
+    const a = document.createElement("a"); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000); msg(`${what}を保存しました。`);
+  } catch (e) {
+    if (e && e.code === "declined") msg("保存を取りやめました。"); else msg(`保存できませんでした（${(e && (e.code || e.message)) || "不明なエラー"}）。`, true);
+  }
+}
+$("pdf").addEventListener("click", () => {
+  if (!state.geo) return;
+  const ed = state.geo.parts.some((r) => r.edited);
+  const g = G();
+  const note = `SAMPLE - provisional formulas, not checked by a pattern maker. ${g.id} size ${$("size").value}${ed ? " (edited)" : ""}`;
+  const r = call({ op: "pdf", parts: partsForOps(), note });
+  if (!r.ok) { msg(r.reason, true); return; }
+  save(baseName() + ".pdf", fromB64(r.pdf), `PDF（${r.pages} ページ）`);
+});
+$("dxfsave").addEventListener("click", () => {
+  if (!state.geo) return;
+  const r = call({ op: "dxf", parts: partsForOps() });
+  if (!r.ok) { msg(r.reason, true); return; }
+  save(baseName() + ".dxf", r.dxf, "DXF");
+});
+$("svgsave").addEventListener("click", () => {
+  if (!state.geo) return;
+  const b = bboxOf(state.geo.parts.flatMap((r) => r.cut.length ? r.cut : r.stitch)), pad = 20;
+  const D = (pts, c) => pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(2) + " " + (-p[1]).toFixed(2)).join("") + (c ? "Z" : "");
+  let s = "";
+  for (const r of state.geo.parts) {
+    if (r.cut.length) s += `<path d="${D(r.cut, true)}" fill="none" stroke="#c1121f" stroke-width="0.5"/>`;
+    s += `<path d="${D(r.stitch, true)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
+    for (const p of r.darts.concat(r.grain)) s += `<path d="${D(p)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
+    for (const p of r.notch) s += `<path d="${D(p)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
+    for (const l of r.labels) s += `<text x="${l.at[0].toFixed(1)}" y="${(-l.at[1]).toFixed(1)}" font-size="16" text-anchor="middle">${esc(l.ja)}</text>`;
+  }
+  const w = b.x1 - b.x0 + 2 * pad, h = b.y1 - b.y0 + 2 * pad;
+  save(baseName() + ".svg", `<svg xmlns="${NS}" width="${w.toFixed(1)}mm" height="${h.toFixed(1)}mm" viewBox="${(b.x0 - pad).toFixed(1)} ${(-b.y1 - pad).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">${s}</svg>`, "SVG");
+});
+
+// ---- 開始 ----
+const ro = new ResizeObserver(() => { const b = $("wrap").getBoundingClientRect(); W = b.width; H = b.height; fit(); });
+layersPane();
+loadWasm().then(() => {
+  state.meta = call({ op: "meta" });
+  $("garment").innerHTML = state.meta.garments.map((g) => `<option value="${esc(g.id)}">${esc(g.ja)}</option>`).join("");
+  $("loading").remove();
+  patternPane(); redraft();
+  ro.observe($("wrap"));
+}).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
+}

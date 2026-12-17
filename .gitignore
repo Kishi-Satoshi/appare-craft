@@ -2,3 +2,4 @@ target/
 dist/
 package/fashion-pattern/*.wasm
 __pycache__/
+!web/dist/
