@@ -168,6 +168,15 @@ fn join(pieces: Vec<Vec<(f64, f64)>>) -> Vec<DxfPath> {
 
 /// 折れ線（mm）を A4 縦に分割した実寸の PDF。1 ページ目はページ配置図。
 pub fn tiled_pdf(paths: &[Vec<(f64, f64)>]) -> (Vec<u8>, Tiling) {
+    tiled_pdf_with(paths, &[], "")
+}
+
+/// `tiled_pdf` に、パーツ名などの文字（中央の点と英数字の文字列）と、全ページの下に入れる注記を足したもの。
+pub fn tiled_pdf_with(
+    paths: &[Vec<(f64, f64)>],
+    texts: &[((f64, f64), String)],
+    note: &str,
+) -> (Vec<u8>, Tiling) {
     let all = paths.iter().flatten();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for &(x, y) in all {
@@ -193,9 +202,32 @@ pub fn tiled_pdf(paths: &[Vec<(f64, f64)>]) -> (Vec<u8>, Tiling) {
         }
     }
 
-    let mut contents = vec![page_map(paths, (x0, y0), cols, rows, &tiles)];
+    let foot = |s: &mut String| {
+        if !note.is_empty() {
+            label(s, MARGIN * PT, 4.0 * PT, 8.0, &pdf_text(note));
+        }
+    };
+    let mut first = page_map(paths, (x0, y0), cols, rows, &tiles);
+    foot(&mut first);
+    let mut contents = vec![first];
     for &(c, r) in &tiles {
-        contents.push(tile_page(paths, tile(c, r), c, r));
+        let (tx, ty) = tile(c, r);
+        let mut s = tile_page(paths, (tx, ty), c, r);
+        for ((x, y), t) in texts {
+            if *x >= tx && *x < tx + AREA_W && *y >= ty && *y < ty + AREA_H {
+                let t = pdf_text(t);
+                let w = t.len() as f64 * 14.0 * 0.55;
+                label(
+                    &mut s,
+                    (x - tx + MARGIN) * PT - w / 2.0,
+                    (y - ty + MARGIN) * PT,
+                    14.0,
+                    &t,
+                );
+            }
+        }
+        foot(&mut s);
+        contents.push(s);
     }
     let pages = contents.len();
     (write_pdf(&contents), Tiling { pages, cols, rows })
@@ -231,6 +263,22 @@ fn touches(p: &[(f64, f64)], xa: f64, ya: f64, xb: f64, yb: f64) -> bool {
         [only] => seg(*only, *only),
         _ => p.windows(2).any(|w| seg(w[0], w[1])),
     }
+}
+
+/// PDF の文字列に入れられる形（ASCII の表示文字だけ、括弧と \\ はエスケープ）。
+fn pdf_text(t: &str) -> String {
+    let mut o = String::new();
+    for c in t.chars() {
+        match c {
+            '(' | ')' | '\\' => {
+                o.push('\\');
+                o.push(c);
+            }
+            c if c.is_ascii_graphic() || c == ' ' => o.push(c),
+            _ => o.push('?'),
+        }
+    }
+    o
 }
 
 pub(crate) fn label(s: &mut String, x: f64, y: f64, size: f64, text: &str) {

@@ -1,0 +1,13 @@
+[package]
+name = "pattern-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Browser (wasm32) entry for pattern-core: JSON in, JSON out."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pattern-core = { path = "../pattern-core" }
+serde_json = "1"
