@@ -46,7 +46,7 @@ impl Default for SkirtMeasurements {
 
 impl SkirtMeasurements {
     /// 項目名、値、日本語名（パラメータの comment と理由の文に使う）。順はパラメータの順。
-    fn fields(&self) -> [(&'static str, f64, &'static str); 11] {
+    pub fn fields(&self) -> [(&'static str, f64, &'static str); 11] {
         [
             ("waist", self.waist, "ウエスト"),
             ("hip", self.hip, "ヒップ"),
@@ -59,6 +59,23 @@ impl SkirtMeasurements {
             ("belt_width", self.belt_width, "ベルト幅"),
             ("side_curve_adj", self.side_curve_adj, "脇の曲線の調整"),
             ("waist_curve_adj", self.waist_curve_adj, "ウエスト線の調整"),
+        ]
+    }
+
+    /// 値の置き場所（ブラウザ版が入力から読むとき用）。
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 11] {
+        [
+            ("waist", &mut self.waist),
+            ("hip", &mut self.hip),
+            ("hip_depth", &mut self.hip_depth),
+            ("length", &mut self.length),
+            ("hip_ease", &mut self.hip_ease),
+            ("waist_ease", &mut self.waist_ease),
+            ("seam_allowance", &mut self.seam_allowance),
+            ("hem_allowance", &mut self.hem_allowance),
+            ("belt_width", &mut self.belt_width),
+            ("side_curve_adj", &mut self.side_curve_adj),
+            ("waist_curve_adj", &mut self.waist_curve_adj),
         ]
     }
 

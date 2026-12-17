@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pattern-core", "crates/pattern-plugin"]
+members = ["crates/pattern-core", "crates/pattern-plugin", "crates/pattern-web"]
 
 [profile.release]
 opt-level = "s"

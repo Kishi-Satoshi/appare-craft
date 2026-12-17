@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>型紙CAD（ブラウザ版）</title>
+<meta name="claude:search" content="服の型紙を扱う CAD 風の画面の試作。スカート、身頃原型、袖、衿、パンツを採寸値から製図し、方眼の作図エリアで拡大縮小・移動し、型紙の点をドラッグして線を直し、レイヤーの表示切り替えや距離の計測、用尺の計算ができる。実寸の A4 分割 PDF、DXF、SVG で保存できる。アパレル CAD、パターン CAD のような画面。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--chrome:light-dark(#eef0f3,#1d2128);--chrome2:light-dark(#e2e5ea,#262b34);--ink:light-dark(#10131a,#e6e9ef);--mute:light-dark(#5a6170,#98a1b2);--line:light-dark(#cdd2da,#353b47);
+--canvas:light-dark(#fbfbf7,#14171c);--g1:light-dark(#ecece4,#1c2027);--g2:light-dark(#d8d8cc,#2a303a);
+--stitch:light-dark(#10131a,#e8ebf0);--cut:light-dark(#c1121f,#ff6b72);--blue:light-dark(#0b4f8a,#7fb6ec);--sel:light-dark(#0a7c86,#4fd1d9);--field:light-dark(#fff,#161a20)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--chrome);color:var(--ink);font:14px/1.45 "Noto Sans JP",system-ui,sans-serif;overflow:hidden}
+#app{display:grid;grid-template-rows:auto minmax(0,1fr) 28px;grid-template-columns:52px minmax(0,1fr) 300px;grid-template-areas:"top top top" "tools canvas panel" "status status status";height:100vh;height:100dvh}
+#top{grid-area:top;display:flex;align-items:center;gap:4px;padding:4px 8px;background:var(--chrome2);border-bottom:1px solid var(--line);flex-wrap:wrap}
+#top h1{font-size:15px;font-weight:600;margin:0 10px 0 4px;white-space:nowrap}
+.badge{font-size:12px;color:var(--cut);border:1px solid var(--cut);border-radius:4px;padding:1px 6px;margin-right:auto;white-space:nowrap}
+.tb{height:36px;min-width:36px;padding:0 10px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--ink);font:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.tb:hover{background:var(--chrome);border-color:var(--line)}
+.tb:disabled{opacity:.4;cursor:default}
+.tb.primary{background:var(--cut);color:#fff}
+.sep{width:1px;height:24px;background:var(--line);margin:0 4px}
+#tools{grid-area:tools;display:flex;flex-direction:column;gap:4px;padding:8px 6px;background:var(--chrome2);border-right:1px solid var(--line)}
+#tools button{width:40px;height:40px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--ink);cursor:pointer;display:grid;place-items:center}
+#tools button[aria-pressed=true]{background:var(--blue);color:#fff}
+#tools button:hover:not([aria-pressed=true]){border-color:var(--line)}
+#tools svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#wrap{grid-area:canvas;position:relative;background:var(--canvas);overflow:hidden;touch-action:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none}
+#zoom{position:absolute;right:10px;bottom:10px;display:flex;gap:4px;background:var(--chrome2);border:1px solid var(--line);border-radius:6px;padding:3px}
+#panel{grid-area:panel;background:var(--chrome2);border-left:1px solid var(--line);overflow:auto;display:flex;flex-direction:column}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--chrome2);z-index:1}
+.tabs button{height:40px;border:0;font-size:13px;white-space:nowrap;padding:0 2px;border-bottom:2px solid transparent;background:transparent;color:var(--mute);font:inherit;cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--blue);font-weight:600}
+.pane{padding:10px 12px;display:grid;gap:8px;align-content:start}
+.pane h2{font-size:13px;margin:8px 0 0;color:var(--mute);font-weight:600}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 96px;align-items:center;gap:8px}
+.row input,.row select{height:34px;font:inherit;font-size:16px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--field);color:var(--ink);width:100%}
+input[aria-invalid=true]{outline:2px solid var(--cut);border-color:var(--cut)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.seg button{height:34px;border:1px solid var(--line);border-radius:5px;background:var(--field);color:var(--ink);font:inherit;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.chk{display:flex;align-items:center;gap:10px;min-height:32px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--blue)}
+.chk i{width:24px;border-top:2px solid;display:inline-block}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-variant-numeric:tabular-nums}
+.kv dt{color:var(--mute)}.kv dd{margin:0;text-align:right;font-weight:600}
+.hint{color:var(--mute);font-size:13px;margin:0}
+.warn{color:var(--cut);font-size:13px;margin:0}
+#status{grid-area:status;display:flex;align-items:center;gap:18px;padding:0 10px;background:var(--chrome2);border-top:1px solid var(--line);font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+#status b{color:var(--ink);font-weight:600}
+#msg{margin-left:auto;overflow:hidden;text-overflow:ellipsis}
+#msg.err{color:var(--cut)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+@media(max-width:760px){
+ body{overflow:auto}
+ #app{height:auto;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto 62vh auto 28px;grid-template-areas:"top top" "tools canvas" "panel panel" "status status"}
+ #panel{border-left:0;border-top:1px solid var(--line)}
+ .tb span{display:none}
+}
+.res{font:600 28px/1.1 "Noto Sans JP",sans-serif}
+#mk{width:100%;height:auto;border:1px solid var(--line);background:var(--canvas);border-radius:4px}
+#loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
+.stale{opacity:.5}
+</style>
+</head>
+<body>
