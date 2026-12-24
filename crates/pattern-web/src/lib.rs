@@ -11,6 +11,7 @@
 //! 失敗は `{"ok": false, "field": 項目名, "reason": 理由}`。
 
 use pattern_core::dxf::{Ent, Layer, Text, write_dxf};
+use pattern_core::facing::neck_facings;
 use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
@@ -68,6 +69,9 @@ pub fn handle(req: &str) -> String {
     }
 }
 
+/// 見返し幅の既定（mm）。
+const FACING_WIDTH: f64 = 50.0;
+
 fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
     list.iter()
         .map(|(n, v, ja)| {
@@ -107,6 +111,10 @@ fn garment_fields(id: &str) -> Vec<Value> {
             if id == "bodice_sleeve_collar" {
                 f.extend(fields_json(&CollarOptions::default().fields(), "collar"));
             }
+            f.extend(fields_json(
+                &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
+                "facing",
+            ));
         }
     }
     f
@@ -292,6 +300,20 @@ fn draft(v: &Value) -> Res {
                 }
                 pieces.push(collar_piece(&m, &o, k)?);
             }
+            // 見返しは最後に、全パーツの裁ち線より下に置く
+            let mut fw = FACING_WIDTH;
+            read_into(values, [("facing_width", &mut fw)]);
+            let seam = values
+                .get("seam_allowance")
+                .and_then(Value::as_f64)
+                .unwrap_or(10.0);
+            let low = pieces
+                .iter()
+                .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                .map(|q| q.1)
+                .fold(0.0, f64::min);
+            let back_dx = back.outside.0 + 100.0;
+            pieces.extend(neck_facings(&m, fw, back_dx, low - seam - 150.0)?);
             (pieces, w)
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),

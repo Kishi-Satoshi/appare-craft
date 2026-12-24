@@ -69,7 +69,17 @@ fn sleeve_and_collar_are_fitted() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["FrontBodice", "BackBodice", "Sleeve", "Collar"]);
+    assert_eq!(
+        names,
+        [
+            "FrontBodice",
+            "BackBodice",
+            "Sleeve",
+            "Collar",
+            "FrontFacing",
+            "BackFacing"
+        ]
+    );
 }
 
 #[test]
@@ -193,4 +203,61 @@ fn stitch_lines_split_into_measurable_segments() {
     let c = &r["parts"][0]["curves"][0];
     assert_eq!(c["segs"].as_array().unwrap().len(), 1);
     assert!((c["segs"][0]["len"].as_f64().unwrap() - c["len"].as_f64().unwrap()).abs() < 1e-9);
+}
+
+#[test]
+fn bodice_items_get_neck_facings_last() {
+    for id in ["bodice", "bodice_sleeve", "bodice_sleeve_collar"] {
+        let d = draft_ok(id);
+        let names: Vec<_> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect();
+        let n = names.len();
+        assert_eq!(names[n - 2..], ["FrontFacing", "BackFacing"], "{id}");
+        let r = call_json(json!({"op": "draft", "garment": id, "values": {"facing_width": 0.0}}));
+        assert_eq!(r["pieces"].as_array().unwrap().len(), n - 2, "{id}");
+        let r = call_json(json!({"op": "draft", "garment": id, "values": {"facing_width": 100.0}}));
+        assert_eq!(r["field"], "facing_width");
+    }
+}
+
+#[test]
+fn facings_do_not_overlap_other_pieces() {
+    for id in ["bodice", "bodice_sleeve", "bodice_sleeve_collar"] {
+        for size in [(780.0, 580.0), (830.0, 640.0), (880.0, 700.0)] {
+            let d = call_json(
+                json!({"op": "draft", "garment": id, "values": {"bust": size.0, "waist": size.1}}),
+            );
+            assert_eq!(d["ok"], true);
+            let r = render_of(&d);
+            let boxes: Vec<(String, [f64; 4])> = r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    let c = p["cut"].as_array().unwrap();
+                    let xs = c.iter().map(|q| q[0].as_f64().unwrap());
+                    let ys = c.iter().map(|q| q[1].as_f64().unwrap());
+                    (
+                        p["name"].as_str().unwrap().to_string(),
+                        [
+                            xs.clone().fold(f64::MAX, f64::min),
+                            ys.clone().fold(f64::MAX, f64::min),
+                            xs.fold(f64::MIN, f64::max),
+                            ys.fold(f64::MIN, f64::max),
+                        ],
+                    )
+                })
+                .collect();
+            for (n, a) in boxes.iter().filter(|b| b.0.ends_with("Facing")) {
+                for (m, b) in boxes.iter().filter(|b| &b.0 != n) {
+                    let apart = a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1];
+                    assert!(apart, "{id} {size:?}: {n} and {m}");
+                }
+            }
+        }
+    }
 }
