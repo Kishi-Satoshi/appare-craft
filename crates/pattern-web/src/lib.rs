@@ -233,6 +233,36 @@ fn add_pockets(
     Ok(())
 }
 
+/// ゴム入りウエストか（チェックボックス）。
+fn elastic_on(values: &Value) -> bool {
+    let mut e = 0.0;
+    read_into(values, [("elastic_waist", &mut e)]);
+    e >= 0.5
+}
+
+/// ゴム通しのベルトの名前と、ゴムの長さの目安（ウエスト × 0.9、重ね 2 cm は別）の 2 行目。
+fn elastic_belt(b: &mut Piece, waist: f64) {
+    let Some(l0) = b.labels.first().cloned() else {
+        return;
+    };
+    let el = 0.9 * waist;
+    b.labels[0].text_ja = "ウエストベルト（ゴム通し）".into();
+    b.labels[0].text_en = "WAISTBAND (ELASTIC CASING)".into();
+    // 名前（中央）と重ならないよう、右寄り（長さの 8 割）の上半分に置く
+    let c = geom::contour(b, Role::Stitch, geom::PER);
+    let xr = c.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+    let yt = c.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+    b.labels.push(Label {
+        at: Pt {
+            x: Expr::mm(0.8 * xr),
+            y: Expr::mm(0.5 * (l0.at.y.value + yt)),
+        },
+        text_en: format!("ELASTIC {:.0} MM", el),
+        text_ja: format!("ゴム {:.1} cm（重ね 2 cm 別）", el / 10.0),
+        height: 5.0,
+    });
+}
+
 /// 前あきの持ち出しの既定（mm）。シャツカラーは台衿の前端が持ち出しを越えるので要る。
 fn ext_default(id: &str) -> f64 {
     if id == "bodice_sleeve_shirt" {
@@ -256,7 +286,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "gather" | "tier_gather" => "ratio",
                 "tiers" => "count",
                 "buttons" => "pieces",
-                "facing_combined" => "flag",
+                "facing_combined" | "elastic_waist" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -266,6 +296,12 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
 
 fn garment_fields(id: &str) -> Vec<Value> {
     let mut f = garment_fields_base(id);
+    if id == "gather" || id == "pants" {
+        f.extend(fields_json(
+            &[("elastic_waist", 0.0, "ゴム入りウエスト（あきなし）")],
+            "waist",
+        ));
+    }
     if id == "tight" || id == "aline" {
         f.extend(fields_json(
             &[("yoke_depth", 0.0, "ヨークの深さ（中心で、0 でなし）")],
@@ -501,13 +537,48 @@ fn draft(v: &Value) -> Res {
         "gather" => {
             let mut m = GatherMeasurements::default();
             read_into(values, m.fields_mut());
-            (gather_skirt(&m)?, warnings_gather(&m))
+            let mut ps = gather_skirt(&m)?;
+            let mut w = warnings_gather(&m);
+            if elastic_on(values) {
+                // ゴム通し: ベルトの長さ = 1 段目の上辺の合計（ギャザーはゴムで寄せる）
+                let top = 2.0 * m.tier_width(0);
+                let belt_h = 2.0 * m.belt_width;
+                let y0 = -(belt_h + (m.hem_allowance - m.seam_allowance) + 100.0);
+                if let Some(b) = ps.iter_mut().find(|p| p.name == "Waistband") {
+                    *b = waistband_piece(Expr::mm(top), Expr::mm(belt_h), Expr::mm(y0));
+                    elastic_belt(b, m.waist);
+                }
+                if top < 1.45 * m.waist + 20.0 {
+                    w.push(fail(
+                        "gather",
+                        format!(
+                            "ゴム入りウエストの上辺の合計（{:.1} cm）が腰まわりの目安より短く、はきにくいかもしれません。ギャザー分量を大きくしてください",
+                            top / 10.0
+                        ),
+                    ));
+                }
+                if top > 1080.0 {
+                    w.push(fail(
+                        "gather",
+                        "ゴム通しのベルトが 108 cm（110 cm 幅の布の使える幅）より長くなります。ベルトを 2 枚に分けて裁ってください",
+                    ));
+                }
+            }
+            (ps, w)
         }
         "pants" => {
             let mut m = PantsMeasurements::default();
             read_into(values, m.fields_mut());
-            validate_pants(&m)?;
-            (pants(&m)?, warnings_pants(&m))
+            if elastic_on(values) {
+                let mut ps = pants_elastic(&m)?;
+                if let Some(b) = ps.iter_mut().find(|p| p.name == "Waistband") {
+                    elastic_belt(b, m.waist);
+                }
+                (ps, warnings_pants_e(&m, true))
+            } else {
+                validate_pants(&m)?;
+                (pants(&m)?, warnings_pants(&m))
+            }
         }
         "bodice"
         | "bodice_sleeve"
@@ -1116,7 +1187,9 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 use pattern_core::bodice::bodice_block_opening;
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
+use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
+use pattern_core::skirt::waistband_piece;
 use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
 };

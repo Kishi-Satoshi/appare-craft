@@ -141,6 +141,11 @@ struct Side {
 }
 
 fn side(v: &Vars, front: bool) -> Side {
+    side_e(v, front, false)
+}
+
+/// `elastic` ならゴム入りウエスト: ダーツなし、脇はヒップ線の脇から真上 + 10 mm、前中心のウエストは x = 0。
+fn side_e(v: &Vars, front: bool, elastic: bool) -> Side {
     let (width, ext, center_top, waist_q, dart_k, dart_cap) = if front {
         (
             v.fh.clone(),
@@ -163,9 +168,24 @@ fn side(v: &Vars, front: bool) -> Side {
     let crease = (width.clone() - ext.clone()).scale(0.5) + Expr::mm(if front { 0.0 } else { 5.0 });
     let hem_half = v.hem_q.clone() + Expr::mm(if front { -10.0 } else { 10.0 });
     let knee_half = hem_half.clone() + Expr::mm(10.0);
-    let take = width.clone() - waist_q - center_top.0.clone();
-    let dart = Expr::min(take.clone().scale(dart_k), Expr::mm(dart_cap));
-    let waist_side_x = width.clone() - (take.clone() - dart.clone());
+    let (center_top, take, dart, waist_side_x) = if elastic {
+        let ct = if front {
+            (Expr::mm(0.0), center_top.1)
+        } else {
+            center_top
+        };
+        (
+            ct,
+            Expr::mm(0.0),
+            Expr::mm(0.0),
+            width.clone() + Expr::mm(10.0),
+        )
+    } else {
+        let take = width.clone() - waist_q - center_top.0.clone();
+        let dart = Expr::min(take.clone().scale(dart_k), Expr::mm(dart_cap));
+        let wsx = width.clone() - (take.clone() - dart.clone());
+        (center_top, take, dart, wsx)
+    };
     Side {
         width,
         ext,
@@ -185,6 +205,11 @@ fn err(field: &str, reason: impl Into<String>) -> (String, String) {
 
 /// 製図できない採寸値を、項目名と理由で返す。
 pub fn validate_pants(m: &PantsMeasurements) -> Result<(), (String, String)> {
+    validate_pants_e(m, false)
+}
+
+/// `elastic`（ゴム入りウエスト）ならウエストとヒップの差を検査しない。
+pub fn validate_pants_e(m: &PantsMeasurements, elastic: bool) -> Result<(), (String, String)> {
     for (name, v, ja) in m.fields() {
         if !v.is_finite() {
             return Err(err(name, format!("{ja}が数値ではありません")));
@@ -196,7 +221,7 @@ pub fn validate_pants(m: &PantsMeasurements) -> Result<(), (String, String)> {
     if m.hip > 2000.0 {
         return Err(err("hip", "ヒップは 2000 mm 以下にしてください"));
     }
-    if m.hip + m.hip_ease < m.waist + m.waist_ease + 120.0 {
+    if !elastic && m.hip + m.hip_ease < m.waist + m.waist_ease + 120.0 {
         return Err(err(
             "waist",
             format!(
@@ -250,6 +275,11 @@ pub fn validate_pants(m: &PantsMeasurements) -> Result<(), (String, String)> {
 
 /// 製図はできるが一般的な範囲を外れる値。
 pub fn warnings_pants(m: &PantsMeasurements) -> Vec<(String, String)> {
+    warnings_pants_e(m, false)
+}
+
+/// `elastic`（ゴム入りウエスト）なら脇のつめ分の警告を出さない。
+pub fn warnings_pants_e(m: &PantsMeasurements, elastic: bool) -> Vec<(String, String)> {
     let (_, w7, h7) = SIZES[0];
     let (_, w11, h11) = SIZES[2];
     let mut out: Vec<(String, String)> = [
@@ -276,7 +306,10 @@ pub fn warnings_pants(m: &PantsMeasurements) -> Vec<(String, String)> {
         ));
     }
     let v = Vars::new(m);
-    for (front, ja) in [(true, "前"), (false, "後ろ")] {
+    for (front, ja) in [(true, "前"), (false, "後ろ")]
+        .into_iter()
+        .filter(|_| !elastic)
+    {
         let s = side(&v, front);
         let at_side = s.take.value - s.dart.value;
         if at_side > 45.0 {
@@ -346,8 +379,8 @@ fn spline(role: Role, pts: Vec<Pt>) -> Path {
 const SQRT_HALF: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// 1 枚のパンツ。`dx` は x のずらし。
-fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
-    let s = side(v, front);
+fn piece(v: &Vars, front: bool, dx: &Expr, elastic: bool) -> Piece {
+    let s = side_e(v, front, elastic);
     let zero = || Expr::mm(0.0);
     let at = |x: Expr, y: Expr| pt(dx.clone() + x, y);
     let c = s.crease.clone();
@@ -358,7 +391,11 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
     let hip_side = (s.width.clone(), v.yh.clone());
     let waist_side = (s.waist_side_x.clone(), v.l.clone() + Expr::mm(10.0));
     let side_pass = (
-        s.width.clone() - (s.width.clone() - s.waist_side_x.clone()).scale(0.1),
+        if elastic {
+            s.width.clone() + Expr::mm(5.0)
+        } else {
+            s.width.clone() - (s.width.clone() - s.waist_side_x.clone()).scale(0.1)
+        },
         (v.yh.clone() + v.l.clone()).scale(0.5),
     );
     let ct = s.center_top.clone();
@@ -452,17 +489,19 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
     let mut ab = rest(Role::AllowanceBase);
     ab.push(polyline(Role::AllowanceBase, pts_of(&[hem_in, ext_in])));
     paths.extend(ab);
-    // ダーツ
+    // ダーツ（ゴム入りウエストでは無し）
     let half = s.dart.clone().scale(0.5);
     let len = Expr::mm(if front { 80.0 } else { 110.0 });
-    paths.push(polyline(
-        Role::Dart,
-        pts_of(&[
-            (dart_c.0.clone() + half.clone(), dart_c.1.clone()),
-            (dart_c.0.clone(), dart_c.1.clone() - len),
-            (dart_c.0.clone() - half, dart_c.1.clone()),
-        ]),
-    ));
+    if !elastic {
+        paths.push(polyline(
+            Role::Dart,
+            pts_of(&[
+                (dart_c.0.clone() + half.clone(), dart_c.1.clone()),
+                (dart_c.0.clone(), dart_c.1.clone() - len),
+                (dart_c.0.clone() - half, dart_c.1.clone()),
+            ]),
+        ));
+    }
     // 地の目線（折り目線）
     paths.push(polyline(
         Role::Grain,
@@ -517,11 +556,45 @@ pub fn pants(m: &PantsMeasurements) -> Result<Vec<Piece>, (String, String)> {
     let p = |n: &str, x: f64| Expr::param(n, x);
     let front_dx = v.ef.clone() + Expr::mm(20.0);
     let back_dx = front_dx.clone() + v.fh.clone() + Expr::mm(100.0) + v.eb.clone();
-    let front = piece(&v, true, &front_dx);
-    let back = piece(&v, false, &back_dx);
+    let front = piece(&v, true, &front_dx, false);
+    let back = piece(&v, false, &back_dx, false);
     let belt_h = p("belt_width", m.belt_width).scale(2.0);
     let belt = waistband_piece(
         p("waist", m.waist) + p("waist_ease", m.waist_ease) + Expr::mm(30.0),
+        belt_h.clone(),
+        Expr::mm(0.0) - (belt_h + p("hem_allowance", m.hem_allowance) + Expr::mm(100.0)),
+    );
+    Ok(vec![front, back, belt])
+}
+
+/// ゴム入りウエストのパンツ: 前パンツ、後ろパンツ、ゴム通しのウエストベルトの順。ベルトの長さはウエストの開き
+/// （前後のウエスト線の長さの合計 × 2）。開きがヒップ + 10 mm より短ければエラー（はけない）。
+pub fn pants_elastic(m: &PantsMeasurements) -> Result<Vec<Piece>, (String, String)> {
+    validate_pants_e(m, true)?;
+    let v = Vars::new(m);
+    let p = |n: &str, x: f64| Expr::param(n, x);
+    let front_dx = v.ef.clone() + Expr::mm(20.0);
+    let back_dx = front_dx.clone() + v.fh.clone() + Expr::mm(110.0) + v.eb.clone();
+    let front = piece(&v, true, &front_dx, true);
+    let back = piece(&v, false, &back_dx, true);
+    // ウエスト線は出来上がり線の 3 本目（裾 → 脇 → ウエスト）
+    let waist_len = |pc: &Piece| {
+        let st: Vec<&Path> = pc.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+        crate::geom::length(&crate::geom::sample(st[2], crate::geom::PER))
+    };
+    let opening = 2.0 * (waist_len(&front) + waist_len(&back));
+    if opening < m.hip + 10.0 {
+        return Err(err(
+            "hip_ease",
+            format!(
+                "ゴム入りウエストの開き（{:.1} cm）がヒップ + 1 cm より短く、はけません。ヒップのゆとりを大きくしてください",
+                opening / 10.0
+            ),
+        ));
+    }
+    let belt_h = p("belt_width", m.belt_width).scale(2.0);
+    let belt = waistband_piece(
+        Expr::mm(opening),
         belt_h.clone(),
         Expr::mm(0.0) - (belt_h + p("hem_allowance", m.hem_allowance) + Expr::mm(100.0)),
     );
