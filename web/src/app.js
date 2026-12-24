@@ -28,7 +28,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cm1 = (mm) => (mm / 10).toFixed(1);
 const NS = "http://www.w3.org/2000/svg";
-const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", facing: "見返し", pocket: "ポケット" };
+const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なし）", facing: "見返し", pocket: "ポケット" };
 const LAYERS = [
   ["stitch", "仕上がり線", "var(--stitch)", true], ["cut", "裁断線（縫い代）", "var(--cut)", true],
   ["dart", "ダーツ", "var(--blue)", true], ["grain", "地の目線", "var(--blue)", true],

@@ -266,3 +266,40 @@ fn params_reference_the_size_table() {
         "830 mm"
     );
 }
+
+#[test]
+fn raised_underarm_moves_side_point_along_the_side_seam() {
+    let m = BodiceMeasurements::default();
+    let base = bodice_block(&m).unwrap();
+    assert_eq!(
+        format!(
+            "{:?}",
+            bodice_block_raised(&m, 0.0).unwrap()[0].paths[3].curve
+        ),
+        format!("{:?}", base[0].paths[3].curve)
+    );
+    for r in [20.0, -20.0] {
+        let up = bodice_block_raised(&m, r).unwrap();
+        for k in 0..2 {
+            let pts = |p: &Piece, i: usize| match &p.paths[i].curve {
+                Curve::Spline { pts } | Curve::Polyline { pts, .. } => pts
+                    .iter()
+                    .map(|q| (q.x.value, q.y.value))
+                    .collect::<Vec<_>>(),
+            };
+            let (a0, a1) = (pts(&base[k], 3), pts(&up[k], 3));
+            assert!((a1[3].1 - a0[3].1 - r).abs() < 1e-9);
+            assert!((a1[2].1 - a0[2].1 - r).abs() < 1e-9);
+            assert_eq!(a1[0], a0[0]);
+            // 脇線の傾きは同じ、始点は袖ぐりの終点
+            let (s0, s1) = (pts(&base[k], 4), pts(&up[k], 4));
+            assert_eq!(s1[0], a1[3]);
+            let slope = |s: &Vec<(f64, f64)>| (s[0].0 - s[1].0) / (s[0].1 - s[1].1);
+            assert!((slope(&s0) - slope(&s1)).abs() < 1e-9);
+            // 縫い代の元線も同じ
+            assert_eq!(pts(&up[k], 9), a1);
+        }
+    }
+    assert!(bodice_block_raised(&m, 31.0).is_err());
+    assert!(bodice_block_raised(&m, -31.0).is_err());
+}

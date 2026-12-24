@@ -238,6 +238,8 @@ struct Vars {
     half_sw: Expr,
     wq: Expr,
     drop: Expr,
+    /// 脇を上げる量（袖なし用。0 で原型のまま）
+    raise: f64,
 }
 
 impl Vars {
@@ -255,6 +257,7 @@ impl Vars {
             half_sw: p("shoulder_width", m.shoulder_width).scale(0.5),
             wq: (p("waist", m.waist) + p("waist_ease", m.waist_ease)).scale(0.25),
             drop: bust.scale(1.0 / 40.0),
+            raise: 0.0,
         }
     }
 }
@@ -307,7 +310,15 @@ fn armhole(v: &Vars, front: bool) -> [(Expr, Expr); 4] {
         width.clone() - (width.clone() - cross_x).scale(0.3),
         v.yc.clone() + Expr::mm(12.0),
     );
-    [sp, cross, under, (width, v.yc.clone())]
+    if v.raise == 0.0 {
+        return [sp, cross, under, (width, v.yc.clone())];
+    }
+    // 脇の点を脇線の延長上で高さ raise だけ動かし、脇の手前の点も同じだけ平行に動かす
+    let excess = width.clone() - v.wq.clone();
+    let dx = (excess.scale(1.0 / 3.0) / v.yc.clone()).scale(v.raise);
+    let dy = Expr::mm(v.raise);
+    let mv = |p: (Expr, Expr)| (p.0 + dx.clone(), p.1 + dy.clone());
+    [sp, cross, mv(under), mv((width, v.yc.clone()))]
 }
 
 /// 衿ぐりの通過点: 中心 → 通過点 → 首の横（パーツの座標、x のずらしなし）。通過点は中心で水平、首の横で
@@ -354,7 +365,7 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
         zero()
     };
     let [(_, center_top), neck_pass, _] = neckline(v, front);
-    let [_, cross, under, _] = armhole(v, front);
+    let [_, cross, under, side_top] = armhole(v, front);
     // ダーツ
     let (dart_c, apex_y) = if front {
         (v.q.clone().scale(0.45), v.yc.clone() - Expr::mm(30.0))
@@ -407,13 +418,13 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
                     at(sp.0.clone(), sp.1.clone()),
                     at(cross.0.clone(), cross.1.clone()),
                     at(under.0.clone(), under.1.clone()),
-                    at(width.clone(), v.yc.clone()),
+                    at(side_top.0.clone(), side_top.1.clone()),
                 ],
             ),
             polyline(
                 role,
                 vec![
-                    at(width.clone(), v.yc.clone()),
+                    at(side_top.0.clone(), side_top.1.clone()),
                     at(side_waist_x.clone(), zero()),
                 ],
             ),
@@ -470,8 +481,46 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
 
 /// 身頃原型の型紙: 前身頃、後ろ身頃の順。後ろは前の右に `Fw + 100` ずらす。
 pub fn bodice_block(m: &BodiceMeasurements) -> Result<Vec<Piece>, (String, String)> {
+    bodice_block_raised(m, 0.0)
+}
+
+/// 脇を上げる量の範囲（mm、マイナスで下げる）。
+pub const ARMHOLE_RAISE_MAX: f64 = 30.0;
+
+/// 袖なし用に脇を `raise` mm 上げた（マイナスで下げた）身頃原型。袖ぐりの「脇の手前」の点は背幅（胸幅）の点より
+/// 10 mm 以上下に残す。
+pub fn validate_raise(m: &BodiceMeasurements, raise: f64) -> Result<(), (String, String)> {
+    if !raise.is_finite() || raise.abs() > ARMHOLE_RAISE_MAX {
+        return Err(err(
+            "armhole_raise",
+            format!(
+                "−{0:.0}〜{0:.0} cm にしてください",
+                ARMHOLE_RAISE_MAX / 10.0
+            ),
+        ));
+    }
+    for front in [true, false] {
+        let mut v = Vars::new(m);
+        v.raise = raise;
+        let [_, cross, under, _] = armhole(&v, front);
+        if under.1.value > cross.1.value - 10.0 {
+            return Err(err(
+                "armhole_raise",
+                "脇を上げすぎて、袖ぐりの脇の点が背幅（胸幅）の高さに近すぎます",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn bodice_block_raised(
+    m: &BodiceMeasurements,
+    raise: f64,
+) -> Result<Vec<Piece>, (String, String)> {
     validate_bodice(m)?;
-    let v = Vars::new(m);
+    validate_raise(m, raise)?;
+    let mut v = Vars::new(m);
+    v.raise = raise;
     let front = piece(&v, true, &Expr::mm(0.0));
     let dx = v.q.clone() + Expr::mm(5.0) + Expr::mm(100.0);
     let back = piece(&v, false, &dx);

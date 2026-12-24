@@ -705,3 +705,63 @@ fn sample_matches_the_render_curve() {
     let s = call_json(json!({"op": "sample", "pts": stitch[ci]["pts"], "per": 24}));
     assert_eq!(s["pts"], sl["curves"][ci]["segs"][0]["pts"]);
 }
+
+#[test]
+fn armhole_raise_only_for_sleeveless() {
+    let has = |id: &str| {
+        let m = call_json(json!({"op": "meta"}));
+        m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id)
+            .unwrap()["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "armhole_raise")
+    };
+    assert!(has("bodice"));
+    assert!(!has("bodice_sleeve"));
+    let side = |id: &str, r: f64, name: &str| {
+        let d = call_json(json!({"op": "draft", "garment": id, "values": {"armhole_raise": r}}));
+        let p = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone();
+        // 身頃は袖ぐりの終点の高さ、袖ぐり見返しは袖ぐりの始点（肩先）と終点（脇）の高さの差
+        if name.ends_with("Facing") {
+            let a = p["paths"][1]["pts"].as_array().unwrap().clone();
+            a[0][1].as_f64().unwrap() - a[a.len() - 1][1].as_f64().unwrap()
+        } else {
+            p["paths"][3]["pts"][3][1].as_f64().unwrap()
+        }
+    };
+    let y0 = side("bodice", 0.0, "FrontBodice");
+    assert!((side("bodice", 15.0, "FrontBodice") - y0 - 15.0).abs() < 1e-9);
+    assert!(
+        (side("bodice", 15.0, "FrontArmFacing") - side("bodice", 0.0, "FrontArmFacing") + 15.0)
+            .abs()
+            < 1.0
+    );
+    // 袖つきでは使わない
+    assert_eq!(
+        side("bodice_sleeve", 15.0, "FrontBodice"),
+        side("bodice_sleeve", 0.0, "FrontBodice")
+    );
+    let e =
+        call_json(json!({"op": "draft", "garment": "bodice", "values": {"armhole_raise": 40.0}}));
+    assert_eq!(e["field"], "armhole_raise");
+    let w =
+        call_json(json!({"op": "draft", "garment": "bodice", "values": {"armhole_raise": 25.0}}));
+    assert!(
+        w["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["field"] == "armhole_raise")
+    );
+}

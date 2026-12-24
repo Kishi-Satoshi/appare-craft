@@ -122,6 +122,13 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
 check(!/NaN/.test(await p.textContent("#panel")), "点を足しても袖山と袖ぐりの比較が出る");
 await p.keyboard.press("Control+z"); await p.waitForTimeout(200);
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 7)), "点の追加を元に戻す");
+// 袖なしの脇を上げる
+await p.keyboard.press("v");
+await p.selectOption("#garment", "bodice"); await p.waitForTimeout(200);
+const sideY = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts.at(-1)[1]);
+const sy0 = await sideY();
+await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await p.waitForTimeout(200);
+check(Math.abs((await sideY()) - sy0 - 15) < 0.01, "袖なしの脇を上げる");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
