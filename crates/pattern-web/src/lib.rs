@@ -35,7 +35,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 9] = [
+const GARMENTS: [(&str, &str); 10] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -44,6 +44,7 @@ const GARMENTS: [(&str, &str); 9] = [
     ("bodice_sleeve", "身頃原型＋袖"),
     ("bodice_sleeve_collar", "身頃原型＋袖＋衿"),
     ("bodice_sleeve_flat", "身頃原型＋袖＋フラットカラー"),
+    ("bodice_sleeve_shirt", "身頃原型＋袖＋シャツカラー"),
     ("pants", "ストレートパンツ"),
 ];
 
@@ -219,6 +220,15 @@ fn add_pockets(
     Ok(())
 }
 
+/// 前あきの持ち出しの既定（mm）。シャツカラーは台衿の前端が持ち出しを越えるので要る。
+fn ext_default(id: &str) -> f64 {
+    if id == "bodice_sleeve_shirt" {
+        15.0
+    } else {
+        0.0
+    }
+}
+
 /// フラットカラーの衿幅の既定（mm）。
 const FLAT_WIDTH: f64 = pattern_core::flatcollar::DEFAULT_WIDTH;
 
@@ -298,9 +308,29 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     "collar",
                 ));
             }
+            if id == "bodice_sleeve_shirt" {
+                let s = ShirtCollarOptions::default();
+                f.extend(fields_json(
+                    &[
+                        ("stand_height", s.stand_height, "台衿の高さ"),
+                        ("shirt_collar_width", s.collar_width, "上衿の幅"),
+                        ("point_length", s.point_length, "衿先の長さ"),
+                        ("collar_drop", s.collar_drop, "上衿の反り"),
+                    ],
+                    "collar",
+                ));
+            }
             f.extend(fields_json(
                 &[
-                    ("front_extension", 0.0, "持ち出し（0 で前あきなし）"),
+                    (
+                        "front_extension",
+                        ext_default(id),
+                        if id == "bodice_sleeve_shirt" {
+                            "持ち出し"
+                        } else {
+                            "持ち出し（0 で前あきなし）"
+                        },
+                    ),
                     ("buttons", 5.0, "ボタンの数"),
                 ],
                 "opening",
@@ -433,7 +463,11 @@ fn draft(v: &Value) -> Res {
             validate_pants(&m)?;
             (pants(&m)?, warnings_pants(&m))
         }
-        "bodice" | "bodice_sleeve" | "bodice_sleeve_collar" | "bodice_sleeve_flat" => {
+        "bodice"
+        | "bodice_sleeve"
+        | "bodice_sleeve_collar"
+        | "bodice_sleeve_flat"
+        | "bodice_sleeve_shirt" => {
             let mut m = BodiceMeasurements::default();
             read_into(values, m.fields_mut());
             validate_bodice(&m)?;
@@ -448,7 +482,7 @@ fn draft(v: &Value) -> Res {
                     ],
                 );
             }
-            let (mut ext, mut nb) = (0.0, 5.0);
+            let (mut ext, mut nb) = (ext_default(id), 5.0);
             read_into(
                 values,
                 [("front_extension", &mut ext), ("buttons", &mut nb)],
@@ -458,7 +492,16 @@ fn draft(v: &Value) -> Res {
             } else {
                 0
             };
-            let mut pieces = bodice_block_opening(&m, raise, narrow, ext, buttons)?;
+            let shirt = id == "bodice_sleeve_shirt";
+            if shirt && ext < 10.0 {
+                return Err(fail(
+                    "front_extension",
+                    "シャツカラーには前あきの持ち出し（1 cm 以上）が要ります",
+                ));
+            }
+            // シャツは一番上のボタンが台衿にあるので、身頃の 1 個目は衿ぐりから 6 cm 下げる
+            let first = if shirt { 60.0 } else { 0.0 };
+            let mut pieces = bodice_block_opening(&m, raise, narrow, ext, buttons, first)?;
             let mut w = warnings_bodice(&m);
             if narrow > 20.0 {
                 w.push(fail(
@@ -565,6 +608,37 @@ fn draft(v: &Value) -> Res {
                     .fold(0.0, f64::max);
                 pieces.push(flat_collar(&m, cw, right + 100.0 + half_w, m.back_length)?);
             }
+            if shirt {
+                let mut o = ShirtCollarOptions::default();
+                read_into(
+                    values,
+                    [
+                        ("stand_height", &mut o.stand_height),
+                        ("shirt_collar_width", &mut o.collar_width),
+                        ("point_length", &mut o.point_length),
+                        ("collar_drop", &mut o.collar_drop),
+                    ],
+                );
+                let bn = geom::stitch_spline_lengths(&back, 3);
+                let fnk = geom::stitch_spline_lengths(&front, 3);
+                if bn.len() != 1 || fnk.len() != 1 {
+                    return Err(fail("", "衿ぐりの曲線が見つかりません"));
+                }
+                let right = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MIN, f64::max);
+                let half_w = bn[0] + fnk[0] + ext + 40.0;
+                pieces.extend(shirt_collar(
+                    &o,
+                    bn[0],
+                    fnk[0],
+                    ext,
+                    right + 100.0 + half_w,
+                    m.back_length,
+                )?);
+            }
             // 見返しは最後に、全パーツの裁ち線より下に置く
             let mut fw = FACING_WIDTH;
             read_into(values, [("facing_width", &mut fw)]);
@@ -608,7 +682,12 @@ fn draft(v: &Value) -> Res {
                         .find(|p| p.name == "FrontBodice")
                         .cloned()
                         .ok_or_else(|| fail("", "前身頃がありません"))?;
-                    pieces.extend(nf.into_iter().filter(|p| p.name != "FrontFacing"));
+                    // シャツは台衿が衿ぐりの縫い代を包むので後ろの見返しは作らない
+                    pieces.extend(
+                        nf.into_iter().filter(|p| {
+                            p.name != "FrontFacing" && !(shirt && p.name == "BackFacing")
+                        }),
+                    );
                     pieces.push(front_long_facing(
                         &m,
                         fw,
@@ -936,6 +1015,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 use pattern_core::bodice::bodice_block_opening;
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
+use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
 use pattern_core::sleeve::{flare_sleeve, sleeve_sizes};
 
 fn sample_op(v: &Value) -> Res {
