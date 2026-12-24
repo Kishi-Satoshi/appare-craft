@@ -16,7 +16,7 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 8] = [
+const ALL: [&str; 9] = [
     "tight",
     "flare",
     "gather",
@@ -24,6 +24,7 @@ const ALL: [&str; 8] = [
     "bodice",
     "bodice_sleeve",
     "bodice_sleeve_collar",
+    "bodice_sleeve_flat",
     "pants",
 ];
 
@@ -31,7 +32,7 @@ const ALL: [&str; 8] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 8);
+    assert_eq!(g.len(), 9);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         assert_eq!(x["sizes"].as_array().unwrap().len(), 3);
@@ -872,4 +873,32 @@ fn short_sleeve_and_fit_info() {
         json!({"op": "draft", "garment": "bodice_sleeve", "values": {"sleeve_length": ch + 79.0}}),
     );
     assert_eq!(bad["field"], "sleeve_length");
+}
+
+#[test]
+fn flat_collar_item() {
+    let d = draft_ok("bodice_sleeve_flat");
+    let names: Vec<&str> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"FlatCollar") && names.contains(&"Sleeve") && !names.contains(&"Collar"),
+        "{names:?}"
+    );
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_flat", "values": {"flat_collar_width": 20.0}}),
+    );
+    assert_eq!(e["field"], "flat_collar_width");
+    // 描画もできる
+    let r = render_of(&d);
+    assert!(
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "FlatCollar")
+    );
 }

@@ -141,6 +141,8 @@ await p.click("[data-preset=short]"); await p.waitForTimeout(250);
 check(parseFloat(await p.inputValue("#f-sleeve_length")) < 30 && (await p.textContent("#perr")) === "", "半袖");
 if (!(await st(() => __cad.state.grades && __cad.state.grades.length))) { await p.click("#grade"); await p.waitForTimeout(300); }
 check(await st(() => __cad.state.grades.every((g) => g.parts)), "半袖でグレーディングの全号");
+await p.selectOption("#garment", "bodice_sleeve_flat"); await p.waitForTimeout(250);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FlatCollar")) && (await p.textContent("#perr")) === "", "フラットカラー");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
