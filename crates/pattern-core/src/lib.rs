@@ -14,6 +14,7 @@ pub mod marker;
 pub mod model;
 pub mod pants;
 pub mod pdf;
+pub mod pocket;
 pub mod sizes;
 pub mod skirt;
 pub mod sleeve;

@@ -104,6 +104,9 @@ check(dp.suggestedFilename().endsWith(".pdf"), "PDF");
 await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(150);
 check(/m/.test(await p.textContent("#mkres")), "用尺");
 
+await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
+await p.fill("#f-pocket_width", "14"); await p.press("#f-pocket_width", "Tab"); await p.waitForTimeout(150);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Pocket")), "ポケット");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

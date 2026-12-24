@@ -17,6 +17,7 @@ use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
 use pattern_core::pdf::tiled_pdf_with;
+use pattern_core::pocket::{placement_marks, pocket_piece, validate_pocket};
 use pattern_core::sizes::{BUST_SIZES, SIZES};
 use pattern_core::{
     ALineOptions, BodiceMeasurements, CollarOptions, Curve, Expr, Label, PantsMeasurements, Path,
@@ -69,6 +70,154 @@ pub fn handle(req: &str) -> String {
     }
 }
 
+/// パッチポケットを付けられるアイテム。
+const POCKET_ITEMS: [&str; 4] = ["tight", "aline", "gather", "pants"];
+/// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
+const POCKET_DEPTH: f64 = 150.0;
+
+/// 輪郭（閉じた折れ線）を高さ y で横切る区間（左端, 右端）。いちばん長い区間。
+fn chord(poly: &[P], y: f64) -> Option<(f64, f64)> {
+    let n = poly.len();
+    let mut xs: Vec<f64> = (0..n)
+        .filter_map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            ((a.1 > y) != (b.1 > y)).then(|| a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0))
+        })
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs.chunks(2)
+        .filter(|c| c.len() == 2)
+        .map(|c| (c[0], c[1]))
+        .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+}
+
+/// 輪郭の、縦の線 x での上端。
+fn top_at(poly: &[P], x: f64) -> Option<f64> {
+    let n = poly.len();
+    (0..n)
+        .filter_map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            ((a.0 > x) != (b.0 > x)).then(|| a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1))
+        })
+        .max_by(f64::total_cmp)
+}
+
+fn inside(poly: &[P], q: P) -> bool {
+    let n = poly.len();
+    let mut c = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.1 > q.1) != (b.1 > q.1) && q.0 < a.0 + (q.1 - a.1) / (b.1 - a.1) * (b.0 - a.0) {
+            c = !c;
+        }
+    }
+    c
+}
+
+/// 前のパーツの実際の線から、ポケットの口の左端の位置を決める。収まらなければ None。
+/// `centers` は弦（前中心 → 脇）に対する中心の割合。
+fn pocket_spots(front: &Piece, w: f64, h: f64, centers: &[f64], crotch: bool) -> Option<Vec<P>> {
+    let poly = geom::contour(front, Role::Stitch, geom::PER);
+    let top = poly.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+    let darts: Vec<P> = front
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Dart)
+        .flat_map(geom::control_points)
+        .collect();
+    // 股上の線（前パンツのいちばん左の点の高さ）
+    let yc = poly
+        .iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(f64::MIN, |q| q.1);
+    // 弦はウエストから 120 mm 下の高さで取る
+    let (l, r) = chord(&poly, top - 120.0)?;
+    let mut out = Vec::new();
+    for &f in centers {
+        let cx = l + f * (r - l);
+        let x0 = cx - w / 2.0;
+        let mut mouth = top_at(&poly, cx)? - 120.0;
+        for d in &darts {
+            if d.0 > x0 - 15.0 && d.0 < x0 + w + 15.0 {
+                mouth = mouth.min(d.1 - 20.0);
+            }
+        }
+        let m = 15.0;
+        let pts = [
+            (x0 + m, mouth - m),
+            (x0 + w - m, mouth - m),
+            (x0 + w - m, mouth - h + m),
+            (x0 + m, mouth - h + m),
+            (cx, mouth - m),
+            (cx, mouth - h + m),
+            (x0 + m, mouth - h / 2.0),
+            (x0 + w - m, mouth - h / 2.0),
+        ];
+        if !pts.iter().all(|&q| inside(&poly, q)) {
+            return None;
+        }
+        // ポケットの外側 15 mm にダーツの点が無いこと
+        if darts.iter().any(|d| {
+            d.0 > x0 - 15.0 && d.0 < x0 + w + 15.0 && d.1 < mouth + 15.0 && d.1 > mouth - h - 15.0
+        }) {
+            return None;
+        }
+        if crotch && mouth - h < yc {
+            return None;
+        }
+        out.push((x0, mouth));
+    }
+    Some(out)
+}
+
+/// ポケットのパーツと、前のパーツに付け位置の印を足す。
+fn add_pockets(
+    id: &str,
+    values: &Value,
+    seam: f64,
+    pieces: &mut Vec<Piece>,
+    warns: &mut Vec<(String, String)>,
+) -> Result<(), (String, String)> {
+    let (mut w, mut h) = (0.0, POCKET_DEPTH);
+    read_into(values, [("pocket_width", &mut w), ("pocket_depth", &mut h)]);
+    validate_pocket(w, h)?;
+    if w == 0.0 {
+        return Ok(());
+    }
+    let (front_name, centers): (&str, &[f64]) = match id {
+        "gather" => ("FrontTier1", &[0.25, 0.75]),
+        "pants" => ("FrontPants", &[0.55]),
+        _ => ("FrontSkirt", &[0.55]),
+    };
+    if let Some(front) = pieces.iter_mut().find(|p| p.name == front_name) {
+        match pocket_spots(front, w, h, centers, id == "pants") {
+            Some(spots) => {
+                for (x, y) in spots {
+                    front.paths.extend(placement_marks(x, y, w, h));
+                }
+            }
+            None => warns.push(fail(
+                "pocket_width",
+                "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。幅か深さを小さくしてください",
+            )),
+        }
+    }
+    let low = pieces
+        .iter()
+        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+        .map(|q| q.1)
+        .fold(0.0, f64::min);
+    let fold = (pattern_core::pocket::TOP_FOLD - seam).max(0.0);
+    pieces.push(pocket_piece(
+        w,
+        h,
+        seam,
+        0.0,
+        low - seam - 150.0 - h - fold - seam,
+    ));
+    Ok(())
+}
+
 /// 見返し幅の既定（mm）。
 const FACING_WIDTH: f64 = 50.0;
 
@@ -87,6 +236,20 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
 }
 
 fn garment_fields(id: &str) -> Vec<Value> {
+    let mut f = garment_fields_base(id);
+    if POCKET_ITEMS.contains(&id) {
+        f.extend(fields_json(
+            &[
+                ("pocket_width", 0.0, "ポケット幅（0 で作らない）"),
+                ("pocket_depth", POCKET_DEPTH, "ポケット深さ"),
+            ],
+            "pocket",
+        ));
+    }
+    f
+}
+
+fn garment_fields_base(id: &str) -> Vec<Value> {
     let skirt = SkirtMeasurements::default();
     let bodice = BodiceMeasurements::default();
     let mut f = Vec::new();
@@ -337,6 +500,13 @@ fn draft(v: &Value) -> Res {
         .get("seam_allowance")
         .and_then(Value::as_f64)
         .unwrap_or(10.0);
+    let (pieces, warns) = {
+        let (mut pieces, mut warns) = (pieces, warns);
+        if POCKET_ITEMS.contains(&id) {
+            add_pockets(id, values, seam, &mut pieces, &mut warns)?;
+        }
+        (pieces, warns)
+    };
     Ok(json!({
         "pieces": pieces.iter().map(piece_json).collect::<Vec<_>>(),
         "warnings": warn_json(warns),
