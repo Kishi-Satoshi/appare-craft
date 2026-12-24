@@ -173,6 +173,8 @@ await p.selectOption("#garment", "pants"); await p.waitForTimeout(200);
 await p.check("#f-side_pocket"); await p.waitForTimeout(250);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketBag")) && (await p.textContent("#perr")) === "", "脇ポケット");
 await p.uncheck("#f-side_pocket"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "dress"); await p.waitForTimeout(300);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "DressBackSkirt")) && (await p.textContent("#perr")) === "", "ワンピース");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

@@ -35,7 +35,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 10] = [
+const GARMENTS: [(&str, &str); 11] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -46,6 +46,7 @@ const GARMENTS: [(&str, &str); 10] = [
     ("bodice_sleeve_flat", "身頃原型＋袖＋フラットカラー"),
     ("bodice_sleeve_shirt", "身頃原型＋袖＋シャツカラー"),
     ("pants", "ストレートパンツ"),
+    ("dress", "ワンピース（身頃＋袖＋ギャザースカート）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -233,6 +234,34 @@ fn add_pockets(
     Ok(())
 }
 
+/// 前後身頃の半身のウエストの縫い目の長さ（出来上がり線のウエストの長さ − ダーツの口の幅）。
+fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
+    let one = |name: &str| -> Result<f64, (String, String)> {
+        let p = pieces
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| fail("", "身頃がありません"))?;
+        let st: Vec<&Path> = p.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+        let w = st
+            .last()
+            .ok_or_else(|| fail("", "ウエストの線がありません"))?;
+        let pts = geom::control_points(w);
+        let total = geom::length(&pts);
+        // ダーツ: ウエスト（y が 20 mm 以下）に口のあるもの
+        let mouth: f64 = p
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Dart)
+            .map(geom::control_points)
+            .filter(|d| d.len() == 3 && d[0].1 < 20.0 && d[2].1 < 20.0)
+            .map(|d| (d[0].0 - d[2].0).hypot(d[0].1 - d[2].1))
+            .sum();
+        // 前は出来上がり線がダーツの口（線分）を通り、後ろは口をまたぐ 1 本の線。どちらも口の幅を引く
+        Ok(total - mouth)
+    };
+    Ok((one("FrontBodice")?, one("BackBodice")?))
+}
+
 /// ゴム入りウエストか（チェックボックス）。
 fn elastic_on(values: &Value) -> bool {
     let mut e = 0.0;
@@ -283,7 +312,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
         .map(|(n, v, ja)| {
             let unit = match *n {
                 "sweep" => "deg",
-                "gather" | "tier_gather" => "ratio",
+                "gather" | "tier_gather" | "skirt_gather" => "ratio",
                 "tiers" => "count",
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" => "flag",
@@ -394,21 +423,34 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     "collar",
                 ));
             }
-            f.extend(fields_json(
-                &[
-                    (
-                        "front_extension",
-                        ext_default(id),
-                        if id == "bodice_sleeve_shirt" {
-                            "持ち出し"
-                        } else {
-                            "持ち出し（0 で前あきなし）"
-                        },
-                    ),
-                    ("buttons", 5.0, "ボタンの数"),
-                ],
-                "opening",
-            ));
+            if id != "dress" {
+                f.extend(fields_json(
+                    &[
+                        (
+                            "front_extension",
+                            ext_default(id),
+                            if id == "bodice_sleeve_shirt" {
+                                "持ち出し"
+                            } else {
+                                "持ち出し（0 で前あきなし）"
+                            },
+                        ),
+                        ("buttons", 5.0, "ボタンの数"),
+                    ],
+                    "opening",
+                ));
+            }
+            if id == "dress" {
+                let s = DressSkirt::default();
+                f.extend(fields_json(
+                    &[
+                        ("skirt_length", s.length, "スカート丈"),
+                        ("skirt_gather", s.gather, "スカートのギャザー分量"),
+                        ("skirt_hem", s.hem, "スカートの裾の折り代"),
+                    ],
+                    "skirt",
+                ));
+            }
             f.extend(fields_json(
                 &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
                 "facing",
@@ -653,7 +695,8 @@ fn draft(v: &Value) -> Res {
         | "bodice_sleeve"
         | "bodice_sleeve_collar"
         | "bodice_sleeve_flat"
-        | "bodice_sleeve_shirt" => {
+        | "bodice_sleeve_shirt"
+        | "dress" => {
             let mut m = BodiceMeasurements::default();
             read_into(values, m.fields_mut());
             validate_bodice(&m)?;
@@ -673,6 +716,10 @@ fn draft(v: &Value) -> Res {
                 values,
                 [("front_extension", &mut ext), ("buttons", &mut nb)],
             );
+            if id == "dress" {
+                // ワンピースは後ろ中心のファスナーであく（前あきなし）
+                ext = 0.0;
+            }
             let buttons = if nb.is_finite() {
                 nb.round().clamp(0.0, 99.0) as usize
             } else {
@@ -972,6 +1019,33 @@ fn draft(v: &Value) -> Res {
         .unwrap_or(10.0);
     let (pieces, warns) = {
         let (mut pieces, mut warns) = (pieces, warns);
+        if id == "dress" {
+            let mut s = DressSkirt::default();
+            read_into(
+                values,
+                [
+                    ("skirt_length", &mut s.length),
+                    ("skirt_gather", &mut s.gather),
+                    ("skirt_hem", &mut s.hem),
+                ],
+            );
+            let (fh, bh) = waist_seams(&pieces)?;
+            fitv["waist_seam_front"] = json!(fh);
+            fitv["waist_seam_back"] = json!(bh);
+            let low = pieces
+                .iter()
+                .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                .map(|q| q.1)
+                .fold(0.0, f64::min);
+            let sk = dress_skirts(&s, seam, fh, bh, low - 2.0 * seam - 150.0)?;
+            if 2.0 * fh * s.gather > 1080.0 {
+                warns.push(fail(
+                    "skirt_gather",
+                    "前スカートの幅が 108 cm（110 cm 幅の布の使える幅）を超えます。ギャザー分量を小さくするか、前中心で切ってください",
+                ));
+            }
+            pieces.extend(sk);
+        }
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
         }
@@ -1254,6 +1328,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::bodice_block_opening;
+use pattern_core::dress::{DressSkirt, dress_skirts};
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::pants::{pants_elastic, warnings_pants_e};

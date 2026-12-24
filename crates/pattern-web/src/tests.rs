@@ -16,7 +16,7 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 10] = [
+const ALL: [&str; 11] = [
     "tight",
     "flare",
     "gather",
@@ -27,13 +27,14 @@ const ALL: [&str; 10] = [
     "bodice_sleeve_flat",
     "bodice_sleeve_shirt",
     "pants",
+    "dress",
 ];
 
 #[test]
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 10);
+    assert_eq!(g.len(), 11);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         assert_eq!(x["sizes"].as_array().unwrap().len(), 3);
@@ -1182,5 +1183,53 @@ fn pants_side_pocket() {
         );
         let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
         assert!(r.get("field").is_none(), "{r}");
+    }
+}
+
+#[test]
+fn dress_skirt_matches_bodice_waist() {
+    let d = call_json(json!({"op": "draft", "garment": "dress", "values": {}}));
+    assert!(d.get("field").is_none(), "{d}");
+    let names: Vec<&str> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"DressFrontSkirt")
+            && names.contains(&"DressBackSkirt")
+            && names.contains(&"Sleeve"),
+        "{names:?}"
+    );
+    assert!(!names.contains(&"FrontFacingLong"));
+    let (fh, bh) = (
+        d["fit"]["waist_seam_front"].as_f64().unwrap(),
+        d["fit"]["waist_seam_back"].as_f64().unwrap(),
+    );
+    // 半身のウエスト ≒ (640 + 30) / 4
+    assert!(
+        (fh - 167.5).abs() < 5.0 && (bh - 167.5).abs() < 5.0,
+        "{fh} {bh}"
+    );
+    let w = |n: &str| {
+        let p = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        let q = &p["paths"][0]["pts"];
+        q[1][0].as_f64().unwrap() - q[0][0].as_f64().unwrap()
+    };
+    assert!((w("DressFrontSkirt") - 2.0 * fh * 1.8).abs() < 1e-6);
+    assert!((w("DressBackSkirt") - bh * 1.8).abs() < 1e-6);
+    for (f, v) in [
+        ("skirt_gather", 4.0),
+        ("skirt_length", 100.0),
+        ("skirt_hem", 5.0),
+    ] {
+        let e = call_json(json!({"op": "draft", "garment": "dress", "values": {f: v}}));
+        assert_eq!(e["field"], f);
     }
 }
