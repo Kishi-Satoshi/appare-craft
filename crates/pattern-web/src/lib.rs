@@ -234,6 +234,66 @@ fn add_pockets(
     Ok(())
 }
 
+/// 後ろポケットの大きさ（mm、仮）。
+const BACK_POCKET: (f64, f64) = (130.0, 140.0);
+
+/// パンツの後ろポケット: 後ろパンツのウエストから 80 mm 下（ダーツの先にかかってもよい）に付け位置の印と、
+/// ポケットのパーツ（前のポケットの右、同じ高さ）。
+fn add_back_pocket(
+    values: &Value,
+    seam: f64,
+    pieces: &mut Vec<Piece>,
+    warns: &mut Vec<(String, String)>,
+) -> Result<(), (String, String)> {
+    let mut on = 0.0;
+    read_into(values, [("back_pocket", &mut on)]);
+    if on < 0.5 {
+        return Ok(());
+    }
+    let (w, h) = BACK_POCKET;
+    // 前のポケットがあれば、その上端と同じ高さで右に
+    let fold = (pattern_core::pocket::TOP_FOLD - seam).max(0.0);
+    let (x0, y0) = match pieces.iter().find(|p| p.name == "Pocket") {
+        Some(fp) => {
+            let c = geom::contour(fp, Role::Stitch, geom::PER);
+            let r = c.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+            let b = c.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+            (r + 100.0 + 2.0 * seam, b)
+        }
+        None => {
+            let low = pieces
+                .iter()
+                .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                .map(|q| q.1)
+                .fold(0.0, f64::min);
+            (0.0, low - seam - 150.0 - h - fold - seam)
+        }
+    };
+    if let Some(back) = pieces.iter_mut().find(|p| p.name == "BackPants") {
+        let mut probe = back.clone();
+        probe.paths.retain(|p| p.role != Role::Dart);
+        match pocket_spots(&probe, w, h, &[0.5], true, 80.0) {
+            Some(spots) => {
+                for (x, y) in spots {
+                    back.paths.extend(placement_marks(x, y, w, h));
+                }
+            }
+            None => warns.push(fail(
+                "back_pocket",
+                "後ろポケットが後ろパンツに収まらないので、付け位置の印を付けていません",
+            )),
+        }
+    }
+    let mut bp = pocket_piece(w, h, seam, x0, y0);
+    bp.name = "BackPocket".into();
+    for l in &mut bp.labels {
+        l.text_ja = "後ろポケット".into();
+        l.text_en = "BACK POCKET".into();
+    }
+    pieces.push(bp);
+    Ok(())
+}
+
 /// 前後身頃の半身のウエストの縫い目の長さ（出来上がり線のウエストの長さ − ダーツの口の幅）。
 fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
     let one = |name: &str| -> Result<f64, (String, String)> {
@@ -315,7 +375,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "gather" | "tier_gather" | "skirt_gather" => "ratio",
                 "tiers" => "count",
                 "buttons" => "pieces",
-                "facing_combined" | "elastic_waist" | "side_pocket" => "flag",
+                "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -353,7 +413,10 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "style",
         ));
         f.extend(fields_json(
-            &[("side_pocket", 0.0, "脇ポケット（斜めの口）")],
+            &[
+                ("side_pocket", 0.0, "脇ポケット（斜めの口）"),
+                ("back_pocket", 0.0, "後ろポケット（パッチ、13 × 14 cm）"),
+            ],
             "pocket",
         ));
     }
@@ -1087,6 +1150,9 @@ fn draft(v: &Value) -> Res {
         }
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
+        }
+        if id == "pants" {
+            add_back_pocket(values, seam, &mut pieces, &mut warns)?;
         }
         (pieces, warns)
     };

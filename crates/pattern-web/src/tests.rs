@@ -1366,3 +1366,35 @@ fn tuck_with_side_pocket() {
         }
     }
 }
+
+#[test]
+fn pants_back_pocket() {
+    for v in [
+        json!({"back_pocket": 1.0}),
+        json!({"back_pocket": 1.0, "pocket_width": 140.0}),
+        json!({"back_pocket": 1.0, "elastic_waist": 1.0}),
+        json!({"back_pocket": 1.0, "front_tuck": 30.0, "side_pocket": 1.0}),
+        json!({"back_pocket": 1.0, "crotch_depth": 245.0, "hip_depth": 155.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert!(d.get("field").is_none(), "{d}");
+        assert!(
+            d["warnings"]
+                .as_array()
+                .is_none_or(|w| w.iter().all(|x| x["field"] != "back_pocket")),
+            "{v} {d}"
+        );
+        let ps = d["pieces"].as_array().unwrap();
+        assert!(ps.iter().any(|p| p["name"] == "BackPocket"));
+        let back = ps.iter().find(|p| p["name"] == "BackPants").unwrap();
+        let marks = back["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count();
+        assert!(marks >= 6, "{marks}");
+        let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+        assert!(r.get("field").is_none(), "{r}");
+    }
+}
