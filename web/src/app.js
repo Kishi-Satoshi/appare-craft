@@ -37,7 +37,7 @@ const LAYERS = [
 ];
 const state = {
   grade: false, grades: null, gradeCache: {},
-  meta: null, garment: "tight", values: {}, size: {}, edits: {}, undo: [], redo: [],
+  meta: null, garment: "tight", values: {}, size: {}, edits: {}, seams: {}, undo: [], redo: [],
   layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])),
   view: { cx: 300, cy: 300, s: 1 }, tool: "select", sel: null, measure: [], hover: null,
   draft: null, geo: null, marker: null,
@@ -135,7 +135,7 @@ function redraft() {
 function rebuild(live) {
   if (!state.draft) return;
   const pieces = state.draft.pieces.map(edited);
-  const r = call({ op: "render", seam: state.draft.seam, pieces: pieces.map(({ name, paths, labels }) => ({ name, paths, labels })) });
+  const r = call({ op: "render", seam: state.draft.seam, seam_edges: seamEdges(state.garment), pieces: pieces.map(({ name, paths, labels }) => ({ name, paths, labels })) });
   if (!r.ok) { msg(r.reason, true); return; }
   const parts = r.parts.map((p, i) => {
     const pc = pieces[i], src = state.draft.pieces[i];
@@ -187,7 +187,7 @@ function computeGrades() {
       if (ref && ref.name === pc.name && sameShape(pc, ref)) return edited(pc);
       mismatch = true; return { ...pc, edited: false };
     });
-    const r = call({ op: "render", seam: d.seam, pieces: pieces.map(({ name, paths, labels }) => ({ name, paths, labels })) });
+    const r = call({ op: "render", seam: d.seam, seam_edges: mismatch ? {} : seamEdges(g.id), pieces: pieces.map(({ name, paths, labels }) => ({ name, paths, labels })) });
     if (!r.ok) { out.push({ size: row.name, error: r.reason }); continue; }
     out.push({ size: row.name, parts: r.parts, mismatch });
   }
@@ -338,6 +338,16 @@ function layersPane() {
     `<p class="hint">裁断線は仕上がり線から縫い代の分だけ外側の線です。</p>`;
 }
 const segLen = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+// 辺ごとの縫い代の指定: state.seams[garment]["piece|ci|si"] = mm
+function seamEdges(garment) {
+  const out = {};
+  for (const [k, mm] of Object.entries(state.seams[garment] || {})) {
+    const [piece, ci, si] = k.split("|");
+    (out[piece] = out[piece] || []).push([+ci, +si, mm]);
+  }
+  return out;
+}
+const seamKey = (r) => `${r.piece}|${r.ci}|${r.si}`;
 // ---- 線の選択（仕上がり線の区間: スプラインは 1 本、折れ線は辺ごと） ----
 const sameRef = (x, y) => x.piece === y.piece && x.ci === y.ci && x.si === y.si;
 function segOf(ref) {
@@ -441,6 +451,15 @@ function propPane() {
       h += `<dt><b>差</b><br><small>青緑 − 橙</small></dt><dd><b>${d >= 0 ? "+" : ""}${cm1(d)} cm</b></dd></dl>`;
     }
     h += `<p class="hint">Shift+クリックで線を足し、Alt+クリックで比べる線（橙）を足します。もう一度押すと外れます。</p>`;
+    if (sel.a.length) {
+      const al = sel.a.map((r) => segOf(r).allow).filter((v) => v != null);
+      const same = al.length === sel.a.length && al.every((v) => Math.abs(v - al[0]) < 0.05);
+      const spec = sel.a.some((r) => (state.seams[state.garment] || {})[seamKey(r)] != null);
+      h += `<h2>縫い代${sel.a.length > 1 ? `（選んだ ${sel.a.length} 本）` : ""}</h2>`;
+      h += `<label class="row"><span>縫い代（cm）${spec ? " *" : ""}</span><input id="seamv" type="number" step="0.1" min="0" max="6" value="${same ? +(al[0] / 10).toFixed(2) : ""}" placeholder="${same ? "" : "いろいろ"}"></label>`;
+      if (spec) h += `<button class="tb" id="seamreset" style="border-color:var(--line)">標準の縫い代に戻す</button>`;
+      h += `<p class="hint">選んだ線（青緑）の縫い代を変えます。0 から 6 cm。* は標準から変えた線です。</p>`;
+    }
   } else {
     h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
   }
@@ -453,6 +472,20 @@ function propPane() {
   if (state.grade && state.grades) h += `<button class="tb" id="nestpdf" style="border-color:var(--line);margin-top:8px">ネスト図（全サイズ）を PDF で保存</button>`;
   el.innerHTML = h;
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
+  if ($("seamv")) $("seamv").addEventListener("change", () => {
+    const v = parseFloat($("seamv").value);
+    if (!Number.isFinite(v) || v < 0 || v > 6) { msg("縫い代は 0〜6 cm にしてください", true); return; }
+    snapshot();
+    const m = (state.seams[state.garment] = { ...(state.seams[state.garment] || {}) });
+    for (const r of sel.a) m[seamKey(r)] = Math.round(v * 100) / 10;
+    rebuild();
+  });
+  if ($("seamreset")) $("seamreset").addEventListener("click", () => {
+    snapshot();
+    const m = (state.seams[state.garment] = { ...(state.seams[state.garment] || {}) });
+    for (const r of sel.a) delete m[seamKey(r)];
+    rebuild();
+  });
   const setPt = () => {
     const hd = get(sel.piece).handles[sel.hi];
     const x = parseFloat($("px").value) * 10, y = parseFloat($("py").value) * 10;
@@ -489,14 +522,14 @@ function moveHandle(h, to) {
   for (const [i, j] of h.refs) { const k = ekey(h.piece, i, j); if (zero) delete state.edits[k]; else state.edits[k] = d; }
 }
 // 作業全体（アイテム、号、採寸値、点の編集）。元に戻す・保存・自動保存はこれを単位にする。
-const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, values: state.values, edits: state.edits, layers: state.layers, grade: state.grade });
+const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, values: state.values, edits: state.edits, seams: state.seams, layers: state.layers, grade: state.grade });
 function snapshot() { state.undo.push(JSON.stringify(docOf())); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
 function undoRedo(from, to) { if (!from.length) return; to.push(JSON.stringify(docOf())); applyDoc(JSON.parse(from.pop())); }
 // 読み込んだ作業を検証して当てはめる。通らなければ false。
 function cleanDoc(d) {
   if (!d || typeof d !== "object" || d.app !== "appare-craft-web" || d.version !== 1) return null;
   const ids = state.meta.garments.map((g) => g.id);
-  const out = { garment: ids.includes(d.garment) ? d.garment : ids[0], size: {}, values: {}, edits: {}, layers: { ...state.layers }, grade: !!d.grade };
+  const out = { garment: ids.includes(d.garment) ? d.garment : ids[0], size: {}, values: {}, edits: {}, seams: {}, layers: { ...state.layers }, grade: !!d.grade };
   for (const g of state.meta.garments) {
     const s = d.size && d.size[g.id];
     if (typeof s === "string" && (s === "custom" || g.sizes.some((r) => r.name === s))) out.size[g.id] = s;
@@ -512,10 +545,17 @@ function cleanDoc(d) {
     if (parts.length === 4 && ids.includes(parts[0]) && Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)) out.edits[k] = [v[0], v[1]];
   }
   for (const [k] of LAYERS) if (d.layers && typeof d.layers[k] === "boolean") out.layers[k] = d.layers[k];
+  for (const [g, m] of Object.entries(d.seams && typeof d.seams === "object" ? d.seams : {})) {
+    if (!ids.includes(g) || !m || typeof m !== "object") continue;
+    for (const [k, v] of Object.entries(m)) {
+      const p = k.split("|");
+      if (p.length === 3 && /^\d+$/.test(p[1]) && /^\d+$/.test(p[2]) && Number.isFinite(v) && v >= 0 && v <= 60) (out.seams[g] = out.seams[g] || {})[k] = v;
+    }
+  }
   return out;
 }
 function applyDoc(d) {
-  state.garment = d.garment; state.size = d.size; state.values = d.values; state.edits = d.edits;
+  state.garment = d.garment; state.size = d.size; state.values = d.values; state.edits = d.edits; state.seams = d.seams || {};
   state.layers = d.layers || state.layers; state.grade = !!d.grade;
   state.sel = null; state.measure = []; state.marker = null;
   $("garment").value = state.garment;
@@ -748,7 +788,7 @@ $("grade").addEventListener("click", () => setGrade(!state.grade));
 window.addEventListener("keydown", (e) => { if (!typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
 $("new").addEventListener("click", () => {
   snapshot();
-  applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
+  applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, seams: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
   fit(); msg("新しい型紙にしました（元に戻すで前の作業に戻せます）。");
 });
 $("save").addEventListener("click", () => {

@@ -86,3 +86,32 @@ fn every_cut_line_is_simple_and_outside() {
         );
     }
 }
+
+#[test]
+fn offset_var_matches_offset_and_handles_winding_and_steps() {
+    let sq = vec![(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)];
+    assert_eq!(offset_var(&sq, &[10.0; 4]), offset(&sq, 10.0));
+    // 下の辺だけ 30
+    let o = offset_var(&sq, &[30.0, 10.0, 10.0, 10.0]);
+    assert!(o.iter().any(|q| (q.1 + 30.0).abs() < 1e-9));
+    assert!(o.iter().all(|q| q.1 >= -30.0 - 1e-9 && q.0 <= 110.0 + 1e-9));
+    // 時計回りでも同じ辺に効く（下の辺 = 点 0 → 1 のまま）
+    let cw: Vec<P> = vec![(0.0, 0.0), (0.0, 100.0), (100.0, 100.0), (100.0, 0.0)];
+    // 時計回りでは下の辺は 点 3 → 0
+    let o = offset_var(&cw, &[10.0, 10.0, 10.0, 30.0]);
+    assert!(o.iter().any(|q| (q.1 + 30.0).abs() < 1e-9), "{o:?}");
+    // 一直線上で d が変わると段差
+    let line = vec![
+        (0.0, 0.0),
+        (50.0, 0.0),
+        (100.0, 0.0),
+        (100.0, 100.0),
+        (0.0, 100.0),
+    ];
+    let o = offset_var(&line, &[10.0, 30.0, 10.0, 10.0, 10.0]);
+    assert!(
+        o.contains(&(50.0, -10.0)) && o.contains(&(50.0, -30.0)),
+        "{o:?}"
+    );
+    assert!(!self_intersects(&o));
+}

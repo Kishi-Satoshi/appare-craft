@@ -483,6 +483,120 @@ fn stitch_curves(p: &Piece) -> Vec<Value> {
         .collect()
 }
 
+/// 線の要素 `(パスの番号, 区間の番号, 点列)`。
+type Elements = Vec<(usize, usize, Vec<P>)>;
+/// 区間 `(ci, si)` ごとの値。
+type PerSeg = Vec<((usize, usize), f64)>;
+/// 辺の縫い代の指定 `(ci, si, mm)`。
+type Spec = (usize, usize, f64);
+
+/// 辺ごとの縫い代の指定 `seam_edges[部品名] = [[ci, si, mm], ...]`。
+fn seam_specs(v: &Value, name: &str) -> Result<Vec<Spec>, (String, String)> {
+    let mut out = Vec::new();
+    for e in v["seam_edges"][name].as_array().into_iter().flatten() {
+        let (ci, si, mm) = (e[0].as_u64(), e[1].as_u64(), e[2].as_f64());
+        match (ci, si, mm) {
+            (Some(ci), Some(si), Some(mm)) if mm.is_finite() && (0.0..=60.0).contains(&mm) => {
+                out.push((ci as usize, si as usize, mm))
+            }
+            _ => return Err(fail("seam_edge", "辺の縫い代は 0〜6 cm にしてください")),
+        }
+    }
+    Ok(out)
+}
+
+/// 縫い代の元線の各要素を、向きがほぼ平行でいちばん近い仕上がり線の区間に割り当てる。`(区間の番号, 距離 e)`。
+fn assign_edges(p: &Piece) -> (Elements, Vec<(usize, f64)>) {
+    let segs = geom::elements(p, Role::Stitch, geom::PER);
+    let base = geom::elements(p, Role::AllowanceBase, geom::PER);
+    let pick = base
+        .iter()
+        .map(|(_, _, pts)| {
+            let k = pts.len() / 2;
+            let (m, dir) = if pts.len() == 2 {
+                (
+                    ((pts[0].0 + pts[1].0) / 2.0, (pts[0].1 + pts[1].1) / 2.0),
+                    (pts[1].0 - pts[0].0, pts[1].1 - pts[0].1),
+                )
+            } else {
+                (
+                    pts[k],
+                    (pts[k + 1].0 - pts[k - 1].0, pts[k + 1].1 - pts[k - 1].1),
+                )
+            };
+            let dl = dir.0.hypot(dir.1).max(1e-12);
+            let dir = (dir.0 / dl, dir.1 / dl);
+            let mut best: Option<(bool, f64, usize)> = None;
+            for (j, (_, _, sp)) in segs.iter().enumerate() {
+                let (dist, sd) = geom::nearest_on(sp, m);
+                let par = (dir.0 * sd.0 + dir.1 * sd.1).abs() > 0.866;
+                let better = match best {
+                    None => true,
+                    Some((bp, bd, _)) => (par && !bp) || (par == bp && dist < bd - 1e-6),
+                };
+                if better {
+                    best = Some((par, dist, j));
+                }
+            }
+            best.map_or((0, 0.0), |(_, d, j)| (j, d))
+        })
+        .collect();
+    (segs, pick)
+}
+
+/// 裁ち線と、仕上がり線の区間ごとの実際の縫い代（`allow[(ci, si)]`）。
+fn cut_line(p: &Piece, seam: f64, specs: &[(usize, usize, f64)]) -> (Vec<P>, PerSeg) {
+    let (base, tags) = geom::contour_tagged(p, Role::AllowanceBase, geom::PER);
+    if base.len() < 3 {
+        return (Vec::new(), Vec::new());
+    }
+    let (segs, pick) = assign_edges(p);
+    let spec_of = |j: usize| {
+        let (ci, si, _) = segs[j];
+        specs.iter().find(|s| s.0 == ci && s.1 == si).map(|s| s.2)
+    };
+    // 要素ごとのずらし量
+    let d_el: Vec<f64> = pick
+        .iter()
+        .map(|&(j, e)| spec_of(j).map_or(seam, |mm| mm - e))
+        .collect();
+    let cut = if specs.is_empty() {
+        geom::offset(&base, seam)
+    } else {
+        let d: Vec<f64> = tags.iter().map(|&t| d_el[t]).collect();
+        geom::offset_var(&base, &d)
+    };
+    // 区間ごとに、割り当てた要素のうちいちばん長いものの縫い代（裾の延長などの短い辺に引っ張られないように）
+    let base_el = geom::elements(p, Role::AllowanceBase, geom::PER);
+    let mut allow: Vec<((usize, usize), f64, f64)> = Vec::new();
+    for (k, &(j, e)) in pick.iter().enumerate() {
+        let key = (segs[j].0, segs[j].1);
+        let a = e + d_el[k];
+        let len = geom::length(&base_el[k].2);
+        match allow.iter_mut().find(|x| x.0 == key) {
+            Some(x) if len > x.2 => (x.1, x.2) = (a, len),
+            Some(_) => {}
+            None => allow.push((key, a, len)),
+        }
+    }
+    (cut, allow.into_iter().map(|(k, a, _)| (k, a)).collect())
+}
+
+/// `stitch_curves` の各区間に実際の縫い代 `allow` を足す。
+fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
+    for (ci, c) in curves.iter_mut().enumerate() {
+        if let Some(segs) = c["segs"].as_array_mut() {
+            for (si, s) in segs.iter_mut().enumerate() {
+                s["allow"] = allow
+                    .iter()
+                    .find(|x| x.0 == (ci, si))
+                    .map_or(Value::Null, |x| json!(round4(x.1)));
+            }
+        }
+    }
+    curves
+}
+
 fn render(v: &Value) -> Res {
     let seam = v["seam"].as_f64().unwrap_or(10.0);
     if !(seam > 0.0 && seam <= 100.0) {
@@ -492,12 +606,8 @@ fn render(v: &Value) -> Res {
     for pv in v["pieces"].as_array().into_iter().flatten() {
         let p = piece_of(pv)?;
         let stitch = geom::contour(&p, Role::Stitch, geom::PER);
-        let base = geom::contour(&p, Role::AllowanceBase, geom::PER);
-        let cut = if base.len() > 2 {
-            geom::offset(&base, seam)
-        } else {
-            Vec::new()
-        };
+        let specs = seam_specs(v, &p.name)?;
+        let (cut, allow) = cut_line(&p, seam, &specs);
         let open = |r: Role| -> Vec<Value> {
             p.paths
                 .iter()
@@ -516,7 +626,7 @@ fn render(v: &Value) -> Res {
             "labels": pv["labels"],
             "perimeter": geom::length(&stitch) + stitch.first().zip(stitch.last()).map_or(0.0, |(a, z)| (a.0 - z.0).hypot(a.1 - z.1)),
             "area": area,
-            "curves": stitch_curves(&p),
+            "curves": with_allow(stitch_curves(&p), &allow),
         }));
     }
     Ok(json!({"parts": out}))

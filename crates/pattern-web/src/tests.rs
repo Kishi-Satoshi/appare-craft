@@ -261,3 +261,203 @@ fn facings_do_not_overlap_other_pieces() {
         }
     }
 }
+
+fn render_with(d: &Value, edges: Value) -> Value {
+    let r = call_json(
+        json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "seam_edges": edges}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    r
+}
+
+fn pts(v: &Value) -> Vec<(f64, f64)> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+        .collect()
+}
+
+/// 区間の点列から裁ち線までの最短距離の、区間の中ほどでの値。
+fn gap(part: &Value, ci: usize, si: usize) -> f64 {
+    let seg = pts(&part["curves"][ci]["segs"][si]["pts"]);
+    let cut = pts(&part["cut"]);
+    let mut c = cut.clone();
+    c.push(cut[0]);
+    let q = if seg.len() == 2 {
+        ((seg[0].0 + seg[1].0) / 2.0, (seg[0].1 + seg[1].1) / 2.0)
+    } else {
+        seg[seg.len() / 2]
+    };
+    pattern_core::geom::nearest_on(&c, q).0
+}
+
+#[test]
+fn no_specs_keep_the_old_cut_line() {
+    for id in ALL {
+        let d = draft_ok(id);
+        let a = render_of(&d);
+        let b = render_with(&d, json!({}));
+        for (x, y) in a["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(b["parts"].as_array().unwrap())
+        {
+            assert_eq!(x["cut"], y["cut"], "{id}");
+        }
+        // 一律の縫い代の辺は allow = 縫い代
+        let p = &a["parts"][0];
+        let allows: Vec<f64> = p["curves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| {
+                c["segs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|s| s["allow"].as_f64())
+            })
+            .collect();
+        assert!(
+            allows.iter().any(|a| (a - 10.0).abs() < 0.5),
+            "{id} {allows:?}"
+        );
+    }
+}
+
+#[test]
+fn a_spec_moves_only_its_edge() {
+    let d = draft_ok("tight");
+    let r0 = render_of(&d);
+    let p0 = &r0["parts"][0];
+    let segs: Vec<(usize, usize, f64)> = p0["curves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .flat_map(|(ci, c)| {
+            c["segs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(move |(si, s)| (ci, si, s["allow"].as_f64().unwrap_or(-1.0)))
+        })
+        .collect();
+    for &(ci, si, base_allow) in &segs {
+        for mm in [0.0, 15.0, 30.0, 60.0] {
+            let r = render_with(&d, json!({"FrontSkirt": [[ci, si, mm]]}));
+            let p = &r["parts"][0];
+            let cut = pts(&p["cut"]);
+            assert!(!pattern_core::geom::self_intersects(&cut), "{ci} {si} {mm}");
+            let a = p["curves"][ci]["segs"][si]["allow"].as_f64().unwrap();
+            assert!((a - mm).abs() < 0.5, "{ci} {si}: allow {a} want {mm}");
+            let g = gap(p, ci, si);
+            assert!((g - mm).abs() < 1.0, "{ci} {si}: gap {g} want {mm}");
+            for &(cj, sj, other) in &segs {
+                if (cj, sj) != (ci, si) && other > 0.0 && mm >= 15.0 {
+                    let g2 = gap(p, cj, sj);
+                    assert!(
+                        (g2 - other).abs() < 1.0 || g2 < other,
+                        "{ci} {si} -> {cj} {sj}: {g2} vs {other}"
+                    );
+                }
+            }
+            let _ = base_allow;
+        }
+    }
+}
+
+#[test]
+fn every_item_takes_extreme_specs_without_loops() {
+    for id in ALL {
+        let d = draft_ok(id);
+        let r0 = render_of(&d);
+        for (pi, p) in r0["parts"].as_array().unwrap().iter().enumerate() {
+            let name = p["name"].as_str().unwrap();
+            let mut all = Vec::new();
+            for (ci, c) in p["curves"].as_array().unwrap().iter().enumerate() {
+                for si in 0..c["segs"].as_array().unwrap().len() {
+                    all.push(json!([ci, si, if (ci + si) % 2 == 0 { 0.0 } else { 40.0 }]));
+                }
+            }
+            let r = render_with(&d, json!({ name: all }));
+            let cut = pts(&r["parts"][pi]["cut"]);
+            assert!(cut.len() > 3, "{id} {name}");
+            if pattern_core::geom::self_intersects(&cut) {
+                let n = cut.len();
+                for i in 0..n {
+                    for j in i + 2..n {
+                        if i == 0 && j == n - 1 {
+                            continue;
+                        }
+                        let (a, b, c, e) = (cut[i], cut[(i + 1) % n], cut[j], cut[(j + 1) % n]);
+                        let cr = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+                            (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+                        };
+                        if cr(a, b, c) * cr(a, b, e) < 0.0 && cr(c, e, a) * cr(c, e, b) < 0.0 {
+                            eprintln!("cross {i} {j}: {a:?} {b:?} / {c:?} {e:?}");
+                        }
+                    }
+                }
+                panic!("{id} {name} {all:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn hem_spec_below_the_fold_and_bad_specs() {
+    for (id, part) in [
+        ("tight", "FrontSkirt"),
+        ("flare", "FrontFlare"),
+        ("pants", "FrontPants"),
+        ("bodice_sleeve", "Sleeve"),
+        ("gather", "FrontTier1"),
+    ] {
+        let d = draft_ok(id);
+        let r0 = render_of(&d);
+        // 裾 = allow がいちばん大きい区間
+        let p0 = &r0["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == part)
+            .unwrap()
+            .clone();
+        let name = p0["name"].as_str().unwrap();
+        let pi = r0["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|p| p["name"] == name)
+            .unwrap();
+        let mut hem = (0, 0, 0.0);
+        for (ci, c) in p0["curves"].as_array().unwrap().iter().enumerate() {
+            for (si, s) in c["segs"].as_array().unwrap().iter().enumerate() {
+                let a = s["allow"].as_f64().unwrap_or(0.0);
+                if a > hem.2 {
+                    hem = (ci, si, a);
+                }
+            }
+        }
+        assert!(hem.2 > 12.0, "{id} hem {hem:?}");
+        for mm in [0.0, 5.0] {
+            let r = render_with(&d, json!({ name: [[hem.0, hem.1, mm]] }));
+            let g = gap(&r["parts"][pi], hem.0, hem.1);
+            assert!((g - mm).abs() < 1.0, "{id} {mm}: {g}");
+        }
+    }
+    let d = draft_ok("tight");
+    for bad in [json!(-1.0), json!(70.0), json!("x")] {
+        let r = call_json(
+            json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "seam_edges": {"FrontSkirt": [[0, 0, bad]]}}),
+        );
+        assert_eq!(r["field"], "seam_edge");
+    }
+    // 無い番号は無視
+    let r = render_with(&d, json!({"FrontSkirt": [[99, 0, 20.0]]}));
+    assert_eq!(r["parts"][0]["cut"], render_of(&d)["parts"][0]["cut"]);
+}
