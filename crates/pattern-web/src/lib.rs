@@ -35,7 +35,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 8] = [
+const GARMENTS: [(&str, &str); 9] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -43,6 +43,7 @@ const GARMENTS: [(&str, &str); 8] = [
     ("bodice", "身頃原型"),
     ("bodice_sleeve", "身頃原型＋袖"),
     ("bodice_sleeve_collar", "身頃原型＋袖＋衿"),
+    ("bodice_sleeve_flat", "身頃原型＋袖＋フラットカラー"),
     ("pants", "ストレートパンツ"),
 ];
 
@@ -218,6 +219,9 @@ fn add_pockets(
     Ok(())
 }
 
+/// フラットカラーの衿幅の既定（mm）。
+const FLAT_WIDTH: f64 = pattern_core::flatcollar::DEFAULT_WIDTH;
+
 /// 見返し幅の既定（mm）。
 const FACING_WIDTH: f64 = 50.0;
 
@@ -282,6 +286,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             }
             if id == "bodice_sleeve_collar" {
                 f.extend(fields_json(&CollarOptions::default().fields(), "collar"));
+            }
+            if id == "bodice_sleeve_flat" {
+                f.extend(fields_json(
+                    &[("flat_collar_width", FLAT_WIDTH, "衿幅")],
+                    "collar",
+                ));
             }
             f.extend(fields_json(
                 &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
@@ -411,7 +421,7 @@ fn draft(v: &Value) -> Res {
             validate_pants(&m)?;
             (pants(&m)?, warnings_pants(&m))
         }
-        "bodice" | "bodice_sleeve" | "bodice_sleeve_collar" => {
+        "bodice" | "bodice_sleeve" | "bodice_sleeve_collar" | "bodice_sleeve_flat" => {
             let mut m = BodiceMeasurements::default();
             read_into(values, m.fields_mut());
             validate_bodice(&m)?;
@@ -504,6 +514,22 @@ fn draft(v: &Value) -> Res {
                     ));
                 }
                 pieces.push(collar_piece(&m, &o, k)?);
+            }
+            if id == "bodice_sleeve_flat" {
+                let mut cw = FLAT_WIDTH;
+                read_into(values, [("flat_collar_width", &mut cw)]);
+                // 全パーツの右に、付け線の後ろ中心の高さを身頃の後ろ中心にそろえて置く
+                let right = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MIN, f64::max);
+                let probe = flat_collar(&m, cw, 0.0, 0.0)?;
+                let half_w = geom::contour(&probe, Role::Stitch, geom::PER)
+                    .iter()
+                    .map(|q| q.0.abs())
+                    .fold(0.0, f64::max);
+                pieces.push(flat_collar(&m, cw, right + 100.0 + half_w, m.back_length)?);
             }
             // 見返しは最後に、全パーツの裁ち線より下に置く
             let mut fw = FACING_WIDTH;
@@ -851,6 +877,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::bodice_block_sleeveless;
 use pattern_core::facing::all_in_one_facings;
+use pattern_core::flatcollar::flat_collar;
 use pattern_core::sleeve::sleeve_sizes;
 
 fn sample_op(v: &Value) -> Res {
