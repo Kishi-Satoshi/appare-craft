@@ -275,6 +275,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "bodice" {
                 f.extend(fields_json(&SleeveOptions::default().fields(), "sleeve"));
+                f.extend(fields_json(
+                    &[("sleeve_flare", 0.0, "袖口の広がり（片側、0 で細くする）")],
+                    "sleeve",
+                ));
             } else {
                 f.extend(fields_json(
                     &[
@@ -458,6 +462,13 @@ fn draft(v: &Value) -> Res {
             if id != "bodice" {
                 let mut o = SleeveOptions::default();
                 read_into(values, o.fields_mut());
+                let mut flare = 0.0;
+                read_into(values, [("sleeve_flare", &mut flare)]);
+                if flare != 0.0 {
+                    // フレア袖では袖口幅と袖口の折り代を使わない（袖口を作り直す）ので、検査を通る値にしておく
+                    o.cuff_width = 120.0;
+                    o.sleeve_hem_allowance = (m.seam_allowance + 10.0).min(60.0);
+                }
                 let armhole = spline_len(&front, 4)? + spline_len(&back, 4)?;
                 let (k, r) = fit(
                     &|k| {
@@ -479,7 +490,12 @@ fn draft(v: &Value) -> Res {
                         format!("袖山と袖ぐりの差が {:.1} mm になりました", o.cap_ease + r),
                     ));
                 }
-                pieces.push(sleeve_piece(&m, &o, k)?);
+                let sl = sleeve_piece(&m, &o, k)?;
+                pieces.push(if flare != 0.0 {
+                    flare_sleeve(&sl, flare)?
+                } else {
+                    sl
+                });
             }
             if id == "bodice_sleeve_collar" {
                 let mut o = CollarOptions::default();
@@ -878,7 +894,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 use pattern_core::bodice::bodice_block_sleeveless;
 use pattern_core::facing::all_in_one_facings;
 use pattern_core::flatcollar::flat_collar;
-use pattern_core::sleeve::sleeve_sizes;
+use pattern_core::sleeve::{flare_sleeve, sleeve_sizes};
 
 fn sample_op(v: &Value) -> Res {
     let pts = pts_of(&v["pts"]);

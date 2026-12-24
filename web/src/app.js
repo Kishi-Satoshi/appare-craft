@@ -352,6 +352,20 @@ function draw() {
   $("sz").textContent = Math.round(state.view.s * 100) + "%";
 }
 
+// フレア袖の切り替え（0 ⇔ 0 以外）で袖の線の点の数が変わるので、袖の点の編集と足し消しを捨てる
+function flareToggled() {
+  const prev = +((state.values[state.garment] || {}).sleeve_flare || 0);
+  const now = (parseFloat($("f-sleeve_flare").value) || 0) * 10;
+  if ((prev === 0) === (now === 0)) return;
+  const pre = state.garment + "|Sleeve|";
+  const had = Object.keys(state.edits).some((k) => k.startsWith(pre)) || (state.pops[state.garment] || []).some((o) => o.piece === "Sleeve");
+  if (!had) return;
+  snapshot();
+  for (const k of Object.keys(state.edits)) if (k.startsWith(pre)) delete state.edits[k];
+  state.pops = { ...state.pops, [state.garment]: (state.pops[state.garment] || []).filter((o) => o.piece !== "Sleeve") };
+  msg("袖口の形が変わったので、袖の点の編集を取り消しました（元に戻すで戻せます）。");
+}
+
 // ---- 袖丈の型（長袖・七分袖・半袖） ----
 const SLEEVE_PRESETS = [["long", "長袖"], ["three", "七分袖"], ["short", "半袖"]];
 function sleevePreset(kind) {
@@ -371,7 +385,16 @@ function sleevePreset(kind) {
   cuff = Math.max(120, Math.min(r5(cuff), Math.floor((cmax - 30) / 5) * 5));
   snapshot();
   $("f-sleeve_length").value = r5(len) / per(fL); $("f-cuff_width").value = cuff / per(fC);
-  if (redraft()) msg(`${SLEEVE_PRESETS.find((p) => p[0] === kind)[1]}にしました（袖丈 ${cm1(r5(len))} cm、袖口幅 ${cm1(cuff)} cm）。元に戻すで戻せます。`);
+  // フレア袖のときは袖口幅は使わず、広がりを袖下の 6 割までに抑える
+  const fF = fl("sleeve_flare"), flare = fF ? (parseFloat($("f-sleeve_flare").value) || 0) * per(fF) : 0;
+  let note = `袖口幅 ${cm1(cuff)} cm`;
+  if (flare > 0) {
+    const fmax = Math.floor(0.6 * (r5(len) - ch) / 5) * 5;
+    const nf = Math.max(Math.min(flare, fmax), 20);
+    $("f-sleeve_flare").value = nf / per(fF);
+    note = `袖口の広がり 片側 ${cm1(nf)} cm`;
+  }
+  if (redraft()) msg(`${SLEEVE_PRESETS.find((p) => p[0] === kind)[1]}にしました（袖丈 ${cm1(r5(len))} cm、${note}）。元に戻すで戻せます。`);
 }
 
 // ---- パネル ----
@@ -947,6 +970,7 @@ $("size").addEventListener("change", () => { state.size[state.garment] = $("size
 $("fields").addEventListener("click", (e) => { const b = e.target.closest("[data-preset]"); if (b) sleevePreset(b.dataset.preset); });
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
+  if (e.target.dataset.f === "sleeve_flare") flareToggled();
   redraft();
 });
 $("mkrun").addEventListener("click", () => {

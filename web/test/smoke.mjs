@@ -143,6 +143,9 @@ if (!(await st(() => __cad.state.grades && __cad.state.grades.length))) { await 
 check(await st(() => __cad.state.grades.every((g) => g.parts)), "半袖でグレーディングの全号");
 await p.selectOption("#garment", "bodice_sleeve_flat"); await p.waitForTimeout(250);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FlatCollar")) && (await p.textContent("#perr")) === "", "フラットカラー");
+await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
+await p.fill("#f-sleeve_flare", "5"); await p.press("#f-sleeve_flare", "Tab"); await p.waitForTimeout(250);
+check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 9)) && (await p.textContent("#perr")) === "", "フレア袖");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
