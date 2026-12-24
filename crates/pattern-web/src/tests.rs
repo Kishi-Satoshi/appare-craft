@@ -1531,3 +1531,29 @@ fn render_gives_cut_counts() {
     assert_eq!(cut("PocketBag"), json!([4, true]));
     assert_eq!(cut("Waistband"), json!([1, false]));
 }
+
+#[test]
+fn flare_and_gather_belt_notches() {
+    let notches = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let f = call_json(json!({"op": "draft", "garment": "flare", "values": {}}));
+    assert_eq!(notches(&f, "Waistband"), 4);
+    assert_eq!(notches(&f, "FrontFlare"), 1);
+    assert_eq!(notches(&f, "BackFlare"), 1);
+    let g = call_json(json!({"op": "draft", "garment": "gather", "values": {}}));
+    assert_eq!(notches(&g, "Waistband"), 8);
+    let e =
+        call_json(json!({"op": "draft", "garment": "gather", "values": {"elastic_waist": 1.0}}));
+    assert_eq!(notches(&e, "Waistband"), 0);
+}
