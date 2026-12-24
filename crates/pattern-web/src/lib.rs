@@ -701,6 +701,32 @@ fn draft(v: &Value) -> Res {
                 ps[1] = b;
                 ps.extend([fy, by]);
             }
+            // ウエストベルトを前・後ろの縫い目に合わせる（左端が後ろ中心、右端に持ち出し 30 mm）。
+            // ヨークありはヨークの上の辺（ダーツは閉じてある）、なしはウエスト − ダーツ 2 本の口。スリットの前に測る
+            let seam = |name: &str, yoke: bool| -> Option<f64> {
+                let p = ps.iter().find(|p| p.name == name)?;
+                let n = p.paths.iter().filter(|q| q.role == Role::Stitch).count();
+                if yoke {
+                    waist_seam_at(p, 2)
+                } else {
+                    waist_seam_at(p, n.checked_sub(2)?)
+                }
+            };
+            let yk = depth != 0.0;
+            let (f, b) = if yk {
+                (seam("FrontYoke", true), seam("BackYoke", true))
+            } else {
+                (seam("FrontSkirt", false), seam("BackSkirt", false))
+            };
+            let (f, b) = (
+                f.ok_or_else(|| fail("", "前スカートのウエストがありません"))?,
+                b.ok_or_else(|| fail("", "後ろスカートのウエストがありません"))?,
+            );
+            fitv["waist_seam_front"] = json!(f);
+            fitv["waist_seam_back"] = json!(b);
+            if let Some(i) = ps.iter().position(|p| p.name == "Waistband") {
+                ps[i] = rebuild_waistband(&ps[i], b, f, 30.0, 2.0 * m.belt_width, false);
+            }
             // ファスナーのあき止まり: 後ろ中心で腰の線から 20 mm 上
             let hip_y = m.length - m.hip_depth;
             zip_stop(&mut ps[1], hip_y + 20.0);
@@ -1508,7 +1534,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
     curves
 }
 
-use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam};
+use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_seam_at};
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::bodice_block_opening;
 use pattern_core::dress::{DressSkirt, dress_skirts};
