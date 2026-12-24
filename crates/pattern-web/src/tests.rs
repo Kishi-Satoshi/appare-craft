@@ -1334,10 +1334,35 @@ fn pants_front_tuck() {
     assert_eq!(f0["paths"][1]["pts"][1], f1["paths"][1]["pts"][1]);
     for v in [
         json!({"front_tuck": 30.0, "elastic_waist": 1.0}),
-        json!({"front_tuck": 30.0, "side_pocket": 1.0}),
         json!({"front_tuck": 60.0}),
     ] {
         let e = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
         assert_eq!(e["field"], "front_tuck");
+    }
+}
+
+#[test]
+fn tuck_with_side_pocket() {
+    // 7〜11 号、タック 1.5〜4 cm
+    for (w, hip) in [(610.0, 870.0), (640.0, 910.0), (670.0, 950.0)] {
+        for t in [15.0, 40.0] {
+            let d = call_json(
+                json!({"op": "draft", "garment": "pants", "values": {"front_tuck": t, "side_pocket": 1.0, "waist": w, "hip": hip}}),
+            );
+            assert!(d.get("field").is_none(), "{w} {t} {d}");
+            let bag = d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "PocketBag")
+                .unwrap();
+            let lines = bag["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["role"] == "Dart" && q["pts"].as_array().unwrap().len() == 2)
+                .count();
+            assert_eq!(lines, 3, "口の線 + タックの線 2 本");
+        }
     }
 }
