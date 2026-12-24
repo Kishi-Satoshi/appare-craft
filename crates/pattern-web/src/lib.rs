@@ -1580,6 +1580,7 @@ fn render(v: &Value) -> Res {
                 .collect()
         };
         let area = geom::signed_area(&stitch).abs();
+        let cutn = marker::cut_counts(&p.name);
         out.push(json!({
             "name": p.name,
             "stitch": pts_json(&stitch),
@@ -1590,6 +1591,7 @@ fn render(v: &Value) -> Res {
             "labels": pv["labels"],
             "perimeter": geom::length(&stitch) + stitch.first().zip(stitch.last()).map_or(0.0, |(a, z)| (a.0 - z.0).hypot(a.1 - z.1)),
             "area": area,
+            "cutn": [cutn.0, cutn.1],
             "curves": with_allow(stitch_curves(&p), &allow),
         }));
     }

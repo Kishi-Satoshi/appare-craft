@@ -591,6 +591,23 @@ function checks() {
   }
   return out;
 }
+// 裁つ枚数: 2 枚以上なら、左右対称（2 枚目を裏返す）か同じ向きか
+function cutText(c) {
+  const [n, mirror] = c || [1, false];
+  return n >= 2 ? `${n} 枚（${mirror ? "左右対称" : "同じ向き"}）` : `${n} 枚`;
+}
+// 名前の末尾の（…）は枚数の書き添えなので、一覧では外す
+const bareJa = (s) => s.replace(/（[^（）]*）$/, "");
+function cutList(parts) {
+  let h = `<h2>裁断の一覧</h2><table id="cutlist" class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">パーツ</th><th style="text-align:right">枚数</th></tr>`;
+  let total = 0;
+  for (const r of parts) {
+    total += (r.cutn || [1])[0];
+    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td></tr>`;
+  }
+  h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td></tr></table>`;
+  return h + `<p class="hint">用尺の計算と同じ枚数です。左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
+}
 function propPane() {
   const el = $("tab-prop");
   const g = state.geo, sel = state.sel;
@@ -603,6 +620,7 @@ function propPane() {
     h += `<h2>${esc(r.ja)}${r.edited ? "（編集あり）" : ""}</h2><dl class="kv">`;
     h += `<dt>幅 × 高さ</dt><dd>${cm1(b.x1 - b.x0)} × ${cm1(b.y1 - b.y0)} cm</dd><dt>仕上がり線の外周</dt><dd>${cm1(r.perimeter)} cm</dd><dt>面積</dt><dd>${(r.area / 100).toFixed(0)} cm²</dd>`;
     if (darts) h += `<dt>ダーツ分の合計</dt><dd>${cm1(darts)} cm</dd>`;
+    h += `<dt>裁つ枚数</dt><dd>${cutText(r.cutn)}</dd>`;
     h += `<dt>編集点</dt><dd>${r.handles.length}</dd></dl>`;
     if (state.grade && state.grades) {
       h += `<h2>サイズ展開</h2><table class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">号</th><th>幅</th><th>高さ</th><th>外周</th></tr>`;
@@ -660,6 +678,7 @@ function propPane() {
     }
   } else {
     h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
+    h += cutList(g.parts);
   }
   const c = checks();
   if (c.length) {

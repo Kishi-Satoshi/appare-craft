@@ -202,6 +202,8 @@ await p.check("#f-belt_loops"); await p.waitForTimeout(250);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BeltLoop")), "ベルト通し");
 await p.uncheck("#f-belt_loops"); await p.waitForTimeout(200);
 check(await st(() => { const b = __cad.state.geo.parts.find((q) => q.name === "Waistband"); return !!b; }), "ウエストベルト（パンツ）");
+await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+check(await st(() => { const t = document.querySelector("#cutlist"); return !!t && t.rows.length === __cad.state.geo.parts.length + 2; }), "裁断の一覧の行の数");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
