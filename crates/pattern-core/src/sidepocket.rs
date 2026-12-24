@@ -1,0 +1,220 @@
+//! パンツの脇ポケット（斜めの口）の製図（独自定義、数値で作る）。
+//! 計画 `docs/superpowers/plans/2026-12-24-web-cad-22.md`。
+
+use crate::expr::Expr;
+use crate::geom::{self, P};
+use crate::model::{Curve, Label, Path, Piece, Pt, Role};
+
+/// 口のウエスト側（脇の点からウエスト線に沿って）と脇側（脇の線に沿って）の長さ（mm）。
+pub const MOUTH_W: f64 = 40.0;
+pub const MOUTH_S: f64 = 170.0;
+
+type Fail = (String, String);
+
+fn mk(p: P) -> Pt {
+    Pt {
+        x: Expr::mm(p.0),
+        y: Expr::mm(p.1),
+    }
+}
+
+fn poly(role: Role, v: &[P]) -> Path {
+    Path {
+        role,
+        curve: Curve::Polyline {
+            pts: v.iter().map(|&p| mk(p)).collect(),
+            closed: false,
+        },
+    }
+}
+
+fn spl(role: Role, v: &[P]) -> Path {
+    Path {
+        role,
+        curve: Curve::Spline {
+            pts: v.iter().map(|&p| mk(p)).collect(),
+        },
+    }
+}
+
+fn dist(a: P, b: P) -> f64 {
+    (b.0 - a.0).hypot(b.1 - a.1)
+}
+
+/// 折れ線の始点から弧長 s の点と、そこまでの折れ線（点を含む）。
+fn cut_at(pts: &[P], s: f64) -> Option<(P, Vec<P>, Vec<P>)> {
+    let mut acc = 0.0;
+    for (i, w) in pts.windows(2).enumerate() {
+        let l = dist(w[0], w[1]);
+        if acc + l >= s {
+            let t = if l > 0.0 { (s - acc) / l } else { 0.0 };
+            let q = (
+                w[0].0 + t * (w[1].0 - w[0].0),
+                w[0].1 + t * (w[1].1 - w[0].1),
+            );
+            let mut head = pts[..=i].to_vec();
+            head.push(q);
+            let mut tail = vec![q];
+            tail.extend_from_slice(&pts[i + 1..]);
+            return Some((q, head, tail));
+        }
+        acc += l;
+    }
+    None
+}
+
+/// 折れ線を弧長で等分した n 点。
+fn resample(pts: &[P], n: usize) -> Vec<P> {
+    let total = geom::length(pts);
+    (0..n)
+        .map(|k| {
+            if k == n - 1 {
+                *pts.last().unwrap()
+            } else {
+                cut_at(pts, total * k as f64 / (n - 1) as f64).map_or(pts[0], |c| c.0)
+            }
+        })
+        .collect()
+}
+
+fn rev(v: &[P]) -> Vec<P> {
+    v.iter().rev().copied().collect()
+}
+
+fn stitch_idx(piece: &Piece, role: Role, k: usize) -> Option<usize> {
+    piece
+        .paths
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.role == role)
+        .map(|(i, _)| i)
+        .nth(k)
+}
+
+/// 前パンツをポケット口で切り直し、袋布と向こう布を返す（置き場所は呼ぶ側で決める）。
+pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
+    let bad = |r: &str| ("side_pocket".to_string(), r.to_string());
+    let si =
+        stitch_idx(front, Role::Stitch, 1).ok_or_else(|| bad("前パンツの線が見つかりません"))?;
+    let wi =
+        stitch_idx(front, Role::Stitch, 2).ok_or_else(|| bad("前パンツの線が見つかりません"))?;
+    let side_cp = geom::control_points(&front.paths[si]);
+    let waist_cp = geom::control_points(&front.paths[wi]);
+    if side_cp.len() != 5 || waist_cp.len() != 3 {
+        return Err(bad("前パンツの線の点の数が違います"));
+    }
+    let (hem_out, knee, hip) = (side_cp[0], side_cp[1], side_cp[2]);
+    let ws = waist_cp[0];
+    // 脇の線を上（脇の点）から、ウエスト線を脇の点から
+    let side_down = rev(&geom::spline_points(&side_cp, 64));
+    let waist = geom::spline_points(&waist_cp, 64);
+    let wlen = geom::length(&waist);
+    // ダーツの口の脇寄りの足（ウエスト線に沿った距離）と幅
+    let dart = front
+        .paths
+        .iter()
+        .find(|p| p.role == Role::Dart && geom::control_points(p).len() == 3)
+        .map(geom::control_points);
+    let (leg, dw) = match &dart {
+        Some(d) => {
+            let a = if d[0].0 > d[2].0 { d[0] } else { d[2] };
+            (dist(ws, a), dist(d[0], d[2]))
+        }
+        None => (f64::INFINITY, 0.0),
+    };
+    let w2 = 70.0_f64.min(leg - 10.0);
+    let w3 = if 130.0 > leg - 10.0 {
+        130.0 + dw
+    } else {
+        130.0
+    };
+    if w2 < MOUTH_W + 20.0 || w3 > wlen - 20.0 {
+        return Err(bad("ウエストが狭くて脇ポケットを付けられません"));
+    }
+    let cut_side = |s: f64| {
+        cut_at(&side_down, s).ok_or_else(|| bad("脇の線が短くて脇ポケットを付けられません"))
+    };
+    let cut_waist =
+        |s: f64| cut_at(&waist, s).ok_or_else(|| bad("ウエストが狭くて脇ポケットを付けられません"));
+    let (p1, _, below_p1) = cut_side(MOUTH_S)?;
+    let (s2, side2, _) = cut_side(MOUTH_S + 40.0)?;
+    let (s3, side3, _) = cut_side(MOUTH_S + 70.0)?;
+    let (w1, _, waist_rest) = cut_waist(MOUTH_W)?;
+    let (pw2, waist2, _) = cut_waist(w2)?;
+    let (pw3, waist3, _) = cut_waist(w3)?;
+    // 前パンツ: 脇は 裾・膝・腰（P1 より下なら）・中ほど・P1
+    let up = rev(&below_p1); // P1 から下へ → 裾から P1 へ
+    let new_side = if hip.1 < p1.1 - 10.0 {
+        let from_hip: Vec<P> = up.iter().copied().filter(|q| q.1 >= hip.1).collect();
+        let mid = resample(&from_hip, 3)[1];
+        vec![hem_out, knee, hip, mid, p1]
+    } else {
+        let from_knee: Vec<P> = up.iter().copied().filter(|q| q.1 >= knee.1).collect();
+        let r = resample(&from_knee, 4);
+        vec![hem_out, knee, r[1], r[2], p1]
+    };
+    let new_waist = resample(&waist_rest, 3);
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let k = if role == Role::Stitch { 1 } else { 2 };
+        let i = stitch_idx(front, role, k).ok_or_else(|| bad("前パンツの線が見つかりません"))?;
+        front.paths[i] = spl(role, &new_side);
+        front.paths[i + 1] = spl(role, &new_waist);
+        front.paths.insert(i + 1, poly(role, &[p1, w1]));
+    }
+    let mouth = |pc: &mut Vec<Path>| pc.push(poly(Role::Dart, &[p1, w1]));
+    // 向こう布: S2 → 脇の点 → W2 → 真下 → S2
+    let q2 = (pw2.0, s2.1);
+    let mut fp = Vec::new();
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        fp.push(spl(role, &resample(&rev(&side2), 3)));
+        fp.push(spl(role, &resample(&waist2, 3)));
+        fp.push(poly(role, &[pw2, q2, s2]));
+    }
+    mouth(&mut fp);
+    let gx = 0.5 * (pw2.0 + s2.0.min(ws.0));
+    fp.push(poly(Role::Grain, &[(gx, s2.1 + 15.0), (gx, ws.1 - 25.0)]));
+    let facing = Piece {
+        name: "SidePocketFacing".into(),
+        paths: fp,
+        labels: vec![Label {
+            at: mk((gx + 12.0, 0.5 * (s2.1 + ws.1))),
+            text_en: "POCKET FACING".into(),
+            text_ja: "向こう布".into(),
+            height: 5.0,
+        }],
+        outside: front.outside,
+    };
+    // 袋布: S3 → 脇の点 → W3 → 真下 B → 丸い底 → S3
+    let b = (pw3.0, s3.1 - 30.0);
+    let mid = (0.5 * (b.0 + s3.0) + 5.0, b.1 + 0.3 * (s3.1 - b.1) - 8.0);
+    let mut bp = Vec::new();
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        bp.push(spl(role, &resample(&rev(&side3), 3)));
+        bp.push(spl(role, &resample(&waist3, 3)));
+        bp.push(poly(role, &[pw3, b]));
+        bp.push(spl(role, &[b, mid, s3]));
+    }
+    mouth(&mut bp);
+    if let Some(d) = &dart {
+        bp.push(poly(Role::Dart, d));
+    }
+    let gx = 0.5 * (pw3.0 + s3.0);
+    bp.push(poly(Role::Grain, &[(gx, b.1 + 25.0), (gx, ws.1 - 40.0)]));
+    let bag = Piece {
+        name: "PocketBag".into(),
+        paths: bp,
+        // 口側の 2 枚は口の線（点線）＋縫い代で切る（README）
+        labels: vec![Label {
+            at: mk((gx, 0.5 * (b.1 + ws.1))),
+            text_en: "POCKET BAG x4".into(),
+            text_ja: "袋布（別布 4 枚）".into(),
+            height: 5.0,
+        }],
+        outside: front.outside,
+    };
+    Ok((bag, facing))
+}
+
+#[cfg(test)]
+#[path = "sidepocket_tests.rs"]
+mod tests;

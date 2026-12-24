@@ -1155,3 +1155,32 @@ fn back_slit_and_zip_stop() {
     );
     assert_eq!(e["field"], "slit_length");
 }
+
+#[test]
+fn pants_side_pocket() {
+    for el in [0.0, 1.0] {
+        let d = call_json(
+            json!({"op": "draft", "garment": "pants", "values": {"side_pocket": 1.0, "elastic_waist": el, "pocket_width": 140.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        let names: Vec<&str> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "FrontPants",
+                "BackPants",
+                "Waistband",
+                "PocketBag",
+                "SidePocketFacing",
+                "Pocket"
+            ]
+        );
+        let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+        assert!(r.get("field").is_none(), "{r}");
+    }
+}

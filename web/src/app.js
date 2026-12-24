@@ -362,12 +362,14 @@ function shapeToggled(field, pieces, what) {
   const ek = Object.keys(state.edits).filter((k) => k.startsWith(g + "|") && hit(k.split("|")[1]));
   const ops = (state.pops[g] || []).filter((o) => hit(o.piece));
   const nts = (state.notches[g] || []).filter((n) => hit(n.piece));
-  if (!ek.length && !ops.length && !nts.length) return;
+  const sk = Object.keys(state.seams[g] || {}).filter((k) => hit(k.split("|")[0]));
+  if (!ek.length && !ops.length && !nts.length && !sk.length) return;
   snapshot();
   for (const k of ek) delete state.edits[k];
+  if (sk.length) { const m = { ...state.seams[g] }; for (const k of sk) delete m[k]; state.seams = { ...state.seams, [g]: m }; }
   state.pops = { ...state.pops, [g]: (state.pops[g] || []).filter((o) => !hit(o.piece)) };
   state.notches = { ...state.notches, [g]: (state.notches[g] || []).filter((n) => !hit(n.piece)) };
-  msg(`${what}の形が変わったので、そのパーツの点の編集と足した合印を取り消しました（元に戻すで戻せます）。`);
+  msg(`${what}の形が変わったので、そのパーツの点の編集・足した合印・辺ごとの縫い代を取り消しました（元に戻すで戻せます）。`);
 }
 
 // ---- 袖丈の型（長袖・七分袖・半袖） ----
@@ -977,6 +979,7 @@ $("fields").addEventListener("click", (e) => { const b = e.target.closest("[data
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
   if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "side_pocket") shapeToggled("side_pocket", ["FrontPants"], "脇");
   if (e.target.dataset.f === "elastic_waist") shapeToggled("elastic_waist", ["FrontPants", "BackPants"], "ウエスト");
   if (e.target.dataset.f === "slit_length") shapeToggled("slit_length", ["BackSkirt"], "後ろ中心");
   if (e.target.dataset.f === "yoke_depth") shapeToggled("yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり");
