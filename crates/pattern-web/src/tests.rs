@@ -1479,3 +1479,37 @@ fn pants_waistband_notches_and_loops() {
     );
     assert_eq!(e["field"], "belt_loops");
 }
+
+#[test]
+fn skirt_waistband_matches_waist_seams() {
+    for (g, v) in [
+        ("tight", json!({})),
+        ("aline", json!({})),
+        ("tight", json!({"yoke_depth": 80.0, "slit_length": 150.0})),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": g, "values": v}));
+        assert!(d.get("field").is_none(), "{d}");
+        let (f, b) = (
+            d["fit"]["waist_seam_front"].as_f64().unwrap(),
+            d["fit"]["waist_seam_back"].as_f64().unwrap(),
+        );
+        assert!((2.0 * (f + b) - 650.0).abs() < 25.0, "{g} {f} {b}");
+        let bl = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Waistband")
+            .unwrap();
+        let x = |i: usize| bl["paths"][0]["pts"][i][0].as_f64().unwrap();
+        assert!((x(1) - x(0) - (2.0 * (f + b) + 30.0)).abs() < 1e-6);
+        assert_eq!(
+            bl["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["role"] == "Notch")
+                .count(),
+            4
+        );
+    }
+}

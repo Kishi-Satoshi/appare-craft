@@ -30,7 +30,12 @@ fn poly(role: Role, v: &[P], closed: bool) -> Path {
 /// 前（後ろ）パンツの半身のウエストの縫い目の長さ: 出来上がり線のウエスト（3 本目の線）の長さ − ダーツの口、
 /// またはタックの幅（上の点がウエスト線上の縦の点線 2 本の間）。脇ポケットで切る前に測る。
 pub fn waist_seam(p: &Piece) -> Option<f64> {
-    let w = p.paths.iter().filter(|q| q.role == Role::Stitch).nth(2)?;
+    waist_seam_at(p, 2)
+}
+
+/// `idx` 本目の出来上がり線をウエストとして、口のあるダーツ（3 点）をすべて引く。スカートはウエストが後ろから 2 本目。
+pub fn waist_seam_at(p: &Piece, idx: usize) -> Option<f64> {
+    let w = p.paths.iter().filter(|q| q.role == Role::Stitch).nth(idx)?;
     let wp = geom::control_points(w);
     let len = geom::length(&geom::sample(w, geom::PER));
     let darts: Vec<Vec<P>> = p
@@ -39,8 +44,13 @@ pub fn waist_seam(p: &Piece) -> Option<f64> {
         .filter(|q| q.role == Role::Dart)
         .map(geom::control_points)
         .collect();
-    if let Some(d) = darts.iter().find(|d| d.len() == 3) {
-        return Some(len - (d[0].0 - d[2].0).hypot(d[0].1 - d[2].1));
+    let mouths: Vec<f64> = darts
+        .iter()
+        .filter(|d| d.len() == 3)
+        .map(|d| (d[0].0 - d[2].0).hypot(d[0].1 - d[2].1))
+        .collect();
+    if !mouths.is_empty() {
+        return Some(len - mouths.iter().sum::<f64>());
     }
     let (a, b) = (wp[0], wp[wp.len() - 1]);
     let on = |q: P| (q.1 - (a.1 + (b.1 - a.1) * (q.0 - a.0) / (b.0 - a.0))).abs() < 0.5;
@@ -56,7 +66,8 @@ pub fn waist_seam(p: &Piece) -> Option<f64> {
 }
 
 /// ウエストベルトを作り直す: 長さ = 2 ×（前 + 後ろ）+ 持ち出し（右端）。下の辺に 脇・後ろ中心・脇・前中心 の合印、
-/// `loops` なら上の辺にベルト通しの付け位置（10 mm の点線）。左端が前中心（見返しの側）。
+/// `loops` なら上の辺にベルト通しの付け位置（10 mm の点線）。パンツは左端が前中心（見返しの側）。
+/// スカート（後ろ中心のファスナー）は `front` と `back` を入れ替えて渡し、左端を後ろ中心にする。
 pub fn rebuild_waistband(
     old: &Piece,
     front: f64,
