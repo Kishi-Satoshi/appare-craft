@@ -216,9 +216,22 @@ fn bodice_items_get_neck_facings_last() {
             .map(|p| p["name"].as_str().unwrap().to_string())
             .collect();
         let n = names.len();
-        assert_eq!(names[n - 2..], ["FrontFacing", "BackFacing"], "{id}");
+        let extra = if id == "bodice" { 4 } else { 2 };
+        if id == "bodice" {
+            assert_eq!(
+                names[n - 4..],
+                [
+                    "FrontFacing",
+                    "BackFacing",
+                    "FrontArmFacing",
+                    "BackArmFacing"
+                ]
+            );
+        } else {
+            assert_eq!(names[n - 2..], ["FrontFacing", "BackFacing"], "{id}");
+        }
         let r = call_json(json!({"op": "draft", "garment": id, "values": {"facing_width": 0.0}}));
-        assert_eq!(r["pieces"].as_array().unwrap().len(), n - 2, "{id}");
+        assert_eq!(r["pieces"].as_array().unwrap().len(), n - extra, "{id}");
         let r = call_json(json!({"op": "draft", "garment": id, "values": {"facing_width": 100.0}}));
         assert_eq!(r["field"], "facing_width");
     }
@@ -252,7 +265,7 @@ fn facings_do_not_overlap_other_pieces() {
                     )
                 })
                 .collect();
-            for (n, a) in boxes.iter().filter(|b| b.0.ends_with("Facing")) {
+            for (n, a) in boxes.iter().filter(|b| b.0.contains("Facing")) {
                 for (m, b) in boxes.iter().filter(|b| &b.0 != n) {
                     let apart = a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1];
                     assert!(apart, "{id} {size:?}: {n} and {m}");
@@ -460,4 +473,26 @@ fn hem_spec_below_the_fold_and_bad_specs() {
     // 無い番号は無視
     let r = render_with(&d, json!({"FrontSkirt": [[99, 0, 20.0]]}));
     assert_eq!(r["parts"][0]["cut"], render_of(&d)["parts"][0]["cut"]);
+}
+
+#[test]
+fn sleeveless_overlap_warns() {
+    let r =
+        call_json(json!({"op": "draft", "garment": "bodice", "values": {"facing_width": 70.0}}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(
+        r["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["field"] == "facing_width")
+    );
+    let r = call_json(json!({"op": "draft", "garment": "bodice"}));
+    assert!(
+        r["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|w| w["field"] != "facing_width")
+    );
 }

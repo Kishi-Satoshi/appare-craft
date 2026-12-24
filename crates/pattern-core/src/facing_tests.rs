@@ -135,3 +135,101 @@ fn width_zero_and_bad_widths() {
     }
     assert_eq!(crate::marker::cut_counts("FrontFacing"), (2, true));
 }
+
+fn arm(mm: &BodiceMeasurements, w: f64) -> (Vec<Piece>, Vec<Piece>) {
+    let body = bodice_block(mm).unwrap();
+    let f = armhole_facings(mm, w, &body[0], &body[1], -400.0).unwrap();
+    (body, f)
+}
+
+#[test]
+fn armhole_facing_edges_match_the_bodice() {
+    let mm = BodiceMeasurements::default();
+    let (body, f) = arm(&mm, 40.0);
+    assert_eq!(f.len(), 2);
+    for (k, p) in f.iter().enumerate() {
+        assert!(
+            (len(&p.paths[1]) - len(&body[k].paths[3])).abs() < 0.1,
+            "{}",
+            p.name
+        );
+        assert!((len(&p.paths[0]) - 40.0).abs() < 1e-6);
+        assert!((len(&p.paths[2]) - 40.0).abs() < 1e-6);
+        // 肩先の高さが top
+        assert!((geom::control_points(&p.paths[1])[0].1 + 400.0).abs() < 1e-6);
+        // x は身頃と同じ（後ろのずらしもそのまま）
+        assert!(
+            (geom::control_points(&p.paths[1])[0].0 - geom::control_points(&body[k].paths[3])[0].0)
+                .abs()
+                < 1e-6
+        );
+    }
+}
+
+#[test]
+fn armhole_inner_line_is_parallel_inside_and_simple() {
+    for (bust, sw, neck) in [
+        (780.0, 360.0, 340.0),
+        (830.0, 380.0, 370.0),
+        (900.0, 420.0, 400.0),
+        (830.0, 300.0, 370.0),
+    ] {
+        let mm = BodiceMeasurements {
+            bust,
+            shoulder_width: sw,
+            neck,
+            ..Default::default()
+        };
+        for w in [30.0, 50.0] {
+            if validate_facing(&mm, w).is_err() {
+                continue;
+            }
+            let (body, f) = arm(&mm, w);
+            for (k, p) in f.iter().enumerate() {
+                let c = geom::contour(p, Role::Stitch, PER);
+                assert!(!geom::self_intersects(&c), "{bust} {sw} {w} {}", p.name);
+                let base = geom::contour(p, Role::AllowanceBase, PER);
+                assert!(!geom::self_intersects(&geom::offset(&base, 10.0)));
+                let g = p.paths.iter().find(|q| q.role == Role::Grain).unwrap();
+                for q in geom::control_points(g) {
+                    assert!(inside(&c, q), "{bust} {sw} {w} {} grain", p.name);
+                }
+                // 内側の線: 袖ぐりからの距離と、身頃の内側にあること（縦のずらしを戻して比べる）
+                let dy = geom::control_points(&p.paths[1])[0].1
+                    - geom::control_points(&body[k].paths[3])[0].1;
+                let armp = geom::sample(&body[k].paths[3], 100);
+                let outline = geom::contour(&body[k], Role::Stitch, PER);
+                let inner = geom::sample(&p.paths[3], 40);
+                for q in &inner[4..inner.len() - 4] {
+                    let q = (q.0, q.1 - dy);
+                    let d = armp
+                        .iter()
+                        .map(|a| (a.0 - q.0).hypot(a.1 - q.1))
+                        .fold(f64::MAX, f64::min);
+                    assert!(
+                        d > 0.6 * w && d < 1.3 * w,
+                        "{bust} {sw} {w} {}: {d}",
+                        p.name
+                    );
+                    assert!(
+                        inside(&outline, q),
+                        "{bust} {sw} {w} {} outside body",
+                        p.name
+                    );
+                }
+            }
+            // 前後の肩・脇の長さが等しい（輪につながる）
+            assert!((len(&f[0].paths[0]) - len(&f[1].paths[0])).abs() < 1e-6);
+            assert!((len(&f[0].paths[2]) - len(&f[1].paths[2])).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn shoulder_overlap_is_reported() {
+    let mm = BodiceMeasurements::default();
+    assert!(!facings_overlap_on_shoulder(&mm, 40.0));
+    assert!(facings_overlap_on_shoulder(&mm, 70.0));
+    assert!(!facings_overlap_on_shoulder(&mm, 0.0));
+    assert_eq!(crate::marker::cut_counts("FrontArmFacing"), (2, true));
+}
