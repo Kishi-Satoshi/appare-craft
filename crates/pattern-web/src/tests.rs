@@ -1024,3 +1024,40 @@ fn cuffs_shorten_sleeve_and_add_cuff_piece() {
     );
     assert!(ok.get("field").is_none(), "{ok}");
 }
+
+#[test]
+fn yoke_splits_skirts() {
+    for g in ["tight", "aline"] {
+        let d = call_json(
+            json!({"op": "draft", "garment": g, "values": {"yoke_depth": 80.0, "pocket_width": 140.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        let names: Vec<&str> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "FrontSkirt",
+                "BackSkirt",
+                "Waistband",
+                "FrontYoke",
+                "BackYoke",
+                "Pocket"
+            ]
+        );
+        assert!(
+            d["warnings"]
+                .as_array()
+                .is_none_or(|w| w.iter().all(|x| x["field"] != "pocket_width")),
+            "{d}"
+        );
+        let e = call_json(json!({"op": "draft", "garment": g, "values": {"yoke_depth": 40.0}}));
+        assert_eq!(e["field"], "yoke_depth");
+        let e = call_json(json!({"op": "draft", "garment": g, "values": {"yoke_depth": 160.0}}));
+        assert_eq!(e["field"], "yoke_depth");
+    }
+}
