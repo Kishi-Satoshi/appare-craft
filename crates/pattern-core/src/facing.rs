@@ -348,6 +348,227 @@ pub fn armhole_facings(
     Ok(out)
 }
 
+/// 一枚見返しの内側の線の通過点の数（グレーディングや点の追加で形の比較に使うので固定）。
+const ALL_INNER_PTS: usize = 9;
+
+/// 弧長で等間隔に `n` 点取る。
+fn resample(pts: &[P], n: usize) -> Vec<P> {
+    let total = geom::length(pts);
+    let mut out = vec![pts[0]];
+    let (mut acc, mut k) = (0.0, 1);
+    for i in 1..n - 1 {
+        let target = total * i as f64 / (n - 1) as f64;
+        while k < pts.len() - 1 {
+            let l = (pts[k].0 - pts[k - 1].0).hypot(pts[k].1 - pts[k - 1].1);
+            if acc + l >= target {
+                break;
+            }
+            acc += l;
+            k += 1;
+        }
+        let (a, b) = (pts[k - 1], pts[k]);
+        let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-12);
+        let t = ((target - acc) / l).clamp(0.0, 1.0);
+        out.push((a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)));
+    }
+    out.push(pts[pts.len() - 1]);
+    out
+}
+
+/// 衿ぐりと袖ぐりを一枚でつないだ見返し 1 枚（袖なし用）。`body` は身頃のパーツ（仕上がり線の 0 = 中心線、
+/// 1 = 衿ぐり、2 = 肩線、3 = 袖ぐり、4 = 脇線）。内側の線は、袖ぐり・肩線の中点・衿ぐりを幅だけ内へずらした
+/// 候補から、どの外側の線からも幅の 0.97 倍以上離れた点だけを残してつなぎ、決まった数の点に取り直す。
+fn all_piece(body: &Piece, front: bool, w: f64, dy: f64) -> Result<Piece, (String, String)> {
+    let fail = |r: &str| Err(("facing_width".to_string(), r.to_string()));
+    let st: Vec<&Path> = body
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .collect();
+    if st.len() < 5 {
+        return fail("身頃の線が足りません");
+    }
+    let cf = geom::control_points(st[0]); // 中心の下 → 衿ぐりの中心
+    let neck_c = geom::control_points(st[1]); // 中心 → 首の横
+    let sh = geom::control_points(st[2]); // 首の横 → 肩先
+    let arm_c = geom::control_points(st[3]); // 肩先 → 脇の上
+    let side = geom::control_points(st[4]); // 脇の上 → ウエストの脇
+    let ct = cf[cf.len() - 1];
+    let top = arm_c[arm_c.len() - 1];
+    let down = unit(top, side[1]);
+    let b1 = (top.0 + w * down.0, top.1 + w * down.1);
+    let c = (ct.0, ct.1 - w);
+    let (snp, sp) = (sh[0], sh[sh.len() - 1]);
+    let e = (ct.0 + 0.12 * (snp.0 - ct.0), c.1);
+    let sa = geom::sample(st[3], 60);
+    let sn = geom::sample(st[1], 60);
+    let off = |s: &[P], f: f64| {
+        let last = s.len() - 1;
+        let i = ((f * last as f64).round() as usize).clamp(1, last - 1);
+        let t = unit(s[i - 1], s[i + 1]);
+        (s[i].0 + w * t.1, s[i].1 - w * t.0)
+    };
+    // 身頃の内側は、袖ぐり（肩先 → 脇）・衿ぐり（中心 → 首の横）の進む向きの右側（y 上向き）
+    let mut cand: Vec<P> = [0.85, 0.7, 0.55, 0.4, 0.25, 0.1]
+        .iter()
+        .map(|&f| off(&sa, f))
+        .collect();
+    let u = unit(snp, sp);
+    let dn = (u.1, -u.0);
+    let mid = ((snp.0 + sp.0) / 2.0, (snp.1 + sp.1) / 2.0);
+    cand.push((mid.0 + w * dn.0, mid.1 + w * dn.1));
+    // 衿ぐりは中心 → 首の横の向きなので、首の横側から
+    for f in [0.9, 0.7, 0.55, 0.4, 0.25] {
+        cand.push(off(&sn, f));
+    }
+    let shl = [snp, sp];
+    let dist = |q: P, s: &[P]| geom::nearest_on(s, q).0;
+    let toward_cf = |q: P| (q.0 - ct.0).abs() > (e.0 - ct.0).abs() + 0.3 * w;
+    let keep: Vec<P> = cand
+        .into_iter()
+        .filter(|&q| {
+            dist(q, &sa) >= 0.97 * w
+                && dist(q, &sn) >= 0.97 * w
+                && dist(q, &shl) >= 0.97 * w
+                && toward_cf(q)
+                && (q.0 - b1.0).hypot(q.1 - b1.1) > 0.4 * w
+        })
+        .collect();
+    let mut chain = vec![b1];
+    for q in keep {
+        let l = chain[chain.len() - 1];
+        if (q.0 - l.0).hypot(q.1 - l.1) > 0.6 * w {
+            chain.push(q);
+        }
+    }
+    chain.push(e);
+    chain.push(c);
+    let inner = resample(&geom::spline_points(&chain, 24), ALL_INNER_PTS);
+    // 検査: 閉じた輪郭が自己交差しない、内側の線が外側から 0.7w 以上離れる、ダーツの先から 1 cm 以上上
+    let si = geom::spline_points(&inner, 24);
+    let mut ring = vec![c];
+    ring.extend(sn.iter().copied());
+    ring.extend(sa.iter().copied());
+    ring.extend(si.iter().skip(1).take(si.len() - 2).copied());
+    if geom::self_intersects(&ring) {
+        return fail("見返しの内側の線が外側の線と交わります。見返し幅を狭くしてください");
+    }
+    let inner_mid = &si[2..si.len() - 2];
+    if inner_mid
+        .iter()
+        .any(|&q| dist(q, &sa).min(dist(q, &sn)).min(dist(q, &shl)) < 0.7 * w)
+    {
+        return fail("見返しが細くなりすぎる所があります。見返し幅を狭くしてください");
+    }
+    if let Some(apex) = body
+        .paths
+        .iter()
+        .find(|p| p.role == Role::Dart)
+        .map(geom::control_points)
+        .and_then(|d| d.get(1).copied())
+    {
+        let below = si.windows(2).any(|s| {
+            let (a, b) = (s[0], s[1]);
+            a.0.min(b.0) <= apex.0 && apex.0 <= a.0.max(b.0) && (a.1 + b.1) / 2.0 < apex.1 + 10.0
+        });
+        if below {
+            return fail("見返しがダーツの先にかかります。見返し幅を狭くしてください");
+        }
+    }
+    let mv = |p: P| pt((p.0, p.1 + dy));
+    let path = |role: Role, curve: Curve| Path { role, curve };
+    let poly = |a: P, b: P| Curve::Polyline {
+        pts: vec![mv(a), mv(b)],
+        closed: false,
+    };
+    let spl = |v: &[P]| Curve::Spline {
+        pts: v.iter().map(|&p| mv(p)).collect(),
+    };
+    let outline = |role: Role| {
+        vec![
+            path(role, poly(c, ct)),
+            path(role, spl(&neck_c)),
+            path(role, poly(snp, sp)),
+            path(role, spl(&arm_c)),
+            path(role, poly(top, b1)),
+            path(role, spl(&inner)),
+        ]
+    };
+    let mut paths = outline(Role::Stitch);
+    paths.extend(outline(Role::AllowanceBase));
+    // 地の目: 中心と平行に、肩線の中点の下
+    let gm = (mid.0 + 0.5 * w * dn.0, mid.1 + 0.5 * w * dn.1);
+    paths.push(path(
+        Role::Grain,
+        poly((gm.0, gm.1 - 12.0), (gm.0, gm.1 + 12.0)),
+    ));
+    // 合印: 肩線の中点、内へ 5
+    paths.push(path(
+        Role::Notch,
+        poly(mid, (mid.0 + 5.0 * dn.0, mid.1 + 5.0 * dn.1)),
+    ));
+    let (name, en, ja) = if front {
+        (
+            "FrontAllFacing",
+            "FRONT FACING (ONE PIECE)",
+            "前見返し（一枚）",
+        )
+    } else {
+        (
+            "BackAllFacing",
+            "BACK FACING (ONE PIECE)",
+            "後ろ見返し（一枚）",
+        )
+    };
+    let all: Vec<P> = neck_c
+        .iter()
+        .chain(arm_c.iter())
+        .chain(inner.iter())
+        .copied()
+        .collect();
+    let min_x = all.iter().map(|p| p.0).fold(f64::MAX, f64::min);
+    let min_y = all.iter().map(|p| p.1).fold(f64::MAX, f64::min);
+    let lab = inner[ALL_INNER_PTS / 2];
+    let lab = ((lab.0 + mid.0) / 2.0, (lab.1 + mid.1) / 2.0);
+    Ok(Piece {
+        name: name.into(),
+        paths,
+        labels: vec![Label {
+            at: mv(lab),
+            text_en: en.into(),
+            text_ja: ja.into(),
+            height: 6.0,
+        }],
+        outside: (min_x - 100.0, min_y + dy - 100.0),
+    })
+}
+
+/// 衿ぐりと袖ぐりを一枚でつないだ前後の見返し（袖なし用）。`top` は見返しの上端（首の横の高さ）を置く y。幅 0 なら空。
+pub fn all_in_one_facings(
+    m: &BodiceMeasurements,
+    width: f64,
+    narrow: f64,
+    front: &Piece,
+    back: &Piece,
+    top: f64,
+) -> Result<Vec<Piece>, (String, String)> {
+    validate_facing(m, width, narrow)?;
+    if width == 0.0 {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for (body, f) in [(front, true), (back, false)] {
+        let snp_y = body
+            .paths
+            .get(2)
+            .map(geom::control_points)
+            .and_then(|v| v.first().map(|p| p.1))
+            .unwrap_or(0.0);
+        out.push(all_piece(body, f, width, top - snp_y)?);
+    }
+    Ok(out)
+}
+
 /// 袖なしで衿ぐりと袖ぐりの見返しが肩で重なるか（2 × 幅 > 肩線 − 10 mm）。
 pub fn facings_overlap_on_shoulder(m: &BodiceMeasurements, width: f64, narrow: f64) -> bool {
     width > 0.0
