@@ -36,12 +36,15 @@ const LAYERS = [
   ["label", "パーツ名", "var(--stitch)", true], ["handle", "編集点", "var(--sel)", true], ["grid", "方眼", "var(--g2)", true],
 ];
 const state = {
+  grade: false, grades: null, gradeCache: {},
   meta: null, garment: "tight", values: {}, size: {}, edits: {}, undo: [], redo: [],
   layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])),
   view: { cx: 300, cy: 300, s: 1 }, tool: "select", sel: null, measure: [], hover: null,
   draft: null, geo: null, marker: null,
 };
 const G = () => state.meta.garments.find((g) => g.id === state.garment);
+const per = (f) => (f.unit === "mm" || !f.unit ? 10 : 1); // 画面の値 × per = mm（角度はそのまま）
+const unitJa = (f) => (f.unit === "deg" ? "°" : "cm");
 
 // ---- 編集点: 製図直後の点から決める ----
 const key = (x, y) => x.toFixed(3) + "," + y.toFixed(3);
@@ -75,6 +78,8 @@ function handlesOf(piece) {
       if (best) { best.refs.push([i, j]); owner.set(i + ":" + j, best); }
     });
   });
+  // 通過点の多い曲線（フレアの弧など）の途中の点は小さく描く
+  for (const g of groups.values()) g.small = g.refs.every(([i, j]) => piece.paths[i].kind === "spline" && piece.paths[i].pts.length >= 12 && j > 0 && j < piece.paths[i].pts.length - 1);
   return [...groups.values()];
 }
 const ekey = (piece, i, j) => `${state.garment}|${piece}|${i}|${j}`;
@@ -97,19 +102,19 @@ function readValues() {
     el.removeAttribute("aria-invalid");
     const v = parseFloat(el.value);
     if (!Number.isFinite(v)) bad = bad || f.name;
-    vals[f.name] = v * 10;
+    vals[f.name] = v * per(f);
   }
   return { vals, bad };
 }
 function redraft() {
   const { vals, bad } = readValues();
   state.values[state.garment] = vals;
-  if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); $("perr").textContent = "数値を入れてください"; return; }
+  if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); $("perr").textContent = "数値を入れてください"; return false; }
   const d = call({ op: "draft", garment: state.garment, values: vals });
   if (!d.ok) {
     if (d.field && $("f-" + d.field)) $("f-" + d.field).setAttribute("aria-invalid", "true");
     $("perr").textContent = d.reason;
-    return;
+    return false;
   }
   $("perr").textContent = d.warnings.map((w) => w.reason).join("／");
   const fi = [];
@@ -118,10 +123,12 @@ function redraft() {
   $("fitinfo").textContent = fi.join(" ");
   d.pieces.forEach((p) => { p.handles = handlesOf(p); });
   state.draft = d;
+  state.gradeCache = {};
   state.marker && (state.marker.stale = true);
   rebuild();
+  return true;
 }
-function rebuild() {
+function rebuild(live) {
   if (!state.draft) return;
   const pieces = state.draft.pieces.map(edited);
   const r = call({ op: "render", seam: state.draft.seam, pieces: pieces.map(({ name, paths, labels }) => ({ name, paths, labels })) });
@@ -133,8 +140,65 @@ function rebuild() {
   });
   state.geo = { parts };
   if (state.marker) state.marker.stale = true;
+  if (!live) computeGrades();
   $("undo").disabled = !state.undo.length; $("redo").disabled = !state.redo.length;
   draw(); propPane(); markPane();
+  autosave();
+}
+
+// ---- グレーディング ----
+// 号ごとの値 = 今の値 + (サイズ表のその号 − 基準の号)。基準は選んでいる号、「自分の寸法」なら表で最も近い号。
+function baseSize() {
+  const g = G(), cur = state.values[g.id] || {};
+  const s = state.size[g.id] || "9";
+  const row = g.sizes.find((r) => r.name === s);
+  if (row) return row;
+  let best = g.sizes[0], bd = Infinity;
+  for (const r of g.sizes) {
+    const d = Object.entries(r.values).reduce((a, [k, v]) => a + Math.abs((cur[k] ?? v) - v), 0);
+    if (d < bd) { bd = d; best = r; }
+  }
+  return best;
+}
+const sameShape = (a, b) => a.paths.length === b.paths.length && a.paths.every((p, i) => p.pts.length === b.paths[i].pts.length);
+function computeGrades() {
+  state.grades = null;
+  if (!state.grade || !state.draft) return;
+  const g = G(), cur = state.values[g.id] || {}, base = baseSize();
+  const out = [];
+  for (const row of g.sizes) {
+    const vals = { ...cur };
+    for (const [k, v] of Object.entries(row.values)) if (Number.isFinite(cur[k])) vals[k] = cur[k] + (v - base.values[k]);
+    const ck = JSON.stringify(vals);
+    let d = state.gradeCache[ck];
+    if (!d) { d = call({ op: "draft", garment: g.id, values: vals }); state.gradeCache[ck] = d; }
+    if (!d.ok) { out.push({ size: row.name, error: d.reason }); continue; }
+    let mismatch = false;
+    const pieces = d.pieces.map((pc, i) => {
+      const ref = state.draft.pieces[i];
+      if (ref && ref.name === pc.name && sameShape(pc, ref)) return edited(pc);
+      mismatch = true; return { ...pc, edited: false };
+    });
+    const r = call({ op: "render", seam: d.seam, pieces: pieces.map(({ name, paths, labels }) => ({ name, paths, labels })) });
+    if (!r.ok) { out.push({ size: row.name, error: r.reason }); continue; }
+    out.push({ size: row.name, parts: r.parts, mismatch });
+  }
+  state.grades = out;
+}
+// 号のパーツを、今のパーツの外接矩形の左下に合わせるずらし量（仮の基準）
+function gradeShift(part) {
+  const cur = state.geo.parts.find((p) => p.name === part.name);
+  if (!cur) return [0, 0];
+  const a = bboxOf(cur.stitch), b = bboxOf(part.stitch);
+  return [a.x0 - b.x0, a.y0 - b.y0];
+}
+const GCOL = { 7: "var(--g7)", 9: "var(--g9)", 11: "var(--g11)" };
+function legend() {
+  const el = $("glegend");
+  if (!state.grade || !state.grades) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = state.grades.map((x) => `<span><i style="border-color:${GCOL[x.size] || "var(--mute)"}"></i>${esc(x.size)} 号${x.error ? "（製図できません）" : x.mismatch ? "（点の編集なし）" : ""}</span>`).join("") +
+    `<span style="color:var(--mute)">基準: 各パーツの左下（仮）。号で変わるのはサイズ表の項目だけ</span>`;
 }
 
 // ---- 表示 ----
@@ -181,6 +245,13 @@ function draw() {
   if (!state.geo) return;
   const L = state.layers;
   let s = grid();
+  if (state.grade && state.grades) for (const gs of state.grades) {
+    if (!gs.parts) continue;
+    for (const p of gs.parts) {
+      const [dx, dy] = gradeShift(p);
+      s += `<path d="${dpath(p.stitch.map(([x, y]) => [x + dx, y + dy]), true)}" fill="none" stroke="${GCOL[gs.size] || "var(--mute)"}" stroke-width="1.2" pointer-events="none"/>`;
+    }
+  }
   for (const r of state.geo.parts) {
     const sel = state.sel && state.sel.piece === r.name && state.sel.kind === "piece";
     s += `<path data-piece="${esc(r.name)}" d="${dpath(r.stitch, true)}" fill="${sel ? "var(--sel)" : "transparent"}" fill-opacity="${sel ? 0.12 : 0}" stroke="none"/>`;
@@ -214,8 +285,8 @@ function draw() {
     s += `<g transform="translate(${(a[0] + b[0]) / 2 + 8} ${(a[1] + b[1]) / 2 - 8})"><rect x="-4" y="-16" width="84" height="22" rx="4" fill="var(--chrome2)" stroke="var(--sel)"/><text x="38" y="0" font-size="13" font-weight="600" text-anchor="middle" fill="var(--ink)">${cm1(dist)} cm</text></g>`;
   }
   if (L.handle) {
-    const z = 4.5;
     state.geo.parts.forEach((r, pi) => r.handles.forEach((h, hi) => {
+      const z = h.small ? 3 : 4.5;
       const [x, y] = toScreen(h.pos);
       const on = state.sel && state.sel.kind === "handle" && state.sel.piece === r.name && state.sel.hi === hi;
       const moved = Math.hypot(h.pos[0] - h.orig[0], h.pos[1] - h.orig[1]) > 1e-6;
@@ -223,6 +294,7 @@ function draw() {
     }));
   }
   cv.innerHTML = s;
+  legend();
   $("sz").textContent = Math.round(state.view.s * 100) + "%";
 }
 
@@ -236,14 +308,18 @@ function patternPane() {
   for (const f of g.fields) {
     if (f.group !== grp) { grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}（cm）</h2>`; }
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
-    h += `<label class="row"><span>${esc(f.ja)}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="0.1" value="${+(v / 10).toFixed(2)}"></label>`;
+    const u = f.unit === "deg" ? "（°）" : "";
+    h += `<label class="row"><span>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${f.unit === "deg" ? 1 : 0.1}" value="${+(v / per(f)).toFixed(2)}"></label>`;
   }
   $("fields").innerHTML = h;
 }
 function applySize(name) {
   const row = G().sizes.find((s) => s.name === name);
   if (!row) return;
-  for (const [k, v] of Object.entries(row.values)) if ($("f-" + k)) $("f-" + k).value = v / 10;
+  for (const [k, v] of Object.entries(row.values)) {
+    const f = G().fields.find((x) => x.name === k);
+    if (f && $("f-" + k)) $("f-" + k).value = v / per(f);
+  }
 }
 function layersPane() {
   $("tab-lay").innerHTML = "<h2>表示する線</h2>" + LAYERS.map(([k, ja, col]) =>
@@ -282,6 +358,19 @@ function propPane() {
     h += `<dt>幅 × 高さ</dt><dd>${cm1(b.x1 - b.x0)} × ${cm1(b.y1 - b.y0)} cm</dd><dt>仕上がり線の外周</dt><dd>${cm1(r.perimeter)} cm</dd><dt>面積</dt><dd>${(r.area / 100).toFixed(0)} cm²</dd>`;
     if (darts) h += `<dt>ダーツ分の合計</dt><dd>${cm1(darts)} cm</dd>`;
     h += `<dt>編集点</dt><dd>${r.handles.length}</dd></dl>`;
+    if (state.grade && state.grades) {
+      h += `<h2>サイズ展開</h2><table class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">号</th><th>幅</th><th>高さ</th><th>外周</th></tr>`;
+      let prev = null;
+      for (const gs of state.grades) {
+        const p = gs.parts && gs.parts.find((q) => q.name === r.name);
+        if (!p) { h += `<tr><td>${esc(gs.size)}</td><td colspan="3">—</td></tr>`; continue; }
+        const b = bboxOf(p.stitch), w = b.x1 - b.x0, ht = b.y1 - b.y0;
+        const pitch = (v, k) => (prev ? ` <small>(${v - prev[k] >= 0 ? "+" : ""}${cm1(v - prev[k])})</small>` : "");
+        h += `<tr><td>${esc(gs.size)}</td><td style="text-align:right">${cm1(w)}${pitch(w, "w")}</td><td style="text-align:right">${cm1(ht)}${pitch(ht, "h")}</td><td style="text-align:right">${cm1(p.perimeter)}${pitch(p.perimeter, "p")}</td></tr>`;
+        prev = { w, h: ht, p: p.perimeter };
+      }
+      h += `</table><p class="hint">cm。括弧は一つ小さい号との差です。</p>`;
+    }
   } else if (sel && sel.kind === "handle" && get(sel.piece) && get(sel.piece).handles[sel.hi]) {
     const r = get(sel.piece), hd = r.handles[sel.hi];
     h += `<h2>編集点（${esc(r.ja)}）</h2>`;
@@ -298,7 +387,9 @@ function propPane() {
     for (const [n, v, lim, note] of c) h += `<dt>${esc(n)}<br><small>${esc(note)}</small></dt><dd style="color:${lim != null && Math.abs(v) > lim ? "var(--cut)" : "inherit"}">${v >= 0 ? "+" : ""}${cm1(v)} cm</dd>`;
     h += `</dl><p class="hint">点を動かすと長さが変わります。前後の脇線は差 0.3 cm を超えると赤で表示します。</p>`;
   }
+  if (state.grade && state.grades) h += `<button class="tb" id="nestpdf" style="border-color:var(--line);margin-top:8px">ネスト図（全サイズ）を PDF で保存</button>`;
   el.innerHTML = h;
+  if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   const setPt = () => {
     const hd = get(sel.piece).handles[sel.hi];
     const x = parseFloat($("px").value) * 10, y = parseFloat($("py").value) * 10;
@@ -312,7 +403,12 @@ const partsForOps = () => state.geo.parts.map(({ name, stitch, cut, darts, grain
 function markPane() {
   const m = state.marker, el = $("mkres");
   if (!m) { el.innerHTML = ""; return; }
-  if (m.error) { el.innerHTML = `<p class="warn">${esc(m.error)}</p>`; return; }
+  if (m.error) {
+    let t = m.error;
+    for (const p of (state.geo ? state.geo.parts : [])) t = t.split(p.name).join(p.ja);
+    if (/入りません/.test(t)) t += "。生地幅を広くするか、フレアスカートなら広がりの角度を小さくしてください。";
+    el.innerHTML = `<p class="warn">${esc(t)}</p>`; return;
+  }
   const len = m.length, uw = m.usable;
   const sc = 280 / Math.max(len, 1);
   const svg = m.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
@@ -329,8 +425,52 @@ function moveHandle(h, to) {
   const zero = Math.hypot(d[0], d[1]) < 1e-9;
   for (const [i, j] of h.refs) { const k = ekey(h.piece, i, j); if (zero) delete state.edits[k]; else state.edits[k] = d; }
 }
-function snapshot() { state.undo.push(JSON.stringify(state.edits)); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
-function undoRedo(from, to) { if (!from.length) return; to.push(JSON.stringify(state.edits)); state.edits = JSON.parse(from.pop()); rebuild(); }
+// 作業全体（アイテム、号、採寸値、点の編集）。元に戻す・保存・自動保存はこれを単位にする。
+const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, values: state.values, edits: state.edits, layers: state.layers, grade: state.grade });
+function snapshot() { state.undo.push(JSON.stringify(docOf())); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
+function undoRedo(from, to) { if (!from.length) return; to.push(JSON.stringify(docOf())); applyDoc(JSON.parse(from.pop())); }
+// 読み込んだ作業を検証して当てはめる。通らなければ false。
+function cleanDoc(d) {
+  if (!d || typeof d !== "object" || d.app !== "appare-craft-web" || d.version !== 1) return null;
+  const ids = state.meta.garments.map((g) => g.id);
+  const out = { garment: ids.includes(d.garment) ? d.garment : ids[0], size: {}, values: {}, edits: {}, layers: { ...state.layers }, grade: !!d.grade };
+  for (const g of state.meta.garments) {
+    const s = d.size && d.size[g.id];
+    if (typeof s === "string" && (s === "custom" || g.sizes.some((r) => r.name === s))) out.size[g.id] = s;
+    const v = d.values && d.values[g.id];
+    if (v && typeof v === "object") {
+      const vv = {};
+      for (const f of g.fields) if (Number.isFinite(v[f.name])) vv[f.name] = v[f.name];
+      out.values[g.id] = vv;
+    }
+  }
+  for (const [k, v] of Object.entries(d.edits || {})) {
+    const parts = k.split("|");
+    if (parts.length === 4 && ids.includes(parts[0]) && Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)) out.edits[k] = [v[0], v[1]];
+  }
+  for (const [k] of LAYERS) if (d.layers && typeof d.layers[k] === "boolean") out.layers[k] = d.layers[k];
+  return out;
+}
+function applyDoc(d) {
+  state.garment = d.garment; state.size = d.size; state.values = d.values; state.edits = d.edits;
+  state.layers = d.layers || state.layers; state.grade = !!d.grade;
+  state.sel = null; state.measure = []; state.marker = null;
+  $("garment").value = state.garment;
+  $("grade").setAttribute("aria-pressed", String(state.grade));
+  layersPane(); patternPane();
+  if (!redraft()) {
+    // 製図できない値なら、このアイテムの値を既定に戻す
+    state.values[state.garment] = {}; delete state.size[state.garment];
+    patternPane(); redraft();
+  }
+  markPane();
+}
+let saveTimer = null;
+function autosave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify(docOf())); } catch (e) { /* 保存できない表示では何もしない */ } }, 500);
+}
+const STORE = "appare-craft-web/v1";
 function msg(t, err) { $("msg").textContent = t; $("msg").className = err ? "err" : ""; }
 
 // ---- 操作 ----
@@ -378,7 +518,7 @@ cv.addEventListener("pointermove", (e) => {
     const to = e.shiftKey ? w : [Math.round(w[0]), Math.round(w[1])];
     drag.moved = true;
     moveHandle(drag.h, to);
-    rebuild();
+    rebuild(true);
     msg(`点を移動中: 製図位置から ${cm1(to[0] - drag.h.orig[0])}, ${cm1(to[1] - drag.h.orig[1])} cm`);
   }
 });
@@ -440,7 +580,7 @@ function showTab(t) {
   for (const n of ["pat", "lay", "prop", "mark"]) $("tab-" + n).hidden = n !== t;
 }
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-$("tab-lay").addEventListener("change", (e) => { const k = e.target.dataset.layer; if (k) { state.layers[k] = e.target.checked; draw(); } });
+$("tab-lay").addEventListener("change", (e) => { const k = e.target.dataset.layer; if (k) { state.layers[k] = e.target.checked; draw(); autosave(); } });
 
 $("garment").addEventListener("change", () => {
   state.garment = $("garment").value; state.sel = null; state.measure = []; state.marker = null;
@@ -503,6 +643,51 @@ $("svgsave").addEventListener("click", () => {
   save(baseName() + ".svg", `<svg xmlns="${NS}" width="${w.toFixed(1)}mm" height="${h.toFixed(1)}mm" viewBox="${(b.x0 - pad).toFixed(1)} ${(-b.y1 - pad).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">${s}</svg>`, "SVG");
 });
 
+function nestPdf() {
+  if (!state.grades) return;
+  const parts = [];
+  state.grades.forEach((gs, gi) => {
+    if (!gs.parts) return;
+    for (const p of gs.parts) {
+      const [dx, dy] = gradeShift(p);
+      const mv = (pts) => pts.map(([x, y]) => [x + dx, y + dy]);
+      const lb = (p.labels[0] || { at: [0, 0], en: p.name });
+      parts.push({ name: p.name, stitch: mv(p.stitch), cut: [], darts: [], grain: gi === 0 ? p.grain.map(mv) : [], notch: [],
+        labels: [{ at: [lb.at[0] + dx, lb.at[1] + dy - 14 * gi], en: `${lb.en} ${gs.size}` }] });
+    }
+  });
+  const r = call({ op: "pdf", parts, note: `SAMPLE - provisional grading (size-table items only). ${state.garment} sizes ${state.grades.map((g) => g.size).join("/")}` });
+  if (!r.ok) { msg(r.reason, true); return; }
+  save(`${state.garment}-nest.pdf`, fromB64(r.pdf), `ネスト図の PDF（${r.pages} ページ）`);
+}
+function setGrade(on) {
+  state.grade = on;
+  $("grade").setAttribute("aria-pressed", String(on));
+  computeGrades(); draw(); propPane(); autosave();
+}
+$("grade").addEventListener("click", () => setGrade(!state.grade));
+window.addEventListener("keydown", (e) => { if (!typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
+$("new").addEventListener("click", () => {
+  snapshot();
+  applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
+  fit(); msg("新しい型紙にしました（元に戻すで前の作業に戻せます）。");
+});
+$("save").addEventListener("click", () => {
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  save(`pattern-${state.garment}-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`, JSON.stringify(docOf(), null, 1), "作業ファイル");
+});
+$("open").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0];
+  $("file").value = "";
+  if (!f) return;
+  let d = null;
+  try { d = cleanDoc(JSON.parse(await f.text())); } catch (e) { d = null; }
+  if (!d) { msg("このファイルは型紙CADの作業ファイルではありません。", true); return; }
+  snapshot(); applyDoc(d); fit();
+  msg(`「${f.name}」を開きました。`);
+});
+
 // ---- 開始 ----
 const ro = new ResizeObserver(() => { const b = $("wrap").getBoundingClientRect(); W = b.width; H = b.height; fit(); });
 layersPane();
@@ -510,7 +695,10 @@ loadWasm().then(() => {
   state.meta = call({ op: "meta" });
   $("garment").innerHTML = state.meta.garments.map((g) => `<option value="${esc(g.id)}">${esc(g.ja)}</option>`).join("");
   $("loading").remove();
-  patternPane(); redraft();
+  let restored = null;
+  try { const s = localStorage.getItem(STORE); restored = s && cleanDoc(JSON.parse(s)); } catch (e) { restored = null; }
+  if (restored) { applyDoc(restored); msg("前回の作業を開きました。「新規」で最初からにできます。"); }
+  else { patternPane(); redraft(); }
   ro.observe($("wrap"));
 }).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
 }

@@ -11,6 +11,7 @@
 //! 失敗は `{"ok": false, "field": 項目名, "reason": 理由}`。
 
 use pattern_core::dxf::{Ent, Layer, Text, write_dxf};
+use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
 use pattern_core::pdf::tiled_pdf_with;
@@ -32,9 +33,10 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 6] = [
+const GARMENTS: [(&str, &str); 7] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
+    ("flare", "フレアスカート（円形・半円）"),
     ("bodice", "身頃原型"),
     ("bodice_sleeve", "身頃原型＋袖"),
     ("bodice_sleeve_collar", "身頃原型＋袖＋衿"),
@@ -66,7 +68,10 @@ pub fn handle(req: &str) -> String {
 
 fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
     list.iter()
-        .map(|(n, v, ja)| json!({"name": n, "ja": ja, "default": v, "group": group}))
+        .map(|(n, v, ja)| {
+            let unit = if *n == "sweep" { "deg" } else { "mm" };
+            json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
+        })
         .collect()
 }
 
@@ -85,6 +90,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
             }
         }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
+        "flare" => f.extend(fields_json(&FlareMeasurements::default().fields(), "body")),
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "bodice" {
@@ -101,6 +107,10 @@ fn garment_fields(id: &str) -> Vec<Value> {
 /// 号数の表: アイテムごとに、号と、その号で決まる項目の値。
 fn size_rows(id: &str) -> Vec<Value> {
     match id {
+        "flare" => SIZES
+            .iter()
+            .map(|(n, w, _)| json!({"name": n, "values": {"waist": w}}))
+            .collect(),
         "tight" | "aline" | "pants" => SIZES
             .iter()
             .map(|(n, w, h)| json!({"name": n, "values": {"waist": w, "hip": h}}))
@@ -190,6 +200,11 @@ fn draft(v: &Value) -> Res {
                 validate_a_line(&m, &o)?;
                 (a_line_skirt(&m, &o)?, warnings(&m))
             }
+        }
+        "flare" => {
+            let mut m = FlareMeasurements::default();
+            read_into(values, m.fields_mut());
+            (flare_skirt(&m)?, warnings_flare(&m))
         }
         "pants" => {
             let mut m = PantsMeasurements::default();

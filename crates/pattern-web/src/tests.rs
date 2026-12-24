@@ -29,7 +29,7 @@ const ALL: [&str; 6] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 6);
+    assert_eq!(g.len(), 7);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         assert_eq!(x["sizes"].as_array().unwrap().len(), 3);
@@ -128,4 +128,24 @@ fn base64() {
     assert_eq!(b64(b"Man"), "TWFu");
     assert_eq!(b64(b"Ma"), "TWE=");
     assert_eq!(b64(b"M"), "TQ==");
+}
+
+#[test]
+fn sweep_is_in_degrees() {
+    let m = call_json(json!({"op": "meta"}));
+    let flare = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "flare")
+        .unwrap();
+    let sweep = flare["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "sweep")
+        .unwrap();
+    assert_eq!(sweep["unit"], "deg");
+    let r = call_json(json!({"op": "draft", "garment": "flare", "values": {"sweep": 400.0}}));
+    assert_eq!(r["field"], "sweep");
 }
