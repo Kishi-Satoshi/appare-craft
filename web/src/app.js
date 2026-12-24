@@ -352,6 +352,28 @@ function draw() {
   $("sz").textContent = Math.round(state.view.s * 100) + "%";
 }
 
+// ---- 袖丈の型（長袖・七分袖・半袖） ----
+const SLEEVE_PRESETS = [["long", "長袖"], ["three", "七分袖"], ["short", "半袖"]];
+function sleevePreset(kind) {
+  const g = G(), fl = (n) => g.fields.find((f) => f.name === n);
+  const fL = fl("sleeve_length"), fC = fl("cuff_width");
+  if (!fL || !fC) return;
+  // 袖山の高さと袖口幅の上限は、今の身頃の寸法と既定の袖丈・袖口幅で製図して取る（入力中の袖丈が不正でも求まる）
+  const { vals } = readValues();
+  const probe = call({ op: "draft", garment: g.id, values: { ...vals, sleeve_length: fL.default, cuff_width: fC.default } });
+  if (!probe.ok || probe.fit.sleeve_cap_height == null) { msg(probe.ok ? "袖山の高さが求まりませんでした。" : probe.reason, true); return; }
+  const ch = probe.fit.sleeve_cap_height, cmax = probe.fit.sleeve_cuff_max;
+  const len = kind === "long" ? fL.default : kind === "three" ? ch + 0.62 * (fL.default - ch) : ch + 100;
+  // 袖口幅: 袖幅（袖下の上端）から長袖の袖口までをまっすぐ結んだ線の、その袖丈での幅。12 cm 以上、上限 − 3 cm 以下
+  // （上限は小さいほうの半幅の 2 倍。− 3 cm は小さい号でも製図できるように）
+  let cuff = kind === "long" ? fC.default : cmax - (cmax - fC.default) * (len - ch) / (fL.default - ch);
+  const r5 = (v) => Math.round(v / 5) * 5;
+  cuff = Math.max(120, Math.min(r5(cuff), Math.floor((cmax - 30) / 5) * 5));
+  snapshot();
+  $("f-sleeve_length").value = r5(len) / per(fL); $("f-cuff_width").value = cuff / per(fC);
+  if (redraft()) msg(`${SLEEVE_PRESETS.find((p) => p[0] === kind)[1]}にしました（袖丈 ${cm1(r5(len))} cm、袖口幅 ${cm1(cuff)} cm）。元に戻すで戻せます。`);
+}
+
 // ---- パネル ----
 function patternPane() {
   const g = G();
@@ -360,7 +382,10 @@ function patternPane() {
   const vals = state.values[g.id] || {};
   let h = "", grp = null;
   for (const f of g.fields) {
-    if (f.group !== grp) { grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}${g.fields.some((x) => x.group === grp && x.unit === "mm") ? "（cm）" : ""}</h2>`; }
+    if (f.group !== grp) {
+      grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}${g.fields.some((x) => x.group === grp && x.unit === "mm") ? "（cm）" : ""}</h2>`;
+      if (grp === "sleeve") h += `<div class="presets" role="group" aria-label="袖丈の型">${SLEEVE_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-preset="${k}">${ja}</button>`).join("")}</div>`;
+    }
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
     if (f.unit === "flag") { h += `<label class="chk"><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="checkbox" ${v >= 0.5 ? "checked" : ""}>${esc(f.ja)}</label>`; continue; }
     const u = f.unit && f.unit !== "mm" ? `（${unitJa(f)}）` : "";
@@ -919,6 +944,7 @@ $("garment").addEventListener("change", () => {
   patternPane(); redraft(); fit(); markPane();
 });
 $("size").addEventListener("change", () => { state.size[state.garment] = $("size").value; applySize($("size").value); redraft(); });
+$("fields").addEventListener("click", (e) => { const b = e.target.closest("[data-preset]"); if (b) sleevePreset(b.dataset.preset); });
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
   redraft();

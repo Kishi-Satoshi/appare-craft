@@ -857,3 +857,19 @@ fn combined_facing_replaces_neck_and_armhole_facings() {
     };
     assert!(has("bodice") && !has("bodice_sleeve"));
 }
+
+#[test]
+fn short_sleeve_and_fit_info() {
+    let d = call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": {}}));
+    let ch = d["fit"]["sleeve_cap_height"].as_f64().unwrap();
+    let cm = d["fit"]["sleeve_cuff_max"].as_f64().unwrap();
+    assert!(ch > 80.0 && cm > 240.0);
+    let ok = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"sleeve_length": ch + 80.5, "cuff_width": cm - 30.0}}),
+    );
+    assert!(ok.get("field").is_none(), "{ok}");
+    let bad = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"sleeve_length": ch + 79.0}}),
+    );
+    assert_eq!(bad["field"], "sleeve_length");
+}

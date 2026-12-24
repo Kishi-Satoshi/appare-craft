@@ -135,6 +135,12 @@ await p.fill("#f-shoulder_narrow", "2"); await p.press("#f-shoulder_narrow", "Ta
 check((await tipX()) < tx0 - 15 && (await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontArmFacing"))), "袖なしの肩を狭める");
 await p.check("#f-facing_combined"); await p.waitForTimeout(250);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontAllFacing") && !__cad.state.geo.parts.some((q) => q.name === "FrontArmFacing")), "一枚見返し");
+// 袖丈の型: 半袖 + グレーディングでも全号製図できる
+await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
+await p.click("[data-preset=short]"); await p.waitForTimeout(250);
+check(parseFloat(await p.inputValue("#f-sleeve_length")) < 30 && (await p.textContent("#perr")) === "", "半袖");
+if (!(await st(() => __cad.state.grades && __cad.state.grades.length))) { await p.click("#grade"); await p.waitForTimeout(300); }
+check(await st(() => __cad.state.grades.every((g) => g.parts)), "半袖でグレーディングの全号");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

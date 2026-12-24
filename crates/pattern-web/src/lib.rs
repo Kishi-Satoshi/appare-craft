@@ -459,6 +459,10 @@ fn draft(v: &Value) -> Res {
                 )?;
                 fitv["sleeve_cap_adjust"] = json!(k);
                 fitv["cap_ease_actual"] = json!(o.cap_ease + r);
+                // 画面の袖丈の型（長袖・七分袖・半袖）の計算用: 袖山の高さと、袖口幅の上限（小さいほうの半幅の 2 倍）
+                let ss = sleeve_sizes(&m, &o, k);
+                fitv["sleeve_cap_height"] = json!(ss.cap_height);
+                fitv["sleeve_cuff_max"] = json!(2.0 * ss.back_half.min(ss.front_half));
                 if r.abs() > 1.0 {
                     w.push(fail(
                         "cap_ease",
@@ -847,6 +851,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::bodice_block_sleeveless;
 use pattern_core::facing::all_in_one_facings;
+use pattern_core::sleeve::sleeve_sizes;
 
 fn sample_op(v: &Value) -> Res {
     let pts = pts_of(&v["pts"]);
