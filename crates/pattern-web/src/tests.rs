@@ -1398,3 +1398,34 @@ fn pants_back_pocket() {
         assert!(r.get("field").is_none(), "{r}");
     }
 }
+
+#[test]
+fn pants_front_fly() {
+    for v in [
+        json!({"front_fly": 1.0}),
+        json!({"front_fly": 1.0, "pocket_width": 150.0, "back_pocket": 1.0}),
+        json!({"front_fly": 1.0, "front_tuck": 30.0, "side_pocket": 1.0}),
+        json!({"front_fly": 1.0, "waist": 610.0, "hip": 870.0}),
+        json!({"front_fly": 1.0, "waist": 670.0, "hip": 950.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert!(d.get("field").is_none(), "{v} {d}");
+        assert!(
+            d["warnings"]
+                .as_array()
+                .is_none_or(|w| w.iter().all(|x| x["field"] != "pocket_width")),
+            "{v} {d}"
+        );
+        let ps = d["pieces"].as_array().unwrap();
+        assert!(
+            ps.iter().any(|p| p["name"] == "FlyFacing")
+                && ps.iter().any(|p| p["name"] == "FlyShield")
+        );
+        let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+        assert!(r.get("field").is_none(), "{r}");
+    }
+    let e = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"front_fly": 1.0, "elastic_waist": 1.0}}),
+    );
+    assert_eq!(e["field"], "front_fly");
+}
