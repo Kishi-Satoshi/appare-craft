@@ -10,6 +10,7 @@ pub mod expr;
 pub mod facing;
 pub mod flare;
 pub mod flatcollar;
+pub mod fly;
 pub mod gather;
 pub mod geom;
 pub mod marker;

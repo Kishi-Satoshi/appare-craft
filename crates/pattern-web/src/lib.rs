@@ -234,6 +234,45 @@ fn add_pockets(
     Ok(())
 }
 
+/// パンツの前あき（ポケットの付け位置を決めた後に足す。印の点線がダーツと見なされないように）。
+fn add_fly(values: &Value, pieces: &mut Vec<Piece>) -> Result<(), (String, String)> {
+    let mut on = 0.0;
+    read_into(values, [("front_fly", &mut on)]);
+    if on < 0.5 {
+        return Ok(());
+    }
+    if elastic_on(values) {
+        return Err(fail(
+            "front_fly",
+            "前あきとゴム入りウエストは同時に使えません",
+        ));
+    }
+    let front = pieces
+        .iter_mut()
+        .find(|p| p.name == "FrontPants")
+        .ok_or_else(|| fail("", "前パンツがありません"))?;
+    let (mut facing, mut shield) = front_fly(front)?;
+    let edge = |p: &Piece, right: bool| {
+        let c = geom::contour(p, Role::AllowanceBase, geom::PER);
+        if right {
+            c.iter().map(|q| q.0).fold(f64::MIN, f64::max)
+        } else {
+            c.iter().map(|q| q.0).fold(f64::MAX, f64::min)
+        }
+    };
+    let r = pieces
+        .iter()
+        .filter(|p| p.name != "Pocket" && p.name != "BackPocket")
+        .map(|p| edge(p, true))
+        .fold(f64::MIN, f64::max);
+    let dx = r + 100.0 - edge(&facing, false);
+    shift_x(&mut facing, dx);
+    let dx = edge(&facing, true) + 80.0 - edge(&shield, false);
+    shift_x(&mut shield, dx);
+    pieces.extend([facing, shield]);
+    Ok(())
+}
+
 /// 後ろポケットの大きさ（mm、仮）。
 const BACK_POCKET: (f64, f64) = (130.0, 140.0);
 
@@ -375,7 +414,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "gather" | "tier_gather" | "skirt_gather" => "ratio",
                 "tiers" => "count",
                 "buttons" => "pieces",
-                "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket" => "flag",
+                "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
+                | "front_fly" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -409,7 +449,10 @@ fn garment_fields(id: &str) -> Vec<Value> {
     }
     if id == "pants" {
         f.extend(fields_json(
-            &[("front_tuck", 0.0, "前タックの開き（0 でなし）")],
+            &[
+                ("front_tuck", 0.0, "前タックの開き（0 でなし）"),
+                ("front_fly", 0.0, "前あき（ファスナー）"),
+            ],
             "style",
         ));
         f.extend(fields_json(
@@ -1153,6 +1196,7 @@ fn draft(v: &Value) -> Res {
         }
         if id == "pants" {
             add_back_pocket(values, seam, &mut pieces, &mut warns)?;
+            add_fly(values, &mut pieces)?;
         }
         (pieces, warns)
     };
@@ -1436,6 +1480,7 @@ use pattern_core::bodice::bodice_block_opening;
 use pattern_core::dress::{DressSkirt, dress_skirts};
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
+use pattern_core::fly::front_fly;
 use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
 use pattern_core::sidepocket::side_pocket;

@@ -195,6 +195,9 @@ await p.fill("#f-front_tuck", "0"); await p.press("#f-front_tuck", "Tab"); await
 await p.check("#f-back_pocket"); await p.waitForTimeout(250);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackPocket")), "後ろポケット");
 await p.uncheck("#f-back_pocket"); await p.waitForTimeout(200);
+await p.check("#f-front_fly"); await p.waitForTimeout(250);
+check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "FlyShield")), "前あき");
+await p.uncheck("#f-front_fly"); await p.waitForTimeout(200);
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
