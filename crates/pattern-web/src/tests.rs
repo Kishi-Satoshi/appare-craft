@@ -1061,3 +1061,51 @@ fn yoke_splits_skirts() {
         assert_eq!(e["field"], "yoke_depth");
     }
 }
+
+#[test]
+fn elastic_waist_gather_and_pants() {
+    let belt = |d: &Value| {
+        let b = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Waistband")
+            .unwrap()
+            .clone();
+        let p = &b["paths"][0]["pts"];
+        (
+            p[1][0].as_f64().unwrap() - p[0][0].as_f64().unwrap(),
+            b["labels"].as_array().unwrap().len(),
+        )
+    };
+    let g =
+        call_json(json!({"op": "draft", "garment": "gather", "values": {"elastic_waist": 1.0}}));
+    assert!(g.get("field").is_none(), "{g}");
+    let (l, n) = belt(&g);
+    assert!((l - 2.0 * 650.0 * 1.8 / 2.0).abs() < 1e-6, "{l}");
+    assert_eq!(n, 2);
+    let p = call_json(json!({"op": "draft", "garment": "pants", "values": {"elastic_waist": 1.0}}));
+    assert!(p.get("field").is_none(), "{p}");
+    for pc in p["pieces"].as_array().unwrap() {
+        assert!(
+            pc["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|q| q["role"] != "Dart"),
+            "{}",
+            pc["name"]
+        );
+    }
+    let (l, _) = belt(&p);
+    assert!(l > 910.0 && l < 1050.0, "{l}");
+    // ウエストがヒップに近くてもゴム入りなら作れる
+    let p = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"elastic_waist": 1.0, "waist": 850.0}}),
+    );
+    assert!(p.get("field").is_none(), "{p}");
+    let e = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"elastic_waist": 1.0, "hip_ease": 5.0}}),
+    );
+    assert_eq!(e["field"], "hip_ease");
+}

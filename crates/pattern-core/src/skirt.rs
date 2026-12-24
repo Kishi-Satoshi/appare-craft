@@ -443,7 +443,7 @@ fn waistband(v: &Vars) -> Piece {
 }
 
 /// ウエストベルト（長さ `l`、高さ `h`、下端の y が `y0` の長方形）。スカートとパンツで使う。
-pub(crate) fn waistband_piece(l: Expr, h: Expr, y0: Expr) -> Piece {
+pub fn waistband_piece(l: Expr, h: Expr, y0: Expr) -> Piece {
     let zero = || Expr::mm(0.0);
     let rect = |role: Role| {
         polyline(
