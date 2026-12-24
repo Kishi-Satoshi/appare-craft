@@ -1513,3 +1513,21 @@ fn skirt_waistband_matches_waist_seams() {
         );
     }
 }
+
+#[test]
+fn render_gives_cut_counts() {
+    let d = call_json(json!({"op": "draft", "garment": "pants", "values": {"side_pocket": 1.0}}));
+    let r = call_json(json!({"op": "render", "seam": 10.0, "pieces": d["pieces"]}));
+    let cut = |n: &str| {
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()["cutn"]
+            .clone()
+    };
+    assert_eq!(cut("FrontPants"), json!([2, true]));
+    assert_eq!(cut("PocketBag"), json!([4, true]));
+    assert_eq!(cut("Waistband"), json!([1, false]));
+}
