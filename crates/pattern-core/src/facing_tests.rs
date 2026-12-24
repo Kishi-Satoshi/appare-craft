@@ -314,7 +314,7 @@ fn long_front_facing_follows_the_front_edge() {
             ..Default::default()
         };
         for ext in [10.0, 20.0, 30.0] {
-            let body = bodice_block_opening(&mm, 0.0, 0.0, ext, 5).unwrap();
+            let body = bodice_block_opening(&mm, 0.0, 0.0, ext, 5, 0.0).unwrap();
             for w in [30.0, 40.0, 50.0, 60.0, 70.0] {
                 match front_long_facing(&mm, w, 0.0, &body[0], -300.0) {
                     Ok(f) => {

@@ -245,6 +245,8 @@ struct Vars {
     /// 前あきの持ち出し（0 で前あきなし）と、ボタンの数
     ext: f64,
     buttons: usize,
+    /// 1 個目のボタンの衿ぐりの前中心からの距離（0 で自動）
+    first_button: f64,
 }
 
 impl Vars {
@@ -266,6 +268,7 @@ impl Vars {
             narrow: 0.0,
             ext: 0.0,
             buttons: 0,
+            first_button: 0.0,
         }
     }
 }
@@ -621,7 +624,7 @@ pub fn bodice_block_sleeveless(
     raise: f64,
     narrow: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
-    bodice_block_opening(m, raise, narrow, 0.0, 0)
+    bodice_block_opening(m, raise, narrow, 0.0, 0, 0.0)
 }
 
 /// 前あきの持ち出しの範囲（mm）。0 は前あきなし。
@@ -634,7 +637,12 @@ pub const BUTTONS_RANGE: (usize, usize) = (2, 8);
 fn button_span(v: &Vars) -> (f64, f64) {
     let center_top = v.bl.value - v.d.value;
     let center_bottom = -v.drop.value;
-    (center_top - v.ext.max(15.0), center_bottom + 80.0)
+    let first = if v.first_button > 0.0 {
+        v.first_button
+    } else {
+        v.ext.max(15.0)
+    };
+    (center_top - first, center_bottom + 80.0)
 }
 
 /// 前あきの値を確かめる。
@@ -642,6 +650,7 @@ pub fn validate_opening(
     m: &BodiceMeasurements,
     ext: f64,
     buttons: usize,
+    first_button: f64,
 ) -> Result<(), (String, String)> {
     if !ext.is_finite() || !(ext == 0.0 || (EXT_RANGE.0..=EXT_RANGE.1).contains(&ext)) {
         return Err(err(
@@ -665,6 +674,7 @@ pub fn validate_opening(
         }
         let mut v = Vars::new(m);
         v.ext = ext;
+        v.first_button = first_button;
         let (first, last) = button_span(&v);
         let pitch = (first - last) / (buttons - 1) as f64;
         if pitch < 40.0 {
@@ -677,22 +687,25 @@ pub fn validate_opening(
     Ok(())
 }
 
-/// 前あきつきの身頃原型（袖なしの調整も）。`ext` は持ち出し（0 で前あきなし）、`buttons` はボタンの数。
+/// 前あきつきの身頃原型（袖なしの調整も）。`ext` は持ち出し（0 で前あきなし）、`buttons` はボタンの数、
+/// `first_button` は 1 個目のボタンの衿ぐりの前中心からの距離（0 で自動。台衿にボタンがあるシャツでは下げる）。
 pub fn bodice_block_opening(
     m: &BodiceMeasurements,
     raise: f64,
     narrow: f64,
     ext: f64,
     buttons: usize,
+    first_button: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
     validate_bodice(m)?;
     validate_sleeveless(m, raise, narrow)?;
-    validate_opening(m, ext, buttons)?;
+    validate_opening(m, ext, buttons, first_button)?;
     let mut v = Vars::new(m);
     v.raise = raise;
     v.narrow = narrow;
     v.ext = ext;
     v.buttons = buttons;
+    v.first_button = first_button;
     let front = piece(&v, true, &Expr::mm(0.0));
     let dx = v.q.clone() + Expr::mm(5.0) + Expr::mm(100.0);
     let back = piece(&v, false, &dx);

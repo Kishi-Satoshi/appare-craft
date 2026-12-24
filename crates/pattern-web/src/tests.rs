@@ -16,7 +16,7 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 9] = [
+const ALL: [&str; 10] = [
     "tight",
     "flare",
     "gather",
@@ -25,6 +25,7 @@ const ALL: [&str; 9] = [
     "bodice_sleeve",
     "bodice_sleeve_collar",
     "bodice_sleeve_flat",
+    "bodice_sleeve_shirt",
     "pants",
 ];
 
@@ -32,7 +33,7 @@ const ALL: [&str; 9] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 9);
+    assert_eq!(g.len(), 10);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         assert_eq!(x["sizes"].as_array().unwrap().len(), 3);
@@ -942,5 +943,32 @@ fn front_opening_items() {
     assert_eq!(e["field"], "facing_combined");
     let e =
         call_json(json!({"op": "draft", "garment": "bodice", "values": {"front_extension": 40.0}}));
+    assert_eq!(e["field"], "front_extension");
+}
+
+#[test]
+fn shirt_collar_item() {
+    let d = draft_ok("bodice_sleeve_shirt");
+    let names: Vec<&str> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    for n in ["CollarStand", "ShirtCollar", "FrontFacingLong", "Sleeve"] {
+        assert!(names.contains(&n), "{names:?}");
+    }
+    assert!(!names.contains(&"BackFacing") && !names.contains(&"Collar"));
+    let r = render_of(&d);
+    assert!(
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "CollarStand")
+    );
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"front_extension": 0.0}}),
+    );
     assert_eq!(e["field"], "front_extension");
 }

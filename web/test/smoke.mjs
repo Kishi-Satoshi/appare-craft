@@ -148,6 +148,8 @@ await p.fill("#f-sleeve_flare", "5"); await p.press("#f-sleeve_flare", "Tab"); a
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 9)) && (await p.textContent("#perr")) === "", "フレア袖");
 await p.fill("#f-front_extension", "2"); await p.press("#f-front_extension", "Tab"); await p.waitForTimeout(250);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacingLong")) && (await p.textContent("#perr")) === "", "前あき");
+await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(250);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "CollarStand") && __cad.state.geo.parts.some((q) => q.name === "ShirtCollar")) && (await p.textContent("#perr")) === "", "シャツカラー");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

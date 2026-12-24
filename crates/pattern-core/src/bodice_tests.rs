@@ -346,7 +346,7 @@ fn front_opening_adds_extension_and_buttons() {
     assert_eq!(
         format!(
             "{:?}",
-            bodice_block_opening(&m, 0.0, 0.0, 0.0, 5).unwrap()[0].paths
+            bodice_block_opening(&m, 0.0, 0.0, 0.0, 5, 0.0).unwrap()[0].paths
         ),
         format!("{:?}", base[0].paths)
     );
@@ -356,7 +356,7 @@ fn front_opening_adds_extension_and_buttons() {
             .map(|q| (q.x.value, q.y.value))
             .collect::<Vec<_>>(),
     };
-    let o = bodice_block_opening(&m, 0.0, 0.0, 20.0, 5).unwrap();
+    let o = bodice_block_opening(&m, 0.0, 0.0, 20.0, 5, 0.0).unwrap();
     let f = &o[0];
     let edge = pts(f, 0);
     assert_eq!(edge.len(), 3);
@@ -377,9 +377,11 @@ fn front_opening_adds_extension_and_buttons() {
     let notches = |p: &Piece| p.paths.iter().filter(|q| q.role == Role::Notch).count();
     assert_eq!(notches(f), notches(&base[0]) + 2 + 5);
     assert_eq!(format!("{:?}", o[1].paths), format!("{:?}", base[1].paths));
-    assert!(bodice_block_opening(&m, 0.0, 0.0, 5.0, 5).is_err());
+    assert!(bodice_block_opening(&m, 0.0, 0.0, 5.0, 5, 0.0).is_err());
     assert_eq!(
-        bodice_block_opening(&m, 0.0, 0.0, 20.0, 9).unwrap_err().0,
+        bodice_block_opening(&m, 0.0, 0.0, 20.0, 9, 0.0)
+            .unwrap_err()
+            .0,
         "buttons"
     );
 }
