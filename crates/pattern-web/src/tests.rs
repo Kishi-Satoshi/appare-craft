@@ -1233,3 +1233,29 @@ fn dress_skirt_matches_bodice_waist() {
         assert_eq!(e["field"], f);
     }
 }
+
+#[test]
+fn dress_flared_skirt() {
+    let d = call_json(
+        json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": 150.0, "skirt_gather": 1.0}}),
+    );
+    assert!(d.get("field").is_none(), "{d}");
+    let fh = d["fit"]["waist_seam_front"].as_f64().unwrap();
+    let front = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "DressFrontSkirt")
+        .unwrap();
+    let hem = &front["paths"][0]["pts"];
+    let hw = hem[2][0].as_f64().unwrap() - hem[0][0].as_f64().unwrap();
+    assert!((hw - (2.0 * fh + 300.0)).abs() < 1e-6, "{hw}");
+    let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+    assert!(r.get("field").is_none(), "{r}");
+    let e = call_json(
+        json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": 50.0, "skirt_gather": 1.0}}),
+    );
+    assert_eq!(e["field"], "skirt_gather");
+    let e = call_json(json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": 190.0}}));
+    assert_eq!(e["field"], "skirt_flare");
+}
