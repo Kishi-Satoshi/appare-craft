@@ -302,3 +302,38 @@ fn all_in_one_facing_stays_inside_for_many_bodies() {
     let body = bodice_block_sleeveless(&mm, 15.0, 20.0).unwrap();
     assert!(all_in_one_facings(&mm, 50.0, 20.0, &body[0], &body[1], -400.0).is_ok());
 }
+
+#[test]
+fn long_front_facing_follows_the_front_edge() {
+    use crate::bodice::bodice_block_opening;
+    let mut made = 0;
+    for (bust, waist) in [(800.0, 610.0), (830.0, 640.0), (860.0, 670.0)] {
+        let mm = BodiceMeasurements {
+            bust,
+            waist,
+            ..Default::default()
+        };
+        for ext in [10.0, 20.0, 30.0] {
+            let body = bodice_block_opening(&mm, 0.0, 0.0, ext, 5).unwrap();
+            for w in [30.0, 40.0, 50.0, 60.0, 70.0] {
+                match front_long_facing(&mm, w, 0.0, &body[0], -300.0) {
+                    Ok(f) => {
+                        let c = geom::contour(&f, Role::Stitch, geom::PER);
+                        assert!(!geom::self_intersects(&c), "w {w} e {ext}");
+                        let pts = |i: usize| geom::control_points(&f.paths[i]);
+                        assert_eq!(pts(3).len(), 9);
+                        let v = pts(4);
+                        assert!((v[0].0 - w).abs() < 1e-9 && (v[1].0 - w).abs() < 1e-9);
+                        assert!((pts(0)[0].0 + ext).abs() < 1e-9);
+                        let len =
+                            |p: &Piece, i: usize| geom::length(&geom::sample(&p.paths[i], 60));
+                        assert!((len(&f, 1) - len(&body[0], 1)).abs() < 1e-6);
+                        made += 1;
+                    }
+                    Err(e) => assert_eq!(e.0, "facing_width"),
+                }
+            }
+        }
+    }
+    assert!(made >= 36, "{made}");
+}

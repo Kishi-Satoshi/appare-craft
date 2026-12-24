@@ -232,6 +232,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "sweep" => "deg",
                 "gather" | "tier_gather" => "ratio",
                 "tiers" => "count",
+                "buttons" => "pieces",
                 "facing_combined" => "flag",
                 _ => "mm",
             };
@@ -297,6 +298,13 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     "collar",
                 ));
             }
+            f.extend(fields_json(
+                &[
+                    ("front_extension", 0.0, "持ち出し（0 で前あきなし）"),
+                    ("buttons", 5.0, "ボタンの数"),
+                ],
+                "opening",
+            ));
             f.extend(fields_json(
                 &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
                 "facing",
@@ -440,7 +448,17 @@ fn draft(v: &Value) -> Res {
                     ],
                 );
             }
-            let mut pieces = bodice_block_sleeveless(&m, raise, narrow)?;
+            let (mut ext, mut nb) = (0.0, 5.0);
+            read_into(
+                values,
+                [("front_extension", &mut ext), ("buttons", &mut nb)],
+            );
+            let buttons = if nb.is_finite() {
+                nb.round().clamp(0.0, 99.0) as usize
+            } else {
+                0
+            };
+            let mut pieces = bodice_block_opening(&m, raise, narrow, ext, buttons)?;
             let mut w = warnings_bodice(&m);
             if narrow > 20.0 {
                 w.push(fail(
@@ -566,6 +584,12 @@ fn draft(v: &Value) -> Res {
                 read_into(values, [("facing_combined", &mut comb)]);
             }
             let combined = comb >= 0.5;
+            if combined && ext > 0.0 && fw > 0.0 {
+                return Err(fail(
+                    "facing_combined",
+                    "一枚見返しと前あきは同時に使えません（どちらかをやめてください）",
+                ));
+            }
             if combined {
                 pieces.extend(all_in_one_facings(
                     &m,
@@ -576,7 +600,25 @@ fn draft(v: &Value) -> Res {
                     low - seam - 150.0,
                 )?);
             } else {
-                pieces.extend(neck_facings(&m, fw, narrow, back_dx, low - seam - 150.0)?);
+                let nf = neck_facings(&m, fw, narrow, back_dx, low - seam - 150.0)?;
+                if ext > 0.0 && fw > 0.0 {
+                    // 前あきでは前の見返しを前端に沿った長い形に
+                    let front_now = pieces
+                        .iter()
+                        .find(|p| p.name == "FrontBodice")
+                        .cloned()
+                        .ok_or_else(|| fail("", "前身頃がありません"))?;
+                    pieces.extend(nf.into_iter().filter(|p| p.name != "FrontFacing"));
+                    pieces.push(front_long_facing(
+                        &m,
+                        fw,
+                        narrow,
+                        &front_now,
+                        low - seam - 150.0,
+                    )?);
+                } else {
+                    pieces.extend(nf);
+                }
             }
             // 袖なし（身頃原型）は袖ぐりの見返しも、衿ぐりの見返しの下に置く
             if id == "bodice" && fw > 0.0 && !combined {
@@ -891,8 +933,8 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 }
 
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
-use pattern_core::bodice::bodice_block_sleeveless;
-use pattern_core::facing::all_in_one_facings;
+use pattern_core::bodice::bodice_block_opening;
+use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::sleeve::{flare_sleeve, sleeve_sizes};
 

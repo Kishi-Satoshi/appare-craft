@@ -242,6 +242,9 @@ struct Vars {
     raise: f64,
     /// 肩を狭める量（袖なし用。0 で原型のまま）
     narrow: f64,
+    /// 前あきの持ち出し（0 で前あきなし）と、ボタンの数
+    ext: f64,
+    buttons: usize,
 }
 
 impl Vars {
@@ -261,6 +264,8 @@ impl Vars {
             drop: bust.scale(1.0 / 40.0),
             raise: 0.0,
             narrow: 0.0,
+            ext: 0.0,
+            buttons: 0,
         }
     }
 }
@@ -392,6 +397,9 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
     let inner = (inner_x, mouth_y.clone());
     let outer = (dart_c.clone() + half_dart, mouth_y);
 
+    // 前あき: 前中心の外に持ち出し（前端）
+    let opening = front && v.ext > 0.0;
+    let edge_x = || zero() - Expr::mm(v.ext);
     let outline = |role: Role| {
         let mut waist = vec![at(side_waist_x.clone(), zero())];
         if front {
@@ -399,14 +407,21 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
             waist.push(at(inner.0.clone(), inner.1.clone()));
         }
         waist.push(at(zero(), center_bottom.clone()));
+        let cf_line = if opening {
+            waist.push(at(edge_x(), center_bottom.clone()));
+            vec![
+                at(edge_x(), center_bottom.clone()),
+                at(edge_x(), center_top.clone()),
+                at(zero(), center_top.clone()),
+            ]
+        } else {
+            vec![
+                at(zero(), center_bottom.clone()),
+                at(zero(), center_top.clone()),
+            ]
+        };
         vec![
-            polyline(
-                role,
-                vec![
-                    at(zero(), center_bottom.clone()),
-                    at(zero(), center_top.clone()),
-                ],
-            ),
+            polyline(role, cf_line),
             spline(
                 role,
                 vec![
@@ -471,6 +486,36 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
             at(mid.0 - Expr::mm(5.0), mid.1),
         ],
     ));
+    if opening {
+        // 前中心の印（衿ぐりとウエスト）
+        paths.push(polyline(
+            Role::Notch,
+            vec![
+                at(zero(), center_top.clone()),
+                at(zero(), center_top.clone() - Expr::mm(5.0)),
+            ],
+        ));
+        paths.push(polyline(
+            Role::Notch,
+            vec![
+                at(zero(), center_bottom.clone()),
+                at(zero(), center_bottom.clone() + Expr::mm(5.0)),
+            ],
+        ));
+        // ボタン位置（ボタン穴の線）: 前中心から前端側へ 2 mm の所から内へ 12 mm
+        let (first, last) = button_span(v);
+        let n = v.buttons.max(2);
+        for i in 0..n {
+            let y = first + (last - first) * i as f64 / (n - 1) as f64;
+            paths.push(polyline(
+                Role::Notch,
+                vec![
+                    at(Expr::mm(-2.0), Expr::mm(y)),
+                    at(Expr::mm(10.0), Expr::mm(y)),
+                ],
+            ));
+        }
+    }
     let (en, ja, name) = if front {
         ("FRONT BODICE", "前身頃", "FrontBodice")
     } else {
@@ -576,11 +621,78 @@ pub fn bodice_block_sleeveless(
     raise: f64,
     narrow: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
+    bodice_block_opening(m, raise, narrow, 0.0, 0)
+}
+
+/// 前あきの持ち出しの範囲（mm）。0 は前あきなし。
+pub const EXT_RANGE: (f64, f64) = (10.0, 30.0);
+/// ボタンの数の範囲。
+pub const BUTTONS_RANGE: (usize, usize) = (2, 8);
+
+/// 1 個目と最後のボタンの高さ（前身頃の座標）。1 個目は衿ぐりの前中心から max(15, 持ち出し) 下、最後はウエストの
+/// 前中心から 80 上。
+fn button_span(v: &Vars) -> (f64, f64) {
+    let center_top = v.bl.value - v.d.value;
+    let center_bottom = -v.drop.value;
+    (center_top - v.ext.max(15.0), center_bottom + 80.0)
+}
+
+/// 前あきの値を確かめる。
+pub fn validate_opening(
+    m: &BodiceMeasurements,
+    ext: f64,
+    buttons: usize,
+) -> Result<(), (String, String)> {
+    if !ext.is_finite() || !(ext == 0.0 || (EXT_RANGE.0..=EXT_RANGE.1).contains(&ext)) {
+        return Err(err(
+            "front_extension",
+            format!(
+                "持ち出しは 0（前あきなし）か {:.0}〜{:.0} cm にしてください",
+                EXT_RANGE.0 / 10.0,
+                EXT_RANGE.1 / 10.0
+            ),
+        ));
+    }
+    if ext > 0.0 {
+        if !(BUTTONS_RANGE.0..=BUTTONS_RANGE.1).contains(&buttons) {
+            return Err(err(
+                "buttons",
+                format!(
+                    "ボタンの数は {}〜{} 個にしてください",
+                    BUTTONS_RANGE.0, BUTTONS_RANGE.1
+                ),
+            ));
+        }
+        let mut v = Vars::new(m);
+        v.ext = ext;
+        let (first, last) = button_span(&v);
+        let pitch = (first - last) / (buttons - 1) as f64;
+        if pitch < 40.0 {
+            return Err(err(
+                "buttons",
+                "ボタンの間が 4 cm より狭くなります。ボタンの数を減らしてください",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 前あきつきの身頃原型（袖なしの調整も）。`ext` は持ち出し（0 で前あきなし）、`buttons` はボタンの数。
+pub fn bodice_block_opening(
+    m: &BodiceMeasurements,
+    raise: f64,
+    narrow: f64,
+    ext: f64,
+    buttons: usize,
+) -> Result<Vec<Piece>, (String, String)> {
     validate_bodice(m)?;
     validate_sleeveless(m, raise, narrow)?;
+    validate_opening(m, ext, buttons)?;
     let mut v = Vars::new(m);
     v.raise = raise;
     v.narrow = narrow;
+    v.ext = ext;
+    v.buttons = buttons;
     let front = piece(&v, true, &Expr::mm(0.0));
     let dx = v.q.clone() + Expr::mm(5.0) + Expr::mm(100.0);
     let back = piece(&v, false, &dx);
