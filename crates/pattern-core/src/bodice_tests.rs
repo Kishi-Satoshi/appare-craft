@@ -338,3 +338,48 @@ fn narrowed_shoulder_keeps_slope_and_neck_point() {
         format!("{:?}", base[1].paths)
     );
 }
+
+#[test]
+fn front_opening_adds_extension_and_buttons() {
+    let m = BodiceMeasurements::default();
+    let base = bodice_block(&m).unwrap();
+    assert_eq!(
+        format!(
+            "{:?}",
+            bodice_block_opening(&m, 0.0, 0.0, 0.0, 5).unwrap()[0].paths
+        ),
+        format!("{:?}", base[0].paths)
+    );
+    let pts = |p: &Piece, i: usize| match &p.paths[i].curve {
+        Curve::Spline { pts } | Curve::Polyline { pts, .. } => pts
+            .iter()
+            .map(|q| (q.x.value, q.y.value))
+            .collect::<Vec<_>>(),
+    };
+    let o = bodice_block_opening(&m, 0.0, 0.0, 20.0, 5).unwrap();
+    let f = &o[0];
+    let edge = pts(f, 0);
+    assert_eq!(edge.len(), 3);
+    assert!(
+        (edge[0].0 + 20.0).abs() < 1e-9
+            && (edge[1].0 + 20.0).abs() < 1e-9
+            && edge[2].0.abs() < 1e-9
+    );
+    let waist = pts(f, 5);
+    assert_eq!(*waist.last().unwrap(), edge[0]);
+    assert_eq!(pts(f, 6), edge);
+    assert!(!crate::geom::self_intersects(&crate::geom::contour(
+        f,
+        Role::Stitch,
+        crate::geom::PER
+    )));
+    // 合印は元の 1 本 + 前中心 2 本 + ボタン 5 本、後ろは変わらない
+    let notches = |p: &Piece| p.paths.iter().filter(|q| q.role == Role::Notch).count();
+    assert_eq!(notches(f), notches(&base[0]) + 2 + 5);
+    assert_eq!(format!("{:?}", o[1].paths), format!("{:?}", base[1].paths));
+    assert!(bodice_block_opening(&m, 0.0, 0.0, 5.0, 5).is_err());
+    assert_eq!(
+        bodice_block_opening(&m, 0.0, 0.0, 20.0, 9).unwrap_err().0,
+        "buttons"
+    );
+}

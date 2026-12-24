@@ -543,6 +543,135 @@ fn all_piece(body: &Piece, front: bool, w: f64, dy: f64) -> Result<Piece, (Strin
     })
 }
 
+/// 前あきの前見返し（前端に沿ってウエストまで）。`body` は持ち出しつきの前身頃（仕上がり線の 0 = 前端線
+/// [前端の下, 前端の上, 衿ぐりの前中心]、1 = 衿ぐり、2 = 肩線、5 = ウエスト線）。内側は衿ぐりの見返しと同じく
+/// 衿ぐりを幅だけずらした点を通り、前中心から幅 w の縦線（衿ぐりの前中心から 1.5w 下から）でウエストまで下りる。
+pub fn front_long_facing(
+    m: &BodiceMeasurements,
+    w: f64,
+    narrow: f64,
+    body: &Piece,
+    top: f64,
+) -> Result<Piece, (String, String)> {
+    validate_facing(m, w, narrow)?;
+    let fail = |r: String| Err(("facing_width".to_string(), r));
+    let st: Vec<&Path> = body
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .collect();
+    if st.len() < 6 {
+        return fail("身頃の線が足りません".into());
+    }
+    let edge = geom::control_points(st[0]);
+    let neck_c = geom::control_points(st[1]);
+    let sh = geom::control_points(st[2]);
+    let waist = geom::control_points(st[5]); // 脇 → … → 前中心 → 前端
+    if edge.len() != 3 || waist.len() < 3 {
+        return fail("前あきの身頃ではありません".into());
+    }
+    let ct = edge[2];
+    let (eb, et) = (edge[0], edge[1]);
+    let cb = waist[waist.len() - 2]; // ウエストの前中心
+    // ダーツの口の内側の点（前中心のひとつ手前）より 10 mm 以上前中心側
+    let dart_in = waist[waist.len() - 3];
+    if w > dart_in.0 - cb.0 - 10.0 {
+        return fail(format!(
+            "前あきの見返し幅は {:.1} cm 以下にしてください（ダーツにかからない幅）",
+            (dart_in.0 - cb.0 - 10.0) / 10.0
+        ));
+    }
+    let wy = cb.1 + (dart_in.1 - cb.1) * (w / (dart_in.0 - cb.0));
+    let (snp, sp) = (sh[0], sh[sh.len() - 1]);
+    let u = unit(snp, sp);
+    let s1 = (snp.0 + w * u.0, snp.1 + w * u.1);
+    let down = if u.0 > 0.0 { (u.1, -u.0) } else { (-u.1, u.0) };
+    let j = (cb.0 + w, ct.1 - 1.5 * w);
+    let sn = geom::sample(st[1], 60);
+    let last = sn.len() - 1;
+    let mut chain = vec![s1, (s1.0 + 0.15 * w * down.0, s1.1 + 0.15 * w * down.1)];
+    for f in [0.7, 0.55, 0.4] {
+        let i = (f * last as f64).round() as usize;
+        let t = unit(sn[i - 1], sn[i + 1]);
+        let q = (sn[i].0 + w * t.1, sn[i].1 - w * t.0);
+        let prev = chain[chain.len() - 1];
+        if q.0 > j.0 + 0.3 * w && q.1 > j.1 + 0.3 * w && q.0 < prev.0 - 0.2 * w {
+            chain.push(q);
+        }
+    }
+    chain.push((j.0, j.1 + 0.3 * w));
+    chain.push(j);
+    let inner = resample(&geom::spline_points(&chain, 24), ALL_INNER_PTS);
+    let mv = |p: P| pt((p.0, p.1 + top - snp.1));
+    let path = |role: Role, curve: Curve| Path { role, curve };
+    let poly = |v: &[P]| Curve::Polyline {
+        pts: v.iter().map(|&p| mv(p)).collect(),
+        closed: false,
+    };
+    let spl = |v: &[P]| Curve::Spline {
+        pts: v.iter().map(|&p| mv(p)).collect(),
+    };
+    let outline = |role: Role| {
+        vec![
+            path(role, poly(&[eb, et, ct])),
+            path(role, spl(&neck_c)),
+            path(role, poly(&[snp, s1])),
+            path(role, spl(&inner)),
+            path(role, poly(&[j, (j.0, wy)])),
+            path(role, poly(&[(j.0, wy), cb, eb])),
+        ]
+    };
+    let mut paths = outline(Role::Stitch);
+    paths.extend(outline(Role::AllowanceBase));
+    let probe = Piece {
+        name: String::new(),
+        paths: paths.clone(),
+        labels: vec![],
+        outside: (0.0, 0.0),
+    };
+    let ring = geom::contour(&probe, Role::Stitch, geom::PER);
+    if geom::self_intersects(&ring) {
+        return fail("前見返しの内側の線が交わります。見返し幅を変えてください".into());
+    }
+    let si = geom::spline_points(&inner, 24);
+    if si[1..si.len() - 1]
+        .iter()
+        .any(|&q| geom::nearest_on(&sn, q).0 < 0.7 * w)
+    {
+        return fail("前見返しが細くなりすぎる所があります。見返し幅を変えてください".into());
+    }
+    // 地の目: 前中心と平行に、縦線と前端の間
+    let gx = (cb.0 + j.0) / 2.0;
+    paths.push(path(
+        Role::Grain,
+        poly(&[
+            (gx, (j.1 + cb.1) / 2.0 - 40.0),
+            (gx, (j.1 + cb.1) / 2.0 + 40.0),
+        ]),
+    ));
+    // 合印: 肩線の中ほど、前中心（衿ぐりとウエスト）
+    let hm = (snp.0 + u.0 * w / 2.0, snp.1 + u.1 * w / 2.0);
+    paths.push(path(
+        Role::Notch,
+        poly(&[hm, (hm.0 + 5.0 * down.0, hm.1 + 5.0 * down.1)]),
+    ));
+    paths.push(path(Role::Notch, poly(&[ct, (ct.0, ct.1 - 5.0)])));
+    paths.push(path(Role::Notch, poly(&[cb, (cb.0, cb.1 + 5.0)])));
+    let min_x = eb.0;
+    let min_y = cb.1.min(wy);
+    Ok(Piece {
+        name: "FrontFacingLong".into(),
+        paths,
+        labels: vec![Label {
+            at: mv((gx + 6.0, (j.1 + cb.1) / 2.0 + 60.0)),
+            text_en: "FRONT FACING".into(),
+            text_ja: "前見返し（前あき）".into(),
+            height: 6.0,
+        }],
+        outside: (min_x - 100.0, min_y + top - snp.1 - 100.0),
+    })
+}
+
 /// 衿ぐりと袖ぐりを一枚でつないだ前後の見返し（袖なし用）。`top` は見返しの上端（首の横の高さ）を置く y。幅 0 なら空。
 pub fn all_in_one_facings(
     m: &BodiceMeasurements,

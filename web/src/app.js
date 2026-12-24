@@ -28,7 +28,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cm1 = (mm) => (mm / 10).toFixed(1);
 const NS = "http://www.w3.org/2000/svg";
-const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なし）", facing: "見返し", pocket: "ポケット" };
+const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なし）", opening: "前あき", facing: "見返し", pocket: "ポケット" };
 const LAYERS = [
   ["stitch", "仕上がり線", "var(--stitch)", true], ["cut", "裁断線（縫い代）", "var(--cut)", true],
   ["dart", "ダーツ", "var(--blue)", true], ["grain", "地の目線", "var(--blue)", true],
@@ -44,8 +44,8 @@ const state = {
 };
 const G = () => state.meta.garments.find((g) => g.id === state.garment);
 const per = (f) => (f.unit === "mm" || !f.unit ? 10 : 1); // 画面の値 × per = mm（角度・倍率・段数はそのまま）
-const unitJa = (f) => ({ deg: "°", ratio: "倍", count: "段" })[f.unit] || "cm";
-const unitStep = (f) => ({ deg: 1, count: 1 })[f.unit] || 0.1;
+const unitJa = (f) => ({ deg: "°", ratio: "倍", count: "段", pieces: "個" })[f.unit] || "cm";
+const unitStep = (f) => ({ deg: 1, count: 1, pieces: 1 })[f.unit] || 0.1;
 
 // ---- 編集点: 製図直後の点から決める ----
 const key = (x, y) => x.toFixed(3) + "," + y.toFixed(3);
@@ -352,18 +352,21 @@ function draw() {
   $("sz").textContent = Math.round(state.view.s * 100) + "%";
 }
 
-// フレア袖の切り替え（0 ⇔ 0 以外）で袖の線の点の数が変わるので、袖の点の編集と足し消しを捨てる
-function flareToggled() {
-  const prev = +((state.values[state.garment] || {}).sleeve_flare || 0);
-  const now = (parseFloat($("f-sleeve_flare").value) || 0) * 10;
+// フレア袖・前あきの切り替え（0 ⇔ 0 以外）で線の点の数が変わるので、そのパーツの点の編集・足し消し・合印を捨てる
+function shapeToggled(field, pieces, what) {
+  const prev = +((state.values[state.garment] || {})[field] || 0);
+  const now = (parseFloat($("f-" + field).value) || 0) * 10;
   if ((prev === 0) === (now === 0)) return;
-  const pre = state.garment + "|Sleeve|";
-  const had = Object.keys(state.edits).some((k) => k.startsWith(pre)) || (state.pops[state.garment] || []).some((o) => o.piece === "Sleeve");
-  if (!had) return;
+  const g = state.garment, hit = (name) => pieces.includes(name);
+  const ek = Object.keys(state.edits).filter((k) => k.startsWith(g + "|") && hit(k.split("|")[1]));
+  const ops = (state.pops[g] || []).filter((o) => hit(o.piece));
+  const nts = (state.notches[g] || []).filter((n) => hit(n.piece));
+  if (!ek.length && !ops.length && !nts.length) return;
   snapshot();
-  for (const k of Object.keys(state.edits)) if (k.startsWith(pre)) delete state.edits[k];
-  state.pops = { ...state.pops, [state.garment]: (state.pops[state.garment] || []).filter((o) => o.piece !== "Sleeve") };
-  msg("袖口の形が変わったので、袖の点の編集を取り消しました（元に戻すで戻せます）。");
+  for (const k of ek) delete state.edits[k];
+  state.pops = { ...state.pops, [g]: (state.pops[g] || []).filter((o) => !hit(o.piece)) };
+  state.notches = { ...state.notches, [g]: (state.notches[g] || []).filter((n) => !hit(n.piece)) };
+  msg(`${what}の形が変わったので、そのパーツの点の編集と足した合印を取り消しました（元に戻すで戻せます）。`);
 }
 
 // ---- 袖丈の型（長袖・七分袖・半袖） ----
@@ -970,7 +973,8 @@ $("size").addEventListener("change", () => { state.size[state.garment] = $("size
 $("fields").addEventListener("click", (e) => { const b = e.target.closest("[data-preset]"); if (b) sleevePreset(b.dataset.preset); });
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
-  if (e.target.dataset.f === "sleeve_flare") flareToggled();
+  if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
   redraft();
 });
 $("mkrun").addEventListener("click", () => {

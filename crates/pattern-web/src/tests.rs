@@ -902,3 +902,45 @@ fn flat_collar_item() {
             .any(|p| p["name"] == "FlatCollar")
     );
 }
+
+#[test]
+fn front_opening_items() {
+    for id in [
+        "bodice",
+        "bodice_sleeve",
+        "bodice_sleeve_collar",
+        "bodice_sleeve_flat",
+    ] {
+        let d = call_json(
+            json!({"op": "draft", "garment": id, "values": {"front_extension": 20.0, "buttons": 5.0}}),
+        );
+        assert!(d.get("field").is_none(), "{id} {d}");
+        let names: Vec<&str> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"FrontFacingLong")
+                && !names.contains(&"FrontFacing")
+                && names.contains(&"BackFacing"),
+            "{names:?}"
+        );
+        let r = render_of(&d);
+        assert!(
+            r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "FrontFacingLong")
+        );
+    }
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice", "values": {"front_extension": 20.0, "facing_combined": 1.0}}),
+    );
+    assert_eq!(e["field"], "facing_combined");
+    let e =
+        call_json(json!({"op": "draft", "garment": "bodice", "values": {"front_extension": 40.0}}));
+    assert_eq!(e["field"], "front_extension");
+}
