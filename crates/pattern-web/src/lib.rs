@@ -21,11 +21,10 @@ use pattern_core::pocket::{placement_marks, pocket_piece, validate_pocket};
 use pattern_core::sizes::{BUST_SIZES, SIZES};
 use pattern_core::{
     ALineOptions, BodiceMeasurements, CollarOptions, Curve, Expr, Label, PantsMeasurements, Path,
-    Piece, Pt, Role, SkirtMeasurements, SleeveOptions, a_line_skirt, bodice_block,
-    cap_adjust_secant, cap_adjust_step, collar_adjust_secant, collar_adjust_step, collar_piece,
-    collar_sizes, pants, sleeve_piece, tight_skirt, validate_a_line, validate_bodice,
-    validate_collar, validate_pants, validate_sleeve, warnings, warnings_bodice, warnings_collar,
-    warnings_pants,
+    Piece, Pt, Role, SkirtMeasurements, SleeveOptions, a_line_skirt, cap_adjust_secant,
+    cap_adjust_step, collar_adjust_secant, collar_adjust_step, collar_piece, collar_sizes, pants,
+    sleeve_piece, tight_skirt, validate_a_line, validate_bodice, validate_collar, validate_pants,
+    validate_sleeve, warnings, warnings_bodice, warnings_collar, warnings_pants,
 };
 use serde_json::{Value, json};
 
@@ -271,6 +270,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "bodice" {
                 f.extend(fields_json(&SleeveOptions::default().fields(), "sleeve"));
+            } else {
+                f.extend(fields_json(
+                    &[("armhole_raise", 0.0, "脇を上げる量（マイナスで下げる）")],
+                    "armhole",
+                ));
             }
             if id == "bodice_sleeve_collar" {
                 f.extend(fields_json(&CollarOptions::default().fields(), "collar"));
@@ -401,8 +405,19 @@ fn draft(v: &Value) -> Res {
             let mut m = BodiceMeasurements::default();
             read_into(values, m.fields_mut());
             validate_bodice(&m)?;
-            let mut pieces = bodice_block(&m)?;
+            // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）
+            let mut raise = 0.0;
+            if id == "bodice" {
+                read_into(values, [("armhole_raise", &mut raise)]);
+            }
+            let mut pieces = bodice_block_raised(&m, raise)?;
             let mut w = warnings_bodice(&m);
+            if raise.abs() > 20.0 {
+                w.push(fail(
+                    "armhole_raise",
+                    "脇の高さを 2 cm より大きく変えています。袖なしでは 1〜2 cm 上げるのが目安です",
+                ));
+            }
             let piece = |n: &str| pieces.iter().find(|p| p.name == n).cloned();
             let (front, back) = (
                 piece("FrontBodice").ok_or_else(|| fail("", "前身頃がありません"))?,
@@ -784,6 +799,8 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 }
 
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
+use pattern_core::bodice::bodice_block_raised;
+
 fn sample_op(v: &Value) -> Res {
     let pts = pts_of(&v["pts"]);
     let per = v["per"].as_u64().unwrap_or(geom::PER as u64).clamp(1, 200) as usize;
