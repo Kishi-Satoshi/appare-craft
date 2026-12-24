@@ -107,6 +107,21 @@ check(/m/.test(await p.textContent("#mkres")), "用尺");
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
 await p.fill("#f-pocket_width", "14"); await p.press("#f-pocket_width", "Tab"); await p.waitForTimeout(150);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Pocket")), "ポケット");
+// 点の追加・削除: 袖山の曲線の途中に点を足し、消す
+await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
+await p.keyboard.press("p");
+const capPt = await st(() => {
+  const pp = __cad.state.geo.parts.find((q) => q.name === "Sleeve"), c = pp.curves.find((q) => q.n === 7);
+  const hs = pp.handles.map((h) => h.pos); let best = null, bd = -1;
+  for (const q of c.segs[0].pts) { const d = Math.min(...hs.map((h) => Math.hypot(h[0] - q[0], h[1] - q[1]))); if (d > bd) { bd = d; best = q; } }
+  return __cad.toScreen(best);
+});
+const cvb = await p.$eval("#cv", (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; });
+await p.mouse.click(cvb[0] + capPt[0], cvb[1] + capPt[1]); await p.waitForTimeout(200);
+check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 8)), "曲線に点を足す");
+check(!/NaN/.test(await p.textContent("#panel")), "点を足しても袖山と袖ぐりの比較が出る");
+await p.keyboard.press("Control+z"); await p.waitForTimeout(200);
+check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 7)), "点の追加を元に戻す");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

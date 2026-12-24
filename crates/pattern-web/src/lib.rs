@@ -55,6 +55,7 @@ pub fn handle(req: &str) -> String {
             "meta" => Ok(meta()),
             "draft" => draft(&v),
             "render" => render(&v),
+            "sample" => sample_op(&v),
             "pdf" => pdf(&v),
             "dxf" => dxf(&v),
             "marker" => marker_op(&v),
@@ -780,6 +781,16 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
         }
     }
     curves
+}
+
+/// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
+fn sample_op(v: &Value) -> Res {
+    let pts = pts_of(&v["pts"]);
+    let per = v["per"].as_u64().unwrap_or(geom::PER as u64).clamp(1, 200) as usize;
+    if pts.len() < 2 {
+        return Err(fail("pts", "点が足りません"));
+    }
+    Ok(json!({"pts": pts_json(&geom::spline_points(&pts, per))}))
 }
 
 fn render(v: &Value) -> Res {
