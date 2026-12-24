@@ -23,7 +23,7 @@ fn edges_match_the_bodice() {
     let mm = BodiceMeasurements::default();
     let body = bodice_block(&mm).unwrap();
     let back_dx = body[1].outside.0 + 100.0;
-    let f = neck_facings(&mm, 50.0, back_dx, -500.0).unwrap();
+    let f = neck_facings(&mm, 50.0, 0.0, back_dx, -500.0).unwrap();
     assert_eq!(f.len(), 2);
     for (k, p) in f.iter().enumerate() {
         // 衿ぐりの長さが身頃と同じ
@@ -48,7 +48,7 @@ fn inner_line_runs_parallel_and_meets_edges_square() {
     for neck in [250.0, 370.0, 600.0] {
         for w in [30.0, 50.0, 80.0] {
             let mm = m(neck);
-            if validate_facing(&mm, w).is_err() {
+            if validate_facing(&mm, w, 0.0).is_err() {
                 continue;
             }
             for front in [true, false] {
@@ -95,7 +95,7 @@ fn inner_line_runs_parallel_and_meets_edges_square() {
 fn outline_and_cut_line_are_simple_and_grain_inside() {
     for neck in [250.0, 370.0, 600.0] {
         let mm = m(neck);
-        for p in neck_facings(&mm, 50.0, 400.0, -300.0).unwrap() {
+        for p in neck_facings(&mm, 50.0, 0.0, 400.0, -300.0).unwrap() {
             let c = geom::contour(&p, Role::Stitch, PER);
             assert!(!geom::self_intersects(&c), "{neck} {}", p.name);
             let base = geom::contour(&p, Role::AllowanceBase, PER);
@@ -126,10 +126,10 @@ fn inside(poly: &[P], q: P) -> bool {
 #[test]
 fn width_zero_and_bad_widths() {
     let mm = BodiceMeasurements::default();
-    assert!(neck_facings(&mm, 0.0, 0.0, 0.0).unwrap().is_empty());
+    assert!(neck_facings(&mm, 0.0, 0.0, 0.0, 0.0).unwrap().is_empty());
     for w in [10.0, 90.0, f64::NAN] {
         assert_eq!(
-            neck_facings(&mm, w, 0.0, 0.0).unwrap_err().0,
+            neck_facings(&mm, w, 0.0, 0.0, 0.0).unwrap_err().0,
             "facing_width"
         );
     }
@@ -138,7 +138,7 @@ fn width_zero_and_bad_widths() {
 
 fn arm(mm: &BodiceMeasurements, w: f64) -> (Vec<Piece>, Vec<Piece>) {
     let body = bodice_block(mm).unwrap();
-    let f = armhole_facings(mm, w, &body[0], &body[1], -400.0).unwrap();
+    let f = armhole_facings(mm, w, 0.0, &body[0], &body[1], -400.0).unwrap();
     (body, f)
 }
 
@@ -181,7 +181,7 @@ fn armhole_inner_line_is_parallel_inside_and_simple() {
             ..Default::default()
         };
         for w in [30.0, 50.0] {
-            if validate_facing(&mm, w).is_err() {
+            if validate_facing(&mm, w, 0.0).is_err() {
                 continue;
             }
             let (body, f) = arm(&mm, w);
@@ -228,8 +228,8 @@ fn armhole_inner_line_is_parallel_inside_and_simple() {
 #[test]
 fn shoulder_overlap_is_reported() {
     let mm = BodiceMeasurements::default();
-    assert!(!facings_overlap_on_shoulder(&mm, 40.0));
-    assert!(facings_overlap_on_shoulder(&mm, 70.0));
-    assert!(!facings_overlap_on_shoulder(&mm, 0.0));
+    assert!(!facings_overlap_on_shoulder(&mm, 40.0, 0.0));
+    assert!(facings_overlap_on_shoulder(&mm, 70.0, 0.0));
+    assert!(!facings_overlap_on_shoulder(&mm, 0.0, 0.0));
     assert_eq!(crate::marker::cut_counts("FrontArmFacing"), (2, true));
 }

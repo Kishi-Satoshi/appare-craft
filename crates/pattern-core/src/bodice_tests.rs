@@ -303,3 +303,38 @@ fn raised_underarm_moves_side_point_along_the_side_seam() {
     assert!(bodice_block_raised(&m, 31.0).is_err());
     assert!(bodice_block_raised(&m, -31.0).is_err());
 }
+
+#[test]
+fn narrowed_shoulder_keeps_slope_and_neck_point() {
+    let m = BodiceMeasurements::default();
+    let base = bodice_block(&m).unwrap();
+    let pts = |p: &Piece, i: usize| match &p.paths[i].curve {
+        Curve::Spline { pts } | Curve::Polyline { pts, .. } => pts
+            .iter()
+            .map(|q| (q.x.value, q.y.value))
+            .collect::<Vec<_>>(),
+    };
+    for (r, n) in [(0.0, 20.0), (20.0, 30.0), (-30.0, 30.0)] {
+        let s = bodice_block_sleeveless(&m, r, n).unwrap();
+        for k in 0..2 {
+            let (a, b) = (pts(&base[k], 2), pts(&s[k], 2));
+            assert_eq!(a[0], b[0]);
+            let l = |q: &Vec<(f64, f64)>| (q[1].0 - q[0].0).hypot(q[1].1 - q[0].1);
+            assert!((l(&a) - l(&b) - n).abs() < 1e-9);
+            let sl = |q: &Vec<(f64, f64)>| (q[1].1 - q[0].1) / (q[1].0 - q[0].0);
+            assert!((sl(&a) - sl(&b)).abs() < 1e-9);
+            // 袖ぐりは肩先から始まり、縫い代の元線も同じ
+            assert_eq!(pts(&s[k], 3)[0], b[1]);
+            assert_eq!(pts(&s[k], 9), pts(&s[k], 3));
+        }
+    }
+    assert!(bodice_block_sleeveless(&m, 0.0, -1.0).is_err());
+    assert!(bodice_block_sleeveless(&m, 0.0, 31.0).is_err());
+    assert_eq!(
+        format!(
+            "{:?}",
+            bodice_block_sleeveless(&m, 0.0, 0.0).unwrap()[1].paths
+        ),
+        format!("{:?}", base[1].paths)
+    );
+}

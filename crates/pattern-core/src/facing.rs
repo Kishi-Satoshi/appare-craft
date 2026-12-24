@@ -29,15 +29,19 @@ fn unit(a: P, b: P) -> P {
     (dx / l, dy / l)
 }
 
-/// 肩線の長さ（mm）。`front` で前。
-pub fn shoulder_length(m: &BodiceMeasurements, front: bool) -> f64 {
+/// 肩線の長さ（mm）。`front` で前。`narrow` は袖なしで肩を狭めた量（肩線に沿うのでそのまま短くなる）。
+pub fn shoulder_length(m: &BodiceMeasurements, front: bool, narrow: f64) -> f64 {
     let n = val(&neck_points(m, front)[2]);
     let s = val(&armhole_points(m, front)[0]);
-    (s.0 - n.0).hypot(s.1 - n.1)
+    (s.0 - n.0).hypot(s.1 - n.1) - narrow
 }
 
 /// 見返し幅を確かめる（0 は可）。
-pub fn validate_facing(m: &BodiceMeasurements, width: f64) -> Result<(), (String, String)> {
+pub fn validate_facing(
+    m: &BodiceMeasurements,
+    width: f64,
+    narrow: f64,
+) -> Result<(), (String, String)> {
     let e = |r: String| Err(("facing_width".to_string(), r));
     if !width.is_finite() {
         return e("見返し幅が数値ではありません".into());
@@ -48,7 +52,7 @@ pub fn validate_facing(m: &BodiceMeasurements, width: f64) -> Result<(), (String
     if !(WIDTH_RANGE.0..=WIDTH_RANGE.1).contains(&width) {
         return e("見返し幅は 0（作らない）か 3〜8 cm にしてください".into());
     }
-    let sl = shoulder_length(m, true).min(shoulder_length(m, false));
+    let sl = shoulder_length(m, true, narrow).min(shoulder_length(m, false, narrow));
     if width > sl - 10.0 {
         return e(format!(
             "見返し幅は肩線の長さ（{:.1} cm）より 1 cm 以上短くしてください",
@@ -178,10 +182,11 @@ fn piece(m: &BodiceMeasurements, front: bool, w: f64, dx: f64, dy: f64) -> Piece
 pub fn neck_facings(
     m: &BodiceMeasurements,
     width: f64,
+    narrow: f64,
     back_dx: f64,
     top: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
-    validate_facing(m, width)?;
+    validate_facing(m, width, narrow)?;
     if width == 0.0 {
         return Ok(Vec::new());
     }
@@ -320,17 +325,22 @@ fn arm_piece(body: &Piece, front: bool, w: f64, dy: f64) -> Option<Piece> {
 pub fn armhole_facings(
     m: &BodiceMeasurements,
     width: f64,
+    narrow: f64,
     front: &Piece,
     back: &Piece,
     top: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
-    validate_facing(m, width)?;
+    validate_facing(m, width, narrow)?;
     if width == 0.0 {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
     for (body, f) in [(front, true), (back, false)] {
-        let sp_y = armhole_points(m, f)[0].1.value;
+        // 肩先の高さは身頃のパーツから（肩を狭めると採寸値からの点と違う）
+        let sp_y = match body.paths.get(3).map(|p| &p.curve) {
+            Some(Curve::Spline { pts }) if !pts.is_empty() => pts[0].y.value,
+            _ => armhole_points(m, f)[0].1.value,
+        };
         if let Some(p) = arm_piece(body, f, width, top - sp_y) {
             out.push(p);
         }
@@ -339,8 +349,10 @@ pub fn armhole_facings(
 }
 
 /// 袖なしで衿ぐりと袖ぐりの見返しが肩で重なるか（2 × 幅 > 肩線 − 10 mm）。
-pub fn facings_overlap_on_shoulder(m: &BodiceMeasurements, width: f64) -> bool {
-    width > 0.0 && 2.0 * width > shoulder_length(m, true).min(shoulder_length(m, false)) - 10.0
+pub fn facings_overlap_on_shoulder(m: &BodiceMeasurements, width: f64, narrow: f64) -> bool {
+    width > 0.0
+        && 2.0 * width
+            > shoulder_length(m, true, narrow).min(shoulder_length(m, false, narrow)) - 10.0
 }
 
 #[cfg(test)]

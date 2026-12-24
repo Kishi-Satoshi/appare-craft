@@ -129,6 +129,10 @@ const sideY = () => st(() => __cad.state.geo.parts.find((q) => q.name === "Front
 const sy0 = await sideY();
 await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await p.waitForTimeout(200);
 check(Math.abs((await sideY()) - sy0 - 15) < 0.01, "袖なしの脇を上げる");
+const tipX = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts[0][0]);
+const tx0 = await tipX();
+await p.fill("#f-shoulder_narrow", "2"); await p.press("#f-shoulder_narrow", "Tab"); await p.waitForTimeout(200);
+check((await tipX()) < tx0 - 15 && (await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontArmFacing"))), "袖なしの肩を狭める");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

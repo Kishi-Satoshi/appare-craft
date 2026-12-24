@@ -272,7 +272,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 f.extend(fields_json(&SleeveOptions::default().fields(), "sleeve"));
             } else {
                 f.extend(fields_json(
-                    &[("armhole_raise", 0.0, "脇を上げる量（マイナスで下げる）")],
+                    &[
+                        ("armhole_raise", 0.0, "脇を上げる量（マイナスで下げる）"),
+                        ("shoulder_narrow", 0.0, "肩を狭める量"),
+                    ],
                     "armhole",
                 ));
             }
@@ -406,12 +409,24 @@ fn draft(v: &Value) -> Res {
             read_into(values, m.fields_mut());
             validate_bodice(&m)?;
             // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）
-            let mut raise = 0.0;
+            let (mut raise, mut narrow) = (0.0, 0.0);
             if id == "bodice" {
-                read_into(values, [("armhole_raise", &mut raise)]);
+                read_into(
+                    values,
+                    [
+                        ("armhole_raise", &mut raise),
+                        ("shoulder_narrow", &mut narrow),
+                    ],
+                );
             }
-            let mut pieces = bodice_block_raised(&m, raise)?;
+            let mut pieces = bodice_block_sleeveless(&m, raise, narrow)?;
             let mut w = warnings_bodice(&m);
+            if narrow > 20.0 {
+                w.push(fail(
+                    "shoulder_narrow",
+                    "肩を 2 cm より多く狭めています。袖なしでは 1〜3 cm が目安です",
+                ));
+            }
             if raise.abs() > 20.0 {
                 w.push(fail(
                     "armhole_raise",
@@ -492,7 +507,7 @@ fn draft(v: &Value) -> Res {
                 .map(|q| q.1)
                 .fold(0.0, f64::min);
             let back_dx = back.outside.0 + 100.0;
-            pieces.extend(neck_facings(&m, fw, back_dx, low - seam - 150.0)?);
+            pieces.extend(neck_facings(&m, fw, narrow, back_dx, low - seam - 150.0)?);
             // 袖なし（身頃原型）は袖ぐりの見返しも、衿ぐりの見返しの下に置く
             if id == "bodice" && fw > 0.0 {
                 let low = pieces
@@ -500,11 +515,18 @@ fn draft(v: &Value) -> Res {
                     .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
                     .map(|q| q.1)
                     .fold(0.0, f64::min);
-                pieces.extend(armhole_facings(&m, fw, &front, &back, low - seam - 150.0)?);
-                if facings_overlap_on_shoulder(&m, fw) {
+                pieces.extend(armhole_facings(
+                    &m,
+                    fw,
+                    narrow,
+                    &front,
+                    &back,
+                    low - seam - 150.0,
+                )?);
+                if facings_overlap_on_shoulder(&m, fw, narrow) {
                     w.push(fail(
                         "facing_width",
-                        "肩で衿ぐりと袖ぐりの見返しが重なります。見返し幅を狭くしてください",
+                        "肩で衿ぐりと袖ぐりの見返しが重なります。見返し幅を狭くするか、肩を狭める量を減らしてください",
                     ));
                 }
             }
@@ -799,7 +821,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 }
 
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
-use pattern_core::bodice::bodice_block_raised;
+use pattern_core::bodice::bodice_block_sleeveless;
 
 fn sample_op(v: &Value) -> Res {
     let pts = pts_of(&v["pts"]);
