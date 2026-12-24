@@ -496,3 +496,180 @@ fn sleeveless_overlap_warns() {
             .all(|w| w["field"] != "facing_width")
     );
 }
+
+fn draft_with(id: &str, v: Value) -> Value {
+    let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+    assert_eq!(d["ok"], true, "{id}: {d}");
+    d
+}
+
+fn marks(d: &Value, name: &str) -> usize {
+    d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap()["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["role"] == "Notch")
+        .count()
+}
+
+#[test]
+fn pockets_off_by_default_and_on_with_width() {
+    for (id, front, n) in [
+        ("tight", "FrontSkirt", 1),
+        ("aline", "FrontSkirt", 1),
+        ("gather", "FrontTier1", 2),
+        ("pants", "FrontPants", 1),
+    ] {
+        let d0 = draft_ok(id);
+        assert!(
+            d0["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["name"] != "Pocket")
+        );
+        let d = draft_with(id, json!({"pocket_width": 140.0}));
+        let ps = d["pieces"].as_array().unwrap();
+        assert_eq!(ps.last().unwrap()["name"], "Pocket", "{id}");
+        assert_eq!(marks(&d, front) - marks(&d0, front), 3 * n, "{id} marks");
+        assert!(
+            d["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|w| w["field"] != "pocket_width"),
+            "{id}"
+        );
+        // ポケットは他のパーツ（ベルト含む）と重ならない、用尺に入る
+        let r = render_of(&d);
+        let parts = r["parts"].as_array().unwrap();
+        let bb = |p: &Value| {
+            let c = p["cut"].as_array().unwrap();
+            let ys: Vec<f64> = c.iter().map(|q| q[1].as_f64().unwrap()).collect();
+            (
+                ys.iter().cloned().fold(f64::MAX, f64::min),
+                ys.iter().cloned().fold(f64::MIN, f64::max),
+            )
+        };
+        let pk = bb(parts.last().unwrap());
+        for p in &parts[..parts.len() - 1] {
+            assert!(pk.1 < bb(p).0, "{id}: pocket below {}", p["name"]);
+        }
+        let m = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0, "one_way": false}),
+        );
+        assert_eq!(m["ok"], true, "{id} {m}");
+    }
+}
+
+#[test]
+fn pocket_marks_clear_darts_and_mirror() {
+    // ダーツの点から 15 mm 以上
+    for id in ["tight", "aline", "pants"] {
+        let d = draft_with(id, json!({"pocket_width": 140.0}));
+        let front = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"].as_str().unwrap().starts_with("Front"))
+            .unwrap();
+        let pts = |role: &str| -> Vec<(f64, f64)> {
+            front["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["role"] == role)
+                .flat_map(|p| {
+                    p["pts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let notch = pts("Notch");
+        let n = notch.len();
+        let marks = &notch[n - 8..];
+        let (x0, x1) = (
+            marks.iter().map(|q| q.0).fold(f64::MAX, f64::min),
+            marks.iter().map(|q| q.0).fold(f64::MIN, f64::max),
+        );
+        let (y0, y1) = (
+            marks.iter().map(|q| q.1).fold(f64::MAX, f64::min),
+            marks.iter().map(|q| q.1).fold(f64::MIN, f64::max),
+        );
+        assert!((x1 - x0 - 134.0).abs() < 1e-6, "{id} width {}", x1 - x0);
+        for dp in pts("Dart") {
+            let out = dp.0 < x0 - 3.0 - 15.0
+                || dp.0 > x1 + 3.0 + 15.0
+                || dp.1 > y1 + 3.0 + 15.0
+                || dp.1 < y0 - 3.0 - 15.0;
+            assert!(out, "{id}: dart {dp:?} near pocket");
+        }
+    }
+    // A ラインとタイトで同じ位置
+    let a = draft_with("aline", json!({"pocket_width": 140.0}));
+    let t = draft_with("tight", json!({"pocket_width": 140.0}));
+    let last =
+        |d: &Value| d["pieces"][0]["paths"].as_array().unwrap().last().unwrap()["pts"].clone();
+    assert_eq!(last(&a), last(&t));
+    // ギャザーは左右対称
+    let g = draft_with("gather", json!({"pocket_width": 140.0}));
+    let ps = g["pieces"][0]["paths"].as_array().unwrap();
+    let n = ps.len();
+    let xm = |p: &Value| p["pts"][0][0].as_f64().unwrap();
+    let w = gather_width();
+    assert!(
+        (xm(&ps[n - 1]) + xm(&ps[n - 4]) - w).abs() < 1e-6,
+        "mirrored about CF"
+    );
+}
+
+fn gather_width() -> f64 {
+    let d = draft_ok("gather");
+    let pts = d["pieces"][0]["paths"][0]["pts"].as_array().unwrap();
+    let xs: Vec<f64> = pts.iter().map(|q| q[0].as_f64().unwrap()).collect();
+    xs.iter().cloned().fold(f64::MIN, f64::max) + xs.iter().cloned().fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn pocket_too_big_warns_and_bad_values() {
+    let d = draft_with(
+        "tight",
+        json!({"pocket_width": 250.0, "pocket_depth": 300.0}),
+    );
+    assert!(
+        d["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["field"] == "pocket_width")
+    );
+    assert_eq!(
+        d["pieces"].as_array().unwrap().last().unwrap()["name"],
+        "Pocket"
+    );
+    let r = call_json(json!({"op": "draft", "garment": "pants", "values": {"pocket_width": 30.0}}));
+    assert_eq!(r["field"], "pocket_width");
+    let m = call_json(json!({"op": "meta"}));
+    let fl = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "flare")
+        .unwrap();
+    assert!(
+        fl["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["name"] != "pocket_width")
+    );
+}

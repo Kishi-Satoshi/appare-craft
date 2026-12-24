@@ -54,7 +54,7 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
     match sketch {
         "FrontSkirt" | "BackSkirt" | "FrontBodice" | "BackBodice" | "FrontPants" | "BackPants"
         | "Sleeve" | "FrontFacing" | "BackFacing" | "FrontArmFacing" | "BackArmFacing" => (2, true),
-        "Collar" => (2, false),
+        "Collar" | "Pocket" => (2, false),
         _ => (1, false),
     }
 }
