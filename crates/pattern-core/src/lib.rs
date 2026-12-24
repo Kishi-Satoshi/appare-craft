@@ -3,6 +3,7 @@
 pub mod aline;
 pub mod bodice;
 pub mod collar;
+pub mod dress;
 pub mod dxf;
 pub mod emit;
 pub mod expr;

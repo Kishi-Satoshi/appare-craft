@@ -28,7 +28,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cm1 = (mm) => (mm / 10).toFixed(1);
 const NS = "http://www.w3.org/2000/svg";
-const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なし）", opening: "前あき", facing: "見返し", pocket: "ポケット", yoke: "ヨーク", waist: "ウエスト", back: "後ろ中心" };
+const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なし）", opening: "前あき", facing: "見返し", pocket: "ポケット", yoke: "ヨーク", waist: "ウエスト", back: "後ろ中心", skirt: "スカート" };
 const LAYERS = [
   ["stitch", "仕上がり線", "var(--stitch)", true], ["cut", "裁断線（縫い代）", "var(--cut)", true],
   ["dart", "ダーツ", "var(--blue)", true], ["grain", "地の目線", "var(--blue)", true],
@@ -549,6 +549,12 @@ function checks() {
     const top = edge(by(`FrontTier${k}`), 2) + edge(by(`BackTier${k}`), 2);
     const recv = k === 1 ? ((state.values.gather || {}).waist + (state.values.gather || {}).waist_ease) : edge(by(`FrontTier${k - 1}`), 0) + edge(by(`BackTier${k - 1}`), 0);
     if (top && recv) out.push([k === 1 ? "ウエストのギャザー分量" : `${k} 段目のギャザー分量`, top / recv, null, k === 1 ? "1 段目の上辺 ÷（ウエスト＋ゆとり）" : `${k} 段目の上辺 ÷ ${k - 1} 段目の下辺`, "ratio"]);
+  }
+  // ワンピース: スカートの上辺 ÷ 身頃のウエストの縫い目
+  const dfs = by("DressFrontSkirt"), dbs = by("DressBackSkirt"), fit = (state.draft && state.draft.fit) || {};
+  if (dfs && dbs && fit.waist_seam_front && fit.waist_seam_back) {
+    out.push(["前スカートのギャザー分量", edge(dfs, 2) / (2 * fit.waist_seam_front), null, "前スカートの上辺 ÷ 前身頃のウエスト（左右）", "ratio"]);
+    out.push(["後ろスカートのギャザー分量", edge(dbs, 2) / fit.waist_seam_back, null, "後ろスカートの上辺 ÷ 後ろ身頃のウエスト（半身）", "ratio"]);
   }
   if (fb && bb && sl) {
     const arm = curve(fb, 4) + curve(bb, 4), cap = curve(sl, 7);
