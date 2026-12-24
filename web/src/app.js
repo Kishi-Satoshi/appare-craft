@@ -43,8 +43,9 @@ const state = {
   draft: null, geo: null, marker: null,
 };
 const G = () => state.meta.garments.find((g) => g.id === state.garment);
-const per = (f) => (f.unit === "mm" || !f.unit ? 10 : 1); // 画面の値 × per = mm（角度はそのまま）
-const unitJa = (f) => (f.unit === "deg" ? "°" : "cm");
+const per = (f) => (f.unit === "mm" || !f.unit ? 10 : 1); // 画面の値 × per = mm（角度・倍率・段数はそのまま）
+const unitJa = (f) => ({ deg: "°", ratio: "倍", count: "段" })[f.unit] || "cm";
+const unitStep = (f) => ({ deg: 1, count: 1 })[f.unit] || 0.1;
 
 // ---- 編集点: 製図直後の点から決める ----
 const key = (x, y) => x.toFixed(3) + "," + y.toFixed(3);
@@ -122,10 +123,13 @@ function redraft() {
   if (d.fit.collar_residual != null) fi.push(`衿の付け線は衿ぐりに合わせました（差 ${cm1(d.fit.collar_residual)} cm）。`);
   $("fitinfo").textContent = fi.join(" ");
   d.pieces.forEach((p) => { p.handles = handlesOf(p); });
+  const grew = state.draft && state.draft.garment === state.garment && state.draft.pieces.length !== d.pieces.length;
+  d.garment = state.garment;
   state.draft = d;
   state.gradeCache = {};
   state.marker && (state.marker.stale = true);
   rebuild();
+  if (grew) fit(); // 段数などでパーツの数が変わったら全体を見せる
   return true;
 }
 function rebuild(live) {
@@ -139,6 +143,10 @@ function rebuild(live) {
     return { ...p, paths: pc.paths, edited: pc.edited, handles, ja: (p.labels[0] && p.labels[0].ja) || p.name };
   });
   state.geo = { parts };
+  if (state.sel && state.sel.kind === "line") {
+    state.sel.a = state.sel.a.filter(segOf); state.sel.b = state.sel.b.filter(segOf);
+    if (!state.sel.a.length && !state.sel.b.length) state.sel = null;
+  }
   if (state.marker) state.marker.stale = true;
   if (!live) computeGrades();
   $("undo").disabled = !state.undo.length; $("redo").disabled = !state.redo.length;
@@ -275,6 +283,9 @@ function draw() {
       s += `<text x="${lx}" y="${ly}" font-size="${fs.toFixed(1)}" font-weight="600" text-anchor="middle" fill="var(--stitch)" stroke="var(--canvas)" stroke-width="4" paint-order="stroke" pointer-events="none">${esc(lb.ja)}${r.edited ? " *" : ""}</text>`;
     }
   }
+  if (state.sel && state.sel.kind === "line") for (const [grp, col] of [["a", "var(--sel)"], ["b", "var(--lineb)"]]) {
+    for (const ref of state.sel[grp]) { const sg = segOf(ref); if (sg) s += `<path d="${dpath(sg.pts)}" fill="none" stroke="${col}" stroke-width="5" stroke-opacity="0.75" stroke-linecap="round" pointer-events="none"/>`; }
+  }
   const ms = state.measure;
   if (ms.length) {
     const w = ms[1] || state.hover || ms[0];
@@ -308,8 +319,8 @@ function patternPane() {
   for (const f of g.fields) {
     if (f.group !== grp) { grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}（cm）</h2>`; }
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
-    const u = f.unit === "deg" ? "（°）" : "";
-    h += `<label class="row"><span>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${f.unit === "deg" ? 1 : 0.1}" value="${+(v / per(f)).toFixed(2)}"></label>`;
+    const u = f.unit && f.unit !== "mm" ? `（${unitJa(f)}）` : "";
+    h += `<label class="row"><span>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${unitStep(f)}" value="${+(v / per(f)).toFixed(2)}"></label>`;
   }
   $("fields").innerHTML = h;
 }
@@ -327,6 +338,38 @@ function layersPane() {
     `<p class="hint">裁断線は仕上がり線から縫い代の分だけ外側の線です。</p>`;
 }
 const segLen = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+// ---- 線の選択（仕上がり線の区間: スプラインは 1 本、折れ線は辺ごと） ----
+const sameRef = (x, y) => x.piece === y.piece && x.ci === y.ci && x.si === y.si;
+function segOf(ref) {
+  const p = state.geo && state.geo.parts.find((q) => q.name === ref.piece);
+  const c = p && p.curves[ref.ci];
+  return (c && c.segs && c.segs[ref.si]) || null;
+}
+function distToPolyline(sx, sy, pts) {
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = toScreen(pts[i - 1]), [bx, by] = toScreen(pts[i]);
+    const vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+    const t = l2 ? Math.max(0, Math.min(1, ((sx - ax) * vx + (sy - ay) * vy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * vx - sx, ay + t * vy - sy));
+  }
+  return best;
+}
+function hitLine(sx, sy, r = 6) {
+  let best = null, bd = r;
+  for (const p of state.geo.parts) (p.curves || []).forEach((c, ci) => (c.segs || []).forEach((s, si) => {
+    const d = distToPolyline(sx, sy, s.pts);
+    if (d < bd) { bd = d; best = { piece: p.name, ci, si }; }
+  }));
+  return best;
+}
+function lineName(ref) {
+  const p = state.geo.parts.find((q) => q.name === ref.piece), c = p.curves[ref.ci];
+  const kind = c.kind === "spline" ? "曲線" : "直線";
+  const same = p.curves.flatMap((q, i) => q.segs.map((s, j) => [i, j, q.kind]));
+  const n = same.filter(([i, , k]) => (k === "spline") === (c.kind === "spline")).findIndex(([i, j]) => i === ref.ci && j === ref.si) + 1;
+  return `${p.ja}の${kind} ${n}`;
+}
 function checks() {
   const g = state.geo, by = (n) => g.parts.find((p) => p.name === n);
   const out = [];
@@ -339,6 +382,13 @@ function checks() {
   if (fs && bs) out.push(["前後の脇線の差", side(fs) - side(bs), 3, "前の脇線 − 後ろの脇線"]);
   const fb = by("FrontBodice"), bb = by("BackBodice"), sl = by("Sleeve");
   const curve = (p, n) => (p.curves.find((c) => c.kind === "spline" && c.n === n) || {}).len;
+  // ギャザー: 寄せる辺 ÷ 受ける辺。長方形の辺は 下・右・上・左 の順
+  const edge = (p, si) => p && p.curves[0] && p.curves[0].segs.length === 4 ? p.curves[0].segs[si].len : null;
+  for (let k = 1; by(`FrontTier${k}`); k++) {
+    const top = edge(by(`FrontTier${k}`), 2) + edge(by(`BackTier${k}`), 2);
+    const recv = k === 1 ? ((state.values.gather || {}).waist + (state.values.gather || {}).waist_ease) : edge(by(`FrontTier${k - 1}`), 0) + edge(by(`BackTier${k - 1}`), 0);
+    if (top && recv) out.push([k === 1 ? "ウエストのギャザー分量" : `${k} 段目のギャザー分量`, top / recv, null, k === 1 ? "1 段目の上辺 ÷（ウエスト＋ゆとり）" : `${k} 段目の上辺 ÷ ${k - 1} 段目の下辺`, "ratio"]);
+  }
   if (fb && bb && sl) {
     const arm = curve(fb, 4) + curve(bb, 4), cap = curve(sl, 7);
     out.push(["袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm`]);
@@ -378,14 +428,27 @@ function propPane() {
     h += `<label class="row"><span>Y（cm）</span><input id="py" type="number" step="0.1" value="${cm1(hd.pos[1])}"></label>`;
     h += `<dl class="kv"><dt>製図位置からのずれ</dt><dd>${cm1(hd.pos[0] - hd.orig[0])}, ${cm1(hd.pos[1] - hd.orig[1])} cm</dd></dl>`;
     h += `<button class="tb" id="hreset" style="border-color:var(--line)">この点を製図位置に戻す</button>`;
+  } else if (sel && sel.kind === "line") {
+    const sum = (g) => g.reduce((t, r) => t + segOf(r).len, 0);
+    const list = (g, col) => g.map((r) => `<dt><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};margin-right:6px"></i>${esc(lineName(r))}</dt><dd>${cm1(segOf(r).len)} cm</dd>`).join("");
+    h += `<h2>線の長さ</h2><dl class="kv">${list(sel.a, "var(--sel)")}`;
+    if (sel.a.length > 1) h += `<dt><b>合計</b></dt><dd><b>${cm1(sum(sel.a))} cm</b></dd>`;
+    h += `</dl>`;
+    if (sel.b.length) {
+      h += `<h2>比べる線</h2><dl class="kv">${list(sel.b, "var(--lineb)")}`;
+      if (sel.b.length > 1) h += `<dt><b>合計</b></dt><dd><b>${cm1(sum(sel.b))} cm</b></dd>`;
+      const d = sum(sel.a) - sum(sel.b);
+      h += `<dt><b>差</b><br><small>青緑 − 橙</small></dt><dd><b>${d >= 0 ? "+" : ""}${cm1(d)} cm</b></dd></dl>`;
+    }
+    h += `<p class="hint">Shift+クリックで線を足し、Alt+クリックで比べる線（橙）を足します。もう一度押すと外れます。</p>`;
   } else {
-    h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。</p>`;
+    h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
   }
   const c = checks();
   if (c.length) {
     h += `<h2>縫い合わせのチェック</h2><dl class="kv">`;
-    for (const [n, v, lim, note] of c) h += `<dt>${esc(n)}<br><small>${esc(note)}</small></dt><dd style="color:${lim != null && Math.abs(v) > lim ? "var(--cut)" : "inherit"}">${v >= 0 ? "+" : ""}${cm1(v)} cm</dd>`;
-    h += `</dl><p class="hint">点を動かすと長さが変わります。前後の脇線は差 0.3 cm を超えると赤で表示します。</p>`;
+    for (const [n, v, lim, note, unit] of c) h += `<dt>${esc(n)}<br><small>${esc(note)}</small></dt><dd style="color:${lim != null && Math.abs(v) > lim ? "var(--cut)" : "inherit"}">${unit === "ratio" ? v.toFixed(2) + " 倍" : (v >= 0 ? "+" : "") + cm1(v) + " cm"}</dd>`;
+    h += `</dl><p class="hint">点を動かすと長さが変わります。前後の脇線の差が 0.3 cm を超えると赤で表示します。</p>`;
   }
   if (state.grade && state.grades) h += `<button class="tb" id="nestpdf" style="border-color:var(--line);margin-top:8px">ネスト図（全サイズ）を PDF で保存</button>`;
   el.innerHTML = h;
@@ -501,8 +564,24 @@ cv.addEventListener("pointerdown", (e) => {
     drag = { kind: "handle", h: r.handles[hi], moved: false };
     showTab("prop"); draw(); propPane(); return;
   }
+  const ln = hitLine(sx, sy);
+  const addKey = e.shiftKey || e.altKey;
+  if (ln) {
+    const cur = state.sel && state.sel.kind === "line" ? state.sel : null;
+    if (cur && addKey) {
+      const grp = e.altKey ? "b" : "a", other = e.altKey ? "a" : "b";
+      cur[other] = cur[other].filter((r) => !sameRef(r, ln));
+      const had = cur[grp].some((r) => sameRef(r, ln));
+      cur[grp] = had ? cur[grp].filter((r) => !sameRef(r, ln)) : [...cur[grp], ln];
+      if (!cur.a.length && !cur.b.length) state.sel = null;
+    } else state.sel = e.altKey ? { kind: "line", a: [], b: [ln] } : { kind: "line", a: [ln], b: [] };
+    showTab("prop"); draw(); propPane(); return;
+  }
   if (t.dataset && t.dataset.piece) { state.sel = { kind: "piece", piece: t.dataset.piece }; showTab("prop"); }
-  else { state.sel = null; drag = { kind: "pan", sx, sy, cx: state.view.cx, cy: state.view.cy }; }
+  else {
+    if (!(addKey && state.sel && state.sel.kind === "line")) state.sel = null;
+    drag = { kind: "pan", sx, sy, cx: state.view.cx, cy: state.view.cy };
+  }
   draw(); propPane();
 });
 cv.addEventListener("pointermove", (e) => {
@@ -552,7 +631,7 @@ $("reset").addEventListener("click", () => {
 });
 
 const TOOL_JA = { select: "選択", pan: "画面の移動", measure: "計測" };
-const TOOL_HINT = { select: "点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。", pan: "ドラッグで画面を動かします。ホイールで拡大縮小。", measure: "2 点をクリックすると距離を測ります。編集点の近くでは点に吸い付きます。Esc で消去。" };
+const TOOL_HINT = { select: "点（□）をドラッグすると線を直せます（Shift で 1 mm スナップを外す）。線をクリックすると長さが出ます。", pan: "ドラッグで画面を動かします。ホイールで拡大縮小。", measure: "2 点をクリックすると距離を測ります。編集点の近くでは点に吸い付きます。Esc で消去。" };
 function setTool(t) {
   state.tool = t; state.measure = []; state.hover = null;
   document.querySelectorAll("#tools button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
@@ -701,4 +780,5 @@ loadWasm().then(() => {
   else { patternPane(); redraft(); }
   ro.observe($("wrap"));
 }).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
+window.__cad = { state, toScreen }; // 動作確認用
 }
