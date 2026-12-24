@@ -286,7 +286,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "gather" | "tier_gather" => "ratio",
                 "tiers" => "count",
                 "buttons" => "pieces",
-                "facing_combined" | "elastic_waist" => "flag",
+                "facing_combined" | "elastic_waist" | "side_pocket" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -316,6 +316,12 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 "後ろスリットの長さ（裾から、左右とも持ち出し 4 cm、0 でなし）",
             )],
             "back",
+        ));
+    }
+    if id == "pants" {
+        f.extend(fields_json(
+            &[("side_pocket", 0.0, "脇ポケット（斜めの口）")],
+            "pocket",
         ));
     }
     if POCKET_ITEMS.contains(&id) {
@@ -607,7 +613,7 @@ fn draft(v: &Value) -> Res {
         "pants" => {
             let mut m = PantsMeasurements::default();
             read_into(values, m.fields_mut());
-            if elastic_on(values) {
+            let (mut ps, w) = if elastic_on(values) {
                 let mut ps = pants_elastic(&m)?;
                 if let Some(b) = ps.iter_mut().find(|p| p.name == "Waistband") {
                     elastic_belt(b, m.waist);
@@ -616,7 +622,32 @@ fn draft(v: &Value) -> Res {
             } else {
                 validate_pants(&m)?;
                 (pants(&m)?, warnings_pants(&m))
+            };
+            let mut sp = 0.0;
+            read_into(values, [("side_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                let (mut bag, mut facing) = side_pocket(&mut ps[0])?;
+                let right = |pcs: &[&Piece]| {
+                    pcs.iter()
+                        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                        .map(|q| q.0)
+                        .fold(f64::MIN, f64::max)
+                };
+                let left = |p: &Piece| {
+                    geom::contour(p, Role::AllowanceBase, geom::PER)
+                        .iter()
+                        .map(|q| q.0)
+                        .fold(f64::MAX, f64::min)
+                };
+                let r = right(&ps.iter().collect::<Vec<_>>());
+                let dx = r + 100.0 - left(&bag);
+                shift_x(&mut bag, dx);
+                let r = right(&[&bag]);
+                let dx = r + 80.0 - left(&facing);
+                shift_x(&mut facing, dx);
+                ps.extend([bag, facing]);
             }
+            (ps, w)
         }
         "bodice"
         | "bodice_sleeve"
@@ -1227,6 +1258,7 @@ use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
+use pattern_core::sidepocket::side_pocket;
 use pattern_core::skirt::waistband_piece;
 use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,

@@ -17,6 +17,7 @@ pub mod pants;
 pub mod pdf;
 pub mod pocket;
 pub mod shirtcollar;
+pub mod sidepocket;
 pub mod sizes;
 pub mod skirt;
 pub mod sleeve;
