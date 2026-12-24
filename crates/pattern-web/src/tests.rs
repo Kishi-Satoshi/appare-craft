@@ -1109,3 +1109,49 @@ fn elastic_waist_gather_and_pants() {
     );
     assert_eq!(e["field"], "hip_ease");
 }
+
+#[test]
+fn back_slit_and_zip_stop() {
+    let back = |d: &Value| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "BackSkirt")
+            .unwrap()
+            .clone()
+    };
+    let last_stitch = |b: &Value| {
+        b["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|q| q["role"] == "Stitch")
+            .unwrap()["pts"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let a = draft_ok("tight");
+    assert_eq!(last_stitch(&back(&a)), 2);
+    for v in [
+        json!({"slit_length": 150.0}),
+        json!({"slit_length": 150.0, "yoke_depth": 150.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "tight", "values": v}));
+        assert!(d.get("field").is_none(), "{d}");
+        let b = back(&d);
+        assert_eq!(last_stitch(&b), 5);
+        let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+        assert!(r.get("field").is_none(), "{r}");
+    }
+    for bad in [50.0, 400.0] {
+        let e =
+            call_json(json!({"op": "draft", "garment": "tight", "values": {"slit_length": bad}}));
+        assert_eq!(e["field"], "slit_length");
+    }
+    let e = call_json(
+        json!({"op": "draft", "garment": "tight", "values": {"slit_length": 150.0, "length": 350.0}}),
+    );
+    assert_eq!(e["field"], "slit_length");
+}

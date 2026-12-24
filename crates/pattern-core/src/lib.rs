@@ -20,6 +20,7 @@ pub mod shirtcollar;
 pub mod sizes;
 pub mod skirt;
 pub mod sleeve;
+pub mod slit;
 pub mod yoke;
 
 pub use aline::{ALineOptions, a_line_params, a_line_skirt, max_flare, validate_a_line};
