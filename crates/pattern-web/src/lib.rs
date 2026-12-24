@@ -118,7 +118,14 @@ fn inside(poly: &[P], q: P) -> bool {
 
 /// 前のパーツの実際の線から、ポケットの口の左端の位置を決める。収まらなければ None。
 /// `centers` は弦（前中心 → 脇）に対する中心の割合。
-fn pocket_spots(front: &Piece, w: f64, h: f64, centers: &[f64], crotch: bool) -> Option<Vec<P>> {
+fn pocket_spots(
+    front: &Piece,
+    w: f64,
+    h: f64,
+    centers: &[f64],
+    crotch: bool,
+    drop: f64,
+) -> Option<Vec<P>> {
     let poly = geom::contour(front, Role::Stitch, geom::PER);
     let top = poly.iter().map(|q| q.1).fold(f64::MIN, f64::max);
     let darts: Vec<P> = front
@@ -132,13 +139,13 @@ fn pocket_spots(front: &Piece, w: f64, h: f64, centers: &[f64], crotch: bool) ->
         .iter()
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map_or(f64::MIN, |q| q.1);
-    // 弦はウエストから 120 mm 下の高さで取る
-    let (l, r) = chord(&poly, top - 120.0)?;
+    // 弦はウエスト（ヨークがあればヨーク線）から drop 下の高さで取る
+    let (l, r) = chord(&poly, top - drop)?;
     let mut out = Vec::new();
     for &f in centers {
         let cx = l + f * (r - l);
         let x0 = cx - w / 2.0;
-        let mut mouth = top_at(&poly, cx)? - 120.0;
+        let mut mouth = top_at(&poly, cx)? - drop;
         for d in &darts {
             if d.0 > x0 - 15.0 && d.0 < x0 + w + 15.0 {
                 mouth = mouth.min(d.1 - 20.0);
@@ -192,7 +199,13 @@ fn add_pockets(
         _ => ("FrontSkirt", &[0.55]),
     };
     if let Some(front) = pieces.iter_mut().find(|p| p.name == front_name) {
-        match pocket_spots(front, w, h, centers, id == "pants") {
+        // ヨークがあれば、口はウエストから 120 mm 下（ヨーク線から少なくとも 30 mm 下）
+        let mut yd = 0.0;
+        if id == "tight" || id == "aline" {
+            read_into(values, [("yoke_depth", &mut yd)]);
+        }
+        let drop = (120.0 - yd).max(30.0);
+        match pocket_spots(front, w, h, centers, id == "pants", drop) {
             Some(spots) => {
                 for (x, y) in spots {
                     front.paths.extend(placement_marks(x, y, w, h));
@@ -253,6 +266,12 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
 
 fn garment_fields(id: &str) -> Vec<Value> {
     let mut f = garment_fields_base(id);
+    if id == "tight" || id == "aline" {
+        f.extend(fields_json(
+            &[("yoke_depth", 0.0, "ヨークの深さ（中心で、0 でなし）")],
+            "yoke",
+        ));
+    }
     if POCKET_ITEMS.contains(&id) {
         f.extend(fields_json(
             &[
@@ -441,14 +460,38 @@ fn draft(v: &Value) -> Res {
         "tight" | "aline" => {
             let mut m = SkirtMeasurements::default();
             read_into(values, m.fields_mut());
-            if id == "tight" {
-                (tight_skirt(&m)?, warnings(&m))
+            let mut ps = if id == "tight" {
+                tight_skirt(&m)?
             } else {
                 let mut o = ALineOptions::default();
                 read_into(values, [("flare", &mut o.flare)]);
                 validate_a_line(&m, &o)?;
-                (a_line_skirt(&m, &o)?, warnings(&m))
+                a_line_skirt(&m, &o)?
+            };
+            let mut depth = 0.0;
+            read_into(values, [("yoke_depth", &mut depth)]);
+            if depth != 0.0 {
+                let max = m.hip_depth - 30.0;
+                if !depth.is_finite() || depth < YOKE_MIN || depth > max {
+                    return Err(fail(
+                        "yoke_depth",
+                        format!(
+                            "ヨークの深さは 0（なし）か {:.0}〜{:.1} cm（腰丈 − 3 cm）にしてください",
+                            YOKE_MIN / 10.0,
+                            max / 10.0
+                        ),
+                    ));
+                }
+                let lift = 2.0 * m.seam_allowance + 50.0;
+                let (f, fy) =
+                    split_yoke(&ps[0], depth, lift, ("FrontYoke", "FRONT YOKE", "前ヨーク"))?;
+                let (b, by) =
+                    split_yoke(&ps[1], depth, lift, ("BackYoke", "BACK YOKE", "後ろヨーク"))?;
+                ps[0] = f;
+                ps[1] = b;
+                ps.extend([fy, by]);
             }
+            (ps, warnings(&m))
         }
         "flare" => {
             let mut m = FlareMeasurements::default();
@@ -1077,6 +1120,7 @@ use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
 use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
 };
+use pattern_core::yoke::{YOKE_MIN, split_yoke};
 
 fn sample_op(v: &Value) -> Res {
     let pts = pts_of(&v["pts"]);
