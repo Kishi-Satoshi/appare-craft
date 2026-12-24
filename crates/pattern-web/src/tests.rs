@@ -1429,3 +1429,53 @@ fn pants_front_fly() {
     );
     assert_eq!(e["field"], "front_fly");
 }
+
+#[test]
+fn pants_waistband_notches_and_loops() {
+    let belt = |d: &Value| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Waistband")
+            .unwrap()
+            .clone()
+    };
+    let len = |b: &Value| {
+        b["paths"][0]["pts"][1][0].as_f64().unwrap() - b["paths"][0]["pts"][0][0].as_f64().unwrap()
+    };
+    for (v, ov) in [
+        (json!({}), 30.0),
+        (json!({"front_fly": 1.0, "belt_loops": 1.0}), 40.0),
+        (
+            json!({"front_tuck": 30.0, "side_pocket": 1.0, "belt_loops": 1.0, "front_fly": 1.0}),
+            40.0,
+        ),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert!(d.get("field").is_none(), "{d}");
+        let (f, b) = (
+            d["fit"]["waist_seam_front"].as_f64().unwrap(),
+            d["fit"]["waist_seam_back"].as_f64().unwrap(),
+        );
+        let bl = belt(&d);
+        assert!((len(&bl) - (2.0 * (f + b) + ov)).abs() < 1e-6);
+        let notches = bl["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count();
+        assert_eq!(notches, 4);
+        let has_loops = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "BeltLoop");
+        assert_eq!(has_loops, v.get("belt_loops").is_some());
+    }
+    let e = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"belt_loops": 1.0, "elastic_waist": 1.0}}),
+    );
+    assert_eq!(e["field"], "belt_loops");
+}

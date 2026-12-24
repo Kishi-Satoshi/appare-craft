@@ -415,7 +415,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "tiers" => "count",
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
-                | "front_fly" => "flag",
+                | "front_fly" | "belt_loops" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -452,6 +452,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
             &[
                 ("front_tuck", 0.0, "前タックの開き（0 でなし）"),
                 ("front_fly", 0.0, "前あき（ファスナー）"),
+                ("belt_loops", 0.0, "ベルト通し（5 本）"),
             ],
             "style",
         ));
@@ -810,6 +811,38 @@ fn draft(v: &Value) -> Res {
                     ));
                 }
                 front_tuck(&mut ps[0], tuck)?;
+            }
+            // ウエストベルトの合印とベルト通し（ゴム入りでないとき）。脇ポケットで切る前に縫い目を測る
+            let (mut fly, mut loops) = (0.0, 0.0);
+            read_into(
+                values,
+                [("front_fly", &mut fly), ("belt_loops", &mut loops)],
+            );
+            if loops >= 0.5 && elastic_on(values) {
+                return Err(fail(
+                    "belt_loops",
+                    "ベルト通しとゴム入りウエストは同時に使えません",
+                ));
+            }
+            if !elastic_on(values) {
+                let (f, b) = (
+                    waist_seam(&ps[0]).ok_or_else(|| fail("", "前パンツのウエストがありません"))?,
+                    waist_seam(&ps[1])
+                        .ok_or_else(|| fail("", "後ろパンツのウエストがありません"))?,
+                );
+                fitv["waist_seam_front"] = json!(f);
+                fitv["waist_seam_back"] = json!(b);
+                let ov = if fly >= 0.5 { 40.0 } else { 30.0 };
+                if let Some(i) = ps.iter().position(|p| p.name == "Waistband") {
+                    ps[i] = rebuild_waistband(&ps[i], f, b, ov, 2.0 * m.belt_width, loops >= 0.5);
+                    if loops >= 0.5 {
+                        let c = geom::contour(&ps[i], Role::AllowanceBase, geom::PER);
+                        let xr = c.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+                        let yb = c.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+                        let strip = belt_loop_strip(m.belt_width, m.seam_allowance, xr + 100.0, yb);
+                        ps.push(strip);
+                    }
+                }
             }
             if sp >= 0.5 {
                 let (mut bag, mut facing) = side_pocket(&mut ps[0])?;
@@ -1475,6 +1508,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
     curves
 }
 
+use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam};
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::bodice_block_opening;
 use pattern_core::dress::{DressSkirt, dress_skirts};
