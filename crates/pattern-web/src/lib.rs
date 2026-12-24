@@ -228,6 +228,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "sweep" => "deg",
                 "gather" | "tier_gather" => "ratio",
                 "tiers" => "count",
+                "facing_combined" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -286,6 +287,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
                 "facing",
             ));
+            if id == "bodice" {
+                f.extend(fields_json(
+                    &[("facing_combined", 0.0, "衿ぐりと袖ぐりの見返しを一枚にする")],
+                    "facing",
+                ));
+            }
         }
     }
     f
@@ -507,9 +514,26 @@ fn draft(v: &Value) -> Res {
                 .map(|q| q.1)
                 .fold(0.0, f64::min);
             let back_dx = back.outside.0 + 100.0;
-            pieces.extend(neck_facings(&m, fw, narrow, back_dx, low - seam - 150.0)?);
+            // 袖なしで一枚見返しにするときは、衿ぐり・袖ぐりの見返しの代わりに作る（0.5 以上を「する」とみなす）
+            let mut comb = 0.0;
+            if id == "bodice" {
+                read_into(values, [("facing_combined", &mut comb)]);
+            }
+            let combined = comb >= 0.5;
+            if combined {
+                pieces.extend(all_in_one_facings(
+                    &m,
+                    fw,
+                    narrow,
+                    &front,
+                    &back,
+                    low - seam - 150.0,
+                )?);
+            } else {
+                pieces.extend(neck_facings(&m, fw, narrow, back_dx, low - seam - 150.0)?);
+            }
             // 袖なし（身頃原型）は袖ぐりの見返しも、衿ぐりの見返しの下に置く
-            if id == "bodice" && fw > 0.0 {
+            if id == "bodice" && fw > 0.0 && !combined {
                 let low = pieces
                     .iter()
                     .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
@@ -822,6 +846,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::bodice_block_sleeveless;
+use pattern_core::facing::all_in_one_facings;
 
 fn sample_op(v: &Value) -> Res {
     let pts = pts_of(&v["pts"]);

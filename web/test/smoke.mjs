@@ -133,6 +133,8 @@ const tipX = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontB
 const tx0 = await tipX();
 await p.fill("#f-shoulder_narrow", "2"); await p.press("#f-shoulder_narrow", "Tab"); await p.waitForTimeout(200);
 check((await tipX()) < tx0 - 15 && (await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontArmFacing"))), "袖なしの肩を狭める");
+await p.check("#f-facing_combined"); await p.waitForTimeout(250);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontAllFacing") && !__cad.state.geo.parts.some((q) => q.name === "FrontArmFacing")), "一枚見返し");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

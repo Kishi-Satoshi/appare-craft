@@ -135,7 +135,7 @@ function readValues() {
   for (const f of G().fields) {
     const el = $("f-" + f.name);
     el.removeAttribute("aria-invalid");
-    const v = parseFloat(el.value);
+    const v = el.type === "checkbox" ? (el.checked ? 1 : 0) : parseFloat(el.value);
     if (!Number.isFinite(v)) bad = bad || f.name;
     vals[f.name] = v * per(f);
   }
@@ -360,8 +360,9 @@ function patternPane() {
   const vals = state.values[g.id] || {};
   let h = "", grp = null;
   for (const f of g.fields) {
-    if (f.group !== grp) { grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}（cm）</h2>`; }
+    if (f.group !== grp) { grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}${g.fields.some((x) => x.group === grp && x.unit === "mm") ? "（cm）" : ""}</h2>`; }
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
+    if (f.unit === "flag") { h += `<label class="chk"><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="checkbox" ${v >= 0.5 ? "checked" : ""}>${esc(f.ja)}</label>`; continue; }
     const u = f.unit && f.unit !== "mm" ? `（${unitJa(f)}）` : "";
     h += `<label class="row"><span>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${unitStep(f)}" value="${+(v / per(f)).toFixed(2)}"></label>`;
   }

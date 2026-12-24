@@ -814,3 +814,46 @@ fn shoulder_narrow_for_sleeveless_and_facing_limit() {
     );
     assert_eq!(tip(&s0, "FrontBodice"), tip(&s1, "FrontBodice"));
 }
+
+#[test]
+fn combined_facing_replaces_neck_and_armhole_facings() {
+    let names = |vals: Value| {
+        let d = call_json(json!({"op": "draft", "garment": "bodice", "values": vals}));
+        assert!(d.get("field").is_none(), "{d}");
+        let n: Vec<String> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect();
+        (n, d["warnings"].clone())
+    };
+    let (a, _) = names(json!({}));
+    assert!(a.iter().any(|n| n == "FrontArmFacing") && a.iter().any(|n| n == "FrontFacing"));
+    let (b, w) = names(json!({"facing_combined": 1.0, "shoulder_narrow": 25.0}));
+    assert!(b.iter().any(|n| n == "FrontAllFacing") && b.iter().any(|n| n == "BackAllFacing"));
+    assert!(
+        !b.iter()
+            .any(|n| n.ends_with("ArmFacing") || n == "FrontFacing")
+    );
+    assert!(
+        w.as_array()
+            .unwrap()
+            .iter()
+            .all(|x| x["field"] != "facing_width")
+    );
+    let m = call_json(json!({"op": "meta"}));
+    let has = |id: &str| {
+        m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id)
+            .unwrap()["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "facing_combined" && f["unit"] == "flag")
+    };
+    assert!(has("bodice") && !has("bodice_sleeve"));
+}

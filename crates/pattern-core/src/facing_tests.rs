@@ -233,3 +233,72 @@ fn shoulder_overlap_is_reported() {
     assert!(!facings_overlap_on_shoulder(&mm, 0.0, 0.0));
     assert_eq!(crate::marker::cut_counts("FrontArmFacing"), (2, true));
 }
+
+#[test]
+fn all_in_one_facing_stays_inside_for_many_bodies() {
+    use crate::bodice::bodice_block_sleeveless;
+    let mut made = 0;
+    let mut refused = 0;
+    for (bust, waist) in [(800.0, 610.0), (830.0, 640.0), (860.0, 670.0)] {
+        for sw in [360.0, 380.0, 400.0] {
+            let mm = BodiceMeasurements {
+                bust,
+                waist,
+                shoulder_width: sw,
+                ..Default::default()
+            };
+            for narrow in [0.0, 15.0, 30.0] {
+                for raise in [-30.0, 0.0, 30.0] {
+                    let Ok(body) = bodice_block_sleeveless(&mm, raise, narrow) else {
+                        continue;
+                    };
+                    for w in [30.0, 40.0, 50.0, 60.0, 70.0, 80.0] {
+                        if validate_facing(&mm, w, narrow).is_err() {
+                            continue;
+                        }
+                        match all_in_one_facings(&mm, w, narrow, &body[0], &body[1], -400.0) {
+                            Ok(f) => {
+                                assert_eq!(f.len(), 2);
+                                for p in &f {
+                                    let c = geom::contour(p, Role::Stitch, geom::PER);
+                                    assert!(
+                                        !geom::self_intersects(&c),
+                                        "{} w {w} n {narrow} r {raise}",
+                                        p.name
+                                    );
+                                    assert!(geom::signed_area(&c).abs() > 1000.0);
+                                    // 外側の衿ぐり・袖ぐりは身頃と同じ長さ
+                                    let len = |q: &Piece, i: usize| {
+                                        geom::length(&geom::sample(&q.paths[i], 60))
+                                    };
+                                    let b = if p.name.starts_with("Front") {
+                                        &body[0]
+                                    } else {
+                                        &body[1]
+                                    };
+                                    assert!((len(p, 1) - len(b, 1)).abs() < 1e-6);
+                                    assert!((len(p, 3) - len(b, 3)).abs() < 1e-6);
+                                    match &p.paths[5].curve {
+                                        Curve::Spline { pts } => assert_eq!(pts.len(), 9),
+                                        _ => panic!(),
+                                    }
+                                }
+                                made += 1;
+                            }
+                            Err(e) => {
+                                assert_eq!(e.0, "facing_width");
+                                refused += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("made {made} refused {refused}");
+    assert!(made > 200, "made {made} refused {refused}");
+    // 既定の寸法と幅では作れる
+    let mm = BodiceMeasurements::default();
+    let body = bodice_block_sleeveless(&mm, 15.0, 20.0).unwrap();
+    assert!(all_in_one_facings(&mm, 50.0, 20.0, &body[0], &body[1], -400.0).is_ok());
+}
