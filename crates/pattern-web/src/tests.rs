@@ -765,3 +765,52 @@ fn armhole_raise_only_for_sleeveless() {
             .any(|x| x["field"] == "armhole_raise")
     );
 }
+
+#[test]
+fn shoulder_narrow_for_sleeveless_and_facing_limit() {
+    let d = |vals: Value| call_json(json!({"op": "draft", "garment": "bodice", "values": vals}));
+    let tip = |r: &Value, name: &str| {
+        let p = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone();
+        p["paths"][2]["pts"][1].clone()
+    };
+    let a = d(json!({}));
+    let b = d(json!({"shoulder_narrow": 20.0}));
+    assert_ne!(tip(&a, "FrontBodice"), tip(&b, "FrontBodice"));
+    assert!(b.get("field").is_none(), "{b}");
+    // 袖ぐりの見返しは狭めた肩先から（肩の線の長さ = 肩先の点から）
+    let fa = b["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "FrontArmFacing")
+        .unwrap()
+        .clone();
+    assert!(fa["paths"].as_array().unwrap().len() > 2);
+    // 見返し幅の上限は狭めた肩線で決まる: 既定で通る幅が、肩を狭めると通らない
+    let w = 80.0; // 肩幅 34 cm で肩線約 105 mm: 狭める前は通り、3 cm 狭めると通らない
+    assert!(
+        d(json!({"facing_width": w, "shoulder_width": 340.0}))
+            .get("field")
+            .is_none()
+    );
+    assert_eq!(
+        d(json!({"facing_width": w, "shoulder_width": 340.0, "shoulder_narrow": 30.0}))["field"],
+        "facing_width"
+    );
+    assert_eq!(
+        d(json!({"shoulder_narrow": 31.0}))["field"],
+        "shoulder_narrow"
+    );
+    // 袖つきでは無視
+    let s0 = call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": {}}));
+    let s1 = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"shoulder_narrow": 20.0}}),
+    );
+    assert_eq!(tip(&s0, "FrontBodice"), tip(&s1, "FrontBodice"));
+}

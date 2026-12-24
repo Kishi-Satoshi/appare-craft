@@ -240,6 +240,8 @@ struct Vars {
     drop: Expr,
     /// 脇を上げる量（袖なし用。0 で原型のまま）
     raise: f64,
+    /// 肩を狭める量（袖なし用。0 で原型のまま）
+    narrow: f64,
 }
 
 impl Vars {
@@ -258,6 +260,7 @@ impl Vars {
             wq: (p("waist", m.waist) + p("waist_ease", m.waist_ease)).scale(0.25),
             drop: bust.scale(1.0 / 40.0),
             raise: 0.0,
+            narrow: 0.0,
         }
     }
 }
@@ -282,6 +285,7 @@ fn shoulder(v: &Vars, front: bool) -> ((Expr, Expr), (Expr, Expr)) {
             (v.half_sw.clone() - v.n.clone()).scale((1.0 + BACK_SLOPE * BACK_SLOPE).sqrt());
         let span = (back_len - Expr::mm(SHOULDER_EASE))
             .scale(1.0 / (1.0 + FRONT_SLOPE * FRONT_SLOPE).sqrt());
+        let span = span - Expr::mm(v.narrow / (1.0 + FRONT_SLOPE * FRONT_SLOPE).sqrt());
         let sp = (
             snp.0.clone() + span.clone(),
             snp.1.clone() - span.scale(FRONT_SLOPE),
@@ -289,9 +293,10 @@ fn shoulder(v: &Vars, front: bool) -> ((Expr, Expr), (Expr, Expr)) {
         (snp, sp)
     } else {
         let snp = (v.n.clone(), v.bl.clone() + v.r.clone());
+        let run = v.half_sw.clone() - Expr::mm(v.narrow / (1.0 + BACK_SLOPE * BACK_SLOPE).sqrt());
         let sp = (
-            v.half_sw.clone(),
-            snp.1.clone() - (v.half_sw.clone() - v.n.clone()).scale(BACK_SLOPE),
+            run.clone(),
+            snp.1.clone() - (run - v.n.clone()).scale(BACK_SLOPE),
         );
         (snp, sp)
     }
@@ -302,8 +307,13 @@ fn armhole(v: &Vars, front: bool) -> [(Expr, Expr); 4] {
     let (_, sp) = shoulder(v, front);
     let width = piece_width(v, front);
     let cross_x = v.half_sw.clone() - Expr::mm(if front { 30.0 } else { 15.0 });
+    // 肩を狭めたときは背幅（胸幅）の点を半分だけ内へ。高さは（狭めた）肩先と脇の中ほど
     let cross = (
-        cross_x.clone(),
+        if v.narrow == 0.0 {
+            cross_x.clone()
+        } else {
+            cross_x.clone() - Expr::mm(v.narrow / 2.0)
+        },
         v.yc.clone() + (sp.1.clone() - v.yc.clone()).scale(0.5),
     );
     let under = (
@@ -490,6 +500,45 @@ pub const ARMHOLE_RAISE_MAX: f64 = 30.0;
 /// 袖なし用に脇を `raise` mm 上げた（マイナスで下げた）身頃原型。袖ぐりの「脇の手前」の点は背幅（胸幅）の点より
 /// 10 mm 以上下に残す。
 pub fn validate_raise(m: &BodiceMeasurements, raise: f64) -> Result<(), (String, String)> {
+    validate_sleeveless(m, raise, 0.0)
+}
+
+/// 肩を狭める量の上限（mm）。
+pub const SHOULDER_NARROW_MAX: f64 = 30.0;
+
+/// 袖なしの調整（脇を上げる量、肩を狭める量）を確かめる。
+pub fn validate_sleeveless(
+    m: &BodiceMeasurements,
+    raise: f64,
+    narrow: f64,
+) -> Result<(), (String, String)> {
+    if !narrow.is_finite() || !(0.0..=SHOULDER_NARROW_MAX).contains(&narrow) {
+        return Err(err(
+            "shoulder_narrow",
+            format!("0〜{:.0} cm にしてください", SHOULDER_NARROW_MAX / 10.0),
+        ));
+    }
+    if narrow > 0.0 {
+        for front in [true, false] {
+            let mut v = Vars::new(m);
+            v.narrow = narrow;
+            let (snp, sp) = shoulder(&v, front);
+            let len = (sp.0.value - snp.0.value).hypot(sp.1.value - snp.1.value);
+            if len < 60.0 {
+                return Err(err(
+                    "shoulder_narrow",
+                    "狭めた後の肩線が 6 cm より短くなります",
+                ));
+            }
+            let [sp, cross, _, _] = armhole(&v, front);
+            if sp.0.value <= cross.0.value {
+                return Err(err(
+                    "shoulder_narrow",
+                    "肩先が背幅（胸幅）の点より内側になります",
+                ));
+            }
+        }
+    }
     if !raise.is_finite() || raise.abs() > ARMHOLE_RAISE_MAX {
         return Err(err(
             "armhole_raise",
@@ -502,6 +551,7 @@ pub fn validate_raise(m: &BodiceMeasurements, raise: f64) -> Result<(), (String,
     for front in [true, false] {
         let mut v = Vars::new(m);
         v.raise = raise;
+        v.narrow = narrow;
         let [_, cross, under, _] = armhole(&v, front);
         if under.1.value > cross.1.value - 10.0 {
             return Err(err(
@@ -517,10 +567,20 @@ pub fn bodice_block_raised(
     m: &BodiceMeasurements,
     raise: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
+    bodice_block_sleeveless(m, raise, 0.0)
+}
+
+/// 袖なし用の身頃原型: 脇を `raise` mm 上げ、肩先を肩線に沿って `narrow` mm 首の側へ入れる。
+pub fn bodice_block_sleeveless(
+    m: &BodiceMeasurements,
+    raise: f64,
+    narrow: f64,
+) -> Result<Vec<Piece>, (String, String)> {
     validate_bodice(m)?;
-    validate_raise(m, raise)?;
+    validate_sleeveless(m, raise, narrow)?;
     let mut v = Vars::new(m);
     v.raise = raise;
+    v.narrow = narrow;
     let front = piece(&v, true, &Expr::mm(0.0));
     let dx = v.q.clone() + Expr::mm(5.0) + Expr::mm(100.0);
     let back = piece(&v, false, &dx);
