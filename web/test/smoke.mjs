@@ -1,0 +1,109 @@
+// ブラウザ版の一通りの確認（Playwright）。使い方: ./web/build.sh のあと node web/test/smoke.mjs
+// 全アイテムの描画、線の選択、縫い代、合印、保存→新規→開く、元に戻す、グレーディング、PDF/DXF/用尺。
+import { createRequire } from "node:module";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+const page_url = new URL("../dist/index.html", import.meta.url).href;
+const tmp = mkdtempSync(join(tmpdir(), "cad-"));
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failed++; };
+
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1366, height: 820 }, acceptDownloads: true });
+const p = await ctx.newPage();
+const errs = [];
+p.on("pageerror", (e) => errs.push(e.message));
+p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
+await p.goto(page_url);
+await p.waitForSelector("rect[data-h]");
+const box = await p.$eval("#cv", (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; });
+const st = (f) => p.evaluate(f);
+// 区間の中で、編集点からいちばん離れた位置（画面座標）
+const segPt = (piece, ci, si) => p.evaluate(([piece, ci, si]) => {
+  const s0 = __cad.state, pp = s0.geo.parts.find((q) => q.name === piece), s = pp.curves[ci].segs[si].pts;
+  const hs = s0.geo.parts.flatMap((q) => q.handles.map((h) => h.pos));
+  let best = null, bd = -1;
+  for (let i = 0; i < s.length - 1; i++) {
+    const q = [(s[i][0] + s[i + 1][0]) / 2, (s[i][1] + s[i + 1][1]) / 2];
+    const d = Math.min(...hs.map((h) => Math.hypot(h[0] - q[0], h[1] - q[1])));
+    if (d > bd) { bd = d; best = q; }
+  }
+  return __cad.toScreen(best);
+}, [piece, ci, si]);
+const click = async (xy, mod) => {
+  if (mod) await p.keyboard.down(mod);
+  await p.mouse.click(box[0] + xy[0], box[1] + xy[1]);
+  if (mod) await p.keyboard.up(mod);
+  await p.waitForTimeout(80);
+};
+const showPat = () => p.click("[data-tab=pat]");
+
+// 全アイテム
+const ids = await st(() => __cad.state.meta.garments.map((g) => g.id));
+for (const id of ids) {
+  await showPat(); await p.selectOption("#garment", id); await p.waitForTimeout(150);
+  const n = await st(() => __cad.state.geo.parts.length);
+  check(n > 1 && !(await p.$eval("#perr", (e) => e.classList.contains("err"))), `${id}: ${n} パーツ`);
+}
+await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(150);
+const cut0 = await st(() => JSON.stringify(__cad.state.geo.parts[0].cut));
+
+// 線の選択と縫い代
+await click(await segPt("FrontSkirt", 1, 0));
+check(await st(() => __cad.state.sel && __cad.state.sel.kind === "line"), "線を選べる");
+await p.fill("#seamv", "2"); await p.press("#seamv", "Tab"); await p.waitForTimeout(150);
+check(await st(() => Math.abs(__cad.state.geo.parts[0].curves[1].segs[0].allow - 20) < 0.5), "縫い代 2 cm");
+
+// 合印ツール
+await p.click('[data-tool="notch"]');
+await click(await segPt("FrontSkirt", 1, 0));
+check(await st(() => __cad.state.geo.parts[0].userNotch.length === 1), "合印を足す");
+const nline = await st(() => __cad.state.geo.parts[0].userNotch[0].line);
+check(await st(() => { const u = __cad.state.geo.parts[0].userNotch[0]; const q = u.line[1]; const poly = __cad.state.geo.parts[0].stitch; let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < a[0] + ((q[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0])) c = !c; } return c; }), "合印は内側向き");
+const draftNotch = await st(() => __cad.state.geo.parts[0].notch.length);
+const pos = await st(() => __cad.toScreen(__cad.state.geo.parts[0].userNotch[0].pos));
+await click(pos);
+check(await st(() => __cad.state.geo.parts[0].userNotch.length === 0 && __cad.state.geo.parts[0].notch.length) === draftNotch, "合印を消す（製図式の合印は残る）");
+await p.keyboard.press("Control+z"); await p.waitForTimeout(150);
+check(await st(() => __cad.state.geo.parts[0].userNotch.length === 1), "元に戻すで合印が戻る");
+// 相手の線へ写す
+await p.click('[data-tool="select"]');
+await click(await segPt("FrontSkirt", 1, 0));
+await click(await segPt("BackSkirt", 1, 0), "Alt");
+await p.click("#ncopy0"); await p.waitForTimeout(150);
+check(await st(() => __cad.state.geo.parts[1].userNotch.length === 1), "相手の線へ写す");
+
+// 保存 → 新規 → 開く
+const [ds] = await Promise.all([p.waitForEvent("download"), p.click("#save")]);
+const file = join(tmp, "proj.json"); await ds.saveAs(file);
+const doc = JSON.parse(readFileSync(file, "utf8"));
+check(doc.notches && doc.notches.tight.length === 2 && doc.seams.tight, "作業ファイルに合印と縫い代");
+await p.click("#new"); await p.waitForTimeout(200);
+check(await st(() => JSON.stringify(__cad.state.geo.parts[0].cut)) === cut0, "新規で最初に戻る");
+await p.setInputFiles("#file", file); await p.waitForTimeout(300);
+check(await st(() => __cad.state.geo.parts[0].userNotch.length === 1 && __cad.state.geo.parts[1].userNotch.length === 1), "開くで合印が戻る");
+
+// グレーディングとネスト図
+await p.click("#grade"); await p.waitForTimeout(300);
+check(await st(() => __cad.state.grades.every((g) => g.parts && g.parts[0].userNotch.length === 1)), "グレーディングの全号に合印");
+await click(await segPt("FrontSkirt", 0, 1));
+await p.click("[data-tab=prop]");
+const [dn] = await Promise.all([p.waitForEvent("download"), p.click("#nestpdf")]);
+check(dn.suggestedFilename().endsWith(".pdf"), "ネスト図 PDF");
+await p.click("#grade");
+
+// 出力
+const [dd] = await Promise.all([p.waitForEvent("download"), p.click("text=DXF")]);
+const dxf = join(tmp, "x.dxf"); await dd.saveAs(dxf);
+check(readFileSync(dxf, "utf8").includes("NOTCH"), "DXF に合印");
+const [dp] = await Promise.all([p.waitForEvent("download"), p.click("text=PDF（実寸）")]);
+check(dp.suggestedFilename().endsWith(".pdf"), "PDF");
+await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(150);
+check(/m/.test(await p.textContent("#mkres")), "用尺");
+
+check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
+await b.close();
+process.exit(failed ? 1 : 0);
