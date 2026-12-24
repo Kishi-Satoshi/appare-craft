@@ -405,6 +405,32 @@ function sleevePreset(kind) {
   if (redraft()) msg(`${SLEEVE_PRESETS.find((p) => p[0] === kind)[1]}にしました（袖丈 ${cm1(r5(len))} cm、${note}）。元に戻すで戻せます。`);
 }
 
+// ---- パンツ丈・裾幅の型（フル・クロップド・ワイド） ----
+const PANTS_PRESETS = [["full", "フル"], ["crop", "クロップド"], ["wide", "ワイド"]];
+function pantsPreset(kind) {
+  const g = G(), fl = (n) => g.fields.find((f) => f.name === n);
+  const fL = fl("length"), fH = fl("hem_width"), fC = fl("crotch_depth");
+  if (!fL || !fH || !fC) return;
+  const r5 = (v) => Math.round(v / 5) * 5;
+  const crotch = (parseFloat($("f-crotch_depth").value) || 0) * per(fC);
+  snapshot();
+  let note;
+  if (kind === "full") {
+    $("f-length").value = fL.default / per(fL); $("f-hem_width").value = fH.default / per(fH);
+    note = `パンツ丈 ${cm1(fL.default)} cm、裾幅 ${cm1(fH.default)} cm`;
+  } else if (kind === "crop") {
+    // 股上から既定の丈までの 8 割（くるぶしの上）。裾幅はそのまま
+    const len = r5(crotch + 0.8 * (fL.default - crotch));
+    $("f-length").value = len / per(fL);
+    note = `パンツ丈 ${cm1(len)} cm`;
+  } else {
+    // 丈はそのまま、裾幅だけ広げる
+    $("f-hem_width").value = 640 / per(fH);
+    note = "裾幅 64 cm";
+  }
+  if (redraft()) msg(`${PANTS_PRESETS.find((p) => p[0] === kind)[1]}にしました（${note}）。元に戻すで戻せます。`);
+}
+
 // ---- パネル ----
 function patternPane() {
   const g = G();
@@ -415,6 +441,7 @@ function patternPane() {
   for (const f of g.fields) {
     if (f.group !== grp) {
       grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}${g.fields.some((x) => x.group === grp && x.unit === "mm") ? "（cm）" : ""}</h2>`;
+      if (grp === "body" && g.id === "pants") h += `<div class="presets" role="group" aria-label="パンツの型">${PANTS_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-ppreset="${k}">${ja}</button>`).join("")}</div>`;
       if (grp === "sleeve") h += `<div class="presets" role="group" aria-label="袖丈の型">${SLEEVE_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-preset="${k}">${ja}</button>`).join("")}</div>`;
     }
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
@@ -983,7 +1010,10 @@ $("garment").addEventListener("change", () => {
   patternPane(); redraft(); fit(); markPane();
 });
 $("size").addEventListener("change", () => { state.size[state.garment] = $("size").value; applySize($("size").value); redraft(); });
-$("fields").addEventListener("click", (e) => { const b = e.target.closest("[data-preset]"); if (b) sleevePreset(b.dataset.preset); });
+$("fields").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-preset]"); if (b) sleevePreset(b.dataset.preset);
+  const pb = e.target.closest("[data-ppreset]"); if (pb) pantsPreset(pb.dataset.ppreset);
+});
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
   if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");

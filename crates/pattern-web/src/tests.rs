@@ -1259,3 +1259,36 @@ fn dress_flared_skirt() {
     let e = call_json(json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": 190.0}}));
     assert_eq!(e["field"], "skirt_flare");
 }
+
+#[test]
+fn wide_pants_hem() {
+    let d = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"hem_width": 700.0, "side_pocket": 1.0}}),
+    );
+    assert!(d.get("field").is_none(), "{d}");
+    let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+    assert!(r.get("field").is_none(), "{r}");
+    // 前後のパンツの裁ち線が重ならない
+    let xs = |n: &str| {
+        let p = r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        let c = p["cut"].as_array().unwrap();
+        let v: Vec<f64> = c.iter().map(|q| q[0].as_f64().unwrap()).collect();
+        (
+            v.iter().cloned().fold(f64::MAX, f64::min),
+            v.iter().cloned().fold(f64::MIN, f64::max),
+        )
+    };
+    assert!(
+        xs("FrontPants").1 < xs("BackPants").0,
+        "{:?} {:?}",
+        xs("FrontPants"),
+        xs("BackPants")
+    );
+    let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"hem_width": 810.0}}));
+    assert_eq!(e["field"], "hem_width");
+}
