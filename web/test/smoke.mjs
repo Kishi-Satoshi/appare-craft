@@ -175,6 +175,8 @@ check(await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketBag")) 
 await p.uncheck("#f-side_pocket"); await p.waitForTimeout(250);
 await p.selectOption("#garment", "dress"); await p.waitForTimeout(300);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "DressBackSkirt")) && (await p.textContent("#perr")) === "", "ワンピース");
+await p.fill("#f-skirt_flare", "15"); await p.press("#f-skirt_flare", "Tab"); await p.waitForTimeout(250);
+check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.find((q) => q.name === "DressBackSkirt").curves.length === 4), "裾広がりのスカート");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

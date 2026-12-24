@@ -553,8 +553,10 @@ function checks() {
   // ワンピース: スカートの上辺 ÷ 身頃のウエストの縫い目
   const dfs = by("DressFrontSkirt"), dbs = by("DressBackSkirt"), fit = (state.draft && state.draft.fit) || {};
   if (dfs && dbs && fit.waist_seam_front && fit.waist_seam_back) {
-    out.push(["前スカートのギャザー分量", edge(dfs, 2) / (2 * fit.waist_seam_front), null, "前スカートの上辺 ÷ 前身頃のウエスト（左右）", "ratio"]);
-    out.push(["後ろスカートのギャザー分量", edge(dbs, 2) / fit.waist_seam_back, null, "後ろスカートの上辺 ÷ 後ろ身頃のウエスト（半身）", "ratio"]);
+    // 長方形は閉じた 1 本（下・右・上・左）、裾広がりは 裾・脇・上辺・中心 の 4 本
+    const topOf = (p) => (p.curves.length === 1 ? edge(p, 2) : p.curves[2].len);
+    out.push(["前スカートのギャザー分量", topOf(dfs) / (2 * fit.waist_seam_front), null, "前スカートの上辺 ÷ 前身頃のウエスト（左右）", "ratio"]);
+    out.push(["後ろスカートのギャザー分量", topOf(dbs) / fit.waist_seam_back, null, "後ろスカートの上辺 ÷ 後ろ身頃のウエスト（半身）", "ratio"]);
   }
   if (fb && bb && sl) {
     const arm = curve(fb, 4) + curve(bb, 4), cap = curve(sl, 7);
@@ -985,6 +987,7 @@ $("fields").addEventListener("click", (e) => { const b = e.target.closest("[data
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
   if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "skirt_flare") shapeToggled("skirt_flare", ["DressFrontSkirt", "DressBackSkirt"], "スカート");
   if (e.target.dataset.f === "side_pocket") shapeToggled("side_pocket", ["FrontPants"], "脇");
   if (e.target.dataset.f === "elastic_waist") shapeToggled("elastic_waist", ["FrontPants", "BackPants"], "ウエスト");
   if (e.target.dataset.f === "slit_length") shapeToggled("slit_length", ["BackSkirt"], "後ろ中心");

@@ -447,6 +447,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ("skirt_length", s.length, "スカート丈"),
                         ("skirt_gather", s.gather, "スカートのギャザー分量"),
                         ("skirt_hem", s.hem, "スカートの裾の折り代"),
+                        (
+                            "skirt_flare",
+                            s.flare,
+                            "スカートの裾の広がり（脇で片側、0 で長方形）",
+                        ),
                     ],
                     "skirt",
                 ));
@@ -1027,6 +1032,7 @@ fn draft(v: &Value) -> Res {
                     ("skirt_length", &mut s.length),
                     ("skirt_gather", &mut s.gather),
                     ("skirt_hem", &mut s.hem),
+                    ("skirt_flare", &mut s.flare),
                 ],
             );
             let (fh, bh) = waist_seams(&pieces)?;
@@ -1038,10 +1044,10 @@ fn draft(v: &Value) -> Res {
                 .map(|q| q.1)
                 .fold(0.0, f64::min);
             let sk = dress_skirts(&s, seam, fh, bh, low - 2.0 * seam - 150.0)?;
-            if 2.0 * fh * s.gather > 1080.0 {
+            if 2.0 * fh * s.gather + 2.0 * s.flare > 1080.0 {
                 warns.push(fail(
                     "skirt_gather",
-                    "前スカートの幅が 108 cm（110 cm 幅の布の使える幅）を超えます。ギャザー分量を小さくするか、前中心で切ってください",
+                    "前スカートの幅（裾の広がりを含む）が 108 cm（110 cm 幅の布の使える幅）を超えます。ギャザー分量か広がりを小さくするか、前中心で切ってください",
                 ));
             }
             pieces.extend(sk);
