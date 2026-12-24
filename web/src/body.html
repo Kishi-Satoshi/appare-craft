@@ -2,11 +2,17 @@
 <div id="app">
   <div id="top">
     <h1>型紙CAD</h1><span class="badge" title="製図の式・係数・サイズ表は仮の値で、パタンナーの確認を受けていません">試作・仮の式</span>
+    <button class="tb" id="new" title="新しい型紙（元に戻すで戻せます）">新規</button>
+    <button class="tb" id="open" title="保存した作業ファイル（.json）を開く">開く</button>
+    <button class="tb" id="save" title="作業をファイル（.json）に保存">保存</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+    <div class="sep"></div>
     <button class="tb" id="undo" title="元に戻す (Ctrl+Z)">↶<span>元に戻す</span></button>
     <button class="tb" id="redo" title="やり直す (Ctrl+Shift+Z)">↷<span>やり直す</span></button>
     <button class="tb" id="reset" title="点の編集をすべて取り消す">編集をリセット</button>
     <div class="sep"></div>
     <button class="tb" id="fit" title="全体表示 (F)">⤢<span>全体表示</span></button>
+    <button class="tb" id="grade" aria-pressed="false" title="7・9・11 号を重ねて表示 (G)">グレーディング</button>
     <div class="sep"></div>
     <button class="tb" id="svgsave">SVG</button>
     <button class="tb" id="dxfsave">DXF</button>
@@ -19,6 +25,7 @@
   </nav>
   <div id="wrap">
     <svg id="cv" role="img" aria-label="作図エリア"></svg>
+    <div id="glegend" hidden></div>
     <div id="loading">製図の計算を読み込んでいます…</div>
     <div id="zoom"><button class="tb" id="zin" title="拡大" aria-label="拡大">＋</button><button class="tb" id="zout" title="縮小" aria-label="縮小">－</button></div>
   </div>
