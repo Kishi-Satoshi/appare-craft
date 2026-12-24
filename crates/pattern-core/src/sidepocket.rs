@@ -115,12 +115,35 @@ pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
         .iter()
         .find(|p| p.role == Role::Dart && geom::control_points(p).len() == 3)
         .map(geom::control_points);
-    let (leg, dw) = match &dart {
-        Some(d) => {
+    // ダーツが無ければタック（前タック: 上の点がウエスト線上にある縦の点線 2 本）を探す
+    let on_waist = |q: P| {
+        let (a, b) = (waist_cp[0], waist_cp[2]);
+        let y = a.1 + (b.1 - a.1) * (q.0 - a.0) / (b.0 - a.0);
+        (q.1 - y).abs() < 0.5
+    };
+    let tuck: Vec<Vec<P>> = if dart.is_none() {
+        front
+            .paths
+            .iter()
+            .filter(|p| p.role == Role::Dart)
+            .map(geom::control_points)
+            .filter(|d| d.len() == 2 && (d[0].0 - d[1].0).abs() < 1e-6 && on_waist(d[0]))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let tuck = (tuck.len() == 2).then_some(tuck);
+    let (leg, dw) = match (&dart, &tuck) {
+        (Some(d), _) => {
             let a = if d[0].0 > d[2].0 { d[0] } else { d[2] };
             (dist(ws, a), dist(d[0], d[2]))
         }
-        None => (f64::INFINITY, 0.0),
+        (None, Some(t)) => {
+            let (a, b) = (t[0][0], t[1][0]);
+            let side_leg = if a.0 > b.0 { a } else { b };
+            (dist(ws, side_leg), dist(a, b))
+        }
+        (None, None) => (f64::INFINITY, 0.0),
     };
     let w2 = 70.0_f64.min(leg - 10.0);
     let w3 = if 130.0 > leg - 10.0 {
@@ -128,7 +151,7 @@ pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
     } else {
         130.0
     };
-    if w2 < MOUTH_W + 20.0 || w3 > wlen - 20.0 {
+    if w2 < MOUTH_W + 15.0 || w3 > wlen - 15.0 {
         return Err(bad("ウエストが狭くて脇ポケットを付けられません"));
     }
     let cut_side = |s: f64| {
@@ -197,6 +220,14 @@ pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
     mouth(&mut bp);
     if let Some(d) = &dart {
         bp.push(poly(Role::Dart, d));
+    }
+    // タックの印も袋布に写す（前と一緒にたたむ）
+    if let Some(t) = &tuck {
+        for l in t {
+            let y = l[0].1;
+            bp.push(poly(Role::Notch, &[(l[0].0, y - 0.1), (l[0].0, y - 5.1)]));
+            bp.push(poly(Role::Dart, l));
+        }
     }
     let gx = 0.5 * (pw3.0 + s3.0);
     bp.push(poly(Role::Grain, &[(gx, b.1 + 25.0), (gx, ws.1 - 40.0)]));

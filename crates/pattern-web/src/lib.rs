@@ -695,12 +695,6 @@ fn draft(v: &Value) -> Res {
                         "前タックとゴム入りウエストは同時に使えません",
                     ));
                 }
-                if sp >= 0.5 {
-                    return Err(fail(
-                        "front_tuck",
-                        "前タックと脇ポケットは、今は同時に使えません",
-                    ));
-                }
                 let mut pw = 0.0;
                 read_into(values, [("pocket_width", &mut pw)]);
                 if pw != 0.0 {
