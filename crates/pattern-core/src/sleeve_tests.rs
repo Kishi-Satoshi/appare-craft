@@ -266,7 +266,7 @@ fn validation_rejects_each_condition() {
     assert_eq!(
         field(
             SleeveOptions {
-                sleeve_length: s.cap_height + 149.0,
+                sleeve_length: s.cap_height + 79.0,
                 ..ok.clone()
             },
             0.0
@@ -277,7 +277,7 @@ fn validation_rejects_each_condition() {
         validate_sleeve(
             &m,
             &SleeveOptions {
-                sleeve_length: s.cap_height + 150.5,
+                sleeve_length: s.cap_height + 80.5,
                 ..ok.clone()
             },
             0.0

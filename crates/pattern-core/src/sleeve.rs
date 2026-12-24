@@ -198,6 +198,9 @@ fn err(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// 製図できない値を、項目名と理由で返す。身頃の採寸値も検証する。
+/// 袖下の長さ（袖丈 − 袖山の高さ）の下限（mm）。短めの半袖まで。
+pub const MIN_UNDERARM: f64 = 80.0;
+
 pub fn validate_sleeve(
     m: &BodiceMeasurements,
     o: &SleeveOptions,
@@ -236,12 +239,12 @@ pub fn validate_sleeve(
             ));
         }
     }
-    let min_len = s.cap_height + 150.0;
+    let min_len = s.cap_height + MIN_UNDERARM;
     if o.sleeve_length.is_nan() || o.sleeve_length < min_len {
         return Err(err(
             "sleeve_length",
             format!(
-                "袖丈は袖山の高さ + 150 = {} mm 以上にしてください",
+                "袖丈は袖山の高さ + 80 = {} mm 以上にしてください",
                 Expr::mm((min_len * 10.0).ceil() / 10.0).text
             ),
         ));
