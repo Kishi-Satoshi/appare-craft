@@ -8,7 +8,6 @@
 use crate::expr::Expr;
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 use crate::sizes::SIZES;
-use crate::skirt::waistband_piece;
 
 /// ギャザースカートの採寸値と設定（mm。`gather`・`tier_gather` は倍率、`tiers` は段数）。
 #[derive(Debug, Clone, PartialEq)]
@@ -262,10 +261,12 @@ pub fn gather_skirt(m: &GatherMeasurements) -> Result<Vec<Piece>, (String, Strin
         }
     }
     let belt_h = 2.0 * m.belt_width;
-    out.push(waistband_piece(
-        Expr::mm(m.waist + m.waist_ease + 30.0),
-        Expr::mm(belt_h),
-        Expr::mm(-(belt_h + extra + gap)),
+    // ベルト: W/8 ごとの合印。1 段目の上端の 1/4・1/2・3/4 と脇に合わせてギャザーを寄せる
+    out.push(crate::belt::even_waistband(
+        m.waist + m.waist_ease,
+        belt_h,
+        -(belt_h + extra + gap),
+        8,
     ));
     Ok(out)
 }

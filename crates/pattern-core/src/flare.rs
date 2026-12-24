@@ -8,7 +8,6 @@
 use crate::expr::Expr;
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 use crate::sizes::SIZES;
-use crate::skirt::waistband_piece;
 
 /// フレアスカートの採寸値と設定（mm、`sweep` だけ度）。
 #[derive(Debug, Clone, PartialEq)]
@@ -209,6 +208,14 @@ pub fn flare_skirt(m: &FlareMeasurements) -> Result<Vec<Piece>, (String, String)
                 closed: false,
             },
         });
+        // 前中心・後ろ中心の合印（ウエストの弧の真ん中から内へ 5 mm）
+        paths.push(Path {
+            role: Role::Notch,
+            curve: Curve::Polyline {
+                pts: vec![fan.at(r + 0.1, 0.0), fan.at(r + 5.1, 0.0)],
+                closed: false,
+            },
+        });
         let mid = (r + big) / 2.0;
         Piece {
             name: name.into(),
@@ -225,10 +232,12 @@ pub fn flare_skirt(m: &FlareMeasurements) -> Result<Vec<Piece>, (String, String)
     let front = mk("FrontFlare", 0.0, "FRONT", "前スカート");
     let back = mk("BackFlare", width + 100.0, "BACK", "後ろスカート");
     let belt_h = 2.0 * m.belt_width;
-    let belt = waistband_piece(
-        Expr::mm(m.waist + m.waist_ease + 30.0),
-        Expr::mm(belt_h),
-        Expr::mm(-(belt_h + m.hem_allowance + 100.0)),
+    // ベルト: 左脇から 前中心・右脇・後ろ中心・左脇 の合印（W/4 ごと）
+    let belt = crate::belt::even_waistband(
+        m.waist + m.waist_ease,
+        belt_h,
+        -(belt_h + m.hem_allowance + 100.0),
+        4,
     );
     Ok(vec![front, back, belt])
 }

@@ -107,6 +107,22 @@ pub fn rebuild_waistband(
     b
 }
 
+/// ベルトの下の辺（y = y0、左端 x = 0）に合印を足す。
+pub fn belt_notches(b: &mut Piece, y0: f64, xs: &[f64]) {
+    for &x in xs {
+        b.paths
+            .push(poly(Role::Notch, &[(x, y0 + 0.1), (x, y0 + 5.1)], false));
+    }
+}
+
+/// ベルトを W を n 等分した位置（k·W/n、k = 1..n）の合印つきで作る。左端は左脇（あき）、右端に持ち出し 30 mm。
+pub fn even_waistband(w: f64, belt_h: f64, y0: f64, n: usize) -> Piece {
+    let mut b = waistband_piece(Expr::mm(w + 30.0), Expr::mm(belt_h), Expr::mm(y0));
+    let xs: Vec<f64> = (1..=n).map(|k| k as f64 * w / n as f64).collect();
+    belt_notches(&mut b, y0, &xs);
+    b
+}
+
 /// ベルト通しの布: 裁ち切りで幅 30 mm × 長さ 本数 ×（ベルト幅 + 25 mm）、三つ折りの点線 2 本と切る位置の合印。
 /// 縫い代を足すと裁ち切りの寸法になるよう、出来上がり線は縫い代の分だけ小さく描く。
 pub fn belt_loop_strip(belt_width: f64, seam: f64, x0: f64, y0: f64) -> Piece {
