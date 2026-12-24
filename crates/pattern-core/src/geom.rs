@@ -202,6 +202,154 @@ pub fn offset(poly: &[P], s: f64) -> Vec<P> {
     remove_loops(out)
 }
 
+/// 線の要素: スプラインは 1 本、折れ線は辺ごと。`(パスの番号（その役割の中で）, 区間の番号, 点列)`。
+pub fn elements(piece: &Piece, role: Role, per: usize) -> Vec<(usize, usize, Vec<P>)> {
+    let mut out = Vec::new();
+    for (ci, p) in piece.paths.iter().filter(|p| p.role == role).enumerate() {
+        match &p.curve {
+            Curve::Spline { .. } => out.push((ci, 0, sample(p, per))),
+            Curve::Polyline { .. } => {
+                for (si, w) in sample(p, per).windows(2).enumerate() {
+                    out.push((ci, si, w.to_vec()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `contour` と同じ点列と、各辺（点 k → k+1）がどの要素（`elements` の番号）から来たか。
+pub fn contour_tagged(piece: &Piece, role: Role, per: usize) -> (Vec<P>, Vec<usize>) {
+    let mut out: Vec<P> = Vec::new();
+    let mut tags: Vec<usize> = Vec::new();
+    let els = elements(piece, role, per);
+    for (e, (_, _, pts)) in els.iter().enumerate() {
+        for q in pts {
+            if out
+                .last()
+                .is_none_or(|l| (l.0 - q.0).hypot(l.1 - q.1) > 1e-6)
+            {
+                if let Some(t) = tags.last_mut() {
+                    *t = e;
+                }
+                out.push(*q);
+                tags.push(e);
+            }
+        }
+    }
+    if out.len() > 1 {
+        let (a, z) = (out[0], out[out.len() - 1]);
+        if (a.0 - z.0).hypot(a.1 - z.1) < 1e-6 {
+            out.pop();
+            tags.pop();
+            if let Some(t) = tags.last_mut() {
+                *t = els.len() - 1;
+            }
+        }
+    }
+    (out, tags)
+}
+
+/// 閉じた輪郭を辺ごとに `d[i]`（辺 i = 点 i → i+1）だけ外へずらす。d が同じ頂点はマイター（`offset` と同じ）、
+/// 違う頂点は 2 本のずらし線の交点、交点が遠すぎるときは段差の 2 点。結果は反時計回り。
+pub fn offset_var(poly: &[P], d: &[f64]) -> Vec<P> {
+    let n = poly.len();
+    if n < 3 || d.len() != n {
+        return poly.to_vec();
+    }
+    let (pts, d): (Vec<P>, Vec<f64>) = if signed_area(poly) < 0.0 {
+        let p: Vec<P> = poly.iter().rev().copied().collect();
+        let dd = (0..n).map(|i| d[(2 * n - 2 - i) % n]).collect();
+        (p, dd)
+    } else {
+        (poly.to_vec(), d.to_vec())
+    };
+    let nrm = |a: P, b: P| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = dx.hypot(dy);
+        let l = if l > 0.0 { l } else { 1.0 };
+        (dy / l, -dx / l)
+    };
+    let mut out = Vec::with_capacity(n + 8);
+    for i in 0..n {
+        let (p0, p1, p2) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+        let (n1, n2) = (nrm(p0, p1), nrm(p1, p2));
+        let (d1, d2) = (d[(i + n - 1) % n], d[i]);
+        if (d1 - d2).abs() < 1e-9 {
+            let (mut mx, mut my) = (n1.0 + n2.0, n1.1 + n2.1);
+            let ml = mx.hypot(my);
+            if ml < 1e-9 {
+                (mx, my) = n1;
+            } else {
+                (mx, my) = (mx / ml, my / ml);
+            }
+            let cos = mx * n1.0 + my * n1.1;
+            let k = (d1 / cos.max(1e-9)).clamp(-4.0 * d1.abs(), 4.0 * d1.abs());
+            out.push((p1.0 + mx * k, p1.1 + my * k));
+            continue;
+        }
+        let det = n1.0 * n2.1 - n1.1 * n2.0;
+        let lim = 4.0 * d1.abs().max(d2.abs());
+        if det.abs() > 1e-9 {
+            let x = ((d1 * n2.1 - d2 * n1.1) / det, (n1.0 * d2 - n2.0 * d1) / det);
+            if x.0.hypot(x.1) <= lim {
+                out.push((p1.0 + x.0, p1.1 + x.1));
+                continue;
+            }
+        }
+        out.push((p1.0 + n1.0 * d1, p1.1 + n1.1 * d1));
+        out.push((p1.0 + n2.0 * d2, p1.1 + n2.1 * d2));
+    }
+    remove_spurs(remove_loops(remove_spurs(out)))
+}
+
+/// 重なった点と、来た道を引き返す点（一直線上の折り返し）を取り除く。
+fn remove_spurs(mut pts: Vec<P>) -> Vec<P> {
+    loop {
+        let n = pts.len();
+        if n < 4 {
+            return pts;
+        }
+        let bad = (0..n).find(|&i| {
+            let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+            let (u, v) = ((b.0 - a.0, b.1 - a.1), (c.0 - b.0, c.1 - b.1));
+            let (lu, lv) = (u.0.hypot(u.1), v.0.hypot(v.1));
+            if lu < 1e-6 || lv < 1e-6 {
+                return true;
+            }
+            let cross = (u.0 * v.1 - u.1 * v.0) / (lu * lv);
+            let dot = (u.0 * v.0 + u.1 * v.1) / (lu * lv);
+            dot < 0.0 && cross.abs() < 1e-3
+        });
+        match bad {
+            Some(i) => {
+                pts.remove(i);
+            }
+            None => return pts,
+        }
+    }
+}
+
+/// 点から折れ線への最短距離と、その場所での折れ線の向き（単位ベクトル）。
+pub fn nearest_on(pts: &[P], q: P) -> (f64, P) {
+    let mut best = (f64::MAX, (1.0, 0.0));
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let l2 = vx * vx + vy * vy;
+        if l2 < 1e-18 {
+            continue;
+        }
+        let t = (((q.0 - a.0) * vx + (q.1 - a.1) * vy) / l2).clamp(0.0, 1.0);
+        let dd = (a.0 + t * vx - q.0).hypot(a.1 + t * vy - q.1);
+        if dd < best.0 - 1e-9 {
+            let l = l2.sqrt();
+            best = (dd, (vx / l, vy / l));
+        }
+    }
+    best
+}
+
 /// 自己交差があるか（テスト用）。
 pub fn self_intersects(pts: &[P]) -> bool {
     let n = pts.len();
