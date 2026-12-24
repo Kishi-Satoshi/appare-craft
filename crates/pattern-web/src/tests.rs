@@ -1292,3 +1292,52 @@ fn wide_pants_hem() {
     let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"hem_width": 810.0}}));
     assert_eq!(e["field"], "hem_width");
 }
+
+#[test]
+fn pants_front_tuck() {
+    let a = draft_ok("pants");
+    let d = call_json(json!({"op": "draft", "garment": "pants", "values": {"front_tuck": 30.0}}));
+    assert!(d.get("field").is_none(), "{d}");
+    let front = |d: &Value| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "FrontPants")
+            .unwrap()
+            .clone()
+    };
+    let (f0, f1) = (front(&a), front(&d));
+    let darts = |f: &Value| {
+        f["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Dart" && q["pts"].as_array().unwrap().len() == 3)
+            .count()
+    };
+    assert_eq!(darts(&f1), 0);
+    let wl = |f: &Value| {
+        let p = &f["paths"][2]["pts"];
+        let (a, b) = (&p[0], &p[2]);
+        (a[0].as_f64().unwrap() - b[0].as_f64().unwrap())
+            .hypot(a[1].as_f64().unwrap() - b[1].as_f64().unwrap())
+    };
+    assert!(
+        (wl(&f1) - wl(&f0) - 30.0).abs() < 1.5,
+        "{} {}",
+        wl(&f1),
+        wl(&f0)
+    );
+    // 裾と膝の点は動かない
+    assert_eq!(f0["paths"][1]["pts"][0], f1["paths"][1]["pts"][0]);
+    assert_eq!(f0["paths"][1]["pts"][1], f1["paths"][1]["pts"][1]);
+    for v in [
+        json!({"front_tuck": 30.0, "elastic_waist": 1.0}),
+        json!({"front_tuck": 30.0, "side_pocket": 1.0}),
+        json!({"front_tuck": 60.0}),
+    ] {
+        let e = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert_eq!(e["field"], "front_tuck");
+    }
+}
