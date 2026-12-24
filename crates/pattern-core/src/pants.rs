@@ -248,18 +248,8 @@ pub fn validate_pants_e(m: &PantsMeasurements, elastic: bool) -> Result<(), (Str
     if m.length > 1500.0 {
         return Err(err("length", "パンツ丈は 1500 mm 以下にしてください"));
     }
-    if !(280.0..=480.0).contains(&m.hem_width) {
-        return Err(err("hem_width", "裾幅は 280〜480 mm にしてください"));
-    }
-    for front in [true, false] {
-        let s = side(&v, front);
-        let (c, k) = (s.crease.value, s.knee_half.value);
-        if c - k <= -s.ext.value + 10.0 || c + k >= s.width.value + 10.0 {
-            return Err(err(
-                "hem_width",
-                "裾幅がヒップに対して広すぎるか狭すぎます（膝の幅が股の点と脇の間に収まりません）",
-            ));
-        }
+    if !(280.0..=800.0).contains(&m.hem_width) {
+        return Err(err("hem_width", "裾幅は 280〜800 mm にしてください"));
     }
     if m.seam_allowance > 20.0 {
         return Err(err("seam_allowance", "縫い代は 20 mm 以下にしてください"));
@@ -362,6 +352,30 @@ fn pt(x: Expr, y: Expr) -> Pt {
     Pt { x, y }
 }
 
+/// 大きいほう（SolidCraft の式に max が無いので min で書く）。
+fn emax(a: Expr, b: Expr) -> Expr {
+    Expr::mm(0.0) - Expr::min(Expr::mm(0.0) - a, Expr::mm(0.0) - b)
+}
+
+/// 前後のパンツの x のずらし: 裾が腰の幅・股の出より外へ出る分を足す。
+fn layout_dx(v: &Vars, gap: f64) -> (Expr, Expr) {
+    let f = side(v, true);
+    let b = side(v, false);
+    let zero = || Expr::mm(0.0);
+    let f_left = emax(
+        zero(),
+        zero() - v.ef.clone() - (f.crease.clone() - f.hem_half.clone()),
+    );
+    let f_right = emax(zero(), f.crease.clone() + f.hem_half.clone() - v.fh.clone());
+    let b_left = emax(
+        zero(),
+        zero() - v.eb.clone() - (b.crease.clone() - b.hem_half.clone()),
+    );
+    let front_dx = v.ef.clone() + Expr::mm(20.0) + f_left;
+    let back_dx = front_dx.clone() + v.fh.clone() + Expr::mm(gap) + v.eb.clone() + f_right + b_left;
+    (front_dx, back_dx)
+}
+
 fn polyline(role: Role, pts: Vec<Pt>) -> Path {
     Path {
         role,
@@ -386,9 +400,16 @@ fn piece(v: &Vars, front: bool, dx: &Expr, elastic: bool) -> Piece {
     let c = s.crease.clone();
     let hem_in = (c.clone() - s.hem_half.clone(), zero());
     let hem_out = (c.clone() + s.hem_half.clone(), zero());
-    let knee_in = (c.clone() - s.knee_half.clone(), v.yk.clone());
-    let knee_out = (c.clone() + s.knee_half.clone(), v.yk.clone());
     let hip_side = (s.width.clone(), v.yh.clone());
+    // 膝の脇側: 裾の半幅 + 10。裾が広いときは腰の脇の点と裾を結ぶ直線を越えない
+    let knee_out = (
+        Expr::min(
+            c.clone() + s.knee_half.clone(),
+            hem_out.0.clone()
+                + ((hip_side.0.clone() - hem_out.0.clone()) * v.yk.clone()) / v.yh.clone(),
+        ),
+        v.yk.clone(),
+    );
     let waist_side = (s.waist_side_x.clone(), v.l.clone() + Expr::mm(10.0));
     let side_pass = (
         if elastic {
@@ -435,16 +456,26 @@ fn piece(v: &Vars, front: bool, dx: &Expr, elastic: bool) -> Piece {
         )
     };
     let crotch_pt = crotch_pts.last().cloned().expect("crotch point");
+    // 膝の股下側: 裾の半幅 + 10。裾が広いときは股の点と裾を結ぶ直線を越えない
+    let knee_in = (
+        emax(
+            c.clone() - s.knee_half.clone(),
+            hem_in.0.clone()
+                + ((crotch_pt.0.clone() - hem_in.0.clone()) * v.yk.clone()) / crotch_pt.1.clone(),
+        ),
+        v.yk.clone(),
+    );
     let p = |q: &(Expr, Expr)| at(q.0.clone(), q.1.clone());
     let pts_of = |qs: &[(Expr, Expr)]| qs.iter().map(p).collect::<Vec<_>>();
 
     // 裾より下の延長（縫い代の元線）: 膝 → 裾 の弦を裾の線で折り返した向き
     let ext_in = (
-        hem_in.0.clone() - (Expr::mm(10.0) * v.drop.clone()) / v.yk.clone(),
+        hem_in.0.clone() + ((knee_in.0.clone() - hem_in.0.clone()) * v.drop.clone()) / v.yk.clone(),
         zero() - v.drop.clone(),
     );
     let ext_out = (
-        hem_out.0.clone() + (Expr::mm(10.0) * v.drop.clone()) / v.yk.clone(),
+        hem_out.0.clone()
+            + ((knee_out.0.clone() - hem_out.0.clone()) * v.drop.clone()) / v.yk.clone(),
         zero() - v.drop.clone(),
     );
     let rest = |role: Role| {
@@ -554,8 +585,7 @@ pub fn pants(m: &PantsMeasurements) -> Result<Vec<Piece>, (String, String)> {
     validate_pants(m)?;
     let v = Vars::new(m);
     let p = |n: &str, x: f64| Expr::param(n, x);
-    let front_dx = v.ef.clone() + Expr::mm(20.0);
-    let back_dx = front_dx.clone() + v.fh.clone() + Expr::mm(100.0) + v.eb.clone();
+    let (front_dx, back_dx) = layout_dx(&v, 100.0);
     let front = piece(&v, true, &front_dx, false);
     let back = piece(&v, false, &back_dx, false);
     let belt_h = p("belt_width", m.belt_width).scale(2.0);
@@ -573,8 +603,7 @@ pub fn pants_elastic(m: &PantsMeasurements) -> Result<Vec<Piece>, (String, Strin
     validate_pants_e(m, true)?;
     let v = Vars::new(m);
     let p = |n: &str, x: f64| Expr::param(n, x);
-    let front_dx = v.ef.clone() + Expr::mm(20.0);
-    let back_dx = front_dx.clone() + v.fh.clone() + Expr::mm(110.0) + v.eb.clone();
+    let (front_dx, back_dx) = layout_dx(&v, 110.0);
     let front = piece(&v, true, &front_dx, true);
     let back = piece(&v, false, &back_dx, true);
     // ウエスト線は出来上がり線の 3 本目（裾 → 脇 → ウエスト）

@@ -197,7 +197,7 @@ fn validation_rejects_each_condition() {
         }),
         "length"
     );
-    for hw in [270.0, 490.0] {
+    for hw in [270.0, 810.0] {
         assert_eq!(
             field(PantsMeasurements {
                 hem_width: hw,
