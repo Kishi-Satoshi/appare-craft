@@ -308,6 +308,16 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "yoke",
         ));
     }
+    if id == "tight" {
+        f.extend(fields_json(
+            &[(
+                "slit_length",
+                0.0,
+                "後ろスリットの長さ（裾から、左右とも持ち出し 4 cm、0 でなし）",
+            )],
+            "back",
+        ));
+    }
     if POCKET_ITEMS.contains(&id) {
         f.extend(fields_json(
             &[
@@ -526,6 +536,34 @@ fn draft(v: &Value) -> Res {
                 ps[0] = f;
                 ps[1] = b;
                 ps.extend([fy, by]);
+            }
+            // ファスナーのあき止まり: 後ろ中心で腰の線から 20 mm 上
+            let hip_y = m.length - m.hip_depth;
+            zip_stop(&mut ps[1], hip_y + 20.0);
+            let mut slit = 0.0;
+            if id == "tight" {
+                read_into(values, [("slit_length", &mut slit)]);
+            }
+            if slit != 0.0 {
+                let max = hip_y - 100.0;
+                if max < SLIT_MIN {
+                    return Err(fail(
+                        "slit_length",
+                        "スカート丈が短いのでスリットを作れません（0 にしてください）",
+                    ));
+                }
+                if !slit.is_finite() || !(SLIT_MIN..=max).contains(&slit) {
+                    return Err(fail(
+                        "slit_length",
+                        format!(
+                            "後ろスリットの長さは 0（なし）か {:.0}〜{:.1} cm（腰の線から 10 cm 下まで）にしてください",
+                            SLIT_MIN / 10.0,
+                            max / 10.0
+                        ),
+                    ));
+                }
+                back_slit(&mut ps[1], slit)?;
+                shift_x(&mut ps[1], SLIT_EXT);
             }
             (ps, warnings(&m))
         }
@@ -1193,6 +1231,7 @@ use pattern_core::skirt::waistband_piece;
 use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
 };
+use pattern_core::slit::{SLIT_EXT, SLIT_MIN, back_slit, shift_x, zip_stop};
 use pattern_core::yoke::{YOKE_MIN, split_yoke};
 
 fn sample_op(v: &Value) -> Res {
