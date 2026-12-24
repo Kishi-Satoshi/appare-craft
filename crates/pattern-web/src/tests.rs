@@ -16,8 +16,10 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 6] = [
+const ALL: [&str; 8] = [
     "tight",
+    "flare",
+    "gather",
     "aline",
     "bodice",
     "bodice_sleeve",
@@ -29,7 +31,7 @@ const ALL: [&str; 6] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 7);
+    assert_eq!(g.len(), 8);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         assert_eq!(x["sizes"].as_array().unwrap().len(), 3);
@@ -95,7 +97,8 @@ fn dxf_reads_back() {
         let d = call_json(json!({"op": "dxf", "parts": r["parts"]}));
         assert_eq!(d["ok"], true, "{d}");
         let ents = pattern_core::dxf::read_entities(d["dxf"].as_str().unwrap()).unwrap();
-        assert!(ents.len() > 50, "{id}");
+        // 長方形だけのギャザースカートは線が少ない
+        assert!(ents.len() > if id == "gather" { 20 } else { 50 }, "{id}");
     }
 }
 
@@ -111,8 +114,10 @@ fn pdf_has_pages() {
 fn marker_lays_out() {
     for id in ALL {
         let r = render_of(&draft_ok(id));
+        // 半円のフレアは 1 枚が 110 cm 幅を超えるので 150 cm 幅で並べる
+        let width = if id == "flare" { 1500.0 } else { 1100.0 };
         let m = call_json(
-            json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0, "one_way": false}),
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": width, "one_way": false}),
         );
         assert_eq!(m["ok"], true, "{id}: {m}");
         assert!(m["meters"].as_f64().unwrap() > 0.3, "{id}");
@@ -148,4 +153,44 @@ fn sweep_is_in_degrees() {
     assert_eq!(sweep["unit"], "deg");
     let r = call_json(json!({"op": "draft", "garment": "flare", "values": {"sweep": 400.0}}));
     assert_eq!(r["field"], "sweep");
+}
+
+#[test]
+fn gather_fields_and_tiers() {
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "gather")
+        .unwrap();
+    let f = g["fields"].as_array().unwrap();
+    assert!(f.iter().all(|x| x["name"] != "bust"));
+    let unit = |n: &str| f.iter().find(|x| x["name"] == n).unwrap()["unit"].clone();
+    assert_eq!(unit("gather"), "ratio");
+    assert_eq!(unit("tier_gather"), "ratio");
+    assert_eq!(unit("tiers"), "count");
+    assert_eq!(unit("waist"), "mm");
+    assert!(g["sizes"][0]["values"].get("bust").is_none());
+    for (t, n) in [(1.0, 3), (2.0, 5), (3.0, 7)] {
+        let d = call_json(json!({"op": "draft", "garment": "gather", "values": {"tiers": t}}));
+        assert_eq!(d["ok"], true, "{d}");
+        assert_eq!(d["pieces"].as_array().unwrap().len(), n);
+    }
+    let r = call_json(json!({"op": "draft", "garment": "gather", "values": {"tiers": 2.5}}));
+    assert_eq!(r["field"], "tiers");
+}
+
+#[test]
+fn stitch_lines_split_into_measurable_segments() {
+    let r = render_of(&draft_ok("gather"));
+    let p = &r["parts"][0];
+    let segs = p["curves"][0]["segs"].as_array().unwrap();
+    assert_eq!(segs.len(), 4, "closed rectangle = 4 sides");
+    let sum: f64 = segs.iter().map(|s| s["len"].as_f64().unwrap()).sum();
+    assert!((sum - p["perimeter"].as_f64().unwrap()).abs() < 1e-6);
+    let r = render_of(&draft_ok("flare"));
+    let c = &r["parts"][0]["curves"][0];
+    assert_eq!(c["segs"].as_array().unwrap().len(), 1);
+    assert!((c["segs"][0]["len"].as_f64().unwrap() - c["len"].as_f64().unwrap()).abs() < 1e-9);
 }
