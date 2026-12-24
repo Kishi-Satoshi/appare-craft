@@ -28,7 +28,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cm1 = (mm) => (mm / 10).toFixed(1);
 const NS = "http://www.w3.org/2000/svg";
-const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿" };
+const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", facing: "見返し" };
 const LAYERS = [
   ["stitch", "仕上がり線", "var(--stitch)", true], ["cut", "裁断線（縫い代）", "var(--cut)", true],
   ["dart", "ダーツ", "var(--blue)", true], ["grain", "地の目線", "var(--blue)", true],
@@ -80,7 +80,7 @@ function handlesOf(piece) {
     });
   });
   // 通過点の多い曲線（フレアの弧など）の途中の点は小さく描く
-  for (const g of groups.values()) g.small = g.refs.every(([i, j]) => piece.paths[i].kind === "spline" && piece.paths[i].pts.length >= 12 && j > 0 && j < piece.paths[i].pts.length - 1);
+  for (const g of groups.values()) g.small = g.refs.every(([i, j]) => piece.paths[i].kind === "spline" && piece.paths[i].pts.length >= 8 && j > 0 && j < piece.paths[i].pts.length - 1);
   return [...groups.values()];
 }
 const ekey = (piece, i, j) => `${state.garment}|${piece}|${i}|${j}`;

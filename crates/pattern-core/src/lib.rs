@@ -6,6 +6,7 @@ pub mod collar;
 pub mod dxf;
 pub mod emit;
 pub mod expr;
+pub mod facing;
 pub mod flare;
 pub mod gather;
 pub mod geom;
