@@ -37,7 +37,7 @@ const LAYERS = [
 ];
 const state = {
   grade: false, grades: null, gradeCache: {},
-  meta: null, garment: "tight", values: {}, size: {}, edits: {}, seams: {}, notches: {}, undo: [], redo: [],
+  meta: null, garment: "tight", values: {}, size: {}, edits: {}, seams: {}, notches: {}, pops: {}, undo: [], redo: [],
   layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])),
   view: { cx: 300, cy: 300, s: 1 }, tool: "select", sel: null, measure: [], hover: null,
   draft: null, geo: null, marker: null,
@@ -80,10 +80,44 @@ function handlesOf(piece) {
     });
   });
   // 通過点の多い曲線（フレアの弧など）の途中の点は小さく描く
-  for (const g of groups.values()) g.small = g.refs.every(([i, j]) => piece.paths[i].kind === "spline" && piece.paths[i].pts.length >= 8 && j > 0 && j < piece.paths[i].pts.length - 1);
+  for (const g of groups.values()) g.small = g.refs.every(([i, j]) => piece.paths[i].kind === "spline" && (piece.paths[i].n0 || piece.paths[i].pts.length) >= 8 && j > 0 && j < piece.paths[i].pts.length - 1);
   return [...groups.values()];
 }
 const ekey = (piece, i, j) => `${state.garment}|${piece}|${i}|${j}`;
+// ---- 曲線に足した点・消した点: state.pops[garment] = [{op: "ins"|"del", piece, paths: [{i, j, s?, n}]}] ----
+const PER = 24; // 曲線の区間の分割数（Rust の geom::PER と同じ）
+// 製図の答え（の写し）に操作を順に当てる。合わない操作があれば ok = false。
+function applyOps(pieces, garment) {
+  const out = pieces.map((pc) => ({ ...pc, paths: pc.paths.map((p) => ({ ...p, n0: p.n0 || p.pts.length, pts: p.pts.map((q) => q.slice()) })) }));
+  let ok = true;
+  for (const op of state.pops[garment] || []) {
+    const pc = out.find((x) => x.name === op.piece);
+    const good = pc && op.paths.every((e) => pc.paths[e.i] && pc.paths[e.i].kind === "spline" && pc.paths[e.i].pts.length === e.n);
+    if (!good) { ok = false; continue; }
+    for (const e of op.paths) {
+      const path = pc.paths[e.i];
+      if (op.op === "ins") {
+        const s = call({ op: "sample", pts: path.pts, per: PER });
+        if (!s.ok) { ok = false; continue; }
+        path.pts.splice(e.j + 1, 0, s.pts[e.j * PER + e.s].slice());
+      } else path.pts.splice(e.j, 1);
+    }
+  }
+  return { pieces: out, ok };
+}
+// 編集のキーをずらす（足す: j 以降を +1、消す: j を捨てて後ろを −1）
+function shiftEdits(piece, i, j, ins) {
+  const pre = `${state.garment}|${piece}|${i}|`;
+  const moved = {};
+  for (const [k, v] of Object.entries(state.edits)) {
+    if (!k.startsWith(pre)) continue;
+    const jj = +k.slice(pre.length);
+    delete state.edits[k];
+    if (ins) moved[pre + (jj >= j ? jj + 1 : jj)] = v;
+    else if (jj !== j) moved[pre + (jj > j ? jj - 1 : jj)] = v;
+  }
+  Object.assign(state.edits, moved);
+}
 function edited(piece) {
   const paths = piece.paths.map((p) => ({ ...p, pts: p.pts.map((q) => q.slice()) }));
   let any = false;
@@ -122,6 +156,9 @@ function redraft() {
   if (d.fit.cap_ease_actual != null) fi.push(`袖山は袖ぐりより ${cm1(d.fit.cap_ease_actual)} cm 長く合わせました（いせ分）。`);
   if (d.fit.collar_residual != null) fi.push(`衿の付け線は衿ぐりに合わせました（差 ${cm1(d.fit.collar_residual)} cm）。`);
   $("fitinfo").textContent = fi.join(" ");
+  const ap = applyOps(d.pieces, state.garment);
+  d.pieces = ap.pieces;
+  if (!ap.ok) msg("足した・消した点のうち、今の形に合わないものは使っていません。", true);
   d.pieces.forEach((p) => { p.handles = handlesOf(p); });
   const grew = state.draft && state.draft.garment === state.garment && state.draft.pieces.length !== d.pieces.length;
   d.garment = state.garment;
@@ -140,7 +177,8 @@ function rebuild(live) {
   const parts = r.parts.map((p, i) => {
     const pc = pieces[i], src = state.draft.pieces[i];
     const handles = src.handles.map((h) => { const [a, b] = h.refs[0]; return { ...h, piece: pc.name, pos: pc.paths[a].pts[b].slice() }; });
-    return { ...p, paths: pc.paths, edited: pc.edited, handles, ja: (p.labels[0] && p.labels[0].ja) || p.name };
+    const n0s = pc.paths.filter((q) => q.role === "Stitch").map((q) => q.n0 || q.pts.length);
+    return { ...p, paths: pc.paths, n0s, edited: pc.edited, handles, ja: (p.labels[0] && p.labels[0].ja) || p.name };
   });
   for (const p of parts) p.userNotch = userNotchesOf(p, notchList());
   state.geo = { parts };
@@ -182,8 +220,9 @@ function computeGrades() {
     let d = state.gradeCache[ck];
     if (!d) { d = call({ op: "draft", garment: g.id, values: vals }); state.gradeCache[ck] = d; }
     if (!d.ok) { out.push({ size: row.name, error: d.reason }); continue; }
-    let mismatch = false;
-    const pieces = d.pieces.map((pc, i) => {
+    const ap = applyOps(d.pieces, g.id);
+    let mismatch = !ap.ok;
+    const pieces = ap.pieces.map((pc, i) => {
       const ref = state.draft.pieces[i];
       if (ref && ref.name === pc.name && sameShape(pc, ref)) return edited(pc);
       mismatch = true; return { ...pc, edited: false };
@@ -445,7 +484,8 @@ function checks() {
   const fs = by("FrontSkirt"), bs = by("BackSkirt");
   if (fs && bs) out.push(["前後の脇線の差", side(fs) - side(bs), 3, "前の脇線 − 後ろの脇線"]);
   const fb = by("FrontBodice"), bb = by("BackBodice"), sl = by("Sleeve");
-  const curve = (p, n) => (p.curves.find((c) => c.kind === "spline" && c.n === n) || {}).len;
+  // 製図直後の点の数で曲線を見分ける（点を足しても同じ線を指すように）
+  const curve = (p, n) => { const ci = p.curves.findIndex((c, k) => c.kind === "spline" && (p.n0s ? p.n0s[k] : c.n) === n); return ci < 0 ? undefined : p.curves[ci].len; };
   // ギャザー: 寄せる辺 ÷ 受ける辺。長方形の辺は 下・右・上・左 の順
   const edge = (p, si) => p && p.curves[0] && p.curves[0].segs.length === 4 ? p.curves[0].segs[si].len : null;
   for (let k = 1; by(`FrontTier${k}`); k++) {
@@ -605,14 +645,14 @@ function moveHandle(h, to) {
   for (const [i, j] of h.refs) { const k = ekey(h.piece, i, j); if (zero) delete state.edits[k]; else state.edits[k] = d; }
 }
 // 作業全体（アイテム、号、採寸値、点の編集）。元に戻す・保存・自動保存はこれを単位にする。
-const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, values: state.values, edits: state.edits, seams: state.seams, notches: state.notches, layers: state.layers, grade: state.grade });
+const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, values: state.values, edits: state.edits, seams: state.seams, notches: state.notches, pops: state.pops, layers: state.layers, grade: state.grade });
 function snapshot() { state.undo.push(JSON.stringify(docOf())); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
 function undoRedo(from, to) { if (!from.length) return; to.push(JSON.stringify(docOf())); applyDoc(JSON.parse(from.pop())); }
 // 読み込んだ作業を検証して当てはめる。通らなければ false。
 function cleanDoc(d) {
   if (!d || typeof d !== "object" || d.app !== "appare-craft-web" || d.version !== 1) return null;
   const ids = state.meta.garments.map((g) => g.id);
-  const out = { garment: ids.includes(d.garment) ? d.garment : ids[0], size: {}, values: {}, edits: {}, seams: {}, notches: {}, layers: { ...state.layers }, grade: !!d.grade };
+  const out = { garment: ids.includes(d.garment) ? d.garment : ids[0], size: {}, values: {}, edits: {}, seams: {}, notches: {}, pops: {}, layers: { ...state.layers }, grade: !!d.grade };
   for (const g of state.meta.garments) {
     const s = d.size && d.size[g.id];
     if (typeof s === "string" && (s === "custom" || g.sizes.some((r) => r.name === s))) out.size[g.id] = s;
@@ -640,10 +680,17 @@ function cleanDoc(d) {
     const ok = list.filter((n) => n && typeof n.piece === "string" && Number.isInteger(n.ci) && n.ci >= 0 && Number.isInteger(n.si) && n.si >= 0 && Number.isFinite(n.t) && n.t >= 0 && n.t <= 1).slice(0, 500);
     if (ok.length) out.notches[g] = ok.map(({ piece, ci, si, t }) => ({ piece, ci, si, t }));
   }
+  const isInt = (v) => Number.isInteger(v) && v >= 0;
+  for (const [g, list] of Object.entries(d.pops && typeof d.pops === "object" ? d.pops : {})) {
+    if (!ids.includes(g) || !Array.isArray(list)) continue;
+    const ok = list.filter((o) => o && (o.op === "ins" || o.op === "del") && typeof o.piece === "string" && Array.isArray(o.paths) && o.paths.length >= 1 && o.paths.length <= 8 &&
+      o.paths.every((e) => e && isInt(e.i) && isInt(e.j) && isInt(e.n) && e.n >= 2 && (o.op === "del" || (Number.isInteger(e.s) && e.s >= 1 && e.s < PER)))).slice(0, 300);
+    if (ok.length) out.pops[g] = ok.map((o) => ({ op: o.op, piece: o.piece, paths: o.paths.map((e) => (o.op === "ins" ? { i: e.i, j: e.j, s: e.s, n: e.n } : { i: e.i, j: e.j, n: e.n })) }));
+  }
   return out;
 }
 function applyDoc(d) {
-  state.garment = d.garment; state.size = d.size; state.values = d.values; state.edits = d.edits; state.seams = d.seams || {}; state.notches = d.notches || {};
+  state.garment = d.garment; state.size = d.size; state.values = d.values; state.edits = d.edits; state.seams = d.seams || {}; state.notches = d.notches || {}; state.pops = d.pops || {};
   state.layers = d.layers || state.layers; state.grade = !!d.grade;
   state.sel = null; state.measure = []; state.marker = null;
   $("garment").value = state.garment;
@@ -683,6 +730,7 @@ cv.addEventListener("pointerdown", (e) => {
     state.measure = state.measure.length !== 1 ? [w] : [state.measure[0], w];
     draw(); return;
   }
+  if (state.tool === "point") { pointTool(e, sx, sy); return; }
   if (state.tool === "notch") {
     // 自分の合印の近くなら消す、仕上がり線の近くなら足す
     let hit = null, hd = 8;
@@ -754,7 +802,7 @@ const endDrag = () => {
     rebuild();
     msg(TOOL_HINT.select);
   }
-  drag = null; cv.style.cursor = state.tool === "pan" ? "grab" : state.tool === "measure" || state.tool === "notch" ? "crosshair" : "";
+  drag = null; cv.style.cursor = state.tool === "pan" ? "grab" : state.tool === "measure" || state.tool === "notch" || state.tool === "point" ? "crosshair" : "";
 };
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
@@ -773,17 +821,74 @@ $("undo").addEventListener("click", () => undoRedo(state.undo, state.redo));
 $("redo").addEventListener("click", () => undoRedo(state.redo, state.undo));
 $("reset").addEventListener("click", () => {
   const mine = Object.keys(state.edits).filter((k) => k.startsWith(state.garment + "|"));
-  if (!mine.length) return;
-  snapshot(); for (const k of mine) delete state.edits[k]; rebuild(); msg("このアイテムの点の編集をすべて取り消しました（元に戻すで復元できます）。");
+  const ops = (state.pops[state.garment] || []).length;
+  if (!mine.length && !ops) return;
+  snapshot(); for (const k of mine) delete state.edits[k];
+  state.pops = { ...state.pops, [state.garment]: [] }; state.sel = null;
+  redraft(); msg("このアイテムの点の編集と、足した・消した点をすべて取り消しました（元に戻すで復元できます）。");
 });
 
-const TOOL_JA = { select: "選択", pan: "画面の移動", measure: "計測", notch: "合印" };
-const TOOL_HINT = { select: "点（□）をドラッグすると線を直せます（Shift で 1 mm スナップを外す）。線をクリックすると長さが出ます。", pan: "ドラッグで画面を動かします。ホイールで拡大縮小。", notch: "仕上がり線をクリックすると合印を足します（5 mm 単位、Shift で自由）。合印をもう一度クリックすると消えます。", measure: "2 点をクリックすると距離を測ります。編集点の近くでは点に吸い付きます。Esc で消去。" };
+const TOOL_JA = { select: "選択", pan: "画面の移動", measure: "計測", notch: "合印", point: "点の追加・削除" };
+// 点の追加・削除: 曲線の上をクリックで足す、曲線の途中の編集点をクリックで消す
+function pointTool(e, sx, sy) {
+  const draftPiece = (name) => state.draft.pieces.find((p) => p.name === name);
+  const t = e.target;
+  if (t.dataset && t.dataset.h) {
+    const [pi, hi] = t.dataset.h.split(":").map(Number);
+    const part = state.geo.parts[pi], h = part.handles[hi], dp = draftPiece(part.name);
+    const paths = [];
+    for (const [i, j] of h.refs) {
+      const p = dp.paths[i];
+      if (p.kind !== "spline" || (p.role !== "Stitch" && p.role !== "AllowanceBase")) { msg("この点は曲線以外の線（直線・ダーツ・合印）ともつながっているので消せません。", true); return; }
+      if (j === 0 || j === p.pts.length - 1) { msg("曲線の端の点は消せません（隣の線とつながっています）。", true); return; }
+      if (p.pts.length <= 3) { msg("曲線には点が 3 つ以上必要なので、これ以上消せません。", true); return; }
+      paths.push({ i, j, n: p.pts.length });
+    }
+    if (!paths.some((x) => dp.paths[x.i].role === "Stitch")) { msg("仕上がり線の点だけ消せます。", true); return; }
+    snapshot();
+    for (const x of paths) shiftEdits(part.name, x.i, x.j, false);
+    state.pops = { ...state.pops, [state.garment]: [...(state.pops[state.garment] || []), { op: "del", piece: part.name, paths }] };
+    state.sel = null; redraft(); msg("点を消しました。");
+    return;
+  }
+  const ln = hitLine(sx, sy);
+  if (!ln) { drag = { kind: "pan", sx, sy, cx: state.view.cx, cy: state.view.cy }; return; }
+  const part = state.geo.parts.find((p) => p.name === ln.piece), dp = draftPiece(ln.piece);
+  const stitchIdx = dp.paths.map((p, i) => [p, i]).filter(([p]) => p.role === "Stitch").map(([, i]) => i);
+  const i = stitchIdx[ln.ci], path = dp.paths[i];
+  if (!path || path.kind !== "spline") { msg("点を足せるのは曲線だけです（直線には足せません）。", true); return; }
+  // クリックに近い標本点 → 区間 j と目 s（2〜22）
+  const pts = part.curves[ln.ci].segs[0].pts, w = toWorld(sx, sy);
+  let k = 0, bd = Infinity;
+  pts.forEach((q, kk) => { const d = Math.hypot(q[0] - w[0], q[1] - w[1]); if (d < bd) { bd = d; k = kk; } });
+  let j = Math.min(Math.floor(k / PER), path.pts.length - 2), s = k - j * PER;
+  s = Math.max(2, Math.min(PER - 2, s));
+  const target = pts[j * PER + s];
+  const n = path.pts.length;
+  const entries = [{ i, j, s, n }];
+  // 縫い代の元線の写し（同じ点の数で、対応する点がすべて 80 mm 以内。向きが逆なら逆の番号）
+  dp.paths.forEach((p, i2) => {
+    if (p.role !== "AllowanceBase" || p.kind !== "spline" || p.pts.length !== n) return;
+    const near = (rev) => p.pts.every((q, m) => { const r = path.pts[rev ? n - 1 - m : m]; return Math.hypot(q[0] - r[0], q[1] - r[1]) < 80; });
+    if (near(false)) entries.push({ i: i2, j, s, n });
+    else if (near(true)) entries.push({ i: i2, j: n - 2 - j, s: PER - s, n });
+  });
+  snapshot();
+  for (const x of entries) shiftEdits(part.name, x.i, x.j + 1, true);
+  state.pops = { ...state.pops, [state.garment]: [...(state.pops[state.garment] || []), { op: "ins", piece: part.name, paths: entries }] };
+  state.sel = null; redraft();
+  // 足した点を、クリックした（編集後の）曲線の位置へ
+  const np = state.geo.parts.find((p) => p.name === part.name);
+  const nh = np && np.handles.find((hh) => hh.refs.some(([a, b]) => a === i && b === j + 1));
+  if (nh && Math.hypot(nh.pos[0] - target[0], nh.pos[1] - target[1]) > 1e-6) { moveHandle(nh, target); rebuild(); }
+  msg("点を足しました。ドラッグして形を直せます。編集点をクリックすると消せます。");
+}
+const TOOL_HINT = { select: "点（□）をドラッグすると線を直せます（Shift で 1 mm スナップを外す）。線をクリックすると長さが出ます。", pan: "ドラッグで画面を動かします。ホイールで拡大縮小。", point: "曲線の上をクリックすると点を足し、曲線の途中の編集点（□）をクリックすると消します。", notch: "仕上がり線をクリックすると合印を足します（5 mm 単位、Shift で自由）。合印をもう一度クリックすると消えます。", measure: "2 点をクリックすると距離を測ります。編集点の近くでは点に吸い付きます。Esc で消去。" };
 function setTool(t) {
   state.tool = t; state.measure = []; state.hover = null;
   document.querySelectorAll("#tools button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
   $("st").textContent = TOOL_JA[t]; msg(TOOL_HINT[t]);
-  cv.style.cursor = t === "pan" ? "grab" : t === "measure" || t === "notch" ? "crosshair" : "";
+  cv.style.cursor = t === "pan" ? "grab" : t === "measure" || t === "notch" || t === "point" ? "crosshair" : "";
   draw();
 }
 document.querySelectorAll("#tools button").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
@@ -795,7 +900,7 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); undoRedo(state.redo, state.undo); return; }
   if (mod) return;
   const k = e.key.toLowerCase();
-  if (k === "v") setTool("select"); else if (k === "h") setTool("pan"); else if (k === "m") setTool("measure"); else if (k === "n") setTool("notch"); else if (k === "f") fit();
+  if (k === "v") setTool("select"); else if (k === "h") setTool("pan"); else if (k === "m") setTool("measure"); else if (k === "n") setTool("notch"); else if (k === "p") setTool("point"); else if (k === "f") fit();
   else if (e.key === "Escape") { state.measure = []; state.sel = null; draw(); propPane(); }
   else if (e.key === " ") { space = true; cv.style.cursor = "grab"; e.preventDefault(); }
 });
@@ -895,7 +1000,7 @@ $("grade").addEventListener("click", () => setGrade(!state.grade));
 window.addEventListener("keydown", (e) => { if (!typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
 $("new").addEventListener("click", () => {
   snapshot();
-  applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, seams: {}, notches: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
+  applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, seams: {}, notches: {}, pops: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
   fit(); msg("新しい型紙にしました（元に戻すで前の作業に戻せます）。");
 });
 $("save").addEventListener("click", () => {

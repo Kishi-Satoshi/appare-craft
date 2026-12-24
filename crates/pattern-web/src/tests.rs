@@ -673,3 +673,35 @@ fn pocket_too_big_warns_and_bad_values() {
             .all(|f| f["name"] != "pocket_width")
     );
 }
+
+#[test]
+fn sample_matches_the_render_curve() {
+    let d = draft_ok("bodice_sleeve");
+    let r = render_of(&d);
+    let sl = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Sleeve")
+        .unwrap();
+    let ci = sl["curves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["n"] == 7)
+        .unwrap();
+    let dp = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Sleeve")
+        .unwrap();
+    let stitch: Vec<&Value> = dp["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["role"] == "Stitch")
+        .collect();
+    let s = call_json(json!({"op": "sample", "pts": stitch[ci]["pts"], "per": 24}));
+    assert_eq!(s["pts"], sl["curves"][ci]["segs"][0]["pts"]);
+}
