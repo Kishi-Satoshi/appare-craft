@@ -8,6 +8,7 @@
 
 use crate::bodice::{BodiceMeasurements, armhole_points, validate_bodice};
 use crate::expr::Expr;
+use crate::geom::{self, P};
 use crate::model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
 
 /// 袖の採寸値と設定（mm）。縫い代は身頃の `seam_allowance` を使う。
@@ -413,6 +414,161 @@ pub fn sleeve_piece(
         }],
         outside: (x0.value, -100.0),
     })
+}
+
+/// フレア袖の袖口の広がり（片側、mm）の範囲。0 は広げない。上限は袖下の長さの 0.6 倍まで。
+pub const FLARE_RANGE: (f64, f64) = (20.0, 150.0);
+
+/// 袖口を広げたフレア袖にする（`flare` は片側の広がり）。袖下の線は袖下の上端から、長さはそのままで外へ開き、
+/// 端が上端より `flare` 外に来る。袖口は両端で袖下の線に直角、中央で水平な曲線（9 点）。袖口の縫い代は
+/// 他の辺と同じ（縫い代の元線 = 仕上がり線、三つ折りの細い始末）。
+pub fn flare_sleeve(piece: &Piece, flare: f64) -> Result<Piece, (String, String)> {
+    let fail = |r: String| Err(("sleeve_flare".to_string(), r));
+    let st: Vec<&Path> = piece
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .collect();
+    if st.len() != 4 {
+        return fail("袖の線の数が違います".into());
+    }
+    let xy = |p: &Pt| (p.x.value, p.y.value);
+    let pts = |p: &Path| match &p.curve {
+        Curve::Polyline { pts, .. } | Curve::Spline { pts } => {
+            pts.iter().map(xy).collect::<Vec<_>>()
+        }
+    };
+    let left = pts(st[0]); // 袖口の左 → 前の袖下の上端
+    let right = pts(st[2]); // 後ろの袖下の上端 → 袖口の右
+    let cap = match &st[1].curve {
+        Curve::Spline { pts } => pts.clone(),
+        _ => return fail("袖山が曲線ではありません".into()),
+    };
+    let (fu, bu) = (left[1], right[0]);
+    let (cl, cr) = (left[0], right[1]);
+    let x0 = (cl.0 + cr.0) / 2.0;
+    let y_hem = cl.1;
+    let under = fu.1 - y_hem; // 袖下の長さ（縦）
+    if !flare.is_finite() || !(FLARE_RANGE.0..=FLARE_RANGE.1).contains(&flare) {
+        return fail(format!(
+            "袖口の広がりは 0 か {:.0}〜{:.0} cm にしてください",
+            FLARE_RANGE.0 / 10.0,
+            FLARE_RANGE.1 / 10.0
+        ));
+    }
+    if flare > 0.6 * under {
+        return fail(format!(
+            "袖口の広がりは袖下の長さの 6 割（{:.1} cm）までにしてください",
+            0.6 * under / 10.0
+        ));
+    }
+    // 端: 袖下の上端から長さ under のまま、外へ flare（sin θ = flare / under）
+    let s = flare / under;
+    let c = (1.0 - s * s).sqrt();
+    let er = (bu.0 + flare, bu.1 - under * c);
+    let el = (fu.0 - flare, fu.1 - under * c);
+    let center = (x0, y_hem);
+    // 右の端から中央へ: 端では袖下の線（向き (s, −c)）に直角、中央で水平
+    let half = |e: P, sign: f64| -> Vec<P> {
+        let p = (-sign * c, -s); // 端から中央へ向かう、袖下の線に直角な向き
+        let a = (e.0 - center.0).abs() / 3.0;
+        let (p0, p1, p2, p3) = (
+            e,
+            (e.0 + a * p.0, e.1 + a * p.1),
+            (center.0 + sign * a, center.1),
+            center,
+        );
+        [0.0, 0.06, 0.35, 0.7]
+            .iter()
+            .map(|&t: &f64| {
+                let u = 1.0 - t;
+                let (b0, b1, b2, b3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                (
+                    b0 * p0.0 + b1 * p1.0 + b2 * p2.0 + b3 * p3.0,
+                    b0 * p0.1 + b1 * p1.1 + b2 * p2.1 + b3 * p3.1,
+                )
+            })
+            .collect()
+    };
+    let mut hem = half(er, 1.0);
+    hem.push(center);
+    hem.extend(half(el, -1.0).into_iter().rev());
+    let mk = |p: P| Pt {
+        x: Expr::mm(p.0),
+        y: Expr::mm(p.1),
+    };
+    let poly = |role: Role, v: Vec<P>| Path {
+        role,
+        curve: Curve::Polyline {
+            pts: v.into_iter().map(mk).collect(),
+            closed: false,
+        },
+    };
+    let spl = |role: Role, v: &[P]| Path {
+        role,
+        curve: Curve::Spline {
+            pts: v.iter().map(|&p| mk(p)).collect(),
+        },
+    };
+    let capp = |role: Role| Path {
+        role,
+        curve: Curve::Spline { pts: cap.clone() },
+    };
+    let mut paths = vec![
+        poly(Role::Stitch, vec![el, fu]),
+        capp(Role::Stitch),
+        poly(Role::Stitch, vec![bu, er]),
+        spl(Role::Stitch, &hem),
+        // 縫い代の元線: 袖口を最初に
+        spl(Role::AllowanceBase, &hem),
+        poly(Role::AllowanceBase, vec![el, fu]),
+        capp(Role::AllowanceBase),
+        poly(Role::AllowanceBase, vec![bu, er]),
+    ];
+    paths.extend(
+        piece
+            .paths
+            .iter()
+            .filter(|p| p.role != Role::Stitch && p.role != Role::AllowanceBase)
+            .cloned(),
+    );
+    // 左へ広がった分だけ右へずらし、隣のパーツに重ならないようにする
+    let shift = |p: &Pt| Pt {
+        x: Expr::mm(p.x.value + flare),
+        y: p.y.clone(),
+    };
+    let paths: Vec<Path> = paths
+        .into_iter()
+        .map(|q| Path {
+            role: q.role,
+            curve: match q.curve {
+                Curve::Polyline { pts, closed } => Curve::Polyline {
+                    pts: pts.iter().map(shift).collect(),
+                    closed,
+                },
+                Curve::Spline { pts } => Curve::Spline {
+                    pts: pts.iter().map(shift).collect(),
+                },
+            },
+        })
+        .collect();
+    let out = Piece {
+        paths,
+        labels: piece
+            .labels
+            .iter()
+            .map(|l| Label {
+                at: shift(&l.at),
+                ..l.clone()
+            })
+            .collect(),
+        outside: (piece.outside.0 + flare, piece.outside.1),
+        ..piece.clone()
+    };
+    if geom::self_intersects(&geom::contour(&out, Role::Stitch, geom::PER)) {
+        return fail("袖の線が交わります。袖口の広がりを小さくしてください".into());
+    }
+    Ok(out)
 }
 
 /// 1 回目の補正: 残差 r（実際のいせ分 − cap_ease、mm）を傾き `CAP_SLOPE` で打ち消す k。

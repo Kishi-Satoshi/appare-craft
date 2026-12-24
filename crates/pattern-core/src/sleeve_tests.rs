@@ -385,3 +385,73 @@ fn cap_adjust_steps() {
     // 残差が変わらなければ 1 回目と同じ傾き
     assert!(near(cap_adjust_secant(0.0, 1.96, 0.0, 1.96), 1.0, 1e-12));
 }
+
+#[test]
+fn flared_sleeve_opens_outward_with_square_hem() {
+    let m = BodiceMeasurements::default();
+    let o = SleeveOptions {
+        cuff_width: 120.0,
+        ..SleeveOptions::default()
+    };
+    let base = sleeve_piece(&m, &o, 0.0).unwrap();
+    let pts = |p: &Piece, i: usize| match &p.paths[i].curve {
+        Curve::Spline { pts } | Curve::Polyline { pts, .. } => pts
+            .iter()
+            .map(|q| (q.x.value, q.y.value))
+            .collect::<Vec<_>>(),
+    };
+    for f in [20.0, 80.0, 150.0] {
+        let p = flare_sleeve(&base, f).unwrap();
+        let (l, r, hem) = (pts(&p, 0), pts(&p, 2), pts(&p, 3));
+        assert!((l[1].0 - l[0].0 - f).abs() < 1e-9 && (r[1].0 - r[0].0 - f).abs() < 1e-9);
+        // 袖下の長さはそのまま
+        let under = l[1].1 - pts(&base, 0)[0].1;
+        assert!(((l[1].0 - l[0].0).hypot(l[1].1 - l[0].1) - under).abs() < 1e-6);
+        assert_eq!(hem.len(), 9);
+        assert_eq!(hem[0], r[1]);
+        assert_eq!(hem[8], l[0]);
+        // 端で袖下の線に直角
+        let s = geom::spline_points(&hem, 48);
+        let dir = |a: P, b: P| {
+            let d = ((b.0 - a.0), (b.1 - a.1));
+            let n = d.0.hypot(d.1);
+            (d.0 / n, d.1 / n)
+        };
+        let (h0, sr) = (dir(s[0], s[1]), dir(r[0], r[1]));
+        let k = s.len();
+        let (h1, sl) = (dir(s[k - 2], s[k - 1]), dir(l[0], l[1]));
+        assert!((h0.0 * sr.0 + h0.1 * sr.1).abs() < 0.05, "{f}");
+        assert!((h1.0 * sl.0 + h1.1 * sl.1).abs() < 0.05, "{f}");
+        // 縫い代の元線 = 仕上がり線（袖口が最初）
+        assert_eq!(pts(&p, 4), hem);
+        assert!(!geom::self_intersects(&geom::contour(
+            &p,
+            Role::Stitch,
+            geom::PER
+        )));
+        // 袖山（7 点）はそのまま 1 本
+        assert_eq!(
+            p.paths
+                .iter()
+                .filter(|q| q.role == Role::Stitch
+                    && matches!(&q.curve, Curve::Spline { pts } if pts.len() == 7))
+                .count(),
+            1
+        );
+    }
+    assert!(flare_sleeve(&base, 10.0).is_err());
+    assert!(flare_sleeve(&base, 151.0).is_err());
+    // 半袖の丈では袖下の 6 割まで
+    let s = sleeve_sizes(&m, &o, 0.0);
+    let short = sleeve_piece(
+        &m,
+        &SleeveOptions {
+            sleeve_length: s.cap_height + 100.0,
+            ..o.clone()
+        },
+        0.0,
+    )
+    .unwrap();
+    assert!(flare_sleeve(&short, 60.0).is_ok());
+    assert_eq!(flare_sleeve(&short, 61.0).unwrap_err().0, "sleeve_flare");
+}
