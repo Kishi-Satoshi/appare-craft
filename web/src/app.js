@@ -380,7 +380,9 @@ function sleevePreset(kind) {
   const probe = call({ op: "draft", garment: g.id, values: { ...vals, sleeve_length: fL.default, cuff_width: fC.default } });
   if (!probe.ok || probe.fit.sleeve_cap_height == null) { msg(probe.ok ? "袖山の高さが求まりませんでした。" : probe.reason, true); return; }
   const ch = probe.fit.sleeve_cap_height, cmax = probe.fit.sleeve_cuff_max;
-  const len = kind === "long" ? fL.default : kind === "three" ? ch + 0.62 * (fL.default - ch) : ch + 100;
+  // カフスがあるときは袖丈にカフスの高さを足す（半袖でも袖下を 10 cm 残す）
+  const fK = fl("cuff_height"), cuffH = fK ? (parseFloat($("f-cuff_height").value) || 0) * per(fK) : 0;
+  const len = kind === "long" ? fL.default : kind === "three" ? ch + 0.62 * (fL.default - ch) : ch + 100 + cuffH;
   // 袖口幅: 袖幅（袖下の上端）から長袖の袖口までをまっすぐ結んだ線の、その袖丈での幅。12 cm 以上、上限 − 3 cm 以下
   // （上限は小さいほうの半幅の 2 倍。− 3 cm は小さい号でも製図できるように）
   let cuff = kind === "long" ? fC.default : cmax - (cmax - fC.default) * (len - ch) / (fL.default - ch);
@@ -974,6 +976,7 @@ $("fields").addEventListener("click", (e) => { const b = e.target.closest("[data
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
   if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
   redraft();
 });

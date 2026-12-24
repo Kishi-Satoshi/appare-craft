@@ -972,3 +972,55 @@ fn shirt_collar_item() {
     );
     assert_eq!(e["field"], "front_extension");
 }
+
+#[test]
+fn cuffs_shorten_sleeve_and_add_cuff_piece() {
+    let sleeve = |d: &Value| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Sleeve")
+            .unwrap()
+            .clone()
+    };
+    let a = draft_ok("bodice_sleeve");
+    let b = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"cuff_height": 60.0}}),
+    );
+    assert!(b.get("field").is_none(), "{b}");
+    let hem_y = |s: &Value| s["paths"][0]["pts"][0][1].as_f64().unwrap();
+    let hem_w = |s: &Value| {
+        s["paths"][3]["pts"][0][0].as_f64().unwrap() - s["paths"][3]["pts"][1][0].as_f64().unwrap()
+    };
+    // 袖下の上端からの長さが 60 短い
+    let under = |s: &Value| s["paths"][0]["pts"][1][1].as_f64().unwrap() - hem_y(s);
+    assert!((under(&sleeve(&a)) - under(&sleeve(&b)) - 60.0).abs() < 1e-6);
+    assert!((hem_w(&sleeve(&b)) - 270.0).abs() < 1e-6);
+    let cuff = b["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Cuff")
+        .unwrap();
+    let cw = cuff["paths"][0]["pts"][1][0].as_f64().unwrap()
+        - cuff["paths"][0]["pts"][0][0].as_f64().unwrap();
+    assert!((cw - 260.0).abs() < 1e-6);
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"cuff_height": 60.0, "sleeve_flare": 50.0}}),
+    );
+    assert_eq!(e["field"], "sleeve_flare");
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"cuff_height": 30.0}}),
+    );
+    assert_eq!(e["field"], "cuff_height");
+    let ch = a["fit"]["sleeve_cap_height"].as_f64().unwrap();
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"cuff_height": 60.0, "sleeve_length": ch + 100.0}}),
+    );
+    assert_eq!(e["field"], "sleeve_length");
+    let ok = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"cuff_height": 60.0, "sleeve_length": ch + 160.0, "cuff_width": 240.0}}),
+    );
+    assert!(ok.get("field").is_none(), "{ok}");
+}
