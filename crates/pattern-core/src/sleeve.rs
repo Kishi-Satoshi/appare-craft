@@ -571,6 +571,148 @@ pub fn flare_sleeve(piece: &Piece, flare: f64) -> Result<Piece, (String, String)
     Ok(out)
 }
 
+/// カフスの高さの範囲（mm）。0 はカフスなし。
+pub const CUFF_RANGE: (f64, f64) = (40.0, 80.0);
+/// カフスの袖のタック分（15 mm × 2 本）。
+pub const CUFF_TUCKS: f64 = 30.0;
+/// カフスの持ち出し（mm）。
+pub const CUFF_OVERLAP: f64 = 20.0;
+
+/// カフスをつける袖にする（袖は袖丈 − カフスの高さ、袖口幅 + タック分で製図済みのもの）。縫い代の元線を仕上がり線に
+/// （袖口はカフスに縫い付ける）し、後ろ側の袖口の中ほどにあきの切り込み線、その前寄りにタック 2 本の合印を足す。
+pub fn cuff_sleeve(piece: &Piece) -> Result<Piece, (String, String)> {
+    let fail = |r: &str| Err(("cuff_height".to_string(), r.to_string()));
+    let st: Vec<&Path> = piece
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .collect();
+    if st.len() != 4 {
+        return fail("袖の線の数が違います");
+    }
+    let xy = |p: &Pt| (p.x.value, p.y.value);
+    let pts = |p: &Path| match &p.curve {
+        Curve::Polyline { pts, .. } | Curve::Spline { pts } => {
+            pts.iter().map(xy).collect::<Vec<_>>()
+        }
+    };
+    let (left, right) = (pts(st[0]), pts(st[2]));
+    let (cl, fu) = (left[0], left[1]);
+    let (bu, cr) = (right[0], right[1]);
+    let x0 = (cl.0 + cr.0) / 2.0;
+    let y = cl.1;
+    let hem_w = cr.0 - cl.0;
+    let under = fu.1.min(bu.1) - y;
+    let mk = |p: P| Pt {
+        x: Expr::mm(p.0),
+        y: Expr::mm(p.1),
+    };
+    let poly = |role: Role, v: &[P]| Path {
+        role,
+        curve: Curve::Polyline {
+            pts: v.iter().map(|&p| mk(p)).collect(),
+            closed: false,
+        },
+    };
+    let mut paths: Vec<Path> = piece
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .cloned()
+        .collect();
+    // 縫い代の元線: 袖口を最初に、あとは仕上がり線と同じ
+    paths.push(Path {
+        role: Role::AllowanceBase,
+        ..st[3].clone()
+    });
+    for p in [st[0], st[1], st[2]] {
+        paths.push(Path {
+            role: Role::AllowanceBase,
+            ..p.clone()
+        });
+    }
+    paths.extend(
+        piece
+            .paths
+            .iter()
+            .filter(|p| p.role != Role::Stitch && p.role != Role::AllowanceBase)
+            .cloned(),
+    );
+    // あき: 後ろ（+x）側、袖口の中心から袖口幅の 1/4。長さ 80 mm（袖下の半分まで）
+    let sx = x0 + hem_w / 4.0;
+    let slit = 80.0_f64.min(0.5 * under);
+    paths.push(poly(Role::Dart, &[(sx, y), (sx, y + slit)]));
+    // タック: あきの前寄りに 15 mm × 2 本（あきから 20・35・50・65 mm）
+    for d in [20.0, 35.0, 50.0, 65.0] {
+        let x = sx - d;
+        paths.push(poly(Role::Notch, &[(x, y + 0.1), (x, y + 5.1)]));
+    }
+    Ok(Piece {
+        paths,
+        ..piece.clone()
+    })
+}
+
+/// カフス: 長さ = `cuff_width` + 持ち出し、幅 = 高さ × 2 の長方形を中央で二つ折り。左下が (dx, dy)。
+pub fn cuff_piece(cuff_width: f64, height: f64, dx: f64, dy: f64) -> Piece {
+    let l = cuff_width + CUFF_OVERLAP;
+    let h2 = 2.0 * height;
+    let mk = |p: P| Pt {
+        x: Expr::mm(p.0 + dx),
+        y: Expr::mm(p.1 + dy),
+    };
+    let poly = |role: Role, v: &[P]| Path {
+        role,
+        curve: Curve::Polyline {
+            pts: v.iter().map(|&p| mk(p)).collect(),
+            closed: false,
+        },
+    };
+    let outline = |role: Role| {
+        vec![
+            poly(role, &[(0.0, 0.0), (l, 0.0)]),
+            poly(role, &[(l, 0.0), (l, h2)]),
+            poly(role, &[(l, h2), (0.0, h2)]),
+            poly(role, &[(0.0, h2), (0.0, 0.0)]),
+        ]
+    };
+    let mut paths = outline(Role::Stitch);
+    paths.extend(outline(Role::AllowanceBase));
+    // 折り線（中央）
+    paths.push(poly(Role::Dart, &[(0.0, height), (l, height)]));
+    // ボタン穴（左端から 10 mm、外側の半分の高さの中ほど、横向き 12 mm）とボタン位置（持ち出し側の右端から 10 mm）
+    let by = height + height / 2.0;
+    paths.push(poly(Role::Notch, &[(8.0, by), (20.0, by)]));
+    paths.push(poly(
+        Role::Notch,
+        &[(l - 10.0 - 3.0, by), (l - 10.0 + 3.0, by)],
+    ));
+    paths.push(poly(
+        Role::Notch,
+        &[(l - 10.0, by - 3.0), (l - 10.0, by + 3.0)],
+    ));
+    // 持ち出しの境（袖口幅の位置）に合印
+    for yy in [0.0, h2] {
+        let d = if yy == 0.0 { 5.0 } else { -5.0 };
+        paths.push(poly(Role::Notch, &[(cuff_width, yy), (cuff_width, yy + d)]));
+    }
+    paths.push(poly(
+        Role::Grain,
+        &[(0.25 * l, height / 2.0), (0.75 * l, height / 2.0)],
+    ));
+    Piece {
+        name: "Cuff".into(),
+        paths,
+        labels: vec![Label {
+            at: mk((0.4 * l, height / 2.0 + 4.0)),
+            text_en: "CUFF".into(),
+            text_ja: "カフス".into(),
+            height: 6.0,
+        }],
+        outside: (dx - 100.0, dy - 100.0),
+    }
+}
+
 /// 1 回目の補正: 残差 r（実際のいせ分 − cap_ease、mm）を傾き `CAP_SLOPE` で打ち消す k。
 pub fn cap_adjust_step(k: f64, residual: f64) -> f64 {
     k - residual / CAP_SLOPE

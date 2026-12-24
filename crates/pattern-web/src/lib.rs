@@ -287,7 +287,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             if id != "bodice" {
                 f.extend(fields_json(&SleeveOptions::default().fields(), "sleeve"));
                 f.extend(fields_json(
-                    &[("sleeve_flare", 0.0, "袖口の広がり（片側、0 で細くする）")],
+                    &[
+                        ("sleeve_flare", 0.0, "袖口の広がり（片側、0 で細くする）"),
+                        ("cuff_height", 0.0, "カフスの高さ（0 でカフスなし）"),
+                    ],
                     "sleeve",
                 ));
             } else {
@@ -551,12 +554,67 @@ fn draft(v: &Value) -> Res {
                         format!("袖山と袖ぐりの差が {:.1} mm になりました", o.cap_ease + r),
                     ));
                 }
-                let sl = sleeve_piece(&m, &o, k)?;
-                pieces.push(if flare != 0.0 {
-                    flare_sleeve(&sl, flare)?
+                let mut cuff = 0.0;
+                read_into(values, [("cuff_height", &mut cuff)]);
+                if cuff != 0.0 {
+                    if !cuff.is_finite() || !(CUFF_RANGE.0..=CUFF_RANGE.1).contains(&cuff) {
+                        return Err(fail(
+                            "cuff_height",
+                            format!(
+                                "カフスの高さは 0（なし）か {:.0}〜{:.0} cm にしてください",
+                                CUFF_RANGE.0 / 10.0,
+                                CUFF_RANGE.1 / 10.0
+                            ),
+                        ));
+                    }
+                    if flare != 0.0 {
+                        return Err(fail(
+                            "sleeve_flare",
+                            "フレア袖とカフスは同時に使えません（どちらかを 0 にしてください）",
+                        ));
+                    }
+                    // 袖は袖丈 − カフスの高さ、袖口はカフスの長さ（袖口幅）+ タック分で製図する
+                    let min_len = ss.cap_height + MIN_UNDERARM + cuff;
+                    if o.sleeve_length < min_len {
+                        return Err(fail(
+                            "sleeve_length",
+                            format!(
+                                "カフスをつけるときの袖丈は 袖山の高さ + 8 cm + カフスの高さ = {:.1} cm 以上にしてください",
+                                min_len / 10.0
+                            ),
+                        ));
+                    }
+                    let cmax = 2.0 * ss.back_half.min(ss.front_half) - CUFF_TUCKS;
+                    if !(120.0..=cmax).contains(&o.cuff_width) {
+                        return Err(fail(
+                            "cuff_width",
+                            format!(
+                                "カフスをつけるときの袖口幅（カフスの長さ）は 12〜{:.1} cm にしてください",
+                                cmax / 10.0
+                            ),
+                        ));
+                    }
+                    let cuff_len = o.cuff_width;
+                    o.sleeve_length -= cuff;
+                    o.cuff_width += CUFF_TUCKS;
+                    o.sleeve_hem_allowance = (m.seam_allowance + 10.0).min(60.0);
+                    let sl = cuff_sleeve(&sleeve_piece(&m, &o, k)?)?;
+                    let right = pieces
+                        .iter()
+                        .chain(std::iter::once(&sl))
+                        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                        .map(|q| q.0)
+                        .fold(f64::MIN, f64::max);
+                    pieces.push(sl);
+                    pieces.push(cuff_piece(cuff_len, cuff, right + 100.0, 0.0));
                 } else {
-                    sl
-                });
+                    let sl = sleeve_piece(&m, &o, k)?;
+                    pieces.push(if flare != 0.0 {
+                        flare_sleeve(&sl, flare)?
+                    } else {
+                        sl
+                    });
+                }
             }
             if id == "bodice_sleeve_collar" {
                 let mut o = CollarOptions::default();
@@ -1016,7 +1074,9 @@ use pattern_core::bodice::bodice_block_opening;
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
-use pattern_core::sleeve::{flare_sleeve, sleeve_sizes};
+use pattern_core::sleeve::{
+    CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
+};
 
 fn sample_op(v: &Value) -> Res {
     let pts = pts_of(&v["pts"]);

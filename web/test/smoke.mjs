@@ -150,6 +150,13 @@ await p.fill("#f-front_extension", "2"); await p.press("#f-front_extension", "Ta
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacingLong")) && (await p.textContent("#perr")) === "", "前あき");
 await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(250);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "CollarStand") && __cad.state.geo.parts.some((q) => q.name === "ShirtCollar")) && (await p.textContent("#perr")) === "", "シャツカラー");
+await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
+await p.fill("#f-sleeve_flare", "0"); await p.press("#f-sleeve_flare", "Tab"); await p.waitForTimeout(150);
+await p.fill("#f-cuff_height", "6"); await p.press("#f-cuff_height", "Tab"); await p.waitForTimeout(150);
+await p.click("[data-preset=long]"); await p.waitForTimeout(250);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Cuff")) && (await p.textContent("#perr")) === "", "カフス");
+await p.click("[data-preset=short]"); await p.waitForTimeout(250);
+check((await p.textContent("#perr")) === "", "カフス + 半袖");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
