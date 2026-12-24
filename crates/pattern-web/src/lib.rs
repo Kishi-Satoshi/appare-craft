@@ -349,6 +349,10 @@ fn garment_fields(id: &str) -> Vec<Value> {
     }
     if id == "pants" {
         f.extend(fields_json(
+            &[("front_tuck", 0.0, "前タックの開き（0 でなし）")],
+            "style",
+        ));
+        f.extend(fields_json(
             &[("side_pocket", 0.0, "脇ポケット（斜めの口）")],
             "pocket",
         ));
@@ -672,6 +676,41 @@ fn draft(v: &Value) -> Res {
             };
             let mut sp = 0.0;
             read_into(values, [("side_pocket", &mut sp)]);
+            let mut tuck = 0.0;
+            read_into(values, [("front_tuck", &mut tuck)]);
+            if tuck != 0.0 {
+                if !tuck.is_finite() || !(TUCK_RANGE.0..=TUCK_RANGE.1).contains(&tuck) {
+                    return Err(fail(
+                        "front_tuck",
+                        format!(
+                            "前タックの開きは 0（なし）か {:.1}〜{:.0} cm にしてください",
+                            TUCK_RANGE.0 / 10.0,
+                            TUCK_RANGE.1 / 10.0
+                        ),
+                    ));
+                }
+                if elastic_on(values) {
+                    return Err(fail(
+                        "front_tuck",
+                        "前タックとゴム入りウエストは同時に使えません",
+                    ));
+                }
+                if sp >= 0.5 {
+                    return Err(fail(
+                        "front_tuck",
+                        "前タックと脇ポケットは、今は同時に使えません",
+                    ));
+                }
+                let mut pw = 0.0;
+                read_into(values, [("pocket_width", &mut pw)]);
+                if pw != 0.0 {
+                    return Err(fail(
+                        "front_tuck",
+                        "前タックとパッチポケットは、今は同時に使えません（ポケット幅を 0 に）",
+                    ));
+                }
+                front_tuck(&mut ps[0], tuck)?;
+            }
             if sp >= 0.5 {
                 let (mut bag, mut facing) = side_pocket(&mut ps[0])?;
                 let right = |pcs: &[&Piece]| {
@@ -1345,6 +1384,7 @@ use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
 };
 use pattern_core::slit::{SLIT_EXT, SLIT_MIN, back_slit, shift_x, zip_stop};
+use pattern_core::tuck::{TUCK_RANGE, front_tuck};
 use pattern_core::yoke::{YOKE_MIN, split_yoke};
 
 fn sample_op(v: &Value) -> Res {
