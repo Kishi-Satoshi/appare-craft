@@ -11,7 +11,7 @@
 //! 失敗は `{"ok": false, "field": 項目名, "reason": 理由}`。
 
 use pattern_core::dxf::{Ent, Layer, Text, write_dxf};
-use pattern_core::facing::neck_facings;
+use pattern_core::facing::{armhole_facings, facings_overlap_on_shoulder, neck_facings};
 use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
@@ -314,6 +314,21 @@ fn draft(v: &Value) -> Res {
                 .fold(0.0, f64::min);
             let back_dx = back.outside.0 + 100.0;
             pieces.extend(neck_facings(&m, fw, back_dx, low - seam - 150.0)?);
+            // 袖なし（身頃原型）は袖ぐりの見返しも、衿ぐりの見返しの下に置く
+            if id == "bodice" && fw > 0.0 {
+                let low = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.1)
+                    .fold(0.0, f64::min);
+                pieces.extend(armhole_facings(&m, fw, &front, &back, low - seam - 150.0)?);
+                if facings_overlap_on_shoulder(&m, fw) {
+                    w.push(fail(
+                        "facing_width",
+                        "肩で衿ぐりと袖ぐりの見返しが重なります。見返し幅を狭くしてください",
+                    ));
+                }
+            }
             (pieces, w)
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
