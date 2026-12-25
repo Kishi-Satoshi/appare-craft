@@ -319,6 +319,15 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     out.flag04 = !more("dress", { sash: 0.4 });
     out.noElasticOnCuff = __cad.silhouette("bodice_sleeve", { ...dv("bodice_sleeve"), sleeve_elastic: 1, cuff_height: 50 }).line.length === __cad.silhouette("bodice_sleeve", { ...dv("bodice_sleeve"), cuff_height: 50 }).line.length;
     out.wrapX = __cad.silhouette("aline", { ...dv("aline"), wrap_overlap: 150 }).line.some((l) => l.startsWith("M150.0 "));
+    // V-04: ポケット・ベルト通し・ひだ（線の増え方を正確に）
+    const dl = (id, e, h) => __cad.silhouette(id, { ...dv(id), ...e }, h).line.length - __cad.silhouette(id, dv(id), h).line.length;
+    out.v04 = [dl("tight", { pocket_width: 140 }) === 2, dl("pants", { pocket_width: 140 }) === 2, dl("dress", { pocket_width: 140 }) === 2, dl("gather", { pocket_width: 250, pocket_depth: 300 }) === 2,
+      dl("flare", { belt_loops: 1 }) === 2, dl("pants", { belt_loops: 1 }) === 2, dl("pants", { belt_loops: 1, elastic_waist: 1 }) === dl("pants", { elastic_waist: 1 }), dl("aline", { belt_loops: 1, wrap_overlap: 150 }) === dl("aline", { wrap_overlap: 150 }),
+      dl("flare", { belt_loops: 0.4 }) === 0, dl("bodice_sleeve_shirt", { chest_pocket: 1 }) === 1, dl("bodice_sleeve_shirt", { chest_pocket: 1, chest_flap: 1 }) === 2, dl("gather", { seam_pocket: 1 }) === 0,
+      dl("pleat", { pleats: 4 }) === -4, dl("tight", { pocket_width: 140, length: 300 }) === 2].map((x, i) => (x ? "" : i)).join("");
+    out.v04 = out.v04 === "" || "FAILED " + out.v04; if (out.v04 !== true) out.ok = false;
+    { const s = __cad.silhouette("bodice_sleeve_shirt", { ...dv("bodice_sleeve_shirt"), chest_pocket: 1 }); out.chestRight = s.line[s.line.length - 1].match(/-?[\d.]+/g).filter((_, i) => i % 2 === 0).every((x) => +x > 0); }
+    { const s = __cad.silhouette("tight", { ...dv("tight"), pocket_width: 250, pocket_depth: 300, length: 350 }); out.pocketInside = s.line.slice(-2).every((d) => d.match(/-?[\d.]+/g).every((x, i) => i % 2 === 0 ? Math.abs(+x) < s.bounds.x : -x > s.hemY)); }
     return out;
   });
   check(Object.values(r).every(Boolean), "仕上がりのイメージ", JSON.stringify(r));
