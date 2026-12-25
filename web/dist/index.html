@@ -74,7 +74,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
 #loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
 .stale{opacity:.5}
 .tb[aria-pressed=true]{background:var(--blue);color:#fff}
-#helpdlg{padding:0;border:1px solid var(--line);border-radius:8px;background:var(--chrome);color:var(--ink);max-width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
+#sharedlg{padding:0;border:1px solid var(--line);border-radius:8px;background:var(--chrome);color:var(--ink);width:min(560px,calc(100vw - 32px))}#sharedlg::backdrop{background:rgba(0,0,0,.35)}#sharedlg .hin{padding:14px 20px 18px;font-size:13px}#sharedlg .hhead{display:flex;align-items:center;justify-content:space-between}#sharedlg h2{font-size:17px;margin:0}#sharedlg h3{font-size:14px;margin:14px 0 4px}#sharedlg textarea{width:100%;box-sizing:border-box;font:12px/1.4 ui-monospace,monospace;word-break:break-all}#sharedlg .tb{border:1px solid var(--line)}#helpdlg{padding:0;border:1px solid var(--line);border-radius:8px;background:var(--chrome);color:var(--ink);max-width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
 .how{text-decoration:underline dotted;cursor:help}
 .howl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0}.howl dt{color:var(--mute);white-space:nowrap}.howl dd{margin:0}
 #helpdlg::backdrop{background:rgba(0,0,0,.35)}
@@ -98,6 +98,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
     <button class="tb" id="new" title="新しい型紙（元に戻すで戻せます）">新規</button>
     <button class="tb" id="open" title="保存した作業ファイル（.json）を開く">開く</button>
     <button class="tb" id="save" title="作業をファイル（.json）に保存">保存</button>
+    <button class="tb" id="share" title="共有コード（文字列）で型紙を渡す・開く">共有</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
     <div class="sep"></div>
     <button class="tb" id="undo" title="元に戻す (Ctrl+Z)">↶<span>元に戻す</span></button>
@@ -168,6 +169,16 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
   </aside>
   <div id="status"><span>X <b id="sx">—</b></span><span>Y <b id="sy">—</b></span><span>表示 <b id="sz">100%</b></span><span>ツール <b id="st">選択</b></span><span id="msg">点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。</span></div>
 </div>
+<dialog id="sharedlg" class="dlg" aria-labelledby="sharettl"><div class="hin">
+  <div class="hhead"><h2 id="sharettl">共有コード</h2><button type="button" class="tb" id="shareclose">閉じる</button></div>
+  <p>今のアイテムの型紙（採寸・形の設定・点の手直し・合印・縫い代）を、チャットやメールに貼れる文字列にします。ほかのアイテムの採寸や表示の設定は入りません。</p>
+  <h3>この型紙の共有コード <span class="hint" id="sharelen"></span></h3>
+  <textarea id="sharecode" readonly rows="4" aria-label="この型紙の共有コード"></textarea>
+  <p><button type="button" class="tb primary" id="sharecopy">コピー</button></p>
+  <h3>共有コードを貼り付けて開く</h3>
+  <textarea id="sharein" rows="4" placeholder="AC1: で始まる文字列" aria-label="開く共有コード"></textarea>
+  <p><button type="button" class="tb" id="shareopen">開く</button> <span id="shareerr" role="status" aria-live="polite"></span></p>
+</div></dialog>
 <dialog id="helpdlg" aria-labelledby="helpttl"><div class="hin">
   <div class="hhead"><h2 id="helpttl">使い方</h2><button type="button" class="tb" id="helpclose">閉じる</button></div>
   <h3>はじめに（1 着分の型紙を出す手順）</h3>
@@ -209,6 +220,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
     <li>PDF（実寸）: 左の選択で紙を選びます。A4・A3 は分けて印刷し、ページ配置図のとおりに十字マークを重ねて貼ります。「のりしろ 1 cm」は隣のページと 1 cm 重ねて分けるので、次のページの左と下の余白を切り落とし、端を破線（glue）に合わせて貼ります。「大判 1 枚」はコピー店やプロッター向けの 1 ページです。どれも 10 cm の確認用の四角を定規で測ってから使ってください。裁つ枚数も書きます。</li>
     <li>縫う順番: プロパティタブで何も選んでいないとき、裁断の一覧の下の「縫う順番（あらまし）」を開くと見られます。</li>
     <li>メモ: 採寸・設定、裁断の一覧、縫う順番のあらまし、用尺の目安（生地幅 110 / 150 cm）、縫い合わせのチェック、注意、型紙の縮小図を日本語で 1 枚の HTML に保存します。ブラウザで開いて印刷できます。</li>
+    <li>共有: 「共有」で型紙を文字列（共有コード）にしてコピーし、チャットやメールで渡せます。受け取った共有コードは同じ画面に貼り付けて「開く」。</li>
     <li>出力するパーツ: 何も選んでいないときの「プロパティ」の裁断の一覧で「出力」のチェックを外すと、そのパーツを PDF・DXF・SVG に出しません。</li>
     <li>SVG・DXF: ほかのソフトで使うための書き出し。「保存」「開く」で作業ファイル（.json）を出し入れします。</li>
     <li>「用尺」タブ: 生地幅を入れると、並べ方と必要な長さを計算します。</li>
@@ -1730,7 +1742,7 @@ $("help").addEventListener("click", openHelp);
 $("helpclose").addEventListener("click", () => helpDlg.close());
 helpDlg.addEventListener("click", (e) => { if (e.target === helpDlg) helpDlg.close(); });
 window.addEventListener("keydown", (e) => {
-  if (helpDlg.open) return;
+  if (document.querySelector("dialog[open]")) return;
   if (typing()) return;
   if (e.key === "?") { e.preventDefault(); openHelp(); return; }
   const mod = e.ctrlKey || e.metaKey;
@@ -2072,7 +2084,7 @@ function setGrade(on) {
   computeGrades(); draw(); propPane(); autosave();
 }
 $("grade").addEventListener("click", () => setGrade(!state.grade));
-window.addEventListener("keydown", (e) => { if (!helpDlg.open && !typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
+window.addEventListener("keydown", (e) => { if (!document.querySelector("dialog[open]") && !typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
 $("new").addEventListener("click", () => {
   snapshot();
   applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, seams: {}, notches: {}, pops: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
@@ -2094,6 +2106,100 @@ $("file").addEventListener("change", async () => {
   msg(`「${f.name}」を開きました。`);
 });
 
+// ---- 共有コード: 今のアイテムの作業だけを、圧縮して文字列に（AC1: = deflate-raw、AC0: = 圧縮なし） ----
+const SHARE_MAX_TEXT = 200000, SHARE_MAX_BYTES = 2000000;
+const hasCS = (() => { try { new CompressionStream("deflate-raw"); new DecompressionStream("deflate-raw"); return true; } catch (e) { return false; } })();
+const roundDeep = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(roundDeep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, roundDeep(x)])) : v);
+function sharePayload() {
+  const g = state.garment, pick = (o) => (o && o[g] !== undefined ? { [g]: o[g] } : {});
+  const edits = Object.fromEntries(Object.entries(state.edits).filter(([k]) => k.startsWith(g + "|")));
+  return roundDeep({ app: "appare-craft-web", version: 1, garment: g, size: pick(state.size), values: pick(state.values), edits, seams: pick(state.seams), notches: pick(state.notches), pops: pick(state.pops) });
+}
+function b64url(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function unb64url(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  const out = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+  return out;
+}
+async function streamBytes(stream, max) {
+  const r = stream.getReader(), parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await r.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) { r.cancel(); throw new Error("too big"); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const v of parts) { out.set(v, o); o += v.length; }
+  return out;
+}
+async function shareEncode() {
+  const raw = new TextEncoder().encode(JSON.stringify(sharePayload()));
+  if (!hasCS) return "AC0:" + b64url(raw);
+  const z = await streamBytes(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw")), SHARE_MAX_BYTES);
+  return "AC1:" + b64url(z);
+}
+// 共有コードを作業に。だめなら理由の文字列を投げる
+async function shareDecode(text) {
+  const s = String(text || "").replace(/[\s\u200b-\u200d\ufeff]/g, "");
+  if (s.length > SHARE_MAX_TEXT) throw new Error("共有コードが長すぎます。");
+  if (!/^AC[01]:[A-Za-z0-9_-]+$/.test(s)) throw new Error("共有コードの形ではありません（AC1: で始まる文字列を、全部貼り付けてください）。");
+  let bytes;
+  try { bytes = unb64url(s.slice(4)); } catch (e) { throw new Error("共有コードが途中で切れているか、壊れています。"); }
+  if (s[2] === "1") {
+    if (!hasCS) throw new Error("このブラウザは圧縮した共有コードを読めません。新しいブラウザで開いてください。");
+    try { bytes = await streamBytes(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")), SHARE_MAX_BYTES); } catch (e) { throw new Error("共有コードが途中で切れているか、壊れています。"); }
+  }
+  let d;
+  try { d = cleanDoc(JSON.parse(new TextDecoder().decode(bytes))); } catch (e) { d = null; }
+  if (!d) throw new Error("型紙CADの共有コードではありません。");
+  // 今の作業に、そのアイテムの分だけ差し替える（ほかのアイテムと表示の設定はそのまま）
+  const g = d.garment, cur = JSON.parse(JSON.stringify(docOf()));
+  const edits = Object.fromEntries(Object.entries(cur.edits).filter(([k]) => !k.startsWith(g + "|")));
+  for (const [k, v] of Object.entries(d.edits)) if (k.startsWith(g + "|")) edits[k] = v;
+  const put = (o, v) => { const x = { ...o }; if (v === undefined) delete x[g]; else x[g] = v; return x; };
+  return { ...cur, garment: g, size: put(cur.size, d.size[g]), values: put(cur.values, d.values[g]), edits, seams: put(cur.seams, d.seams[g]), notches: put(cur.notches, d.notches[g]), pops: put(cur.pops, d.pops[g]), grade: state.grade, layers: state.layers };
+}
+async function shareOpen(text) {
+  const doc = await shareDecode(text);
+  snapshot(); applyDoc(doc); fit();
+}
+const shareDlg = $("sharedlg");
+$("share").addEventListener("click", async () => {
+  $("sharecode").value = "作っています…"; $("sharein").value = ""; $("shareerr").textContent = ""; $("sharelen").textContent = "";
+  if (!shareDlg.open) shareDlg.showModal();
+  try { const c = await shareEncode(); $("sharecode").value = c; $("sharelen").textContent = `${c.length.toLocaleString()} 文字`; }
+  catch (e) { $("sharecode").value = ""; $("shareerr").textContent = "共有コードを作れませんでした。"; }
+});
+$("sharecopy").addEventListener("click", () => {
+  const ta = $("sharecode"), c = ta.value;
+  const fallback = () => { ta.focus(); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (e) { ok = false; } $("shareerr").textContent = ok ? "コピーしました。" : "選んだ文字を Ctrl+C（Mac は ⌘+C）でコピーしてください。"; };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(c).then(() => { $("shareerr").textContent = "コピーしました。"; }, fallback);
+  else fallback();
+});
+$("shareopen").addEventListener("click", async () => {
+  try { await shareOpen($("sharein").value); shareDlg.close(); msg("共有コードの型紙を開きました（元に戻すで前の作業に戻せます）。"); }
+  catch (e) { $("shareerr").textContent = e.message; }
+});
+$("shareclose").addEventListener("click", () => shareDlg.close());
+shareDlg.addEventListener("click", (e) => { if (e.target === shareDlg) shareDlg.close(); });
+async function openHash() {
+  const h = location.hash || "";
+  if (!h.startsWith("#ac=")) return;
+  try { await shareOpen(decodeURIComponent(h.slice(4))); msg("リンクの型紙を開きました（元に戻すで前の作業に戻せます）。"); }
+  catch (e) { msg(e.message, true); }
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* 消せなくても困らない */ }
+}
+window.addEventListener("hashchange", () => { if (state.meta) openHash(); });
+
 // ---- 開始 ----
 const ro = new ResizeObserver(() => { const b = $("wrap").getBoundingClientRect(); W = b.width; H = b.height; fit(); });
 layersPane();
@@ -2106,6 +2212,7 @@ loadWasm().then(() => {
   if (restored) { applyDoc(restored); msg("前回の作業を開きました。「新規」で最初からにできます。"); }
   else { patternPane(); redraft(); }
   ro.observe($("wrap"));
+  openHash();
 }).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
 $("fsearch").addEventListener("input", (e) => { if (!e.isComposing) panelState(); });
 $("fsearch").addEventListener("compositionend", () => panelState());
@@ -2122,7 +2229,7 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE }; // 動作確認用
+window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
 
 </script>

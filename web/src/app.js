@@ -1505,7 +1505,7 @@ $("help").addEventListener("click", openHelp);
 $("helpclose").addEventListener("click", () => helpDlg.close());
 helpDlg.addEventListener("click", (e) => { if (e.target === helpDlg) helpDlg.close(); });
 window.addEventListener("keydown", (e) => {
-  if (helpDlg.open) return;
+  if (document.querySelector("dialog[open]")) return;
   if (typing()) return;
   if (e.key === "?") { e.preventDefault(); openHelp(); return; }
   const mod = e.ctrlKey || e.metaKey;
@@ -1847,7 +1847,7 @@ function setGrade(on) {
   computeGrades(); draw(); propPane(); autosave();
 }
 $("grade").addEventListener("click", () => setGrade(!state.grade));
-window.addEventListener("keydown", (e) => { if (!helpDlg.open && !typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
+window.addEventListener("keydown", (e) => { if (!document.querySelector("dialog[open]") && !typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
 $("new").addEventListener("click", () => {
   snapshot();
   applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, seams: {}, notches: {}, pops: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
@@ -1869,6 +1869,100 @@ $("file").addEventListener("change", async () => {
   msg(`「${f.name}」を開きました。`);
 });
 
+// ---- 共有コード: 今のアイテムの作業だけを、圧縮して文字列に（AC1: = deflate-raw、AC0: = 圧縮なし） ----
+const SHARE_MAX_TEXT = 200000, SHARE_MAX_BYTES = 2000000;
+const hasCS = (() => { try { new CompressionStream("deflate-raw"); new DecompressionStream("deflate-raw"); return true; } catch (e) { return false; } })();
+const roundDeep = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(roundDeep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, roundDeep(x)])) : v);
+function sharePayload() {
+  const g = state.garment, pick = (o) => (o && o[g] !== undefined ? { [g]: o[g] } : {});
+  const edits = Object.fromEntries(Object.entries(state.edits).filter(([k]) => k.startsWith(g + "|")));
+  return roundDeep({ app: "appare-craft-web", version: 1, garment: g, size: pick(state.size), values: pick(state.values), edits, seams: pick(state.seams), notches: pick(state.notches), pops: pick(state.pops) });
+}
+function b64url(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function unb64url(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  const out = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+  return out;
+}
+async function streamBytes(stream, max) {
+  const r = stream.getReader(), parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await r.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) { r.cancel(); throw new Error("too big"); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const v of parts) { out.set(v, o); o += v.length; }
+  return out;
+}
+async function shareEncode() {
+  const raw = new TextEncoder().encode(JSON.stringify(sharePayload()));
+  if (!hasCS) return "AC0:" + b64url(raw);
+  const z = await streamBytes(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw")), SHARE_MAX_BYTES);
+  return "AC1:" + b64url(z);
+}
+// 共有コードを作業に。だめなら理由の文字列を投げる
+async function shareDecode(text) {
+  const s = String(text || "").replace(/[\s\u200b-\u200d\ufeff]/g, "");
+  if (s.length > SHARE_MAX_TEXT) throw new Error("共有コードが長すぎます。");
+  if (!/^AC[01]:[A-Za-z0-9_-]+$/.test(s)) throw new Error("共有コードの形ではありません（AC1: で始まる文字列を、全部貼り付けてください）。");
+  let bytes;
+  try { bytes = unb64url(s.slice(4)); } catch (e) { throw new Error("共有コードが途中で切れているか、壊れています。"); }
+  if (s[2] === "1") {
+    if (!hasCS) throw new Error("このブラウザは圧縮した共有コードを読めません。新しいブラウザで開いてください。");
+    try { bytes = await streamBytes(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")), SHARE_MAX_BYTES); } catch (e) { throw new Error("共有コードが途中で切れているか、壊れています。"); }
+  }
+  let d;
+  try { d = cleanDoc(JSON.parse(new TextDecoder().decode(bytes))); } catch (e) { d = null; }
+  if (!d) throw new Error("型紙CADの共有コードではありません。");
+  // 今の作業に、そのアイテムの分だけ差し替える（ほかのアイテムと表示の設定はそのまま）
+  const g = d.garment, cur = JSON.parse(JSON.stringify(docOf()));
+  const edits = Object.fromEntries(Object.entries(cur.edits).filter(([k]) => !k.startsWith(g + "|")));
+  for (const [k, v] of Object.entries(d.edits)) if (k.startsWith(g + "|")) edits[k] = v;
+  const put = (o, v) => { const x = { ...o }; if (v === undefined) delete x[g]; else x[g] = v; return x; };
+  return { ...cur, garment: g, size: put(cur.size, d.size[g]), values: put(cur.values, d.values[g]), edits, seams: put(cur.seams, d.seams[g]), notches: put(cur.notches, d.notches[g]), pops: put(cur.pops, d.pops[g]), grade: state.grade, layers: state.layers };
+}
+async function shareOpen(text) {
+  const doc = await shareDecode(text);
+  snapshot(); applyDoc(doc); fit();
+}
+const shareDlg = $("sharedlg");
+$("share").addEventListener("click", async () => {
+  $("sharecode").value = "作っています…"; $("sharein").value = ""; $("shareerr").textContent = ""; $("sharelen").textContent = "";
+  if (!shareDlg.open) shareDlg.showModal();
+  try { const c = await shareEncode(); $("sharecode").value = c; $("sharelen").textContent = `${c.length.toLocaleString()} 文字`; }
+  catch (e) { $("sharecode").value = ""; $("shareerr").textContent = "共有コードを作れませんでした。"; }
+});
+$("sharecopy").addEventListener("click", () => {
+  const ta = $("sharecode"), c = ta.value;
+  const fallback = () => { ta.focus(); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (e) { ok = false; } $("shareerr").textContent = ok ? "コピーしました。" : "選んだ文字を Ctrl+C（Mac は ⌘+C）でコピーしてください。"; };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(c).then(() => { $("shareerr").textContent = "コピーしました。"; }, fallback);
+  else fallback();
+});
+$("shareopen").addEventListener("click", async () => {
+  try { await shareOpen($("sharein").value); shareDlg.close(); msg("共有コードの型紙を開きました（元に戻すで前の作業に戻せます）。"); }
+  catch (e) { $("shareerr").textContent = e.message; }
+});
+$("shareclose").addEventListener("click", () => shareDlg.close());
+shareDlg.addEventListener("click", (e) => { if (e.target === shareDlg) shareDlg.close(); });
+async function openHash() {
+  const h = location.hash || "";
+  if (!h.startsWith("#ac=")) return;
+  try { await shareOpen(decodeURIComponent(h.slice(4))); msg("リンクの型紙を開きました（元に戻すで前の作業に戻せます）。"); }
+  catch (e) { msg(e.message, true); }
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* 消せなくても困らない */ }
+}
+window.addEventListener("hashchange", () => { if (state.meta) openHash(); });
+
 // ---- 開始 ----
 const ro = new ResizeObserver(() => { const b = $("wrap").getBoundingClientRect(); W = b.width; H = b.height; fit(); });
 layersPane();
@@ -1881,6 +1975,7 @@ loadWasm().then(() => {
   if (restored) { applyDoc(restored); msg("前回の作業を開きました。「新規」で最初からにできます。"); }
   else { patternPane(); redraft(); }
   ro.observe($("wrap"));
+  openHash();
 }).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
 $("fsearch").addEventListener("input", (e) => { if (!e.isComposing) panelState(); });
 $("fsearch").addEventListener("compositionend", () => panelState());
@@ -1897,5 +1992,5 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE }; // 動作確認用
+window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
