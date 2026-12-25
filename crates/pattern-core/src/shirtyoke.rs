@@ -222,6 +222,61 @@ pub fn split_shirt_yoke(back: &Piece, depth: f64, lift: f64) -> Result<(Piece, P
     Ok((yoke, low))
 }
 
+/// 後ろのひだ分（片側、mm）の範囲。
+pub const PLEAT_RANGE: (f64, f64) = (10.0, 40.0);
+
+/// 下の後ろ身頃（`split_shirt_yoke` の下）の後ろ中心を、ヨーク線から裾まで外へ `p` 出す（インバーテッドプリーツ:
+/// 出した端どうしを後ろ中心で縫い、元の後ろ中心で折って左右から突き合わせる）。ヨーク線の元の後ろ中心に合印。
+pub fn add_back_pleat(low: &mut Piece, p: f64) -> Result<(), Fail> {
+    if !p.is_finite() || p < PLEAT_RANGE.0 || p > PLEAT_RANGE.1 {
+        return Err((
+            "back_pleat".into(),
+            format!(
+                "後ろのひだ分は 0 か {}〜{} cm にしてください",
+                PLEAT_RANGE.0 / 10.0,
+                PLEAT_RANGE.1 / 10.0
+            ),
+        ));
+    }
+    let mut fold = None;
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let idx: Vec<usize> = low
+            .paths
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| q.role == role)
+            .map(|(i, _)| i)
+            .collect();
+        if idx.len() != 5 {
+            return Err(("back_pleat".into(), "後ろ身頃の線の数が違います".into()));
+        }
+        let cb = geom::control_points(&low.paths[idx[0]]);
+        let cbx = cb[0].0;
+        let shift = |q: P| {
+            if (q.0 - cbx).abs() < 1e-6 {
+                (q.0 - p, q.1)
+            } else {
+                q
+            }
+        };
+        if role == Role::Stitch {
+            fold = Some((cbx, cb.last().unwrap().1));
+        }
+        for &k in &[idx[0], idx[1], idx[4]] {
+            let v: Vec<P> = geom::control_points(&low.paths[k])
+                .into_iter()
+                .map(shift)
+                .collect();
+            low.paths[k] = poly(role, &v);
+        }
+    }
+    let (x, y) = fold.unwrap();
+    low.paths
+        .push(poly(Role::Notch, &[(x, y - 0.1), (x, y - 5.1)]));
+    low.outside.0 -= p;
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "shirtyoke_tests.rs"]
 mod tests;

@@ -2073,11 +2073,18 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     "collar",
                 ));
                 f.extend(fields_json(
-                    &[(
-                        "shirt_yoke",
-                        0.0,
-                        "後ろヨークの深さ（後ろ中心の衿ぐりから、0 でなし）",
-                    )],
+                    &[
+                        (
+                            "shirt_yoke",
+                            0.0,
+                            "後ろヨークの深さ（後ろ中心の衿ぐりから、0 でなし）",
+                        ),
+                        (
+                            "back_pleat",
+                            0.0,
+                            "後ろのひだ分（片側、ヨークの下の後ろ中心、0 でなし）",
+                        ),
+                    ],
                     "style",
                 ));
             }
@@ -2321,6 +2328,10 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             // 紳士・子どものシャツはダーツなしの箱型で、後ろヨークつき（仮の決め）
             put("dartless", 1.0);
             put("shirt_yoke", if kid { 50.0 } else { 70.0 });
+            // 紳士は後ろ中心にひだ（左右で 4 cm）
+            if !kid {
+                put("back_pleat", 20.0);
+            }
         }
         _ => {
             put("bust", v[0]);
@@ -3964,6 +3975,24 @@ fn draft(v: &Value) -> Res {
                 )?;
                 pieces[i] = low;
                 pieces.insert(i + 1, yoke);
+            }
+            let mut pleat = 0.0;
+            read_into(values, [("back_pleat", &mut pleat)]);
+            if pleat != 0.0 {
+                if depth == 0.0 {
+                    return Err(fail(
+                        "back_pleat",
+                        "後ろのひだは後ろヨークと一緒に使ってください（ヨーク線でたたみます）",
+                    ));
+                }
+                let mut pep = 0.0;
+                read_into(values, [("peplum", &mut pep)]);
+                if pep != 0.0 {
+                    return Err(fail("back_pleat", "後ろのひだはペプラムと同時に使えません"));
+                }
+                if let Some(p) = pieces.iter_mut().find(|p| p.name == "BackBodice") {
+                    pattern_core::shirtyoke::add_back_pleat(p, pleat)?;
+                }
             }
         }
         // ペプラム（ワンピース以外の身頃）: 身頃の半身のウエストの長さから作り、すべてのパーツの下に置く

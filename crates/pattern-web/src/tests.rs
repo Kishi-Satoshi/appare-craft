@@ -4933,3 +4933,24 @@ fn shirt_back_yoke() {
     // 用尺に入る（表・裏ヨーク 各 2 枚）
     assert_eq!(pattern_core::marker::cut_counts("ShirtYoke"), (4, true));
 }
+
+#[test]
+fn shirt_back_pleat() {
+    let d =
+        |v: Value| call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": v}));
+    assert_eq!(
+        d(json!({"shirt_yoke": 70.0})),
+        d(json!({"shirt_yoke": 70.0, "back_pleat": 0.0}))
+    );
+    let r = d(json!({"shirt_yoke": 70.0, "back_pleat": 20.0, "dartless": 0}));
+    assert!(r.get("field").is_none(), "{r}");
+    assert_eq!(d(json!({"back_pleat": 20.0}))["field"], "back_pleat");
+    assert_eq!(
+        d(json!({"shirt_yoke": 70.0, "back_pleat": 5.0}))["field"],
+        "back_pleat"
+    );
+    assert_eq!(
+        d(json!({"shirt_yoke": 70.0, "back_pleat": 20.0, "below_waist": 0.0, "peplum": 150.0}))["field"],
+        "back_pleat"
+    );
+}
