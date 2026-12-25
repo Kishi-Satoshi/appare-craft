@@ -608,6 +608,15 @@ function cutList(parts) {
   h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td></tr></table>`;
   return h + `<p class="hint">用尺の計算と同じ枚数です。左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
 }
+// 保存用の地の目線の矢印（mm の座標、PDF と同じ形）
+function grainHeads(g) {
+  if (g.length < 2) return [];
+  const a = g[0], z = g[g.length - 1], vx = z[0] - a[0], vy = z[1] - a[1], l = Math.hypot(vx, vy);
+  if (l < 1) return [];
+  const ux = vx / l, uy = vy / l, k = Math.min(10, l / 3), out = [];
+  for (const [q, sg] of [[z, 1], [a, -1]]) for (const w of [0.45, -0.45]) out.push([q, [q[0] - sg * ux * k + uy * k * w, q[1] - sg * uy * k - ux * k * w]]);
+  return out;
+}
 function propPane() {
   const el = $("tab-prop");
   const g = state.geo, sel = state.sel;
@@ -1091,6 +1100,7 @@ $("svgsave").addEventListener("click", () => {
     if (r.cut.length) s += `<path d="${D(r.cut, true)}" fill="none" stroke="#c1121f" stroke-width="0.5"/>`;
     s += `<path d="${D(r.stitch, true)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
     for (const p of r.darts.concat(r.grain)) s += `<path d="${D(p)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
+    for (const g of r.grain) for (const h of grainHeads(g)) s += `<path d="${D(h)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
     for (const p of r.notch) s += `<path d="${D(p)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
     for (const l of r.labels) s += `<text x="${l.at[0].toFixed(1)}" y="${(-l.at[1]).toFixed(1)}" font-size="16" text-anchor="middle">${esc(l.ja)}</text>`;
     if (r.labels[0]) s += `<text x="${r.labels[0].at[0].toFixed(1)}" y="${(-r.labels[0].at[1] + 18).toFixed(1)}" font-size="12" text-anchor="middle">${esc(cutText(r.cutn))}</text>`;

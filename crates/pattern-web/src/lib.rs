@@ -1780,6 +1780,31 @@ fn with_counts(parts: &mut [Part], v: &Value) {
     }
 }
 
+/// 地の目線の両端の矢印（各端 2 本の線）。長さは min(10 mm, 線の長さ / 3)、開きは片側 0.45 倍。
+/// DXF には足さない（GRAIN 層を地の目線 1 本として読む読み手があるため）。
+fn grain_heads(g: &[P]) -> Vec<Vec<P>> {
+    let (Some(&a), Some(&z)) = (g.first(), g.last()) else {
+        return Vec::new();
+    };
+    let (vx, vy) = (z.0 - a.0, z.1 - a.1);
+    let l = vx.hypot(vy);
+    if g.len() < 2 || l < 1.0 {
+        return Vec::new();
+    }
+    let (ux, uy) = (vx / l, vy / l);
+    let k = (l / 3.0).min(10.0);
+    let mut out = Vec::new();
+    for (q, s) in [(z, 1.0), (a, -1.0)] {
+        for w in [0.45, -0.45] {
+            out.push(vec![
+                q,
+                (q.0 - s * ux * k + uy * k * w, q.1 - s * uy * k - ux * k * w),
+            ]);
+        }
+    }
+    out
+}
+
 fn pdf(v: &Value) -> Res {
     let mut parts = parts_of(v);
     with_counts(&mut parts, v);
@@ -1791,6 +1816,7 @@ fn pdf(v: &Value) -> Res {
             paths.push(closed(&p.cut));
         }
         paths.extend(p.darts.iter().chain(&p.grain).chain(&p.notch).cloned());
+        paths.extend(p.grain.iter().flat_map(|g| grain_heads(g)));
         texts.extend(p.labels.iter().cloned());
     }
     let note = v["note"].as_str().unwrap_or("");
