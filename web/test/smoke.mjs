@@ -342,6 +342,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.fill("#f-wrap_overlap", "0"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(300);
 }
 {
+  await showPat(); await p.selectOption("#garment", "dress"); await p.waitForTimeout(500);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => ["DressFrontLining", "DressBackLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "ワンピースのスカートの裏地");
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+}
+{
   await showPat(); await p.selectOption("#garment", "gather"); await p.waitForTimeout(500);
   await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => ["FrontGatherLining", "BackGatherLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "ギャザースカートの裏地");

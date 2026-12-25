@@ -2636,3 +2636,71 @@ fn gather_lining() {
     assert_eq!(r["ok"], false);
     assert_eq!(r["field"], "lining");
 }
+
+#[test]
+fn dress_lining() {
+    let piece = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let ext = |p: &Value| -> (f64, f64) {
+        let v: Vec<(f64, f64)> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let w = v.iter().map(|q| q.0).fold(f64::MIN, f64::max)
+            - v.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+        let h = v.iter().map(|q| q.1).fold(f64::MIN, f64::max)
+            - v.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+        (w, h)
+    };
+    let r = call_json(json!({"op": "draft", "garment": "dress", "values": {"lining": 1}}));
+    assert_eq!(r["ok"], true, "{r}");
+    let fh = r["fit"]["waist_seam_front"].as_f64().unwrap();
+    let (fs, fl) = (
+        piece(&r, "DressFrontSkirt").unwrap(),
+        piece(&r, "DressFrontLining").unwrap(),
+    );
+    assert!(piece(&r, "DressBackLining").is_some());
+    assert!((ext(&fl).0 - 2.0 * fh * 1.5).abs() < 1.0, "{}", ext(&fl).0);
+    assert!((ext(&fs).1 - ext(&fl).1 - 25.0).abs() < 1.0);
+    assert_eq!(
+        pattern_core::marker::cut_counts("DressBackLining"),
+        (2, true)
+    );
+    // 広がり 15 cm・ギャザー 1 倍、短めの丈でも表が通れば裏地も作れる
+    let r = call_json(
+        json!({"op": "draft", "garment": "dress", "values": {"lining": 1, "skirt_length": 500, "skirt_flare": 150, "skirt_gather": 1.0, "seam_pocket": 1}}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let notches = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    assert_eq!(
+        notches(&piece(&r, "DressFrontLining").unwrap()),
+        notches(&piece(&r, "DressFrontSkirt").unwrap())
+    );
+    let r = call_json(
+        json!({"op": "draft", "garment": "dress", "values": {"lining": 1, "skirt_length": 300}}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+}

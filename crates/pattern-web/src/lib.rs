@@ -1408,6 +1408,7 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             s.flare,
                             "スカートの裾の広がり（脇で片側、0 で長方形）",
                         ),
+                        ("lining", 0.0, "スカートに裏地を付ける"),
                     ],
                     "skirt",
                 ));
@@ -2519,15 +2520,40 @@ fn draft(v: &Value) -> Res {
                 .map(|q| q.1)
                 .fold(0.0, f64::min);
             let mut sk = dress_skirts(&s, seam, fh, bh, low - 2.0 * seam - 150.0)?;
+            let mut lining = 0.0;
+            read_into(values, [("lining", &mut lining)]);
+            if lining >= 0.5 {
+                // 裏地は表のスカートの右に並べる（身頃のウエストの縫い目に、表スカートと重ねて縫う）
+                let mut ls = dress_linings(&s, seam, fh, bh, low - 2.0 * seam - 150.0);
+                let right = sk
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MIN, f64::max);
+                let left = ls
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MAX, f64::min);
+                let dx = right + 2.0 * seam + 150.0 - left;
+                for l in &mut ls {
+                    shift_x(l, dx);
+                }
+                sk.extend(ls);
+            }
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
                 // 後ろ中心にファスナーがあるので左右の脇とも使える。前は両端、後ろは右端（左は後ろ中心）
                 for p in &mut sk {
-                    let both = p.name == "DressFrontSkirt";
+                    let both = p.name == "DressFrontSkirt" || p.name == "DressFrontLining";
                     if !side_pocket_marks(p, both) {
                         return Err(fail(
-                            "seam_pocket",
+                            if p.name.ends_with("Lining") {
+                                "lining"
+                            } else {
+                                "seam_pocket"
+                            },
                             "スカートが短いので脇ポケットを付けられません（22 cm 以上必要です）",
                         ));
                     }
@@ -2866,7 +2892,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_seam_at};
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::bodice_block_opening;
-use pattern_core::dress::{DressSkirt, dress_skirts};
+use pattern_core::dress::{DressSkirt, dress_linings, dress_skirts};
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::fly::front_fly;
