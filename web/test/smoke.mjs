@@ -327,12 +327,28 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
       dl("pleat", { pleats: 4 }) === -4, dl("tight", { pocket_width: 140, length: 300 }) === 2].map((x, i) => (x ? "" : i)).join("");
     out.v04 = out.v04 === "" || "FAILED " + out.v04; if (out.v04 !== true) out.ok = false;
     { const s = __cad.silhouette("bodice_sleeve_shirt", { ...dv("bodice_sleeve_shirt"), chest_pocket: 1 }); out.chestRight = s.line[s.line.length - 1].match(/-?[\d.]+/g).filter((_, i) => i % 2 === 0).every((x) => +x > 0); }
+    // V-05: 後ろ姿。後ろだけの線は後ろで増え前で増えない、前だけの線はその逆
+    const db = (id, e, bk, base = {}) => __cad.silhouette(id, { ...dv(id), ...base, ...e }, undefined, bk).line.length - __cad.silhouette(id, { ...dv(id), ...base }, undefined, bk).line.length;
+    const fb = (id, e, f, b, base) => db(id, e, false, base) === f && db(id, e, true, base) === b;
+    out.v05 = [fb("bodice", { back_opening: 1 }, 0, 2), fb("tight", { slit_length: 150 }, 0, 1), fb("pants", { back_pocket: 1 }, 0, 2), fb("pants", { back_pocket: 1, pocket_flap: 1 }, 0, 4), fb("pants", { pocket_flap: 1 }, 0, 0),
+      fb("bodice_sleeve_shirt", { shirt_yoke: 70 }, 0, 1), fb("bodice_sleeve_shirt", { back_pleat: 20 }, 0, 2, { shirt_yoke: 70 }), fb("bodice_sleeve_shirt", { back_pleat: 20 }, 0, 0), fb("pants", { back_yoke: 80 }, 0, 1),
+      fb("bodice_sleeve_shirt", { chest_pocket: 1 }, 1, 0), fb("tight", { pocket_width: 140 }, 2, 0), fb("pants", { front_fly: 1 }, 1, 0), fb("tee", { kangaroo: 1 }, 1, 0), fb("aline", { wrap_overlap: 150 }, 1, -1),
+      fb("tight", { belt_loops: 1 }, 2, 2), fb("flare", { belt_loops: 1 }, 2, 3), fb("pants", { belt_loops: 1 }, 2, 3), fb("tight", { slit_length: 150, length: 300 }, 0, 1)].map((x, i) => (x ? "" : i)).join("");
+    out.v05 = out.v05 === "" || "FAILED " + out.v05; if (out.v05 !== true) out.ok = false;
+    out.backAll = meta.every((g) => { const b = __cad.silhouette(g.id, dv(g.id), undefined, true), k = __cad.silhouette(g.id, dv(g.id), 1100, true); return b.garm.length && k.garm.length && nums(b).concat(nums(k)).every((x) => Number.isFinite(+x)) && b.notes[0] === "後ろ姿"; });
+    out.backHood = __cad.silhouette("tee", { ...dv("tee"), hood: 1 }, undefined, true).garm.length === __cad.silhouette("tee", dv("tee"), undefined, true).garm.length + 1;
+    out.backZip = __cad.silhouette("tight", dv("tight"), undefined, true).notes.includes("後ろファスナー") && !__cad.silhouette("aline", { ...dv("aline"), wrap_overlap: 150 }, undefined, true).notes.includes("後ろファスナー") && __cad.silhouette("flare", dv("flare"), undefined, true).notes.includes("左脇ファスナー") && __cad.silhouette("dress", dv("dress"), undefined, true).notes.includes("後ろファスナー");
     { const s = __cad.silhouette("tight", { ...dv("tight"), pocket_width: 250, pocket_depth: 300, length: 350 }); out.pocketInside = s.line.slice(-2).every((d) => d.match(/-?[\d.]+/g).every((x, i) => i % 2 === 0 ? Math.abs(+x) < s.bounds.x : -x > s.hemY)); }
     return out;
   });
   check(Object.values(r).every(Boolean), "仕上がりのイメージ", JSON.stringify(r));
   await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
   check(await p.isVisible("#silbox svg[role=img]") && (await p.textContent("#silbox title")) === "仕上がりのイメージ", "プロパティにイメージの図");
+  await p.click('#silbox [data-silb="1"]'); await p.waitForTimeout(200);
+  { const t = await p.textContent("#silbox title"), pr = await p.getAttribute('#silbox [data-silb="1"]', "aria-pressed"), foc = await p.evaluate(() => document.activeElement && document.activeElement.dataset.silb);
+    check(t === "仕上がりのイメージ（後ろ）" && pr === "true" && foc === "1", "イメージを後ろ姿に切り替え", t + " " + pr + " " + foc); }
+  await p.click('#silbox [data-silb="0"]'); await p.waitForTimeout(200);
+  check((await p.textContent("#silbox title")) === "仕上がりのイメージ", "イメージを前に戻す");
   await showPat();
 }
 // 共有コード
