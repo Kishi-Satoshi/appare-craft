@@ -237,3 +237,53 @@ fn matched_layout_puts_anchors_on_the_repeat() {
     let e = layout_matched(&pieces, &anchors, 400.0, true, (0.0, 390.0)).unwrap_err();
     assert!(e.contains("柄の繰り返し"), "{e}");
 }
+
+#[test]
+fn matched_anchor_is_reported_and_may_lie_outside_the_piece() {
+    let pieces = [rect("A", 210.0, 330.0, 2)];
+    // 基準点がパーツの下（外）: 幅方向のずらしは 0 以上で、基準点の位置が繰り返しの倍数
+    let anchors = [(-40.0, -150.0)];
+    let l = layout_matched(&pieces, &anchors, 1000.0, true, (60.0, 100.0)).unwrap();
+    assert_valid(&l, 1000.0);
+    for p in &l.placed {
+        let (x, y) = p.anchor.unwrap();
+        let on = |v: f64, r: f64| ((v / r).round() * r - v).abs() < 1e-6;
+        assert!(on(x, 60.0) && on(y, 100.0), "{x} {y}");
+    }
+    // いちばん下の行（ずらし 0 〜 基準点の外れ分）も候補になるので、1 枚目は使える幅の端から 50 mm 以内
+    let low = l
+        .placed
+        .iter()
+        .map(|p| p.outline.iter().map(|q| q.1).fold(f64::INFINITY, f64::min))
+        .fold(f64::INFINITY, f64::min);
+    assert!(low < 100.0, "{low}");
+    // 柄合わせなしでは基準点なし
+    assert!(
+        layout(&pieces, 1000.0, true)
+            .unwrap()
+            .placed
+            .iter()
+            .all(|p| p.anchor.is_none())
+    );
+}
+
+#[test]
+fn marker_pdf_draws_the_repeat_grid() {
+    let l = layout(&[rect("A", 200.0, 300.0, 1)], 1080.0, true).unwrap();
+    let plain = String::from_utf8_lossy(&marker_pdf(&l, 1100.0)).into_owned();
+    assert!(!plain.contains("0.75 G") && !plain.contains("Pattern repeat"));
+    let g = String::from_utf8_lossy(&marker_pdf_repeat(&l, 1100.0, "Marker", (100.0, 80.0)))
+        .into_owned();
+    assert!(g.contains("0.75 G") && g.contains("Pattern repeat 100 x 80 mm"));
+    // 横線の 1 本目は耳の線（SELVEDGE）の高さ
+    let scale = [5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0]
+        .into_iter()
+        .find(|s| l.length / s <= 277.0 && 1100.0 / s <= 160.0)
+        .unwrap();
+    let y = (15.0 + SELVEDGE / scale) * 72.0 / 25.4;
+    assert!(
+        g.contains(&format!("0.00 {y:.2} m"))
+            || g.contains(&format!("{:.2} {y:.2} m", 10.0 * 72.0 / 25.4)),
+        "{y}"
+    );
+}

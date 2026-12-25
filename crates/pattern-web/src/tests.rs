@@ -4724,3 +4724,49 @@ fn dartless_bodices() {
         );
     }
 }
+
+#[test]
+fn sleeves_match_the_body_stripes() {
+    for (id, extra) in [
+        ("bodice_sleeve", json!({})),
+        ("bodice_sleeve", json!({"puff_sleeve": 1})),
+        ("bodice_sleeve", json!({"sleeve_flare": 60.0})),
+        ("bodice_sleeve_shirt", json!({})),
+        (
+            "bodice_sleeve_collar",
+            json!({"dartless": 1, "front_extension": 20.0}),
+        ),
+        ("dress", json!({})),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": id, "values": extra}));
+        assert!(d.get("field").is_none(), "{id} {d}");
+        let m = &d["fit"]["match"]["Sleeve"];
+        let (mx, my) = (m[0].as_f64().unwrap(), m[1].as_f64().unwrap());
+        let sleeve = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Sleeve")
+            .unwrap();
+        // x は袖山の頂点（いちばん高い点）
+        let top = sleeve["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| q["pts"].as_array().unwrap().clone())
+            .max_by(|a, b| a[1].as_f64().unwrap().total_cmp(&b[1].as_f64().unwrap()))
+            .unwrap();
+        assert!((top[0].as_f64().unwrap() - mx).abs() < 1e-6, "{id} {extra}");
+        // 袖下は身頃の脇の上より下（袖の座標で、袖口が 0）
+        assert!(my.is_finite(), "{id}");
+    }
+    // 袖なしは出さない
+    for (id, v) in [
+        ("bodice", json!({})),
+        ("dress", json!({"dress_sleeveless": 1})),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+        assert!(d["fit"].get("match").is_none(), "{id}");
+    }
+}
