@@ -3070,8 +3070,14 @@ fn with_counts(parts: &mut [Part], v: &Value) {
         return;
     }
     for p in parts {
+        // 芯を貼るパーツは同じ行に「/ FUSE n」（行を増やすと小さいパーツで線にかかるため）
+        let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
         if let Some(&((x, y), _)) = p.labels.first() {
-            p.labels.insert(1, ((x, y - 12.0), cut_line_en(&p.name)));
+            let mut t = cut_line_en(&p.name);
+            if let Some((n, _)) = fus {
+                t.push_str(&format!(" / FUSE {n}"));
+            }
+            p.labels.insert(1, ((x, y - 12.0), t));
         }
     }
 }

@@ -2936,3 +2936,19 @@ fn marker_fusible() {
     );
     assert_eq!(m["ok"], false);
 }
+
+#[test]
+fn fuse_count_on_saved_pattern() {
+    let dxf = |garment: &str, values: Value| {
+        let d = call_json(json!({"op": "draft", "garment": garment, "values": values}));
+        let r = render_of(&d);
+        let o = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+        o["dxf"].as_str().unwrap().to_string()
+    };
+    let t = dxf("tight", json!({}));
+    assert!(t.contains("CUT 1 / FUSE 1"), "tight");
+    let g = dxf("gather", json!({"elastic_waist": 1}));
+    assert!(!g.contains("FUSE"), "elastic");
+    let s = dxf("bodice_sleeve_shirt", json!({"cuff_height": 60}));
+    assert!(s.contains("CUT 2 / FUSE 2"), "cuff");
+}
