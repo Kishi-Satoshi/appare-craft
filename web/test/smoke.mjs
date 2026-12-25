@@ -417,6 +417,9 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await p.evaluate(() => document.getElementById("f-chest_flap").disabled), "胸ポケットなしのフラップは使わない欄");
   check(await p.evaluate(() => document.getElementById("f-pocket_round").disabled), "ポケットなしの丸い底は使わない欄"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(300);
   check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return e.readOnly && e.getAttribute("aria-disabled") === "true" && !!document.getElementById("un-facing_width"); }), "使わない欄（見返し幅）");
+  await p.check("#f-back_opening"); await p.dispatchEvent("#f-back_opening", "change"); await p.waitForTimeout(500);
+  check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("ループとボタン"), "後ろあき");
+  await p.uncheck("#f-back_opening"); await p.dispatchEvent("#f-back_opening", "change"); await p.waitForTimeout(300);
   await p.uncheck("#f-bodice_lining");
   check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return !e.readOnly && !document.getElementById("un-facing_width"); }), "使わない欄を戻す"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(300);
   await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(500);

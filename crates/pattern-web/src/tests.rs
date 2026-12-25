@@ -3504,3 +3504,57 @@ fn skirt_side_slit() {
     );
     assert_eq!(r["field"], "side_slit");
 }
+
+#[test]
+fn back_opening() {
+    let notches = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .map(|p| {
+                p["paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|q| q["role"] == "Notch")
+                    .count()
+            })
+    };
+    for (g, extra) in [
+        ("bodice", json!({})),
+        ("bodice", json!({"bodice_lining": 1})),
+        ("bodice", json!({"facing_width": 0.0})),
+        ("bodice_sleeve", json!({})),
+    ] {
+        let base = call_json(json!({"op": "draft", "garment": g, "values": extra.clone()}));
+        let mut v = extra.clone();
+        v["back_opening"] = json!(1);
+        let r = call_json(json!({"op": "draft", "garment": g, "values": v}));
+        assert_eq!(r["ok"], true, "{g} {extra} {r}");
+        for n in ["BackBodice", "BackBodiceLining"] {
+            if let Some(c) = notches(&base, n) {
+                assert_eq!(notches(&r, n).unwrap(), c + 2, "{g} {extra} {n}");
+            }
+        }
+    }
+    let r = call_json(
+        json!({"op": "draft", "garment": "bodice", "values": {"back_opening": 1, "front_extension": 15.0}}),
+    );
+    assert_eq!(r["field"], "back_opening");
+    let m = call_json(json!({"op": "meta"}));
+    for g in m["garments"].as_array().unwrap() {
+        let has = g["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "back_opening");
+        assert_eq!(
+            has,
+            g["id"] == "bodice" || g["id"] == "bodice_sleeve",
+            "{}",
+            g["id"]
+        );
+    }
+}

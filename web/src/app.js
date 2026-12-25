@@ -141,6 +141,7 @@ const UNUSED = [
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
+  ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
   ["wrap_overlap", (v) => v !== 0, ["belt_loops"], "巻きスカートにはベルト通しを付けません"],
   ["elastic_waist", (v) => v >= 0.5, ["belt_loops"], "ゴム入りウエストにはベルト通しを付けません"],
@@ -1365,9 +1366,9 @@ function sewSteps(parts, garment, vals) {
       st.push("表と裏地それぞれ、肩を縫う。");
       st.push("表と裏地を中表に合わせて衿ぐり・袖ぐりを縫い（後ろ中心はあけておく）、カーブの縫い代に切り込みを入れ、肩から後ろ中心へ引き出して表に返す。");
       st.push("表と裏地の脇を続けて縫う。");
-      st.push("後ろ中心を縫い、あき（ファスナーなど）を作る。");
+      st.push(on("back_opening") ? "後ろ中心をあき止まりから下を縫い、衿ぐりの上にループとボタンを付ける。" : "後ろ中心を縫い、あき（ファスナーなど）を作る。");
       st.push("裾は表と裏地を中表に縫って返すか、それぞれ始末する。");
-      st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
+      if (!on("back_opening")) st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
       return st;
     }
     if (darts) st.push("ダーツを縫う。");
@@ -1391,6 +1392,7 @@ function sewSteps(parts, garment, vals) {
       if (has("Sash")) st.push("共布ベルトの 2 枚を後ろ中心で縫い合わせ、中表に二つ折りして返し口を残して縫い、表に返して口をまつる。脇の縫い目に糸ループを作って通す。");
     } else st.push("裾を始末する。");
     if (has("FrontFacingLong")) st.push("前あきにボタンホールを作り、ボタンを付ける。");
+    else if (on("back_opening")) st.push("後ろ中心をあき止まりから下を縫う。あきは見返しのある所は見返しと一緒に、その下は縫い代を折ってステッチで始末し、衿ぐりの上にループとボタンを付ける。");
     else if (garment !== "dress") st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
   }
   return st;
