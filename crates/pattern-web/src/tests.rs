@@ -6344,3 +6344,41 @@ fn flare_bias_drop_with_lining_and_pockets() {
     assert_eq!(d["ok"], false);
     assert_eq!(d["field"], "bias_drop");
 }
+
+#[test]
+fn aline_folded_hem_allowance_keeps_side_spec() {
+    // 裾の下で脇の線を折り返した元線の辺（B-31）は、脇の縫い代の幅でずらす
+    let d = call_json(json!({"op": "draft", "garment": "aline", "values": {"flare": 100.0}}));
+    assert_eq!(d["ok"], true);
+    let piece = &d["pieces"][0];
+    let ab: Vec<&Value> = piece["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["role"] == "AllowanceBase")
+        .collect();
+    let sp = pts(&ab[1]["pts"]);
+    assert_eq!(sp.len(), 3);
+    // 折り返した辺の中点
+    let fm = ((sp[0].0 + sp[1].0) / 2.0, (sp[0].1 + sp[1].1) / 2.0);
+    assert!(sp[0].0 < sp[1].0, "内へすぼまる {sp:?}");
+    let r0 = render_of(&d);
+    let segs = r0["parts"][0]["curves"][1]["segs"]
+        .as_array()
+        .unwrap()
+        .len();
+    // 30 mm 以上では、折り返した辺（長さ 3 cm）の中点にいちばん近いのが裾の裁ち線になるので 20 mm まで
+    for mm in [5.0, 10.0, 15.0, 20.0] {
+        let specs: Vec<Value> = (0..segs).map(|si| json!([1, si, mm])).collect();
+        let r = render_with(&d, json!({ "FrontSkirt": specs }));
+        let p = &r["parts"][0];
+        let cut = pts(&p["cut"]);
+        assert!(!pattern_core::geom::self_intersects(&cut), "{mm}");
+        let g = gap(p, 1, 0);
+        assert!((g - mm).abs() < 1.0, "side gap {g} want {mm}");
+        let mut c = cut.clone();
+        c.push(cut[0]);
+        let gf = pattern_core::geom::nearest_on(&c, fm).0;
+        assert!((gf - mm).abs() < 1.0, "fold gap {gf} want {mm}");
+    }
+}

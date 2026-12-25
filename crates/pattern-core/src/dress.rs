@@ -122,28 +122,55 @@ fn flared(
 ) -> Vec<Path> {
     let rise = f * f / (2.0 * h);
     let top = y0 + h;
-    // 脇の直線（上端 → 裾の点）を、裾が drop 下がった高さまで延長した点
-    let side_at = |xt: f64, xb: f64| {
-        let yb = y0 + rise;
-        let t = (top - (yb - drop)) / (top - yb);
-        (xt + t * (xb - xt), yb - drop)
+    // 裾の脇の点（出来上がり線の角）
+    let yb = y0 + rise;
+    let rc = (x0 + w + f, yb);
+    let lc = if both { (x0 - f, yb) } else { (x0, y0) };
+    // 縫い代の元線（drop > 0）: 裾より下の脇の線を、裾の脇の点での裾の接線で折り返した向きに伸ばす
+    // （折り上げたとき折り代が脇の縫い代に重なる、仮の決め B-31）。接線の傾きは 2·rise / 裾の中央から角までの幅。
+    let span = if both { 0.5 * w + f } else { w + f };
+    let m = 2.0 * rise / span;
+    let fold = |c: (f64, f64), sx: f64| {
+        // 脇の線の下向き (sx·f, −(h − rise)) を接線 (1, sx·m) で折り返し、さらに下向きにする
+        let (vx, vy) = (sx * f, -(h - rise));
+        let (tx, ty) = (1.0, sx * m);
+        let k = 2.0 * (vx * tx + vy * ty) / (tx * tx + ty * ty);
+        let (ux, uy) = (-(k * tx - vx), -(k * ty - vy));
+        (c.0 + ux * (-drop / uy), c.1 - drop)
     };
-    let r = side_at(x0 + w, x0 + w + f);
-    let l = if both {
-        side_at(x0, x0 - f)
+    let folded = drop > 0.0 && f > 0.0;
+    let (r, l) = if folded {
+        (
+            fold(rc, 1.0),
+            if both {
+                fold(lc, -1.0)
+            } else {
+                (x0, y0 - drop)
+            },
+        )
     } else {
-        (x0, y0 - drop)
+        (rc, lc)
     };
     let hem = if both {
         vec![l, (x0 + 0.5 * w, y0 - drop), r]
     } else {
         vec![l, (x0 + 0.5 * (w + f), y0 + rise / 4.0 - drop), r]
     };
+    let right: Vec<(f64, f64)> = if folded {
+        vec![r, rc, (x0 + w, top)]
+    } else {
+        vec![r, (x0 + w, top)]
+    };
+    let left: Vec<(f64, f64)> = if folded && both {
+        vec![(x0, top), lc, l]
+    } else {
+        vec![(x0, top), l]
+    };
     vec![
         spl(role, &hem),
-        poly(role, &[r, (x0 + w, top)], false),
+        poly(role, &right, false),
         poly(role, &[(x0 + w, top), (x0, top)], false),
-        poly(role, &[(x0, top), l], false),
+        poly(role, &left, false),
     ]
 }
 

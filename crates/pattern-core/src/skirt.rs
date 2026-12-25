@@ -336,7 +336,7 @@ fn body(v: &Vars, b: Body) -> Piece {
         )
     };
     // 裾 → 脇直線 → 脇曲線 → ウエスト線 → 中心。hem_y は裾の高さ。
-    let outline = |role: Role, hem_y: Expr| {
+    let outline = |role: Role, hem_y: Expr, hem_s0: Expr| {
         let mut first = match &b.flare {
             None => vec![polyline(
                 role,
@@ -348,21 +348,38 @@ fn body(v: &Vars, b: Body) -> Piece {
                 false,
             )],
             Some(flare) => {
-                // 裾の脇の点 (幅 + flare, rise)。rise は脇の線の長さを広がりの無いときに近く保つ上げ分。
-                // 縫い代の元線（hem_y < 0）は、脇の線をその延長上で hem_y + rise まで伸ばす。
                 let rise = (flare.clone() * flare.clone()) / hip_y.clone().scale(2.0);
                 let drop = hip_y.clone() - rise.clone();
-                let side_x = if hem_y.text == "0" {
-                    b.width.clone() + flare.clone()
-                } else {
-                    b.width.clone()
-                        + (flare.clone() * (drop.clone() - hem_y.clone())) / drop.clone()
+                let on_side = |y: &Expr| {
+                    if y.text == "0" {
+                        (b.width.clone() + flare.clone(), rise.clone())
+                    } else {
+                        (
+                            b.width.clone()
+                                + (flare.clone() * (drop.clone() - y.clone())) / drop.clone(),
+                            y.clone() + rise.clone(),
+                        )
+                    }
                 };
-                let side_y = if hem_y.text == "0" {
-                    rise.clone()
+                let (cx, cy) = on_side(&hem_s0);
+                let (side_x, side_y) = if role == Role::Stitch {
+                    (cx.clone(), cy.clone())
                 } else {
-                    hem_y.clone() + rise.clone()
+                    let m = rise.clone().scale(2.0) / cx.clone();
+                    let ut = m.clone() * drop.clone() - flare.clone();
+                    let den = Expr::mm(1.0) + m.clone() * m.clone();
+                    let ux = ut.clone().scale(2.0) / den.clone() + flare.clone();
+                    let uy = (m.clone() * ut).scale(2.0) / den - drop.clone();
+                    (
+                        cx.clone() + (ux * (hem_y.clone() - hem_s0.clone())) / uy,
+                        hem_y.clone() + rise.clone(),
+                    )
                 };
+                let mut side = vec![at(side_x.clone(), side_y.clone())];
+                if role != Role::Stitch {
+                    side.push(at(cx.clone(), cy.clone()));
+                }
+                side.push(at(b.width.clone(), hip_y.clone()));
                 vec![
                     spline(
                         role,
@@ -379,11 +396,7 @@ fn body(v: &Vars, b: Body) -> Piece {
                             at(side_x.clone(), side_y.clone()),
                         ],
                     ),
-                    polyline(
-                        role,
-                        vec![at(side_x, side_y), at(b.width.clone(), hip_y.clone())],
-                        false,
-                    ),
+                    polyline(role, side, false),
                 ]
             }
         };
@@ -406,8 +419,8 @@ fn body(v: &Vars, b: Body) -> Piece {
     } else {
         (zero(), v.hem_drop.clone())
     };
-    let mut paths = outline(Role::Stitch, hem_s);
-    paths.extend(outline(Role::AllowanceBase, hem_a));
+    let mut paths = outline(Role::Stitch, hem_s.clone(), hem_s.clone());
+    paths.extend(outline(Role::AllowanceBase, hem_a, hem_s));
 
     // ダーツ: ウエスト線の通過点を口の中心に、幅 0.3 × D
     let half = v.d.clone().scale(0.15);

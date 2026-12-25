@@ -4932,7 +4932,16 @@ fn assign_edges(p: &Piece) -> (Elements, Vec<(usize, f64)>) {
                     best = Some((par, dist, j));
                 }
             }
-            best.map_or((0, 0.0), |(_, d, j)| (j, d))
+            // 仕上がり線と端を共有する元線（裾の下で脇の線を折り返した辺など、B-31）は、その辺そのものから
+            // 縫い代の幅だけずらす（中点と仕上がり線の距離を引かない）
+            let touches = |j: usize| {
+                let sp = &segs[j].2;
+                let ends = [sp[0], sp[sp.len() - 1]];
+                [pts[0], pts[pts.len() - 1]]
+                    .iter()
+                    .any(|a| ends.iter().any(|b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6))
+            };
+            best.map_or((0, 0.0), |(_, d, j)| (j, if touches(j) { 0.0 } else { d }))
         })
         .collect();
     (segs, pick)

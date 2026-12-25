@@ -726,13 +726,25 @@ fn check_a_line(
         let rise = flare * flare / (2.0 * hip_y);
         let drop = hip_y - rise;
         let hem_drop = -(m.hem_allowance - m.seam_allowance);
+        // 裾の下は脇の線を裾で折り返す（B-31）ので、いちばん外は出来上がりの裾の脇の角（w + flare）の縫い代。
+        // 広がりがあれば、延長したときの幅（xb）より狭く、角より外
         let xb = w + flare * (drop - hem_drop) / drop;
-        assert!(
-            near(b.1 - b.0, xb + 2.0 * m.seam_allowance, 0.02),
-            "{what}: piece {k} cut width {} vs {}",
-            b.1 - b.0,
-            xb + 20.0
-        );
+        let width = b.1 - b.0;
+        if flare == 0.0 {
+            assert!(
+                near(width, xb + 2.0 * m.seam_allowance, 0.02),
+                "{what}: piece {k} cut width {width} vs {}",
+                xb + 20.0
+            );
+        } else {
+            assert!(
+                width > w + flare + 2.0 * m.seam_allowance - 0.02
+                    && width < xb + 2.0 * m.seam_allowance + 0.02,
+                "{what}: piece {k} cut width {width} vs {} .. {}",
+                w + flare + 20.0,
+                xb + 20.0
+            );
+        }
         // 裾の中心での傾き
         let x0 = b.0 + m.seam_allowance;
         let hem_start = piece
