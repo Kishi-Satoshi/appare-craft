@@ -498,6 +498,12 @@ pub fn waistband_piece(l: Expr, h: Expr, y0: Expr) -> Piece {
     }
 }
 
+/// ダーツの長さの倍率（仮の決め B-25）: 大人の既定の腰丈 180 mm より短いと、比例して短くする（子どもの号でダーツの先が腰の線を越えない）。
+/// 腰丈は数値で使う（プラグインのパラメータ式にはしない）。
+pub(crate) fn dart_scale(m: &SkirtMeasurements) -> f64 {
+    (m.hip_depth / 180.0).min(1.0)
+}
+
 /// タイトスカートの型紙: 前スカート、後ろスカート、ウエストベルトの順。
 pub fn tight_skirt(m: &SkirtMeasurements) -> Result<Vec<Piece>, (String, String)> {
     validate(m)?;
@@ -507,6 +513,7 @@ pub fn tight_skirt(m: &SkirtMeasurements) -> Result<Vec<Piece>, (String, String)
 /// スカートの 3 パーツ。`flare` があれば A ライン（`crate::aline`）。
 pub(crate) fn skirt_pieces(m: &SkirtMeasurements, flare: Option<Expr>) -> Vec<Piece> {
     let v = Vars::new(m);
+    let k = dart_scale(m);
     let front = body(
         &v,
         Body {
@@ -514,7 +521,7 @@ pub(crate) fn skirt_pieces(m: &SkirtMeasurements, flare: Option<Expr>) -> Vec<Pi
             width: v.wf.clone(),
             center_top: v.length.clone(),
             dx: Expr::mm(0.0),
-            darts: (80.0, 90.0),
+            darts: (80.0 * k, 90.0 * k),
             label: ("FRONT", "前スカート"),
             flare: flare.clone(),
             lining: false,
@@ -530,7 +537,7 @@ pub(crate) fn skirt_pieces(m: &SkirtMeasurements, flare: Option<Expr>) -> Vec<Pi
                 None => v.wf.clone() + Expr::mm(100.0),
                 Some(f) => v.wf.clone() + f.clone() + Expr::mm(100.0),
             },
-            darts: (115.0, 130.0),
+            darts: (115.0 * k, 130.0 * k),
             label: ("BACK", "後ろスカート"),
             flare,
             lining: false,
@@ -546,6 +553,7 @@ mod tests;
 /// 前・後ろスカートの裏地（タイト / A ライン）。表地と同じ位置に作る（置き場所は呼ぶ側で動かす）。
 pub fn skirt_linings(m: &SkirtMeasurements, flare: Option<f64>) -> Vec<Piece> {
     let v = Vars::new(m);
+    let k = dart_scale(m);
     let flare = flare.map(|f| Expr::param("flare", f));
     vec![
         body(
@@ -555,7 +563,7 @@ pub fn skirt_linings(m: &SkirtMeasurements, flare: Option<f64>) -> Vec<Piece> {
                 width: v.wf.clone(),
                 center_top: v.length.clone(),
                 dx: Expr::mm(0.0),
-                darts: (80.0, 90.0),
+                darts: (80.0 * k, 90.0 * k),
                 label: ("FRONT LINING", "前スカート裏地"),
                 flare: flare.clone(),
                 lining: true,
@@ -571,7 +579,7 @@ pub fn skirt_linings(m: &SkirtMeasurements, flare: Option<f64>) -> Vec<Piece> {
                     None => v.wf.clone() + Expr::mm(100.0),
                     Some(f) => v.wf.clone() + f.clone() + Expr::mm(100.0),
                 },
-                darts: (115.0, 130.0),
+                darts: (115.0 * k, 130.0 * k),
                 label: ("BACK LINING", "後ろスカート裏地"),
                 flare,
                 lining: true,
