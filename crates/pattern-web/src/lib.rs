@@ -2515,7 +2515,7 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
         }
         // 子どものブラウス（仮の決め S-12）: 子どものワンピースと同じゆとり・五分袖、ダーツなしの箱型、
         // 丈は子どものシャツと同じ（背丈の 0.6 倍で 17 cm まで）、丸衿は小さめ
-        "bodice_sleeve" | "bodice_sleeve_flat" => {
+        "bodice" | "bodice_sleeve" | "bodice_sleeve_flat" | "bodice_sleeve_collar" => {
             put("bust", v[0]);
             put("waist", v[1]);
             put("hip", v[2]);
@@ -2526,17 +2526,32 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("bust_ease", ease);
             put("waist_ease", (v[0] + ease - 56.0 - v[1]).round());
             put("hip_ease", (v[0] + ease - v[2]).max(60.0).round());
-            put("sleeve_length", (0.75 * v[4]).round());
-            put("cuff_width", (0.36 * v[0]).round());
+            if id == "bodice" {
+                // 袖なし（仮の決め S-15）: 肩で衿ぐりと袖ぐりの見返しが重ならない幅（子どものワンピースと同じ）
+                put("facing_width", 30.0);
+                // 袖なしは脇の下が下がりすぎないよう袖ぐりを 1 cm 上げる（ゆとりは袖つきと同じ 13 cm のため）
+                put("armhole_raise", 10.0);
+            } else {
+                put("sleeve_length", (0.75 * v[4]).round());
+                put("cuff_width", (0.36 * v[0]).round());
+            }
             put("below_waist", (0.6 * v[4]).min(170.0).round());
             put("dartless", 1.0);
-            // 頭が通るあき: 丸衿は前あき（持ち出し 1.5 cm・ボタン 5 個）、衿なしは後ろあき
-            if id == "bodice_sleeve_flat" {
-                put("flat_collar_width", 50.0);
+            // 頭が通るあき: 丸衿・スタンドカラーは前あき（持ち出し 1.5 cm・ボタン 5 個）、衿なしは後ろあき
+            if id == "bodice_sleeve_flat" || id == "bodice_sleeve_collar" {
                 put("front_extension", 15.0);
                 put("buttons", 5.0);
             } else {
                 put("back_opening", 1.0);
+            }
+            if id == "bodice_sleeve_flat" {
+                put("flat_collar_width", 50.0);
+            }
+            // スタンドカラーは子どもの首に合わせて低く（大人 35 mm → 25 mm、反り上がり 10 mm、仮の決め S-15）
+            if id == "bodice_sleeve_collar" {
+                put("collar_height", 25.0);
+                // 前の反り上がりは衿の高さの半分まで
+                put("collar_rise", 10.0);
             }
         }
         // 子どものスカート（仮の決め）: 丈はパンツ丈（ウエストから足首）の半分（ひざ上、30 cm 以上、プリーツは 35 cm 以上）、
@@ -2633,7 +2648,15 @@ fn size_rows(id: &str) -> Vec<Value> {
     // 子どものワンピースとスカート（紳士の表はなし）
     if matches!(
         id,
-        "dress" | "gather" | "flare" | "pleat" | "aline" | "bodice_sleeve" | "bodice_sleeve_flat"
+        "dress"
+            | "gather"
+            | "flare"
+            | "pleat"
+            | "aline"
+            | "bodice"
+            | "bodice_sleeve"
+            | "bodice_sleeve_flat"
+            | "bodice_sleeve_collar"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));

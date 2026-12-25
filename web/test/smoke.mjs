@@ -798,7 +798,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
 }
 {
   await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
-  check(await p.$$eval("#size option", (o) => o.map((x) => x.value).join(",")) === "5,7,9,11,13,15,custom", "号数 5〜15");
+  check(await p.$$eval("#size option", (o) => o.map((x) => x.value).join(",")) === "5,7,9,11,13,15,100,110,120,130,140,150,custom", "号数 5〜15 と子ども");
   await p.selectOption("#size", "5"); await p.dispatchEvent("#size", "change"); await p.waitForTimeout(500);
   { const e5 = (await p.textContent("#perr")).trim(); check(await p.inputValue("#f-shoulder_width") === "37" && e5 === "", "5 号の身頃 " + e5 + " " + await p.inputValue("#f-shoulder_width")); }
   await p.selectOption("#size", "9"); await p.dispatchEvent("#size", "change"); await p.waitForTimeout(500);

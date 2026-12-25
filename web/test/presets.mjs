@@ -70,6 +70,12 @@ for (let i = 0; i < n; i++) {
     await p.click(`[data-style="${i}"]`); await p.waitForTimeout(300);
     const m = await p.textContent("#msg"), e = (await p.textContent("#perr")).trim();
     if (!m.startsWith(`${name}にしました`) || e) bad.push(`${r}: ${e || m.slice(0, 60)}`);
+    // 見本が付けるもの（子どもの差し替えで 0 にしていないもの）が、使えない欄として 0 に戻されていない
+    const lost = await p.evaluate(([i, id]) => {
+      const [nm, , over] = __cad.STYLE_PRESETS[i], kid = (__cad.KID_STYLE[nm] || [{}])[0], sent = __cad.toSend(__cad.state.values[id] || {});
+      return Object.keys(over).filter((k) => over[k] > 0 && !(k in kid && (kid[k] === 0 || kid[k] === null)) && !(sent[k] > 0));
+    }, [i, id]);
+    if (lost.length) bad.push(`${r}: 消えた ${lost.join(",")}`);
   }
   check(bad.length === 0, `${name}: 紳士・子どもの ${rows.length} 号で当たる`, bad.join(" / "));
   if (await p.evaluate((nm) => !!__cad.KID_STYLE[nm], name)) check(/子どもの号に合わせて/.test(await p.textContent("#msg")), `${name}: 子どもの号のひとこと`);
