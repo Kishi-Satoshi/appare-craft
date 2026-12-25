@@ -59,11 +59,12 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         | "FrontAllFacing" | "BackAllFacing" | "FrontFacingLong" | "FrontYoke" | "BackYoke"
         | "SidePocketFacing" | "DressBackSkirt" | "DressBackLining" | "FrontKneeLining"
         | "FrontLining" | "BackLining" | "FrontBodiceLining" | "BackBodiceLining"
-        | "SeamPocketBagOne" | "PeplumFront" | "PeplumBack" | "TeeSleeve" | "Hood" => (2, true),
+        | "SeamPocketBagOne" | "PeplumFront" | "PeplumBack" | "TeeSleeve" | "Hood"
+        | "PlacketOver" => (2, true),
         "PocketBag" | "SeamPocketBag" | "ShirtYoke" => (4, true),
         "PocketFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
-        | "Cuff" | "Tie" | "ChestFlap" | "Sash" => (2, false),
+        | "Cuff" | "Tie" | "ChestFlap" | "Sash" | "PlacketUnder" => (2, false),
         _ => (1, false),
     }
 }
@@ -77,6 +78,7 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "FlyFacing"
         | "FlyShield" => Some((1, false)),
         "Cuff" | "PocketFlap" => Some((2, false)),
+        "PlacketOver" => Some((2, true)),
         "ChestFlap" => Some((1, false)),
         _ => None,
     }

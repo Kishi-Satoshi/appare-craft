@@ -1852,7 +1852,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
-                | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless" => "flag",
+                | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
+                | "sleeve_placket" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -2086,6 +2087,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ),
                     ],
                     "style",
+                ));
+                f.extend(fields_json(
+                    &[("sleeve_placket", 0.0, "袖口の剣ボロ（カフスのあきの始末）")],
+                    "sleeve",
                 ));
             }
             if id != "dress" {
@@ -2328,6 +2333,7 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             // 紳士・子どものシャツはダーツなしの箱型で、後ろヨークつき（仮の決め）
             put("dartless", 1.0);
             put("shirt_yoke", if kid { 50.0 } else { 70.0 });
+            put("sleeve_placket", if kid { 0.0 } else { 1.0 });
             // 紳士は後ろ中心にひだ（左右で 4 cm）
             if !kid {
                 put("back_pleat", 20.0);
@@ -3520,7 +3526,19 @@ fn draft(v: &Value) -> Res {
                     o.sleeve_length -= cuff;
                     o.cuff_width += CUFF_TUCKS;
                     o.sleeve_hem_allowance = (m.seam_allowance + 10.0).min(60.0);
-                    let sl = cuff_sleeve(&sleeve_piece(&m, &o, k)?)?;
+                    let mut placket = 0.0;
+                    if id == "bodice_sleeve_shirt" {
+                        read_into(values, [("sleeve_placket", &mut placket)]);
+                    }
+                    let placket = placket >= 0.5;
+                    let sl = cuff_sleeve_slit(&sleeve_piece(&m, &o, k)?, placket)?;
+                    let slit = sl
+                        .paths
+                        .iter()
+                        .rev()
+                        .find(|p| p.role == Role::Dart)
+                        .map(|p| geom::length(&geom::control_points(p)))
+                        .unwrap_or(0.0);
                     let right = pieces
                         .iter()
                         .chain(std::iter::once(&sl))
@@ -3529,7 +3547,18 @@ fn draft(v: &Value) -> Res {
                         .fold(f64::MIN, f64::max);
                     pieces.push(sl);
                     pieces.push(cuff_piece(cuff_len, cuff, right + 100.0, 0.0));
+                    if placket {
+                        pieces.extend(placket_pieces(slit, right + 100.0, 2.0 * cuff + 80.0));
+                    }
                 } else {
+                    let mut placket = 0.0;
+                    read_into(values, [("sleeve_placket", &mut placket)]);
+                    if id == "bodice_sleeve_shirt" && placket >= 0.5 {
+                        return Err(fail(
+                            "sleeve_placket",
+                            "剣ボロはカフスと一緒に使ってください（カフスの高さを入れてください）",
+                        ));
+                    }
                     let sl = sleeve_piece(&m, &o, k)?;
                     pieces.push(if flare != 0.0 {
                         flare_sleeve(&sl, flare)?
@@ -4337,7 +4366,8 @@ use pattern_core::sidepocket::side_pocket;
 use pattern_core::skirt::waistband_piece;
 use pattern_core::skirt::{LINING_RAISE, skirt_linings};
 use pattern_core::sleeve::{
-    CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
+    CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve_slit, flare_sleeve,
+    placket_pieces, sleeve_sizes,
 };
 use pattern_core::slit::{SLIT_EXT, SLIT_MIN, back_slit, shift_x, zip_stop};
 use pattern_core::tee::{TeeMeasurements, tee_pieces, warnings_tee};
