@@ -33,6 +33,8 @@ pub struct BodiceMeasurements {
     pub hip_ease: f64,
     /// 裾の折り代（丈を伸ばしたとき）。
     pub top_hem: f64,
+    /// ダーツなし（0.5 以上で、前後のウエストのダーツを取らず、ダーツの分をウエストの幅に残す）。欄の一覧には入れない。
+    pub dartless: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -50,6 +52,7 @@ impl Default for BodiceMeasurements {
             neck_wide: 0.0,
             neck_v_back: 0.0,
             neck_square: 0.0,
+            dartless: 0.0,
             below_waist: 0.0,
             hip: 910.0,
             hip_ease: 60.0,
@@ -335,7 +338,7 @@ pub fn warnings_bodice(m: &BodiceMeasurements) -> Vec<(String, String)> {
         ));
     }
     let ef = m.q() + 5.0 - m.waist_q();
-    if 2.0 * ef / 3.0 > 80.0 {
+    if m.dartless < 0.5 && 2.0 * ef / 3.0 > 80.0 {
         out.push(err(
             "waist",
             format!(
@@ -431,6 +434,8 @@ struct Vars {
     below: f64,
     below_d: f64,
     hem_extra: f64,
+    /// ダーツなし
+    dartless: bool,
 }
 
 impl Vars {
@@ -460,6 +465,7 @@ impl Vars {
             below: m.below_waist,
             below_d: hip_out(m),
             hem_extra: m.top_hem - m.seam_allowance,
+            dartless: m.dartless >= 0.5,
         }
     }
 }
@@ -668,7 +674,7 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
         } else {
             vec![at(side_waist_x.clone(), zero())]
         };
-        if front && !long {
+        if front && !long && !v.dartless {
             waist.push(at(outer.0.clone(), outer.1.clone()));
             waist.push(at(inner.0.clone(), inner.1.clone()));
         }
@@ -749,7 +755,9 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
         ));
         dart.push(at(outer.0.clone(), outer.1.clone()));
     }
-    paths.push(polyline(Role::Dart, dart));
+    if !v.dartless {
+        paths.push(polyline(Role::Dart, dart));
+    }
     let gx = v.q.clone().scale(0.2);
     paths.push(polyline(
         Role::Grain,
