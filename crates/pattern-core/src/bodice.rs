@@ -22,6 +22,8 @@ pub struct BodiceMeasurements {
     pub neck_v: f64,
     /// 衿ぐりを広げる量（首の横の点を肩線に沿って肩先へ動かす量、mm。0 でそのまま）。欄の一覧には入れない。
     pub neck_wide: f64,
+    /// 後ろ V ネックの深さ（後ろ中心で衿ぐりを下げる量、mm。0 でそのまま）。欄の一覧には入れない。
+    pub neck_v_back: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -37,6 +39,7 @@ impl Default for BodiceMeasurements {
             seam_allowance: 10.0,
             neck_v: 0.0,
             neck_wide: 0.0,
+            neck_v_back: 0.0,
         }
     }
 }
@@ -96,6 +99,12 @@ fn err(field: &str, reason: impl Into<String>) -> (String, String) {
 
 /// 製図できない採寸値を、項目名と理由で返す。
 /// V ネックの深さの上限: 下げた前中心が胸の線より 3 cm 上に残る量（mm）。
+/// 後ろ V ネックの深さの上限: 下げた後ろ中心（衿ぐりを広げた分も下がる）が胸の線より 3 cm 上に残る量（mm）。
+pub fn neck_v_back_max(m: &BodiceMeasurements) -> f64 {
+    let v = Vars::new(m);
+    v.bl.value + m.neck_wide * shoulder_dir(false).1 - v.yc.value - 30.0
+}
+
 pub fn neck_v_max(m: &BodiceMeasurements) -> f64 {
     let v = Vars::new(m);
     v.bl.value - v.d.value - v.yc.value - 30.0
@@ -129,6 +138,16 @@ pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
             format!(
                 "V ネックの深さは 0（丸首）か 3〜{:.1} cm にしてください（前中心が胸の線より 3 cm 上に残るまで）",
                 neck_v_max(m) / 10.0
+            ),
+        ));
+    }
+    let nb = m.neck_v_back;
+    if !nb.is_finite() || (nb != 0.0 && !(30.0..=neck_v_back_max(m)).contains(&nb)) {
+        return Err(err(
+            "neck_v_back",
+            format!(
+                "後ろ V ネックの深さは 0 か 3〜{:.1} cm にしてください（後ろ中心が胸の線より 3 cm 上に残るまで）",
+                neck_v_back_max(m) / 10.0
             ),
         ));
     }
@@ -293,6 +312,8 @@ struct Vars {
     neck_v: f64,
     /// 衿ぐりを広げる量（0 でそのまま）
     neck_wide: f64,
+    /// 後ろ V ネックの深さ（0 でそのまま）
+    neck_v_back: f64,
 }
 
 impl Vars {
@@ -317,6 +338,7 @@ impl Vars {
             first_button: 0.0,
             neck_v: m.neck_v,
             neck_wide: m.neck_wide,
+            neck_v_back: m.neck_v_back,
         }
     }
 }
@@ -420,9 +442,10 @@ fn neckline(v: &Vars, front: bool) -> [(Expr, Expr); 3] {
     } else {
         v.bl.clone()
     };
-    if front && v.neck_v != 0.0 {
+    let depth = if front { v.neck_v } else { v.neck_v_back };
+    if depth != 0.0 {
         // V ネック: 前中心を下げ、首の横までまっすぐ（通過点を直線の上に置くと 3 点のスプラインは直線になる）
-        let center_top = center_top - Expr::mm(v.neck_v);
+        let center_top = center_top - Expr::mm(depth);
         let neck_pass = (
             snp.0.clone().scale(0.7),
             center_top.clone() + (snp.1.clone() - center_top.clone()).scale(0.7),

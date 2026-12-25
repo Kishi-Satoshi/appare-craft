@@ -133,6 +133,9 @@ await p.fill("#f-neck_v", "0"); await p.press("#f-neck_v", "Tab"); await p.waitF
 await p.fill("#f-neck_wide", "3"); await p.press("#f-neck_wide", "Tab"); await p.waitForTimeout(400);
 { const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacing")), "衿ぐりを広げる", e); }
 await p.fill("#f-neck_wide", "0"); await p.press("#f-neck_wide", "Tab"); await p.waitForTimeout(300);
+await p.fill("#f-neck_v_back", "10"); await p.press("#f-neck_v_back", "Tab"); await p.waitForTimeout(400);
+{ const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackFacing")), "後ろ V ネック", e); }
+await p.fill("#f-neck_v_back", "0"); await p.press("#f-neck_v_back", "Tab"); await p.waitForTimeout(300);
 const sideY = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts.at(-1)[1]);
 const sy0 = await sideY();
 await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await p.waitForTimeout(200);
