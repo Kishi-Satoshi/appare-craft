@@ -1915,3 +1915,42 @@ fn skirt_seam_pocket() {
     assert_eq!(e["field"], "seam_pocket");
     assert_eq!(pattern_core::marker::cut_counts("SeamPocketBag"), (4, true));
 }
+
+#[test]
+fn gather_seam_pocket() {
+    let n = |v: &Value, name: &str| {
+        v["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let base =
+        call_json(json!({"op": "draft", "garment": "gather", "values": {"elastic_waist": 1.0}}));
+    let d = call_json(
+        json!({"op": "draft", "garment": "gather", "values": {"elastic_waist": 1.0, "seam_pocket": 1.0}}),
+    );
+    assert!(d.get("field").is_none(), "{d}");
+    for t in ["FrontTier1", "BackTier1"] {
+        assert_eq!(n(&d, t), n(&base, t) + 4);
+    }
+    assert!(
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "SeamPocketBag")
+    );
+    let e = call_json(json!({"op": "draft", "garment": "gather", "values": {"seam_pocket": 1.0}}));
+    assert_eq!(e["field"], "seam_pocket");
+    let e = call_json(
+        json!({"op": "draft", "garment": "gather", "values": {"elastic_waist": 1.0, "seam_pocket": 1.0, "tiers": 3.0}}),
+    );
+    assert_eq!(e["field"], "seam_pocket", "{e}");
+}

@@ -236,6 +236,10 @@ await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeo
 await p.check("#f-seam_pocket"); await p.waitForTimeout(400);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "スカートの脇ポケット（袋布）");
 await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
+await showPat(); await p.selectOption("#garment", "gather"); await p.waitForTimeout(300);
+await p.check("#f-elastic_waist"); await p.waitForTimeout(300); await p.check("#f-seam_pocket"); await p.waitForTimeout(400);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "ギャザースカートの脇ポケット");
+await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300); await p.uncheck("#f-elastic_waist"); await p.waitForTimeout(300);
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
