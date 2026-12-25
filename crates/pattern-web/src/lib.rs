@@ -2081,25 +2081,145 @@ const WEB_SIZES: [(&str, f64, f64, f64, f64); 6] = [
     ("15", 730.0, 1010.0, 920.0, 380.0),
 ];
 
-/// 号数の表: アイテムごとに、号と、その号で決まる項目の値。
+/// 紳士の表（名前, 胸囲, ウエスト, ヒップ, 肩幅, 背丈, 首回り, 腰丈, 股上, パンツ丈, 裾幅; mm）。独自の仮の値。
+const MEN_SIZES: [(&str, [f64; 10]); 5] = [
+    (
+        "S",
+        [
+            860.0, 720.0, 880.0, 410.0, 440.0, 370.0, 200.0, 290.0, 980.0, 420.0,
+        ],
+    ),
+    (
+        "M",
+        [
+            900.0, 760.0, 920.0, 425.0, 450.0, 380.0, 205.0, 295.0, 1000.0, 440.0,
+        ],
+    ),
+    (
+        "L",
+        [
+            940.0, 800.0, 960.0, 440.0, 460.0, 390.0, 210.0, 300.0, 1020.0, 460.0,
+        ],
+    ),
+    (
+        "XL",
+        [
+            980.0, 860.0, 1000.0, 455.0, 470.0, 400.0, 215.0, 305.0, 1030.0, 480.0,
+        ],
+    ),
+    (
+        "XXL",
+        [
+            1020.0, 920.0, 1040.0, 470.0, 480.0, 410.0, 220.0, 310.0, 1040.0, 500.0,
+        ],
+    ),
+];
+/// 子どもの表（身長 cm の名前、同じ並び + T シャツの袖丈・丈・袖口）。独自の仮の値。
+const KIDS_SIZES: [(&str, [f64; 13]); 6] = [
+    (
+        "100",
+        [
+            520.0, 480.0, 560.0, 260.0, 240.0, 270.0, 120.0, 180.0, 560.0, 280.0, 120.0, 150.0,
+            220.0,
+        ],
+    ),
+    (
+        "110",
+        [
+            560.0, 500.0, 600.0, 280.0, 260.0, 280.0, 130.0, 194.0, 630.0, 300.0, 130.0, 160.0,
+            230.0,
+        ],
+    ),
+    (
+        "120",
+        [
+            600.0, 520.0, 650.0, 300.0, 280.0, 290.0, 140.0, 208.0, 700.0, 320.0, 140.0, 170.0,
+            240.0,
+        ],
+    ),
+    (
+        "130",
+        [
+            640.0, 540.0, 700.0, 320.0, 300.0, 300.0, 150.0, 222.0, 770.0, 340.0, 150.0, 180.0,
+            250.0,
+        ],
+    ),
+    (
+        "140",
+        [
+            680.0, 560.0, 760.0, 340.0, 320.0, 310.0, 160.0, 236.0, 840.0, 360.0, 160.0, 190.0,
+            260.0,
+        ],
+    ),
+    (
+        "150",
+        [
+            740.0, 590.0, 820.0, 360.0, 350.0, 320.0, 170.0, 250.0, 910.0, 380.0, 170.0, 200.0,
+            270.0,
+        ],
+    ),
+];
+
+/// 紳士・子どもの行の値を、アイテムの欄にある項目だけにする。
+fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Value {
+    let mut vals = serde_json::Map::new();
+    let mut put = |k: &str, x: f64| {
+        vals.insert(k.into(), json!(x));
+    };
+    match id {
+        "pants" => {
+            put("waist", v[1]);
+            put("hip", v[2]);
+            put("hip_depth", v[6]);
+            put("crotch_depth", v[7]);
+            put("length", v[8]);
+            put("hem_width", v[9]);
+        }
+        _ => {
+            put("bust", v[0]);
+            put("hip", v[2]);
+            put("shoulder_width", v[3]);
+            put("back_length", v[4]);
+            put("neck", v[5]);
+            if v.len() > 10 {
+                put("sleeve_length", v[10]);
+                put("below_waist", v[11]);
+                put("cuff_width", v[12]);
+                put("bust_ease", 80.0);
+                put("neck_drop", 30.0);
+            }
+        }
+    }
+    json!({"name": name, "table": table, "label": label, "values": Value::Object(vals)})
+}
+
+/// 号数の表: アイテムごとに、号と、その号で決まる項目の値。`table` は w（婦人）・m（紳士）・k（子ども）。
 fn size_rows(id: &str) -> Vec<Value> {
-    WEB_SIZES
+    let mut rows: Vec<Value> = WEB_SIZES
         .iter()
-        .map(|&(n, w, h, b, sw)| match id {
-            "flare" | "gather" => json!({"name": n, "values": {"waist": w}}),
-            "tight" | "aline" | "pants" | "pleat" => {
-                json!({"name": n, "values": {"waist": w, "hip": h}})
-            }
-            "dress" => {
-                json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw}})
-            }
-            "tee" => json!({"name": n, "values": {"hip": h, "bust": b, "shoulder_width": sw}}),
-            _ if BODICE_ITEMS.contains(&id) => {
-                json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw, "hip": h}})
-            }
-            _ => json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw}}),
+        .map(|&(n, w, h, b, sw)| {
+            let values = match id {
+                "flare" | "gather" => json!({"waist": w}),
+                "tight" | "aline" | "pants" | "pleat" => json!({"waist": w, "hip": h}),
+                "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
+                "tee" => json!({"hip": h, "bust": b, "shoulder_width": sw}),
+                _ if BODICE_ITEMS.contains(&id) => {
+                    json!({"waist": w, "bust": b, "shoulder_width": sw, "hip": h})
+                }
+                _ => json!({"waist": w, "bust": b, "shoulder_width": sw}),
+            };
+            json!({"name": n, "table": "w", "label": format!("{n} 号"), "values": values})
         })
-        .collect()
+        .collect();
+    if matches!(id, "tee" | "pants") {
+        for (n, v) in MEN_SIZES.iter() {
+            rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
+        }
+        for (n, v) in KIDS_SIZES.iter() {
+            rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
+        }
+    }
+    rows
 }
 
 fn meta() -> Value {

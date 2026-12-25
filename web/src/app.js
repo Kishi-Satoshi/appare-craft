@@ -289,12 +289,26 @@ function baseSize() {
   const s = state.size[g.id] || "9";
   const row = g.sizes.find((r) => r.name === s);
   if (row) return row;
+  // 自分の寸法: 表の行とどれも持つ項目（今の値があるもの）だけで比べて、最も近い行
+  const common = Object.keys(g.sizes[0].values).filter((k) => g.sizes.every((r) => k in r.values) && Number.isFinite(cur[k]));
   let best = g.sizes[0], bd = Infinity;
   for (const r of g.sizes) {
-    const d = Object.entries(r.values).reduce((a, [k, v]) => a + Math.abs((cur[k] ?? v) - v), 0);
+    const d = common.reduce((a, k) => a + Math.abs(cur[k] - r.values[k]), 0);
     if (d < bd) { bd = d; best = r; }
   }
   return best;
+}
+// 号の表示名（「9 号」「紳士 M」「子ども 120」）と、グレーディングの色（表の中の順で 6 色）
+function sizeLabel(name, g = G()) {
+  if (name === "custom") return "自分の寸法";
+  const r = g.sizes.find((x) => x.name === name);
+  return r ? r.label : `${name} 号`;
+}
+const GCOLS = ["var(--g5)", "var(--g7)", "var(--g9)", "var(--g11)", "var(--g13)", "var(--g15)"];
+function gcolOf(name) {
+  const g = G(), r = g.sizes.find((x) => x.name === name);
+  if (!r) return "var(--mute)";
+  return GCOLS[g.sizes.filter((x) => x.table === r.table).indexOf(r)] || "var(--mute)";
 }
 const sameShape = (a, b) => a.paths.length === b.paths.length && a.paths.every((p, i) => p.pts.length === b.paths[i].pts.length);
 function computeGrades() {
@@ -302,7 +316,7 @@ function computeGrades() {
   if (!state.grade || !state.draft) return;
   const g = G(), cur = state.values[g.id] || {}, base = baseSize();
   const out = [];
-  for (const row of g.sizes) {
+  for (const row of g.sizes.filter((r) => r.table === base.table)) {
     const vals = { ...cur };
     for (const [k, v] of Object.entries(row.values)) if (Number.isFinite(cur[k])) vals[k] = cur[k] + (v - base.values[k]);
     const ck = JSON.stringify(vals);
@@ -330,12 +344,11 @@ function gradeShift(part) {
   const a = bboxOf(cur.stitch), b = bboxOf(part.stitch);
   return [a.x0 - b.x0, a.y0 - b.y0];
 }
-const GCOL = { 5: "var(--g5)", 7: "var(--g7)", 9: "var(--g9)", 11: "var(--g11)", 13: "var(--g13)", 15: "var(--g15)" };
 function legend() {
   const el = $("glegend");
   if (!state.grade || !state.grades) { el.hidden = true; return; }
   el.hidden = false;
-  el.innerHTML = state.grades.map((x) => `<span><i style="border-color:${GCOL[x.size] || "var(--mute)"}"></i>${esc(x.size)} 号${x.error ? "（製図できません）" : x.mismatch ? "（点の編集なし）" : ""}</span>`).join("") +
+  el.innerHTML = state.grades.map((x) => `<span><i style="border-color:${gcolOf(x.size)}"></i>${esc(sizeLabel(x.size))}${x.error ? "（製図できません）" : x.mismatch ? "（点の編集なし）" : ""}</span>`).join("") +
     `<span style="color:var(--mute)">基準: 各パーツの左下（仮）。号で変わるのはサイズ表の項目だけ</span>`;
 }
 
@@ -387,8 +400,8 @@ function draw() {
     if (!gs.parts) continue;
     for (const p of gs.parts) {
       const [dx, dy] = gradeShift(p);
-      s += `<path d="${dpath(p.stitch.map(([x, y]) => [x + dx, y + dy]), true)}" fill="none" stroke="${GCOL[gs.size] || "var(--mute)"}" stroke-width="1.2" pointer-events="none"/>`;
-      for (const un of p.userNotch || []) s += `<path d="${dpath(un.line.map(([x, y]) => [x + dx, y + dy]))}" stroke="${GCOL[gs.size] || "var(--mute)"}" stroke-width="1.2" pointer-events="none"/>`;
+      s += `<path d="${dpath(p.stitch.map(([x, y]) => [x + dx, y + dy]), true)}" fill="none" stroke="${gcolOf(gs.size)}" stroke-width="1.2" pointer-events="none"/>`;
+      for (const un of p.userNotch || []) s += `<path d="${dpath(un.line.map(([x, y]) => [x + dx, y + dy]))}" stroke="${gcolOf(gs.size)}" stroke-width="1.2" pointer-events="none"/>`;
     }
   }
   for (const r of state.geo.parts) {
@@ -696,7 +709,10 @@ function showHow(name) {
 // ---- パネル ----
 function patternPane() {
   const g = G();
-  $("size").innerHTML = g.sizes.map((s) => `<option value="${esc(s.name)}">${esc(s.name)} 号</option>`).join("") + `<option value="custom">自分の寸法</option>`;
+  const TABLES = [["w", "婦人"], ["m", "紳士"], ["k", "子ども（身長 cm）"]];
+  const opt = (s) => `<option value="${esc(s.name)}">${esc(s.label)}</option>`;
+  const used = TABLES.filter(([t]) => g.sizes.some((s) => s.table === t));
+  $("size").innerHTML = (used.length > 1 ? used.map(([t, ja]) => `<optgroup label="${ja}">${g.sizes.filter((s) => s.table === t).map(opt).join("")}</optgroup>`).join("") : g.sizes.map(opt).join("")) + `<option value="custom">自分の寸法</option>`;
   $("size").value = state.size[g.id] || "9";
   const vals = state.values[g.id] || {};
   $("stylenow").textContent = state.style ? `完成形: ${state.style}（ここから寸法や形を直せます）` : "";
@@ -769,9 +785,20 @@ function revealField(el) {
   if (d) { d.hidden = false; d.open = true; }
   if (document.activeElement !== el) el.scrollIntoView({ block: "nearest" });
 }
-function applySize(name) {
-  const row = G().sizes.find((s) => s.name === name);
+// prev: 前に選んでいた号。表（婦人・紳士・子ども）が変わったら、ほかの表の行にだけある項目を欄の既定値に戻す
+function applySize(name, prev) {
+  const g = G(), row = g.sizes.find((s) => s.name === name);
   if (!row) return;
+  const before = prev === "custom" ? baseSize() : g.sizes.find((s) => s.name === prev);
+  if (before && before.table !== row.table) {
+    const others = new Set(g.sizes.filter((s) => s.table !== row.table).flatMap((s) => Object.keys(s.values)));
+    for (const k of others) {
+      const f = g.fields.find((x) => x.name === k);
+      if (!f || k in row.values || !$("f-" + k)) continue;
+      if (f.unit === "flag") $("f-" + k).checked = f.default >= 0.5;
+      else $("f-" + k).value = f.default / per(f);
+    }
+  }
   for (const [k, v] of Object.entries(row.values)) {
     const f = G().fields.find((x) => x.name === k);
     if (f && $("f-" + k)) $("f-" + k).value = v / per(f);
@@ -992,10 +1019,10 @@ function propPane() {
       let prev = null;
       for (const gs of state.grades) {
         const p = gs.parts && gs.parts.find((q) => q.name === r.name);
-        if (!p) { h += `<tr><td>${esc(gs.size)}</td><td colspan="3">—</td></tr>`; continue; }
+        if (!p) { h += `<tr><td>${esc(sizeLabel(gs.size))}</td><td colspan="3">—</td></tr>`; continue; }
         const b = bboxOf(p.stitch), w = b.x1 - b.x0, ht = b.y1 - b.y0;
         const pitch = (v, k) => (prev ? ` <small>(${v - prev[k] >= 0 ? "+" : ""}${cm1(v - prev[k])})</small>` : "");
-        h += `<tr><td>${esc(gs.size)}</td><td style="text-align:right">${cm1(w)}${pitch(w, "w")}</td><td style="text-align:right">${cm1(ht)}${pitch(ht, "h")}</td><td style="text-align:right">${cm1(p.perimeter)}${pitch(p.perimeter, "p")}</td></tr>`;
+        h += `<tr><td>${esc(sizeLabel(gs.size))}</td><td style="text-align:right">${cm1(w)}${pitch(w, "w")}</td><td style="text-align:right">${cm1(ht)}${pitch(ht, "h")}</td><td style="text-align:right">${cm1(p.perimeter)}${pitch(p.perimeter, "p")}</td></tr>`;
         prev = { w, h: ht, p: p.perimeter };
       }
       h += `</table><p class="hint">cm。括弧は一つ小さい号との差です。</p>`;
@@ -1535,7 +1562,7 @@ $("garment").addEventListener("change", () => {
   state.garment = $("garment").value; state.style = null; state.sel = null; state.measure = []; state.marker = null;
   patternPane(); redraft(); fit(); markPane();
 });
-$("size").addEventListener("change", () => { state.size[state.garment] = $("size").value; applySize($("size").value); redraft(); });
+$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); redraft(); });
 $("fields").addEventListener("click", (e) => {
   const sm = e.target.closest("summary");
   if (sm) { const d = sm.parentElement; state.open = { ...state.open, [d.dataset.grp]: !d.open }; return; }
@@ -1840,7 +1867,7 @@ function specHtml() {
   const g = G(), sz = $("size").value, parts = state.geo.parts;
   const vals = state.values[state.garment] || {};
   const today = new Date().toLocaleDateString("ja-JP");
-  const sizeJa = sz === "custom" ? "自分の寸法" : `${sz} 号`;
+  const sizeJa = sizeLabel(sz, g);
   let h = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(g.ja)} ${esc(sizeJa)} 作り方メモ</title>` +
     `<style>body{font-family:sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#10131a;line-height:1.6}h1{font-size:22px}h2{font-size:17px;border-bottom:1px solid #ccc;margin-top:28px}` +
     `table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #e3e3e3;padding:4px 6px;text-align:left}td.n{text-align:right;white-space:nowrap}.note{color:#555;font-size:13px}.red{color:#c1121f;font-weight:bold}svg{border:1px solid #ddd;margin-top:8px}@media print{h2{break-after:avoid}svg{break-inside:avoid}}</style></head><body>`;
@@ -1917,11 +1944,11 @@ function nestPdf() {
       const mv = (pts) => pts.map(([x, y]) => [x + dx, y + dy]);
       const lb = (p.labels[0] || { at: [0, 0], en: p.name });
       parts.push({ name: p.name, stitch: mv(p.stitch), cut: [], darts: [], grain: gi === 0 ? p.grain.map(mv) : [], notch: (p.userNotch || []).map((u) => mv(u.line)),
-        labels: [{ at: [lb.at[0] + dx, lb.at[1] + dy - 14 * gi], en: `${lb.en} ${gs.size}`, ja: `${lb.ja || lb.en} ${gs.size}号` }] });
+        labels: [{ at: [lb.at[0] + dx, lb.at[1] + dy - 14 * gi], en: `${lb.en} ${gs.size}`, ja: `${lb.ja || lb.en} ${sizeLabel(gs.size)}` }] });
     }
   });
   const q = { op: "pdf", parts, note: `SAMPLE - provisional grading (size-table items only). ${state.garment} sizes ${state.grades.map((g) => g.size).join("/")}`, ...paperOpts() };
-  const why = withJa(q, `見本・仮のグレーディング（寸法表の項目だけ）。${G().ja} ${state.grades.map((g) => g.size).join("・")}号`);
+  const why = withJa(q, `見本・仮のグレーディング（寸法表の項目だけ）。${G().ja} ${state.grades.map((x) => sizeLabel(x.size)).join("・")}`);
   const r = call(q);
   if (!r.ok) { msg(r.reason, true); return; }
   save(`${state.garment}-nest${paperSuffix()}.pdf`, fromB64(r.pdf), pdfDone(r, "ネスト図の PDF") + why);

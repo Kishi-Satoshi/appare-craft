@@ -39,7 +39,12 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
     assert_eq!(g.len(), 13);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
-        assert_eq!(x["sizes"].as_array().unwrap().len(), 6);
+        let n = if x["id"] == "tee" || x["id"] == "pants" {
+            17
+        } else {
+            6
+        };
+        assert_eq!(x["sizes"].as_array().unwrap().len(), n, "{}", x["id"]);
     }
 }
 
@@ -2455,10 +2460,38 @@ fn web_sizes_draft_everywhere() {
     let m = call_json(json!({"op": "meta"}));
     for g in m["garments"].as_array().unwrap() {
         let rows = g["sizes"].as_array().unwrap();
-        assert_eq!(rows.len(), 6);
         for row in rows {
             let r = call_json(json!({"op": "draft", "garment": g["id"], "values": row["values"]}));
             assert_eq!(r["ok"], true, "{} {}: {}", g["id"], row["name"], r);
+            // 紳士・子どもの行は警告なしで作れる
+            if row["table"] != "w" {
+                assert_eq!(
+                    r["warnings"].as_array().map_or(0, |w| w.len()),
+                    0,
+                    "{} {}: {}",
+                    g["id"],
+                    row["name"],
+                    r["warnings"]
+                );
+            }
+        }
+        // 紳士・子どもの行は形を変えても作れる（ラグラン・フード、ゴム入りウエスト）
+        let extra = match g["id"].as_str().unwrap() {
+            "tee" => json!({"raglan": 1, "hood": 1}),
+            "pants" => json!({"elastic_waist": 1}),
+            _ => continue,
+        };
+        for row in rows.iter().filter(|r| r["table"] != "w") {
+            let mut v = row["values"].clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let r = call_json(json!({"op": "draft", "garment": g["id"], "values": v}));
+            assert_eq!(
+                r["ok"], true,
+                "{} {} +{}: {}",
+                g["id"], row["name"], extra, r
+            );
         }
     }
     // 7・9・11 号は pattern-core の表と同じ
@@ -4563,8 +4596,13 @@ fn shapes_keep_their_structure_across_sizes() {
             .iter()
             .find(|g| g["id"] == id.as_str())
             .unwrap();
-        let mut base: Option<Vec<String>> = None;
+        // グレーディングは同じ表（婦人・紳士・子ども）の号だけを重ねるので、表ごとに比べる
+        let mut base: std::collections::HashMap<String, Vec<String>> = Default::default();
         for row in g["sizes"].as_array().unwrap() {
+            // 前あきなど大人の形の組み合わせは子どもの表では試さない（股上が浅く前あきが作れない）
+            if !style.as_object().unwrap().is_empty() && row["table"] == "k" {
+                continue;
+            }
             let mut v = row["values"].clone();
             for (k, x) in style.as_object().unwrap() {
                 v[k] = x.clone();
@@ -4572,8 +4610,10 @@ fn shapes_keep_their_structure_across_sizes() {
             let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
             assert_eq!(d["ok"], true, "{id} {}: {d}", row["name"]);
             let s = shape(&d);
-            match &base {
-                None => base = Some(s),
+            match base.get(row["table"].as_str().unwrap()) {
+                None => {
+                    base.insert(row["table"].as_str().unwrap().into(), s);
+                }
                 Some(b) => assert_eq!(b, &s, "{id} {style} size {}", row["name"]),
             }
         }
