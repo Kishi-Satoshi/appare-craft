@@ -303,6 +303,8 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     out.sleeveless = __cad.silhouette("dress", { ...d, dress_sleeveless: 1 }).garm.length === __cad.silhouette("dress", d).garm.length - 2;
     out.hood = __cad.silhouette("tee", { ...dv("tee"), hood: 1 }).line.length === __cad.silhouette("tee", dv("tee")).line.length + 1;
     out.legs = __cad.silhouette("pants", dv("pants")).garm.length === 2;
+    out.tank = __cad.silhouette("tee", { ...dv("tee"), tank: 1 }).garm.length === __cad.silhouette("tee", dv("tee")).garm.length - 2;
+    { const r = __cad.call({ op: "draft", garment: "tee", values: { ...dv("tee"), tank: 1 } }); out.tankParts = r.ok === true; }
     // 子どもの体つき: 身長 100 cm で全体の高さ ≒ 身長、頭は 5〜6 頭身
     { const a = __cad.silhouette("dress", { ...dv("dress"), back_length: 380 }); out.adultHead = /a75\.6 105 /.test(a.body[1]); }
     { const k = __cad.silhouette("gather", { ...dv("gather"), waist: 500, length: 300 }, 1000), hH = k.bounds.top + k.bounds.bottom; out.kid = hH > 950 && hH < 1150 && /a(\d+(\.\d+)?) (\d+(\.\d+)?)/.test(k.body[1]) && (() => { const m = k.body[1].match(/a([\d.]+) ([\d.]+)/); return 2 * m[2] > 1000 / 6.2 && 2 * m[2] < 1000 / 5; })(); }

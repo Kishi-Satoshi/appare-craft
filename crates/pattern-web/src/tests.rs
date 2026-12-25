@@ -5809,3 +5809,48 @@ fn kids_dress_rows() {
         }
     }
 }
+
+#[test]
+fn tee_tank() {
+    let r = call_json(json!({"op": "draft", "garment": "tee", "values": {"tank": 1}}));
+    assert_eq!(r["ok"], true, "{r}");
+    let rd = render_of(&r);
+    let parts = rd["parts"].as_array().unwrap();
+    assert!(parts.iter().all(|p| p["name"] != "TeeSleeve"));
+    assert!(parts.iter().any(|p| p["name"] == "ArmholeRib"));
+    let f = &r["fit"];
+    let want = ((f["armhole_front"].as_f64().unwrap() + f["armhole_back"].as_f64().unwrap())
+        * pattern_core::tee::TeeMeasurements::default().rib_ratio)
+        .round();
+    assert_eq!(f["armhole_rib"].as_f64().unwrap(), want);
+    assert_eq!(pattern_core::marker::cut_counts("ArmholeRib"), (2, false));
+    let e = call_json(json!({"op": "draft", "garment": "tee", "values": {"tank": 1, "raglan": 1}}));
+    assert_eq!(e["field"], "tank", "{e}");
+    let h = call_json(json!({"op": "draft", "garment": "tee", "values": {"tank": 1, "hood": 1}}));
+    assert_eq!(h["ok"], true, "{h}");
+    // 袖の欄（灰色）が範囲外でも止まらない
+    let g = call_json(
+        json!({"op": "draft", "garment": "tee", "values": {"tank": 1, "sleeve_length": 120.0, "armhole_drop": 50.0, "cuff_width": 900.0}}),
+    );
+    assert_eq!(g["ok"], true, "{g}");
+    // 全部の号で描け、袖ぐりは袖つきより長い（肩を細く・脇を下げた分）
+    let m = call_json(json!({"op": "meta"}));
+    let tee = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "tee")
+        .unwrap()
+        .clone();
+    for row in tee["sizes"].as_array().unwrap() {
+        let mut v = row["values"].clone();
+        let a = call_json(json!({"op": "draft", "garment": "tee", "values": v.clone()}));
+        v["tank"] = json!(1);
+        let b = call_json(json!({"op": "draft", "garment": "tee", "values": v}));
+        assert_eq!(b["ok"], true, "{} {b}", row["name"]);
+        let ah = |r: &Value| {
+            r["fit"]["armhole_front"].as_f64().unwrap() + r["fit"]["armhole_back"].as_f64().unwrap()
+        };
+        assert!(ah(&b) > ah(&a), "{}", row["name"]);
+    }
+}

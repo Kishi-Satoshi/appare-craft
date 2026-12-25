@@ -142,6 +142,7 @@ const UNUSED = [
   ["below_waist", (v) => v !== 0, ["peplum", "peplum_sweep"], "丈を伸ばしたのでペプラムは付けません"],
   ["peplum", (v) => v === 0, ["peplum_sweep"], "ペプラムの丈が 0 なのでペプラムは作りません"],
   ["below_waist", (v) => v === 0, ["hip", "hip_ease", "top_hem"], "ウエスト丈なので腰囲と裾の折り代は使いません"],
+  ["tank", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "raglan"], "袖なしなので袖は作りません（ラグラン袖も使えません）"],
   ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve", "puff_amount"], "袖なしなので袖は作りません"],
   ["dress_sleeveless", (v) => v < 0.5, ["facing_combined"], "袖つきなので袖ぐりの見返しはありません（一枚見返しは袖なしのときだけ）"],
   ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
@@ -164,7 +165,7 @@ const UNUSED = [
   ["puff_sleeve", (v) => v < 0.5, ["puff_amount"], "パフスリーブにしないので使いません"],
   ["sleeve_flare", (v) => v !== 0, ["sleeve_elastic"], "フレア袖には袖口ゴムを使いません"],
   ["hood", (v) => v < 0.5, ["hood_height", "hood_width"], "フードを付けないので使いません"],
-  ["hood", (v) => v >= 0.5, ["rib_width", "rib_ratio"], "フードを付けるので衿ぐりのリブは作りません"],
+  ["hood", (v, all) => v >= 0.5 && !(all.tank >= 0.5), ["rib_width", "rib_ratio"], "フードを付けるので衿ぐりのリブは作りません"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
@@ -1159,7 +1160,7 @@ function silhouette(id, v, h) {
     notes.push(`着丈（首の横から）${((NY - hemY) / 10).toFixed(1)} cm`, `胸まわりのゆとり ${(ease / 10).toFixed(1)} cm`);
     // 袖
     const sl = n("sleeve_length", 0);
-    if (sl > 0 && !(n("dress_sleeveless", 0) >= 0.5)) {
+    if (sl > 0 && !(n("dress_sleeveless", 0) >= 0.5) && !(tee && on("tank"))) {
       const L = sl + n("cuff_height", 0);
       let cw = n("cuff_width", 240) / 2 + 2 * n("sleeve_flare", 0);
       // 袖を下ろす角度: 12° から、袖口の内側が体の脇より外に来るまで開く（短い袖は横へ張り出す）
@@ -1868,6 +1869,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "slit_length") shapeToggled("slit_length", ["BackSkirt"], "後ろ中心");
   if (e.target.dataset.f === "yoke_depth") shapeToggled("yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり");
   if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "tank") shapeToggled("tank", ["TeeSleeve", "FrontTee", "BackTee"], "袖と身頃");
   if (e.target.dataset.f === "dress_sleeveless") shapeToggled("dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃");
   if (e.target.dataset.f === "puff_sleeve") shapeToggled("puff_sleeve", ["Sleeve"], "袖");
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
@@ -2067,6 +2069,12 @@ function sewSteps(parts, garment, vals) {
       st.push("フードを衿ぐりに中表に合わせ、前中心で左右の前の端を突き合わせて縫う（付け線の合印を" + (raglan ? "ラグラン線と肩のダーツ" : "肩") + "に合わせる）。");
       st.push("縫い代を身頃側に倒し、表からステッチで押さえる（後ろは伸び止めテープで包んでもよい）。");
     } else st.push("リブを中表に輪にして縫い、外表に二つ折りにする。リブの四つ割りの印を衿ぐりの前中心・後ろ中心・両肩に合わせ、リブを伸ばしながら衿ぐりに縫い付ける。");
+    if (has("ArmholeRib")) {
+      st.push("脇を縫う。");
+      st.push("袖ぐりのリブを中表に輪にして縫い、外表に二つ折りにする。輪の縫い目を脇に、中央の印を肩に合わせ、リブを少し伸ばしながら袖ぐりに縫い付ける。縫い代は身頃側に倒す。");
+      st.push("裾を折り代の線で折り、ツインニードルかカバーステッチ（なければ伸縮縫い）で押さえる。");
+      return st;
+    }
     if (!raglan) st.push("袖山の合印（前 1 本・後ろ 2 本、頂点は肩）を袖ぐりに合わせて袖を付ける（いせは入れない）。");
     st.push("脇と袖下を続けて縫う。");
     st.push("裾と袖口を折り代の線で折り、ツインニードルかカバーステッチ（なければ伸縮縫い）で押さえる。");
