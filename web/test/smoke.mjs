@@ -380,6 +380,10 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
 }
 {
+  await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(500);
+  await p.check("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "FrontKneeLining")) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("膝裏"), "パンツの膝裏");
+  await p.uncheck("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(300);
   for (const [g, words] of [["bodice_sleeve_shirt", ["台衿", "袖山"]], ["pants", ["股上", "股下"]], ["dress", ["身頃とウエストで縫い合わせる"]]]) {
     await showPat(); await p.selectOption("#garment", g); await p.waitForTimeout(500);
     const m = await p.evaluate(() => __cad.specHtml());

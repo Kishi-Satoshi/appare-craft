@@ -2952,3 +2952,69 @@ fn fuse_count_on_saved_pattern() {
     let s = dxf("bodice_sleeve_shirt", json!({"cuff_height": 60}));
     assert!(s.contains("CUT 2 / FUSE 2"), "cuff");
 }
+
+#[test]
+fn pants_knee_lining() {
+    let ys = |p: &Value| -> (f64, f64) {
+        let v: Vec<f64> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t[1].as_f64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        (
+            v.iter().cloned().fold(f64::MAX, f64::min),
+            v.iter().cloned().fold(f64::MIN, f64::max),
+        )
+    };
+    let m = pattern_core::PantsMeasurements::default();
+    let yk = 0.55 * (m.length - m.crotch_depth - m.crotch_ease);
+    for extra in [
+        json!({}),
+        json!({"front_tuck": 25.0}),
+        json!({"front_fly": 1, "side_pocket": 1, "turn_up": 40.0}),
+        json!({"elastic_waist": 1, "hem": 600.0}),
+    ] {
+        let mut v = json!({"knee_lining": 1});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let r = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert_eq!(r["ok"], true, "{extra} {r}");
+        let ps = r["pieces"].as_array().unwrap();
+        let k = ps
+            .iter()
+            .find(|p| p["name"] == "FrontKneeLining")
+            .expect("knee lining");
+        let f = ps.iter().find(|p| p["name"] == "FrontPants").unwrap();
+        let (lo, hi) = ys(k);
+        assert!((lo - (yk - 100.0)).abs() < 1.0, "{extra} {lo}");
+        assert!((hi - ys(f).1).abs() < 1.0, "{extra}");
+        // 曲線が細かい区間に分かれていない
+        let n = k["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .count();
+        assert!(n <= 12, "{n}");
+        let rd = render_of(&r);
+        let mk = call_json(
+            json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "lining": true}),
+        );
+        assert_eq!(mk["ok"], true, "{mk}");
+        assert_eq!(mk["placed"].as_array().unwrap().len(), 2);
+    }
+    assert_eq!(
+        pattern_core::marker::cut_counts("FrontKneeLining"),
+        (2, true)
+    );
+}
