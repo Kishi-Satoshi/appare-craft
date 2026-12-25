@@ -320,8 +320,15 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBagOne")), "プリーツの脇ポケット");
   await p.uncheck("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(300);
 }
+{
+  await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(500);
+  check(await p.$eval("#f-waist", (e) => !!e.closest("label").querySelector("span.how[title]")), "ウエストの測り方（title）");
+  await p.focus("#f-hip"); await p.waitForTimeout(100);
+  check((await p.textContent("#howhint")).includes("おしり"), "欄を選ぶと測り方が出る");
+  check((await p.textContent("#howlist")).includes("首の付け根"), "使い方の採寸のしかた");
+}
 await p.click("#help"); await p.waitForTimeout(200);
-check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 5), "使い方を開く");
+check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 6), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
 await p.keyboard.press("g"); await p.waitForTimeout(100);
 check((await st(() => __cad.state.grade)) === g0, "使い方が開いている間はショートカットが効かない");
