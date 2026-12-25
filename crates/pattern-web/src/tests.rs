@@ -3178,3 +3178,41 @@ fn chest_pocket() {
         }
     }
 }
+
+#[test]
+fn aline_slit() {
+    for extra in [
+        json!({}),
+        json!({"flare": 0.0}),
+        json!({"flare": 105.0}),
+        json!({"yoke_depth": 80.0, "seam_pocket": 1}),
+        json!({"wrap_overlap": 150.0, "lining": 1}),
+        json!({"lining": 1, "seam_pocket": 1}),
+    ] {
+        let mut v = json!({"slit_length": 150.0});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let r = call_json(json!({"op": "draft", "garment": "aline", "values": v}));
+        assert_eq!(r["ok"], true, "{extra} {r}");
+        let back = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "BackSkirt")
+            .unwrap();
+        let st: Vec<&Value> = back["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .collect();
+        assert_eq!(
+            st.last().unwrap()["pts"].as_array().unwrap().len(),
+            5,
+            "{extra}"
+        );
+    }
+    let r = call_json(json!({"op": "draft", "garment": "aline", "values": {"slit_length": 50.0}}));
+    assert_eq!(r["field"], "slit_length");
+}
