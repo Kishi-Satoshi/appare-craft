@@ -1650,6 +1650,8 @@ function finishedSizes(id, geo, v) {
     const y0 = Math.min(...ys(p));
     return p.curves.flatMap((c) => c.segs).filter((g) => { const a = g.pts[0], b = g.pts[g.pts.length - 1]; return a[1] < y0 + 20 && b[1] < y0 + 20 && Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]); }).reduce((t, g) => t + g.len, 0);
   };
+  // 線 0 の最初の辺が裾（フレア・ワンピースのスカート）。縫い代の値では選ばない（線ごとに変えられる）
+  const hem0 = (p) => (p.curves[0] && p.curves[0].segs[0] ? p.curves[0].segs[0].len : 0);
   const out = [];
   const row = (label, fin, body, note) => { if (fin > 0 && isFinite(fin)) out.push({ label, finished: fin, body: body || null, ease: body ? fin - body : null, note: note || "" }); };
   if (id === "tight" || id === "aline") {
@@ -1658,6 +1660,10 @@ function finishedSizes(id, geo, v) {
       if (!v.yoke_depth) { const y = v.length - v.hip_depth; row("ヒップ", 2 * (chord(f, y, 0) + chord(b, y)), v.hip, "腰丈の高さ"); }
       if (!v.slit_length && !v.wrap_overlap) row("裾回り", 2 * (hemLen(f) + hemLen(b)), null, "裾線の長さ");
     }
+  } else if (id === "flare") {
+    // 扇の外側の弧（線 0）。バイアスの落ちで短くなった分も入る
+    const f = by("FrontFlare"), b = by("BackFlare");
+    if (f && b) row("裾回り", mult(f) * hem0(f) + mult(b) * hem0(b), null, "裾線の長さ");
   } else if (id === "gather") {
     let k = 1; while (by(`FrontTier${k + 1}`)) k++;
     const f = by(`FrontTier${k}`), b = by(`BackTier${k}`);
@@ -1685,6 +1691,8 @@ function finishedSizes(id, geo, v) {
       row("バスト", best, v.bust, "袖ぐりの底の高さ");
       if (tee) { const yf = Math.min(...ys(fb)) + 3, yb = Math.min(...ys(bb)) + 3; row("裾回り", chord(fb, yf) + chord(bb, yb), v.hip, "裾"); }
     }
+    const df = by("DressFrontSkirt"), db = by("DressBackSkirt");
+    if (df && db) row("裾回り", mult(df) * hem0(df) + mult(db) * hem0(db), null, "スカートの裾線の長さ");
     const sl = by("Sleeve") || by("TeeSleeve");
     if (sl && !v.raglan) {
       // 袖山の線（いちばん上の点を含む線）の端の低いほうのすぐ下
@@ -1778,6 +1786,7 @@ function propPane() {
     }
     {
       const fr = finishedSizes(state.garment, state.geo, toSend(state.values[state.garment] || {}));
+      if (state.garment === "pleat") h += `<p class="hint" id="finnote">仕上がり寸法: プリーツの裾はひだを含む長さで、着たときの幅はひだの開き方で変わるので出しません。</p>`;
       if (fr.length) h += `<details id="finbox" class="sew"${state.finOpen !== false ? " open" : ""}><summary>仕上がり寸法（目安）</summary>${finishedTable(fr)}<p class="hint">描いた仕上がり線から測った値です（点の編集も入ります）。ゆとり = 仕上がり − 採寸。縫い代・ひだ・ギャザー・布の伸びは含みません。</p></details>`;
     }
     h += cutList(g.parts);
