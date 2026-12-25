@@ -600,7 +600,7 @@ const STYLE_PRESETS = [
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。
 // 大人の大きさの値（V の深さ・袖口・裾幅・丈・胸ポケットなど）をそのまま当てないため
 const KID_STYLE = {
-  "シャツ": [{ chest_pocket: 0, below_waist: null, buttons: null }, "長袖・カフス・腰丈（胸ポケットなし）"],
+  "シャツ": [{ below_waist: null, buttons: null }, "長袖・カフス・腰丈・小さめの胸ポケット"],
   "ノースリーブワンピース": [{ skirt_flare: 60 }, "裾が広がるスカート・脇ポケット・共布ベルト"],
   "ジーンズ風パンツ": [{ front_fly: 0, belt_loops: 0, elastic_waist: 1, back_pocket: 0, back_yoke: 0 }, "ゴムのウエスト・脇ポケット（股上が浅いので前あき・ヨーク・後ろポケットなし）"],
   "V ネックワンピース": [{ neck_v: (r) => Math.round(0.14 * r.back_length), cuff_width: null, sleeve_length: null }, "五分袖・浅い V ネック・裾が少し広がるギャザースカート・脇ポケット"],
@@ -621,7 +621,7 @@ const KID_STYLE = {
   "ボウタイブラウス": [{ sleeve_length: (r, n) => Math.round(3.3 * n), sleeve_elastic: 0, bow_tie: 0, below_waist: null }, "後ろあき・長袖（子どもの号では首のひもになるボウタイと、袖が細いので袖口ゴムは付けません）"],
   "パフ袖ブラウス": [{ sleeve_length: null }, "フラットカラー・前あき・袖口ゴムのパフスリーブ（袖丈は号の値）"],
   "タンクトップ": [{ armhole_drop: null, neck_drop: null, neck_widen: 0 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）"],
-  "ボタンダウンシャツ": [{ chest_pocket: 0, shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null, sleeve_placket: 0 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ（胸ポケットなし。袖口はカフスなしの号の値なので剣ボロもなし）"],
+  "ボタンダウンシャツ": [{ shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null, sleeve_placket: 0 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・小さめの胸ポケット（袖口はカフスなしの号の値なので剣ボロなし）"],
 };
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
@@ -1190,7 +1190,8 @@ function silhouette(id, v, h, back) {
     if (!B && n("front_extension", 0) > 0) for (let k = 0; k < n("buttons", 5); k++) { const y = NY - cd - 25 - k * ((NY - cd - 25 - hemY - 40) / Math.max(1, n("buttons", 5) - 1)); line.push(`M-4 ${(-y).toFixed(1)}h8`); }
     // 胸ポケット: 着る人の左胸（図の右）。口は背丈 − 胸囲/4 + 80、前中心（口が衿ぐりより上なら衿ぐり）と脇の間に収まらなければ描かない
     if (!B && on("chest_pocket") && !tee) {
-      const w = 100 * PK, y = bl - bust / 4 + 80, side = pts.slice(pts.findIndex((q) => q[1] === AY), -1), xs = Math.min(xAt(side, y), xAt(side, y - w)) - 10;
+      // 胸囲 77 cm 未満は比例して小さく（仮の決め B-26、型紙と同じ 5 mm 単位）
+      const kc = Math.round(100 * Math.min(1, bust / 770) / 5) * 5 / 100, w = 100 * kc * PK, y = bl - bust / 4 + 80 * kc, side = [[sx, SY], [chest + 5, AY], [wx, 0]], xs = Math.min(xAt(side, y), xAt(side, y - w)) - 10;
       const x0 = Math.min(0.45 * chest - w / 2, xs - w);
       if (x0 >= (y < NY - cd - 10 ? 8 : nwG + 5) && y - w > hemY + 20) {
         line.push(pocketD(x0, y, w, w));

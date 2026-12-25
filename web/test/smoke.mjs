@@ -326,6 +326,8 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
       dl("flare", { belt_loops: 0.4 }) === 0, dl("bodice_sleeve_shirt", { chest_pocket: 1 }) === 1, dl("bodice_sleeve_shirt", { chest_pocket: 1, chest_flap: 1 }) === 2, dl("gather", { seam_pocket: 1 }) === 0,
       dl("pleat", { pleats: 4 }) === -4, dl("tight", { pocket_width: 140, length: 300 }) === 2].map((x, i) => (x ? "" : i)).join("");
     out.v04 = out.v04 === "" || "FAILED " + out.v04; if (out.v04 !== true) out.ok = false;
+    // 裾のカーブ（腰丈）があっても胸ポケットを描く（B-26 の確認で見つかった脇の線の取り違え）
+    out.chestTail = dl("bodice_sleeve_shirt", { chest_pocket: 1, below_waist: 250, shirttail: 60 }) - dl("bodice_sleeve_shirt", { below_waist: 250, shirttail: 60 }) === 1;
     { const s = __cad.silhouette("bodice_sleeve_shirt", { ...dv("bodice_sleeve_shirt"), chest_pocket: 1 }); out.chestRight = s.line[s.line.length - 1].match(/-?[\d.]+/g).filter((_, i) => i % 2 === 0).every((x) => +x > 0); }
     // V-05: 後ろ姿。後ろだけの線は後ろで増え前で増えない、前だけの線はその逆
     const db = (id, e, bk, base = {}) => __cad.silhouette(id, { ...dv(id), ...base, ...e }, undefined, bk).line.length - __cad.silhouette(id, { ...dv(id), ...base }, undefined, bk).line.length;
