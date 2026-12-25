@@ -1954,3 +1954,37 @@ fn gather_seam_pocket() {
     );
     assert_eq!(e["field"], "seam_pocket", "{e}");
 }
+
+#[test]
+fn dress_seam_pocket() {
+    let n = |v: &Value, name: &str| {
+        v["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    for fl in [0.0, 150.0] {
+        let base =
+            call_json(json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": fl}}));
+        let d = call_json(
+            json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": fl, "seam_pocket": 1.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        assert_eq!(n(&d, "DressFrontSkirt"), n(&base, "DressFrontSkirt") + 4);
+        assert_eq!(n(&d, "DressBackSkirt"), n(&base, "DressBackSkirt") + 2);
+        assert!(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "SeamPocketBag")
+        );
+    }
+}
