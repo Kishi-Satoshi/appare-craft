@@ -5510,3 +5510,83 @@ fn shirt_front_placket() {
         assert_eq!(placed.iter().filter(|p| p["name"] == n).count(), 1, "{n}");
     }
 }
+
+#[test]
+fn shirt_collar_buttons() {
+    let notches = |p: &Value| -> Vec<Vec<(f64, f64)>> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+                    .collect()
+            })
+            .collect()
+    };
+    let grain_x = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["role"] == "Grain")
+            .unwrap()["pts"][0][0]
+            .as_f64()
+            .unwrap()
+    };
+    let piece = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    let a = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {}}));
+    let b = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"button_down": 1}}),
+    );
+    let st = piece(&a, "CollarStand");
+    let cb = grain_x(&st);
+    let ns = notches(&st);
+    // ボタンホール（12 mm の横線）は着る人の左 = −x 側、十字は +x 側で、後ろ中心について対称
+    let hole = ns
+        .iter()
+        .find(|v| ((v[1].0 - v[0].0).abs() - 12.0).abs() < 0.5)
+        .unwrap();
+    assert!(hole[0].0 < cb && hole[1].0 < cb);
+    let cross: Vec<&Vec<(f64, f64)>> = ns.iter().rev().take(2).collect();
+    let c = (
+        (cross[1][0].0 + cross[1][1].0) / 2.0,
+        (cross[1][0].1 + cross[1][1].1) / 2.0,
+    );
+    assert!(c.0 > cb);
+    let hole_cf = (
+        hole[0].0 + (hole[1].0 - hole[0].0) * 2.0 / 12.0,
+        hole[0].1 + (hole[1].1 - hole[0].1) * 2.0 / 12.0,
+    );
+    assert!(
+        ((c.0 - cb) - (cb - hole_cf.0)).abs() < 0.3,
+        "{c:?} {hole_cf:?} {cb}"
+    );
+    assert!((c.1 - hole_cf.1).abs() < 0.3);
+    // ボタンダウン: 上衿に 10 mm の線が 2 本増え、ほかは同じ
+    let (fa, fb) = (piece(&a, "ShirtCollar"), piece(&b, "ShirtCollar"));
+    let (na, nb) = (notches(&fa), notches(&fb));
+    assert_eq!(nb.len(), na.len() + 2);
+    for v in &nb[na.len()..] {
+        let l = (v[1].0 - v[0].0).hypot(v[1].1 - v[0].1);
+        assert!((l - 10.0).abs() < 1e-6);
+    }
+    assert_eq!(
+        fa["paths"].as_array().unwrap()[..4],
+        fb["paths"].as_array().unwrap()[..4]
+    );
+    assert_eq!(piece(&a, "CollarStand"), piece(&b, "CollarStand"));
+}
