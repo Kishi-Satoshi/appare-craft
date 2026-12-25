@@ -19,7 +19,6 @@ use pattern_core::marker::{self, MarkerPiece};
 use pattern_core::pdf::tiled_pdf_with;
 use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat};
 use pattern_core::pocket::{placement_marks, pocket_piece, validate_pocket};
-use pattern_core::sizes::{BUST_SIZES, SIZES};
 use pattern_core::{
     ALineOptions, BodiceMeasurements, CollarOptions, Curve, Expr, Label, PantsMeasurements, Path,
     Piece, Pt, Role, SkirtMeasurements, SleeveOptions, a_line_skirt, cap_adjust_secant,
@@ -1305,23 +1304,29 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
     f
 }
 
+/// ブラウザ版の号数の表（号, ウエスト, ヒップ, 胸囲, 肩幅, mm）。7・9・11 号は pattern-core の SIZES・BUST_SIZES と同じ、
+/// 5・13・15 号はそれを延ばした仮の値。5 号は胸囲に対して肩幅 38 cm が広すぎるので 37 cm にする。
+const WEB_SIZES: [(&str, f64, f64, f64, f64); 6] = [
+    ("5", 580.0, 840.0, 770.0, 370.0),
+    ("7", 610.0, 870.0, 800.0, 380.0),
+    ("9", 640.0, 910.0, 830.0, 380.0),
+    ("11", 670.0, 950.0, 860.0, 380.0),
+    ("13", 700.0, 980.0, 890.0, 380.0),
+    ("15", 730.0, 1010.0, 920.0, 380.0),
+];
+
 /// 号数の表: アイテムごとに、号と、その号で決まる項目の値。
 fn size_rows(id: &str) -> Vec<Value> {
-    match id {
-        "flare" | "gather" => SIZES
-            .iter()
-            .map(|(n, w, _)| json!({"name": n, "values": {"waist": w}}))
-            .collect(),
-        "tight" | "aline" | "pants" | "pleat" => SIZES
-            .iter()
-            .map(|(n, w, h)| json!({"name": n, "values": {"waist": w, "hip": h}}))
-            .collect(),
-        _ => SIZES
-            .iter()
-            .zip(BUST_SIZES)
-            .map(|((n, w, _), (_, b))| json!({"name": n, "values": {"waist": w, "bust": b}}))
-            .collect(),
-    }
+    WEB_SIZES
+        .iter()
+        .map(|&(n, w, h, b, sw)| match id {
+            "flare" | "gather" => json!({"name": n, "values": {"waist": w}}),
+            "tight" | "aline" | "pants" | "pleat" => {
+                json!({"name": n, "values": {"waist": w, "hip": h}})
+            }
+            _ => json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw}}),
+        })
+        .collect()
 }
 
 fn meta() -> Value {
