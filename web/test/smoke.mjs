@@ -272,6 +272,14 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(r.some((t) => t.includes("前後の脇線の差（パンツ）")) && r.some((t) => t.includes("前後の股下線の差")), "パンツの縫い合わせのチェック");
   check(await p.evaluate(() => [...document.querySelectorAll("#panel dd")].every((d) => d.style.color !== "var(--cut)")), "既定のパンツは赤にならない");
 }
+{
+  await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(500);
+  const marks = () => p.evaluate(() => __cad.state.geo.parts.find((q) => q.name === "FrontFlare").paths.filter((q) => q.role === "Notch").length);
+  const n0 = await marks();
+  await p.fill("#f-pocket_width", "14"); await p.dispatchEvent("#f-pocket_width", "change"); await p.waitForTimeout(500);
+  check(await marks() === n0 + 6 && await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Pocket")), "フレアのパッチポケット");
+  await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "change"); await p.waitForTimeout(300);
+}
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 5), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
