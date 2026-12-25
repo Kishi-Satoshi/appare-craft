@@ -2318,3 +2318,55 @@ fn flare_lining() {
     );
     assert_eq!(short["field"], "lining");
 }
+
+#[test]
+fn pleat_zip_and_seam_pocket() {
+    let piece = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+            .unwrap()
+    };
+    // 縦の辺に付いた横向きの合印（5 mm）の x と高さ
+    let side_marks = |p: &Value| -> Vec<(f64, f64)> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| {
+                q["role"] == "Notch"
+                    && (q["pts"][0][1].as_f64().unwrap() - q["pts"][1][1].as_f64().unwrap()).abs()
+                        < 1e-6
+            })
+            .map(|q| {
+                (
+                    q["pts"][0][0].as_f64().unwrap(),
+                    q["pts"][0][1].as_f64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let r = call_json(json!({"op": "draft", "garment": "pleat", "values": {}}));
+    let (f, b) = (piece(&r, "FrontPleat"), piece(&r, "BackPleat"));
+    let (fm, bm) = (side_marks(&f), side_marks(&b));
+    assert_eq!((fm.len(), bm.len()), (1, 1));
+    // あき止まりはウエストから 20 cm、前は右の端、後ろは左の端
+    assert!((fm[0].1 - 400.0).abs() < 1e-6 && (bm[0].1 - 400.0).abs() < 1e-6);
+    assert!(fm[0].0 > bm[0].0 - 1000.0 && fm[0].0 > 900.0);
+    // 腰丈が深いとあき止まりも下がる
+    let r3 = call_json(json!({"op": "draft", "garment": "pleat", "values": {"hip_depth": 300.0}}));
+    assert!((side_marks(&piece(&r3, "FrontPleat"))[0].1 - 300.0).abs() < 1e-6);
+    let r2 = call_json(json!({"op": "draft", "garment": "pleat", "values": {"seam_pocket": 1.0}}));
+    assert_eq!(side_marks(&piece(&r2, "FrontPleat")).len(), 3);
+    assert_eq!(side_marks(&piece(&r2, "BackPleat")).len(), 3);
+    assert!(
+        r2["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "SeamPocketBagOne")
+    );
+}
