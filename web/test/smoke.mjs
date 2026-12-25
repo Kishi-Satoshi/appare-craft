@@ -176,6 +176,32 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await p.waitForTimeout(250); }
   check(await st(() => __cad.state.garment) === before && !(await p.textContent("#stylenow")), "元に戻すで完成形を選ぶ前に戻る");
 }
+// 共有コード
+{
+  await p.selectOption("#garment", "aline"); await p.waitForTimeout(300);
+  await p.fill("#f-flare", "7"); await p.press("#f-flare", "Tab"); await p.waitForTimeout(300);
+  await p.click("#share"); await p.waitForTimeout(500);
+  const code = await p.inputValue("#sharecode");
+  check(/^AC1:[A-Za-z0-9_-]+$/.test(code) && code.length < 2000, "共有コードを作る", code.slice(0, 30) + " " + code.length);
+  await p.click("#sharecopy"); await p.waitForTimeout(200);
+  check(/コピー/.test(await p.textContent("#shareerr")), "共有コードをコピー", await p.textContent("#shareerr"));
+  await p.click("#shareclose");
+  await p.fill("#f-flare", "3"); await p.press("#f-flare", "Tab"); await p.waitForTimeout(300);
+  await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
+  const n0 = await st(() => __cad.state.undo.length);
+  await p.click("#share"); await p.waitForTimeout(300);
+  await p.fill("#sharein", "AC1:" + "@@@"); await p.click("#shareopen"); await p.waitForTimeout(200);
+  check((await p.textContent("#shareerr")).includes("形ではありません"), "壊れた共有コードは開かない");
+  await p.fill("#sharein", code.slice(0, 20) + "\n" + code.slice(20)); await p.click("#shareopen"); await p.waitForTimeout(500);
+  check(await st(() => __cad.state.garment) === "aline" && await p.inputValue("#f-flare") === "7" && !(await p.evaluate(() => document.getElementById("sharedlg").open)), "共有コードを開くと同じ型紙（改行が入っても）");
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  check(await st(() => __cad.state.garment) === "pants" && await st(() => __cad.state.undo.length) === n0, "共有コードを開く前に戻せる");
+  // リンク（#ac=）で開く
+  const url = new URL("../dist/index.html", import.meta.url).href + "#ac=" + code;
+  await p.goto(url); await p.waitForTimeout(1800);
+  check(await st(() => __cad.state.garment) === "aline" && await p.inputValue("#f-flare") === "7" && !(await p.evaluate(() => location.hash)), "#ac= のリンクで開く");
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+}
 // 出力するパーツを選ぶ
 {
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(300);
