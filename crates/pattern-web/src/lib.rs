@@ -1980,7 +1980,14 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             }
             if id == "bodice" || id == "bodice_sleeve" || id == "dress" {
                 f.extend(fields_json(
-                    &[("neck_v", 0.0, "V ネックの深さ（前中心で下げる、0 で丸首）")],
+                    &[
+                        ("neck_v", 0.0, "V ネックの深さ（前中心で下げる、0 で丸首）"),
+                        (
+                            "neck_wide",
+                            0.0,
+                            "衿ぐりを広げる（肩線に沿って、0 でそのまま）",
+                        ),
+                    ],
                     "facing",
                 ));
             }
@@ -2924,7 +2931,10 @@ fn draft(v: &Value) -> Res {
             read_into(values, m.fields_mut());
             // V ネックは衿なしのアイテムだけ（衿は衿ぐりの形から作るので、衿つきでは丸首のまま）
             if id == "bodice" || id == "bodice_sleeve" || id == "dress" {
-                read_into(values, [("neck_v", &mut m.neck_v)]);
+                read_into(
+                    values,
+                    [("neck_v", &mut m.neck_v), ("neck_wide", &mut m.neck_wide)],
+                );
             }
             validate_bodice(&m)?;
             // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）

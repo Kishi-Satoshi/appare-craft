@@ -20,6 +20,8 @@ pub struct BodiceMeasurements {
     pub seam_allowance: f64,
     /// V ネックの深さ（前中心で衿ぐりを下げる量、mm。0 で丸首のまま）。欄の一覧には入れない（ブラウザ版だけが入れる）。
     pub neck_v: f64,
+    /// 衿ぐりを広げる量（首の横の点を肩線に沿って肩先へ動かす量、mm。0 でそのまま）。欄の一覧には入れない。
+    pub neck_wide: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -34,6 +36,7 @@ impl Default for BodiceMeasurements {
             waist_ease: 30.0,
             seam_allowance: 10.0,
             neck_v: 0.0,
+            neck_wide: 0.0,
         }
     }
 }
@@ -98,7 +101,27 @@ pub fn neck_v_max(m: &BodiceMeasurements) -> f64 {
     v.bl.value - v.d.value - v.yc.value - 30.0
 }
 
+/// 衿ぐりを広げる量の上限（mm）: 肩線が前後とも 6 cm 以上残り、6 cm まで。
+pub fn neck_wide_max(m: &BodiceMeasurements) -> f64 {
+    let v = Vars::new(m);
+    let len = |front: bool| {
+        let (snp, sp) = shoulder_base(&v, front);
+        (sp.0.value - snp.0.value).hypot(sp.1.value - snp.1.value)
+    };
+    (len(true).min(len(false)) - 60.0).min(60.0)
+}
+
 pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
+    let nw = m.neck_wide;
+    if !nw.is_finite() || (nw != 0.0 && !(10.0..=neck_wide_max(m)).contains(&nw)) {
+        return Err(err(
+            "neck_wide",
+            format!(
+                "衿ぐりを広げる量は 0 か 1〜{:.1} cm にしてください（肩線が 6 cm 以上残るまで）",
+                neck_wide_max(m) / 10.0
+            ),
+        ));
+    }
     let nv = m.neck_v;
     if !nv.is_finite() || (nv != 0.0 && !(30.0..=neck_v_max(m)).contains(&nv)) {
         return Err(err(
@@ -268,6 +291,8 @@ struct Vars {
     first_button: f64,
     /// V ネックの深さ（0 で丸首）
     neck_v: f64,
+    /// 衿ぐりを広げる量（0 でそのまま）
+    neck_wide: f64,
 }
 
 impl Vars {
@@ -291,6 +316,7 @@ impl Vars {
             buttons: 0,
             first_button: 0.0,
             neck_v: m.neck_v,
+            neck_wide: m.neck_wide,
         }
     }
 }
@@ -304,8 +330,29 @@ fn piece_width(v: &Vars, front: bool) -> Expr {
     }
 }
 
-/// 首の横の点と肩先（パーツの座標、x のずらしなし）。
+/// 首の横の点と肩先（パーツの座標、x のずらしなし）。衿ぐりを広げるときは、首の横の点を肩線に沿って肩先へ寄せる
+/// （肩先は元の首の横の点から決めたまま。前後とも同じ長さだけ肩線が短くなる）。
 fn shoulder(v: &Vars, front: bool) -> ((Expr, Expr), (Expr, Expr)) {
+    let (snp, sp) = shoulder_base(v, front);
+    if v.neck_wide == 0.0 {
+        return (snp, sp);
+    }
+    let (ux, uy) = shoulder_dir(front);
+    let snp = (
+        snp.0 + Expr::mm(v.neck_wide * ux),
+        snp.1 + Expr::mm(v.neck_wide * uy),
+    );
+    (snp, sp)
+}
+
+/// 肩線の向き（首の横 → 肩先の単位ベクトル。y は上向きなので下がる）。
+fn shoulder_dir(front: bool) -> (f64, f64) {
+    let s = if front { FRONT_SLOPE } else { BACK_SLOPE };
+    let c = 1.0 / (1.0 + s * s).sqrt();
+    (c, -s * c)
+}
+
+fn shoulder_base(v: &Vars, front: bool) -> ((Expr, Expr), (Expr, Expr)) {
     if front {
         let snp = (
             v.n.clone() - Expr::mm(4.0),
@@ -367,6 +414,9 @@ fn neckline(v: &Vars, front: bool) -> [(Expr, Expr); 3] {
     let (snp, _) = shoulder(v, front);
     let center_top = if front {
         v.bl.clone() - v.d.clone()
+    } else if v.neck_wide != 0.0 {
+        // 後ろは首の横の点が下がった分だけ後ろ中心も下げる（後ろの衿ぐりの深さを保つ）
+        v.bl.clone() + Expr::mm(v.neck_wide * shoulder_dir(false).1)
     } else {
         v.bl.clone()
     };
