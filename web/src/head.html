@@ -40,6 +40,8 @@ body{margin:0;background:var(--chrome);color:var(--ink);font:14px/1.45 "Noto San
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--blue);font-weight:600}
 .pane{padding:10px 12px;display:grid;gap:8px;align-content:start}
 .pane h2{font-size:13px;margin:8px 0 0;color:var(--mute);font-weight:600}
+details.grp{border-top:1px solid var(--line,#dde);padding:2px 0 4px}details.grp>summary{cursor:pointer;padding:4px 0;list-style-position:outside}details.grp>summary h2{display:inline;margin:0}details.grp .chg{font-weight:400;margin-left:6px;color:var(--sel,#1c6dd0)}
+.fld[hidden],details.grp[hidden]{display:none}.fsearch{display:flex;gap:6px;margin:8px 0 2px}.fsearch input{flex:1;min-width:0;padding:5px 8px;border:1px solid var(--line,#ccd);border-radius:6px;font:inherit}.fsearch .tb{border:1px solid var(--line,#ccd);white-space:nowrap}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 96px;align-items:center;gap:8px}
 .row input,.row select{height:34px;font:inherit;font-size:16px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--field);color:var(--ink);width:100%}
 input[aria-invalid=true]{outline:2px solid var(--cut);border-color:var(--cut)}

@@ -36,7 +36,7 @@ const LAYERS = [
   ["label", "パーツ名", "var(--stitch)", true], ["handle", "編集点", "var(--sel)", true], ["grid", "方眼", "var(--g2)", true],
 ];
 const state = {
-  grade: false, grades: null, gradeCache: {},
+  grade: false, grades: null, gradeCache: {}, open: {}, openAll: false,
   meta: null, garment: "tight", values: {}, size: {}, edits: {}, seams: {}, notches: {}, pops: {}, undo: [], redo: [],
   layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])),
   view: { cx: 300, cy: 300, s: 1 }, tool: "select", sel: null, measure: [], hover: null,
@@ -224,15 +224,16 @@ function redraft() {
   const { vals, send, bad } = readValues();
   state.values[state.garment] = vals;
   state.draftOk = false;
-  if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); $("perr").textContent = "数値を入れてください"; return false; }
+  if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); revealField($("f-" + bad)); $("perr").textContent = "数値を入れてください"; return false; }
   const d = call({ op: "draft", garment: state.garment, values: send });
   if (!d.ok) {
     const fe = d.field && $("f-" + d.field);
-    if (fe && fe.getAttribute("aria-disabled") !== "true") fe.setAttribute("aria-invalid", "true");
+    if (fe && fe.getAttribute("aria-disabled") !== "true") { fe.setAttribute("aria-invalid", "true"); revealField(fe); }
     $("perr").textContent = d.reason;
     return false;
   }
   state.draftOk = true;
+  updateCounts();
   $("perr").textContent = d.warnings.map((w) => w.reason).join("／");
   const fi = [];
   state.puff = !!d.fit.puff;
@@ -597,20 +598,71 @@ function patternPane() {
   let h = "", grp = null;
   for (const f of g.fields) {
     if (f.group !== grp) {
-      grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}${g.fields.some((x) => x.group === grp && x.unit === "mm") ? "（cm）" : ""}</h2>`;
+      if (grp !== null) h += `</details>`;
+      grp = f.group;
+      h += `<details class="grp" data-grp="${esc(grp)}"><summary><h2>${esc(GROUP_JA[grp] || grp)}${g.fields.some((x) => x.group === grp && x.unit === "mm") ? "（cm）" : ""}<span class="chg"></span></h2></summary>`;
       if (grp === "body") h += `<p class="hint" id="howhint" aria-live="polite">点線の付いた欄を選ぶと、ここに測り方が出ます（使い方 →「採寸のしかた」に一覧）。</p>`;
       if (grp === "body" && g.id === "pants") h += `<div class="presets" role="group" aria-label="パンツの型">${PANTS_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-ppreset="${k}">${ja}</button>`).join("")}</div>`;
       if (grp === "sleeve") h += `<div class="presets" role="group" aria-label="袖丈の型">${SLEEVE_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-preset="${k}">${ja}</button>`).join("")}</div>`;
     }
     if (f.name === skirtLenField(g)) h += `<div class="presets" role="group" aria-label="スカート丈の型">${SKIRT_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-lpreset="${k}">${ja}</button>`).join("")}</div>`;
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
-    if (f.unit === "flag") { h += `<label class="chk"><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="checkbox" ${v >= 0.5 ? "checked" : ""}>${esc(f.ja)}</label>`; continue; }
+    const q = esc(normQ(`${f.ja} ${GROUP_JA[grp] || grp}`));
+    if (f.unit === "flag") { h += `<div class="fld" data-q="${q}"><label class="chk"><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="checkbox" ${v >= 0.5 ? "checked" : ""}>${esc(f.ja)}</label></div>`; continue; }
     const u = f.unit && f.unit !== "mm" ? `（${unitJa(f)}）` : "";
     const how = MEASURE_HOW[f.name];
-    h += `<label class="row"><span${how ? ` class="how" title="${esc(how)}"` : ""}>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${unitStep(f)}" value="${+(v / per(f)).toFixed(2)}"></label>`;
+    h += `<div class="fld" data-q="${q}"><label class="row"><span${how ? ` class="how" title="${esc(how)}"` : ""}>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${unitStep(f)}" value="${+(v / per(f)).toFixed(2)}"></label></div>`;
   }
+  if (grp !== null) h += `</details>`;
   $("fields").innerHTML = h;
   updateUnused();
+  panelState();
+}
+// ---- 設定パネルの折りたたみと検索 ----
+const normQ = (s) => String(s).normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+// グループの中で既定から変えた欄の数（採寸のグループは号数で必ず変わるので数えない）
+function changedIn(grp) {
+  let n = 0;
+  if (grp === "body") return 0;
+  for (const f of G().fields.filter((x) => x.group === grp)) {
+    const el = $("f-" + f.name);
+    if (!el) continue;
+    const v = el.type === "checkbox" ? (el.checked ? 1 : 0) : parseFloat(el.value) * per(f);
+    if (Number.isFinite(v) && Math.abs(v - f.default) > 1e-6) n++;
+  }
+  return n;
+}
+function updateCounts() {
+  document.querySelectorAll("#fields details.grp").forEach((d) => {
+    const n = changedIn(d.dataset.grp);
+    d.querySelector(".chg").textContent = n ? `・${n} つ変更` : "";
+  });
+}
+// 開き方: 検索中は一致のあるグループ > すべて開く > ユーザーが開け閉めしたもの > 採寸と、変えた欄のあるグループ
+function panelState() {
+  const q = normQ($("fsearch").value.trim());
+  let hits = 0;
+  document.querySelectorAll("#fields details.grp").forEach((d) => {
+    const flds = [...d.querySelectorAll(".fld")];
+    let any = false;
+    for (const f of flds) { const m = !q || f.dataset.q.includes(q); f.hidden = !m; if (m && q) { any = true; hits++; } }
+    d.querySelectorAll(".presets, #howhint").forEach((x) => { x.hidden = !!q; });
+    const grp = d.dataset.grp, user = state.open[grp];
+    d.hidden = !!q && !any;
+    d.open = q ? any : state.openAll ? true : user != null ? user : grp === "body" || changedIn(grp) > 0;
+  });
+  updateCounts();
+  $("fsres").textContent = q ? (hits ? `${hits} 件` : "見つかりません") : "";
+  $("fopen").setAttribute("aria-pressed", String(!!state.openAll));
+  $("fopen").textContent = state.openAll ? "すべて閉じる" : "すべて開く";
+}
+// エラーの欄が見えるように、グループを開いて（検索で隠れていれば出して）近くまでスクロールする
+function revealField(el) {
+  if (!el) return;
+  const fld = el.closest(".fld"), d = el.closest("details.grp");
+  if (fld) fld.hidden = false;
+  if (d) { d.hidden = false; d.open = true; }
+  if (document.activeElement !== el) el.scrollIntoView({ block: "nearest" });
 }
 function applySize(name) {
   const row = G().sizes.find((s) => s.name === name);
@@ -1274,6 +1326,8 @@ $("garment").addEventListener("change", () => {
 });
 $("size").addEventListener("change", () => { state.size[state.garment] = $("size").value; applySize($("size").value); redraft(); });
 $("fields").addEventListener("click", (e) => {
+  const sm = e.target.closest("summary");
+  if (sm) { const d = sm.parentElement; state.open = { ...state.open, [d.dataset.grp]: !d.open }; return; }
   const b = e.target.closest("[data-preset]"); if (b) sleevePreset(b.dataset.preset);
   const pb = e.target.closest("[data-ppreset]"); if (pb) pantsPreset(pb.dataset.ppreset);
   const lb = e.target.closest("[data-lpreset]"); if (lb) skirtPreset(lb.dataset.lpreset);
@@ -1596,6 +1650,14 @@ loadWasm().then(() => {
   else { patternPane(); redraft(); }
   ro.observe($("wrap"));
 }).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
+$("fsearch").addEventListener("input", (e) => { if (!e.isComposing) panelState(); });
+$("fsearch").addEventListener("compositionend", () => panelState());
+$("fopen").addEventListener("click", () => {
+  state.openAll = !state.openAll;
+  // 「すべて閉じる」は今のアイテムのグループを全部閉じる（開け直しは見出しを押す）
+  if (!state.openAll) state.open = Object.fromEntries([...new Set(G().fields.map((f) => f.group))].map((g) => [g, false]));
+  panelState();
+});
 $("styles").innerHTML = STYLE_PRESETS.map((p, i) => `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>`).join("");
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
 window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE }; // 動作確認用
