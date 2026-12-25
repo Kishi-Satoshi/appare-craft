@@ -2468,13 +2468,8 @@ fn aline_wrap_skirt() {
             .count()
     };
     assert_eq!(notches(&r), notches(&base) - 1);
-    for v in [
-        json!({"wrap_overlap": 50.0}),
-        json!({"wrap_overlap": 150.0, "yoke_depth": 60.0}),
-    ] {
-        let e = call_json(json!({"op": "draft", "garment": "aline", "values": v}));
-        assert_eq!(e["field"], "wrap_overlap", "{v}");
-    }
+    let e = call_json(json!({"op": "draft", "garment": "aline", "values": {"wrap_overlap": 50.0}}));
+    assert_eq!(e["field"], "wrap_overlap");
 }
 
 #[test]
@@ -2774,4 +2769,68 @@ fn aline_wrap_seam_pocket_lining() {
             .iter()
             .any(|p| p["name"] == "SeamPocketBag")
     );
+}
+
+#[test]
+fn aline_wrap_yoke() {
+    let piece = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+            .unwrap()
+    };
+    let notches = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let width = |p: &Value| -> f64 {
+        let v: Vec<f64> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t[0].as_f64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    let base =
+        call_json(json!({"op": "draft", "garment": "aline", "values": {"yoke_depth": 60.0}}));
+    let r = call_json(
+        json!({"op": "draft", "garment": "aline", "values": {"yoke_depth": 60.0, "wrap_overlap": 150.0}}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    for n in ["FrontYoke", "FrontSkirt"] {
+        let (a, b) = (piece(&base, n), piece(&r, n));
+        assert!((width(&b) - width(&a) - 150.0).abs() < 1.0, "{n}");
+        assert!(notches(&b) >= notches(&a) + 2, "{n}");
+    }
+    assert!(
+        piece(&r, "FrontYoke")["labels"][0]["ja"]
+            .as_str()
+            .unwrap()
+            .contains("重ねる")
+    );
+    let (f, b) = (
+        r["fit"]["waist_seam_front"].as_f64().unwrap(),
+        r["fit"]["waist_seam_back"].as_f64().unwrap(),
+    );
+    assert!((width(&piece(&r, "Waistband")) - (2.0 * (f + b) + 300.0)).abs() < 1.0);
+    let r2 = call_json(
+        json!({"op": "draft", "garment": "aline", "values": {"yoke_depth": 60.0, "wrap_overlap": 150.0, "lining": 1.0, "seam_pocket": 1.0, "pocket_width": 120.0}}),
+    );
+    assert_eq!(r2["ok"], true, "{r2}");
 }

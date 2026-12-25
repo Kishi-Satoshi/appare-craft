@@ -340,7 +340,6 @@ fn wrap_front(front: &mut Piece, ov: f64) {
 }
 
 fn wrap_skirt(
-    values: &Value,
     ps: &mut Vec<Piece>,
     ov: f64,
     f: f64,
@@ -356,14 +355,6 @@ fn wrap_skirt(
                 WRAP_MIN / 10.0,
                 max / 10.0
             ),
-        ));
-    }
-    let mut yoke = 0.0;
-    read_into(values, [("yoke_depth", &mut yoke)]);
-    if yoke != 0.0 {
-        return Err(fail(
-            "wrap_overlap",
-            "巻きスカートとヨークは今は一緒に使えません",
         ));
     }
     let pt = |x: f64, y: f64| Pt {
@@ -387,6 +378,16 @@ fn wrap_skirt(
             "前スカート（左右 2 枚、前中心から {:.0} cm 重ねる）",
             ov / 10.0
         );
+    }
+    // ヨーク付き: 前ヨークも同じだけ前中心を伸ばす（ヨークの縫い目で前中心の合印が合う）
+    if let Some(y) = ps.iter_mut().find(|p| p.name == "FrontYoke") {
+        wrap_front(y, ov);
+        for l in &mut y.labels {
+            l.text_ja = format!(
+                "前ヨーク（左右 2 枚、前中心から {:.0} cm 重ねる）",
+                ov / 10.0
+            );
+        }
     }
     // ベルト: 左端から ov で前中心、前、脇、後ろ中心、脇、前中心、右端まで ov
     let Some(i) = ps.iter().position(|p| p.name == "Waistband") else {
@@ -1598,7 +1599,7 @@ fn draft(v: &Value) -> Res {
             }
             let hip_y = m.length - m.hip_depth;
             if ov != 0.0 {
-                wrap_skirt(values, &mut ps, ov, f, b, 2.0 * m.belt_width)?;
+                wrap_skirt(&mut ps, ov, f, b, 2.0 * m.belt_width)?;
             } else {
                 // ファスナーのあき止まり: 後ろ中心で腰の線から 20 mm 上
                 zip_stop(&mut ps[1], hip_y + 20.0);
