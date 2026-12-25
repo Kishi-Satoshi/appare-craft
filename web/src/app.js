@@ -140,6 +140,8 @@ const UNUSED = [
   ["pocket_width", (v) => v === 0, ["pocket_depth"], "ポケット幅が 0 なのでポケットを作りません"],
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
+  ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
+  ["sleeve_flare", (v) => v !== 0, ["sleeve_elastic"], "フレア袖には袖口ゴムを使いません"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
@@ -1384,6 +1386,7 @@ function sewSteps(parts, garment, vals) {
     st.push(sleeve ? "脇と袖下を続けて縫う。" : "脇を縫う。");
     if (arm) st.push("袖ぐりの見返しで袖ぐりを始末する（脇を縫った後に）。");
     if (has("Cuff")) st.push("カフスを作って袖口に付ける。");
+    else if (sleeve && on("sleeve_elastic") && !v("sleeve_flare")) st.push("袖口を三つ折りにしてゴム通しを縫い（袖下に 2 cm の通し口を残す）、ゴムを通す。ゴムの長さは腕のその位置のまわり + 2 cm が目安。");
     else if (sleeve) st.push("袖口を始末する。");
     if (garment === "dress") {
       st.push("スカートを作り（脇を縫い、ギャザーを寄せる）、身頃とウエストで縫い合わせる。");

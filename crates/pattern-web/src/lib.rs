@@ -638,6 +638,9 @@ fn even_belt_loops(
     Ok(())
 }
 
+/// 袖口ゴムのゴム通しに要る袖口の折り代（mm、1 cm のゴムを三つ折りで通す）。
+const SLEEVE_ELASTIC_HEM: f64 = 25.0;
+
 /// 後ろあき（キーホール）の長さ（mm、衿ぐりの後ろ中心から）。
 const BACK_OPENING: f64 = 120.0;
 
@@ -1699,7 +1702,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
-                | "pocket_round" | "sash" | "back_opening" => "flag",
+                | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1842,6 +1845,7 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     &[
                         ("sleeve_flare", 0.0, "袖口の広がり（片側、0 で細くする）"),
                         ("cuff_height", 0.0, "カフスの高さ（0 でカフスなし）"),
+                        ("sleeve_elastic", 0.0, "袖口にゴムを入れる"),
                     ],
                     "sleeve",
                 ));
@@ -2874,6 +2878,34 @@ fn draft(v: &Value) -> Res {
                 read_into(values, o.fields_mut());
                 let mut flare = 0.0;
                 read_into(values, [("sleeve_flare", &mut flare)]);
+                let (mut elastic, mut cuff0) = (0.0, 0.0);
+                read_into(
+                    values,
+                    [
+                        ("sleeve_elastic", &mut elastic),
+                        ("cuff_height", &mut cuff0),
+                    ],
+                );
+                if elastic >= 0.5 {
+                    if flare != 0.0 || cuff0 != 0.0 {
+                        return Err(fail(
+                            "sleeve_elastic",
+                            "袖口ゴムはフレア袖・カフスと同時に使えません",
+                        ));
+                    }
+                    if o.sleeve_hem_allowance < SLEEVE_ELASTIC_HEM {
+                        return Err(fail(
+                            "sleeve_hem_allowance",
+                            "袖口にゴムを入れるときの袖口の折り代は 2.5 cm 以上にしてください（三つ折りのゴム通し）",
+                        ));
+                    }
+                    if o.cuff_width < 240.0 {
+                        w.push(fail(
+                            "cuff_width",
+                            "袖口幅が 24 cm より狭いと、ゴムで絞るゆとりがほとんどありません",
+                        ));
+                    }
+                }
                 if flare != 0.0 {
                     // フレア袖では袖口幅と袖口の折り代を使わない（袖口を作り直す）ので、検査を通る値にしておく
                     o.cuff_width = 120.0;

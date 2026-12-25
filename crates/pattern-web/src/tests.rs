@@ -3675,3 +3675,53 @@ combo_tests!(combos_tight => "tight", combos_flare => "flare", combos_gather => 
     combos_aline => "aline", combos_bodice => "bodice", combos_bodice_sleeve => "bodice_sleeve",
     combos_collar => "bodice_sleeve_collar", combos_flat => "bodice_sleeve_flat", combos_shirt => "bodice_sleeve_shirt",
     combos_pants => "pants", combos_dress => "dress");
+
+#[test]
+fn sleeve_elastic() {
+    for g in [
+        "bodice_sleeve",
+        "bodice_sleeve_collar",
+        "bodice_sleeve_flat",
+        "bodice_sleeve_shirt",
+        "dress",
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": g, "values": {"sleeve_elastic": 1}}));
+        assert_eq!(r["ok"], true, "{g} {r}");
+    }
+    let e = |v: Value| {
+        call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": v}))["field"].clone()
+    };
+    assert_eq!(
+        e(json!({"sleeve_elastic": 1, "sleeve_flare": 40.0})),
+        "sleeve_elastic"
+    );
+    assert_eq!(
+        e(json!({"sleeve_elastic": 1, "cuff_height": 50.0})),
+        "sleeve_elastic"
+    );
+    assert_eq!(
+        e(json!({"sleeve_elastic": 1, "sleeve_hem_allowance": 20.0})),
+        "sleeve_hem_allowance"
+    );
+    let r = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"sleeve_elastic": 1, "cuff_width": 200.0}}),
+    );
+    assert!(
+        r["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["field"] == "cuff_width"),
+        "{r}"
+    );
+    let m = call_json(json!({"op": "meta"}));
+    for g in m["garments"].as_array().unwrap() {
+        let f = g["fields"].as_array().unwrap();
+        assert_eq!(
+            f.iter().any(|x| x["name"] == "sleeve_elastic"),
+            f.iter().any(|x| x["name"] == "cuff_height"),
+            "{}",
+            g["id"]
+        );
+    }
+}
