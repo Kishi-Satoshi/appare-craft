@@ -351,6 +351,10 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await p.inputValue("#f-shoulder_width") === "38", "9 号に戻すと肩幅も戻る");
 }
 {
+  await showPat(); await p.selectOption("#garment", "dress"); await p.waitForTimeout(500);
+  await p.check("#f-sash"); await p.dispatchEvent("#f-sash", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Sash")) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("共布ベルト"), "ワンピースの共布ベルト");
+  await p.uncheck("#f-sash"); await p.dispatchEvent("#f-sash", "change"); await p.waitForTimeout(300);
   await showPat(); await p.selectOption("#garment", "aline"); await p.waitForTimeout(500);
   await p.fill("#f-wrap_overlap", "15"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Tie")) && (await p.textContent("#perr")).trim() === "", "A ラインの巻きスカート");

@@ -3366,3 +3366,47 @@ fn round_pockets() {
         assert_eq!(rd["ok"], true, "{g}");
     }
 }
+
+#[test]
+fn dress_sash() {
+    for extra in [
+        json!({}),
+        json!({"lining": 1, "pocket_width": 140.0, "seam_pocket": 1, "chest_pocket": 1}),
+    ] {
+        let mut v = json!({"sash": 1});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let r = call_json(json!({"op": "draft", "garment": "dress", "values": v}));
+        assert_eq!(r["ok"], true, "{extra} {r}");
+        let rd = render_of(&r);
+        let parts = rd["parts"].as_array().unwrap();
+        let bb = |p: &Value| {
+            let c = p["cut"].as_array().unwrap();
+            let xs: Vec<f64> = c.iter().map(|q| q[0].as_f64().unwrap()).collect();
+            let ys: Vec<f64> = c.iter().map(|q| q[1].as_f64().unwrap()).collect();
+            (
+                xs.iter().cloned().fold(f64::MAX, f64::min),
+                xs.iter().cloned().fold(f64::MIN, f64::max),
+                ys.iter().cloned().fold(f64::MAX, f64::min),
+                ys.iter().cloned().fold(f64::MIN, f64::max),
+            )
+        };
+        let s = parts.iter().find(|p| p["name"] == "Sash").expect("sash");
+        let a = bb(s);
+        let m = pattern_core::BodiceMeasurements::default();
+        assert!(
+            (a.1 - a.0 - (m.waist + 1200.0) / 2.0 - 20.0).abs() < 1.0,
+            "{a:?}"
+        );
+        for p in parts.iter().filter(|p| p["name"] != "Sash") {
+            let b = bb(p);
+            assert!(
+                a.1 < b.0 || b.1 < a.0 || a.3 < b.2 || b.3 < a.2,
+                "overlap {}",
+                p["name"]
+            );
+        }
+    }
+    assert_eq!(pattern_core::marker::cut_counts("Sash"), (2, false));
+}

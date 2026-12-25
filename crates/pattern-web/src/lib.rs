@@ -1639,7 +1639,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
-                | "pocket_round" => "flag",
+                | "pocket_round" | "sash" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1836,6 +1836,7 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             "スカートの裾の広がり（脇で片側、0 で長方形）",
                         ),
                         ("lining", 0.0, "スカートに裏地を付ける"),
+                        ("sash", 0.0, "共布ベルト（前で結ぶ）"),
                     ],
                     "skirt",
                 ));
@@ -3070,6 +3071,30 @@ fn draft(v: &Value) -> Res {
                 ));
             }
             pieces.extend(sk);
+            // 共布ベルト: 出来上がり幅 4 cm（布 8 cm を二つ折り）、全長 ウエスト + 120 cm を後ろ中心ではぐ半分ずつの 2 枚
+            let mut sash = 0.0;
+            read_into(values, [("sash", &mut sash)]);
+            if sash >= 0.5 {
+                let mut bm = BodiceMeasurements::default();
+                read_into(values, bm.fields_mut());
+                let low = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.1)
+                    .fold(0.0, f64::min);
+                let h = 80.0;
+                let mut sp = waistband_piece(
+                    Expr::mm((bm.waist + 1200.0) / 2.0),
+                    Expr::mm(h),
+                    Expr::mm(low - 2.0 * seam - 150.0 - h),
+                );
+                sp.name = "Sash".into();
+                for lb in &mut sp.labels {
+                    lb.text_en = "SASH (CUT 2)".into();
+                    lb.text_ja = "共布ベルト（2 枚、後ろ中心ではぐ・中表に二つ折り）".into();
+                }
+                pieces.push(sp);
+            }
         }
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
