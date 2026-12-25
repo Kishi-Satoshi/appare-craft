@@ -587,3 +587,32 @@ fn ui_phrases_use_images_when_given() {
         assert!(s.contains(en), "{en}");
     }
 }
+
+#[test]
+fn page_map_frames_do_not_overlap_with_glue() {
+    let r = [rect(0.0, 0.0, 500.0, 700.0)];
+    let p = Paper {
+        overlap: 10.0,
+        ..Paper::A4
+    };
+    let (pdf, t) = tiled_pdf_paper(&r, &[], "", p);
+    let map = &streams(&pdf)[0];
+    // 0.8 w の後の枠（re S）。隣の枠の左端 = 前の枠の右端
+    let frames: Vec<Vec<f64>> = map
+        .split("0 G 0.8 w")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .filter(|l| l.ends_with(" re S") && !l.contains("283.46"))
+        .map(|l| {
+            l.split_whitespace()
+                .take(4)
+                .map(|w| w.parse().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(frames.len(), t.pages - 1);
+    let (a, b) = (&frames[0], &frames[1]);
+    assert!((a[0] + a[2] - b[0]).abs() < 0.02, "{a:?} {b:?}");
+    assert!(map.contains("re f 0 g") && map.contains("0.6 G"));
+}
