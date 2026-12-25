@@ -180,6 +180,17 @@ await showPat();
     await p.click("#grade"); await p.waitForTimeout(300);
     check(g && g.rows === g.n && g.n >= 3 && g.cells.every((c) => /（\+4\.0）/.test(c)) && /袖幅/.test(sl), "サイズ展開の仕上がり寸法", JSON.stringify([g, sl]));
   }
+  // 自分の寸法に近い号（S-16）
+  {
+    await p.selectOption("#size", "9"); await p.waitForTimeout(300);
+    const h0 = await p.textContent("#sizehint");
+    await p.fill("#f-hip", "92"); await p.dispatchEvent("#f-hip", "change"); await p.waitForTimeout(300);
+    const h1 = await p.textContent("#sizehint");
+    await p.fill("#f-hip", "96"); await p.dispatchEvent("#f-hip", "change"); await p.waitForTimeout(300);
+    const h2 = await p.textContent("#sizehint");
+    await p.selectOption("#size", "9"); await p.waitForTimeout(300);
+    check(h0 === "" && /いちばん近い号: 9 号（ヒップ \+1\.0 cm/.test(h1) && /いちばん近い号: 11 号/.test(h2) && (await p.textContent("#sizehint")) === "", "自分の寸法に近い号", JSON.stringify([h0, h1, h2]));
+  }
 }
 
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
