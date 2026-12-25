@@ -65,6 +65,19 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
     }
 }
 
+/// 接着芯を貼るパーツと芯の枚数（2 枚目を反転するか）。芯を貼らないパーツは None（仮の決め）。
+/// 見返しは表と同じ枚数、衿は表衿だけ、カフスは二つ折りの 1 枚に全体、フラップは表側だけ。
+pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
+    match sketch {
+        "FrontFacing" | "BackFacing" | "FrontArmFacing" | "BackArmFacing" | "FrontAllFacing"
+        | "BackAllFacing" | "FrontFacingLong" => Some(cut_counts(sketch)),
+        "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "FlyFacing"
+        | "FlyShield" => Some((1, false)),
+        "Cuff" | "PocketFlap" => Some((2, false)),
+        _ => None,
+    }
+}
+
 /// 用尺（m）: 10 cm 単位で切り上げ。0.5 mm の許容差を引いてから切り上げる。
 pub fn meters(length: f64) -> f64 {
     (((length - 0.5).max(0.0)) / 100.0).ceil() / 10.0

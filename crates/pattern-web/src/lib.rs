@@ -2965,6 +2965,7 @@ fn render(v: &Value) -> Res {
         };
         let area = geom::signed_area(&stitch).abs();
         let cutn = marker::cut_counts(&p.name);
+        let fusn = fusible_of(&p.name, p.labels.iter().map(|l| l.text_en.as_str()));
         out.push(json!({
             "name": p.name,
             "stitch": pts_json(&stitch),
@@ -2976,10 +2977,19 @@ fn render(v: &Value) -> Res {
             "perimeter": geom::length(&stitch) + stitch.first().zip(stitch.last()).map_or(0.0, |(a, z)| (a.0 - z.0).hypot(a.1 - z.1)),
             "area": area,
             "cutn": [cutn.0, cutn.1],
+            "fusn": fusn.map(|f| json!([f.0, f.1])),
             "curves": with_allow(stitch_curves(&p), &allow),
         }));
     }
     Ok(json!({"parts": out}))
+}
+
+/// 接着芯の枚数。ゴム通しのベルト（名前は Waistband のまま、英字のラベルで見分ける）には貼らない。
+fn fusible_of<'a>(name: &str, mut labels_en: impl Iterator<Item = &'a str>) -> Option<(u32, bool)> {
+    if name == "Waistband" && labels_en.any(|t| t.contains("ELASTIC")) {
+        return None;
+    }
+    marker::fusible_counts(name)
 }
 
 /// 描画済みのパーツ（`render` の答えの形）。
@@ -3156,9 +3166,18 @@ fn marker_op(v: &Value) -> Res {
     let one_way = v["one_way"].as_bool().unwrap_or(false);
     // lining: true は裏地の用尺（名前が Lining で終わるパーツだけ）。false は表地（裏地は別の生地なので外す）
     let lining = v["lining"].as_bool().unwrap_or(false);
+    // fusible: true は接着芯の用尺（芯を貼るパーツだけを芯の枚数で）
+    let fusible = v["fusible"].as_bool().unwrap_or(false);
+    if lining && fusible {
+        return Err(fail("", "裏地と接着芯は別々に計算してください"));
+    }
     let mut pieces = Vec::new();
     for p in parts_of(v) {
-        if p.cut.len() < 3 || p.name.ends_with("Lining") != lining {
+        let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
+        if p.cut.len() < 3
+            || (fusible && fus.is_none())
+            || (!fusible && p.name.ends_with("Lining") != lining)
+        {
             continue;
         }
         let grain = p
@@ -3171,7 +3190,11 @@ fn marker_op(v: &Value) -> Res {
                 l(a).total_cmp(&l(b))
             })
             .unwrap_or(((0.0, 0.0), (0.0, 1.0)));
-        let (count, mirror_second) = marker::cut_counts(&p.name);
+        let (count, mirror_second) = if fusible {
+            fus.unwrap_or((1, false))
+        } else {
+            marker::cut_counts(&p.name)
+        };
         pieces.push(MarkerPiece {
             name: p.name,
             outline: p.cut,
@@ -3183,7 +3206,9 @@ fn marker_op(v: &Value) -> Res {
     if pieces.is_empty() {
         return Err(fail(
             "",
-            if lining {
+            if fusible {
+                "芯を貼るパーツがありません"
+            } else if lining {
                 "裏地のパーツがありません"
             } else {
                 "並べるパーツがありません"
@@ -3203,7 +3228,13 @@ fn marker_op(v: &Value) -> Res {
         "efficiency": l.efficiency,
         "usable": usable,
         "placed": placed,
-        "pdf": b64(&marker::marker_pdf_titled(&l, width, if lining { "Lining marker" } else { "Marker" })),
+        "pdf": b64(&marker::marker_pdf_titled(&l, width, if fusible {
+                "Fusible marker"
+            } else if lining {
+                "Lining marker"
+            } else {
+                "Marker"
+            })),
     }))
 }
 

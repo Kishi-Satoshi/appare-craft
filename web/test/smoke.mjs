@@ -355,6 +355,8 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(300);
   check(/裏地の用尺/.test(await p.textContent("#mkres")) && await p.isVisible("#mklin") && await p.isVisible("#mkpdf"), "裏地の用尺");
   check(await p.isVisible("#mklpdf") && await p.evaluate(() => (__cad.state.marker.lining.pdf || "").length > 100), "裏地のマーキング図 PDF");
+  check(/接着芯の用尺/.test(await p.textContent("#mkres")) && await p.isVisible("#mkfpdf"), "接着芯の用尺（ベルト）");
+  check((await p.evaluate(() => __cad.specHtml())).includes("接着芯の用尺"), "メモに接着芯の用尺");
   check((await p.evaluate(() => __cad.specHtml())).includes("裏地の用尺"), "メモに裏地の用尺");
   await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
 }
