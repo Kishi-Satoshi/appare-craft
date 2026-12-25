@@ -176,6 +176,14 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await p.waitForTimeout(250); }
   check(await st(() => __cad.state.garment) === before && !(await p.textContent("#stylenow")), "元に戻すで完成形を選ぶ前に戻る");
 }
+// ツールバーは幅 1280 で 1 行
+{
+  const c = await b.newContext({ viewport: { width: 1280, height: 800 } }); const q = await c.newPage();
+  await q.goto(new URL("../dist/index.html", import.meta.url).href); await q.waitForTimeout(1200);
+  const h = await q.evaluate(() => document.getElementById("top").getBoundingClientRect().height);
+  check(h < 50 && await q.getAttribute("#undo", "aria-label") === "元に戻す", "幅 1280 でツールバーが 1 行", h);
+  await c.close();
+}
 // 共有コード
 {
   await p.selectOption("#garment", "aline"); await p.waitForTimeout(300);
