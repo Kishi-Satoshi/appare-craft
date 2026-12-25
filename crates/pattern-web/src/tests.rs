@@ -1607,3 +1607,65 @@ fn grain_heads_scale_with_short_lines() {
     assert!(short.iter().all(|s| len(s) < 6.0));
     assert!(grain_heads(&[(0.0, 0.0), (0.5, 0.0)]).is_empty());
 }
+
+#[test]
+fn pants_back_yoke() {
+    let pc = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let plain = call_json(json!({"op": "draft", "garment": "pants", "values": {}}));
+    let d = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"back_yoke": 80.0, "belt_loops": 1.0}}),
+    );
+    assert!(d.get("field").is_none(), "{d}");
+    let back = pc(&d, "BackPants").unwrap();
+    assert!(
+        !back["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|q| q["role"] == "Dart")
+    );
+    assert!(pc(&d, "BackYoke").is_some());
+    // ヨークの上の辺 ≈ 元の後ろのウエストの縫い目
+    let (b0, b1) = (
+        plain["fit"]["waist_seam_back"].as_f64().unwrap(),
+        d["fit"]["waist_seam_back"].as_f64().unwrap(),
+    );
+    assert!((b0 - b1).abs() < 3.0, "{b0} {b1}");
+    // ヨーク線の長さが上下で同じ（±2 mm）
+    let r = call_json(json!({"op": "render", "seam": 10.0, "pieces": d["pieces"]}));
+    let part = |n: &str| {
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    let len = |p: &Value, i: usize| p["curves"][i]["len"].as_f64().unwrap();
+    let (lo, yo) = (part("BackPants"), part("BackYoke"));
+    assert!(
+        (len(&lo, 2) - len(&yo, 0)).abs() < 2.0,
+        "{} {}",
+        len(&lo, 2),
+        len(&yo, 0)
+    );
+    for (v, f) in [
+        (json!({"back_yoke": 40.0}), "back_yoke"),
+        (
+            json!({"back_yoke": 80.0, "elastic_waist": 1.0}),
+            "back_yoke",
+        ),
+        (json!({"back_yoke": 80.0, "back_pocket": 1.0}), "back_yoke"),
+    ] {
+        let e = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert_eq!(e["field"], f, "{e}");
+    }
+}

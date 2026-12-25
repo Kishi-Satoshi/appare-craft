@@ -542,6 +542,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("front_tuck", 0.0, "前タックの開き（0 でなし）"),
                 ("front_fly", 0.0, "前あき（ファスナー）"),
                 ("belt_loops", 0.0, "ベルト通し（5 本）"),
+                ("back_yoke", 0.0, "後ろヨークの深さ（後ろ中心、0 でなし）"),
             ],
             "style",
         ));
@@ -896,6 +897,38 @@ fn draft(v: &Value) -> Res {
                 validate_pants(&m)?;
                 (pants(&m)?, warnings_pants(&m))
             };
+            // 後ろヨーク（ジーンズのような切り替え）
+            let mut yk = 0.0;
+            read_into(values, [("back_yoke", &mut yk)]);
+            if yk != 0.0 {
+                if !yk.is_finite() || !(BACK_YOKE_RANGE.0..=BACK_YOKE_RANGE.1).contains(&yk) {
+                    return Err(fail(
+                        "back_yoke",
+                        format!(
+                            "後ろヨークの深さは 0（なし）か {:.0}〜{:.0} cm にしてください",
+                            BACK_YOKE_RANGE.0 / 10.0,
+                            BACK_YOKE_RANGE.1 / 10.0
+                        ),
+                    ));
+                }
+                if elastic_on(values) {
+                    return Err(fail(
+                        "back_yoke",
+                        "後ろヨークとゴム入りウエストは同時に使えません",
+                    ));
+                }
+                let mut bp = 0.0;
+                read_into(values, [("back_pocket", &mut bp)]);
+                if bp >= 0.5 {
+                    return Err(fail(
+                        "back_yoke",
+                        "後ろヨークと後ろポケットは、今は同時に使えません",
+                    ));
+                }
+                let (lower, yoke) = back_yoke(&ps[1], yk, 2.0 * m.seam_allowance + 50.0)?;
+                ps[1] = lower;
+                ps.push(yoke);
+            }
             let mut sp = 0.0;
             read_into(values, [("side_pocket", &mut sp)]);
             let mut tuck = 0.0;
@@ -942,8 +975,11 @@ fn draft(v: &Value) -> Res {
             if !elastic_on(values) {
                 let (f, b) = (
                     waist_seam(&ps[0]).ok_or_else(|| fail("", "前パンツのウエストがありません"))?,
-                    waist_seam(&ps[1])
-                        .ok_or_else(|| fail("", "後ろパンツのウエストがありません"))?,
+                    match ps.iter().find(|p| p.name == "BackYoke") {
+                        Some(y) => waist_seam_at(y, 2),
+                        None => waist_seam(&ps[1]),
+                    }
+                    .ok_or_else(|| fail("", "後ろパンツのウエストがありません"))?,
                 );
                 fitv["waist_seam_front"] = json!(f);
                 fitv["waist_seam_back"] = json!(b);
@@ -1640,6 +1676,7 @@ use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::fly::front_fly;
 use pattern_core::pants::{pants_elastic, warnings_pants_e};
+use pattern_core::pantsyoke::{BACK_YOKE_RANGE, back_yoke};
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
 use pattern_core::sidepocket::side_pocket;
 use pattern_core::skirt::waistband_piece;
