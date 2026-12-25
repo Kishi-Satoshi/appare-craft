@@ -237,6 +237,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
     <li>ボウタイ: 衿なしの身頃とワンピースのスタイルの欄で「ボウタイ」にタイの長さを入れると、衿ぐりに付けて前で結ぶ帯ができます（衿ぐりの見返しの代わり）。頭が通らないときは後ろあきを付けてください。</li>
     <li>ダーツなし: 身頃のスタイルの欄でチェックすると、ウエストのダーツを取らない箱型になります。</li>
     <li>仕上がりのイメージ: プロパティタブに、今の値で着たときの正面のシルエットの目安が出ます（ポケット・ベルト通し・ひだ・ゴムなども線で描きます）。「前／後ろ」で後ろ姿にも切り替えられます。</li>
+    <li>仕上がり寸法: その下に、型紙から測ったヒップ・バスト・裾回りなどと、採寸との差（ゆとり）が出ます。</li>
     <li>柄合わせ: 用尺タブで柄の繰り返し（cm）を入れると、チェックやボーダーが脇で合うように並べます。</li>
     <li>ショートパンツ・キュロット: パンツの丈を短く、裾幅を広くして作ります（完成形「ショートパンツ」「キュロット」）。</li>
     <li>パンツ（ストレート・ワイド）: タック、前あき、ベルト通し、後ろヨーク、後ろポケットとフラップ、斜めの口と縫い目の脇ポケット、ダブル裾、裾スリット、ゴム入りウエスト、膝裏。</li>
@@ -1628,6 +1629,77 @@ function silhouetteSvg(id, v, ja, back, opt = {}) {
     s.garm.map((d) => `<path class="silg" d="${d}" fill="${pal.fill}" stroke="${pal.ink}" stroke-width="${(W / 250).toFixed(2)}" stroke-linejoin="round"/>`).join("") +
     s.line.map((d) => `<path d="${d}" fill="none" stroke="${pal.ink}" stroke-width="${(W / 300).toFixed(2)}"/>`).join("") + `</svg>`;
 }
+// 仕上がり寸法（目安）: 描いた仕上がり線から測る（点の編集も入る）。V-06
+// 高さ y の水平線と仕上がり線の交点の幅 × 裁つ枚数（わ裁ちは 2）。前は前中心（x = 0）より外、シャツの後ろのタックはたたんだ幅
+function finishedSizes(id, geo, v) {
+  const by = (n) => geo.parts.find((p) => p.name === n);
+  const stp = (p) => p.paths.filter((q) => q.role === "Stitch");
+  const mult = (p) => (p.cutn && p.cutn[2] ? 2 : (p.cutn || [1])[0]);
+  // p.stitch は仕上がり線を細かく取った閉じた輪郭、p.paths は製図の点
+  const chord = (p, y, lo = -Infinity) => {
+    const xs = [], q = p.stitch || [];
+    for (let i = 0; i < q.length; i++) {
+      const a = q[i], b = q[(i + 1) % q.length];
+      if ((a[1] - y) * (b[1] - y) <= 0 && a[1] !== b[1]) xs.push(Math.max(lo, a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0])));
+    }
+    return xs.length < 2 ? 0 : Math.max(...xs) - Math.min(...xs);
+  };
+  const ys = (p) => (p.stitch || []).map((a) => a[1]);
+  // 裾線: いちばん下の辺（両端が下端から 2 cm 以内で横向き）の長さの和
+  const hemLen = (p) => {
+    const y0 = Math.min(...ys(p));
+    return p.curves.flatMap((c) => c.segs).filter((g) => { const a = g.pts[0], b = g.pts[g.pts.length - 1]; return a[1] < y0 + 20 && b[1] < y0 + 20 && Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]); }).reduce((t, g) => t + g.len, 0);
+  };
+  const out = [];
+  const row = (label, fin, body, note) => { if (fin > 0 && isFinite(fin)) out.push({ label, finished: fin, body: body || null, ease: body ? fin - body : null, note: note || "" }); };
+  if (id === "tight" || id === "aline") {
+    const f = by("FrontSkirt"), b = by("BackSkirt");
+    if (f && b) {
+      if (!v.yoke_depth) { const y = v.length - v.hip_depth; row("ヒップ", 2 * (chord(f, y, 0) + chord(b, y)), v.hip, "腰丈の高さ"); }
+      if (!v.slit_length && !v.wrap_overlap) row("裾回り", 2 * (hemLen(f) + hemLen(b)), null, "裾線の長さ");
+    }
+  } else if (id === "gather") {
+    let k = 1; while (by(`FrontTier${k + 1}`)) k++;
+    const f = by(`FrontTier${k}`), b = by(`BackTier${k}`);
+    if (f && b) row("裾回り", mult(f) * hemLen(f) + mult(b) * hemLen(b), null, "いちばん下の段の裾");
+  } else if (id === "pants") {
+    const f = by("FrontPants"), b = by("BackPants");
+    if (f && b) {
+      if (!v.front_fly && !v.front_tuck && !v.back_yoke) { const y = v.length - v.hip_depth; row("ヒップ", 2 * (chord(f, y) + chord(b, y)), v.hip, "腰丈の高さ"); }
+      // わたり: 股の先（前後とも左端の点）のすぐ下で 1 本の脚
+      const tip = (p) => { const pts = p.stitch; const t = pts.reduce((m, a) => (a[0] < m[0] ? a : m), pts[0]); return t[1] - 3; };
+      row("わたり（片脚）", chord(f, tip(f)) + chord(b, tip(b)), null, "股の高さ");
+      row("裾回り（片脚）", hemLen(f) + hemLen(b), null, "裾線の長さ");
+    }
+  } else {
+    // 身頃: 胴の上（y 30 以上）でいちばん広い所 = 袖ぐりの底の高さ
+    const fb = by("FrontBodice") || by("FrontTee"), bb = by("BackBodice") || by("BackTee");
+    if (fb && bb) {
+      const tee = fb.name === "FrontTee", top = Math.min(Math.max(...ys(fb)), Math.max(...ys(bb)));
+      let best = 0;
+      const pleat = v.back_pleat || 0;
+      for (let y = 30; y < top; y += 2) {
+        const w = mult(fb) * chord(fb, y, tee ? -Infinity : 0) + mult(bb) * Math.max(0, chord(bb, y) - pleat);
+        if (w > best) best = w;
+      }
+      row("バスト", best, v.bust, "袖ぐりの底の高さ");
+      if (tee) { const yf = Math.min(...ys(fb)) + 3, yb = Math.min(...ys(bb)) + 3; row("裾回り", chord(fb, yf) + chord(bb, yb), v.hip, "裾"); }
+    }
+    const sl = by("Sleeve") || by("TeeSleeve");
+    if (sl && !v.raglan) {
+      // 袖山の線（いちばん上の点を含む線）の端の低いほうのすぐ下
+      const ps = stp(sl), cap = ps.reduce((m, q) => (Math.max(...q.pts.map((a) => a[1])) > Math.max(...m.pts.map((a) => a[1])) ? q : m), ps[0]);
+      const y = Math.min(cap.pts[0][1], cap.pts[cap.pts.length - 1][1]) - 2;
+      row("袖幅", chord(sl, y), null, "袖山の下");
+    }
+  }
+  return out;
+}
+function finishedTable(rows, cls) {
+  const c = (mm) => (Math.round(mm / 5) / 2).toFixed(1);
+  return `<table class="${cls || ""}"><tr><th>項目</th><th>仕上がり</th><th>採寸</th><th>ゆとり</th></tr>` +
+    rows.map((r) => `<tr><td>${esc(r.label)}</td><td style="text-align:right">${c(r.finished)} cm</td><td style="text-align:right">${r.body ? c(r.body) + " cm" : "—"}</td><td style="text-align:right">${r.ease != null ? (r.ease >= 0 ? "+" : "") + c(r.ease) + " cm" : "—"}</td></tr>`).join("") + `</table>`;
+}
 function propPane() {
   const el = $("tab-prop");
   const g = state.geo, sel = state.sel;
@@ -1704,6 +1776,10 @@ function propPane() {
       const edited = Object.keys(state.edits).some((k) => k.startsWith(state.garment + "|"));
       h += `<details id="silbox" class="sew"${state.silOpen !== false ? " open" : ""}><summary>仕上がりのイメージ（目安）</summary><div class="silsw" role="group" aria-label="図の向き"><button class="tb" data-silb="0" aria-pressed="${!bk}">前</button><button class="tb" data-silb="1" aria-pressed="${bk}">後ろ</button></div>${silhouetteSvg(state.garment, sv, G().ja, bk)}<p class="hint">${esc(si.notes.join("・"))}。欄の値から作った${bk ? "後ろ" : "正面"}の模式図で、型紙の形そのものではありません${edited ? "（点の編集は反映しません）" : ""}。</p></details>`;
     }
+    {
+      const fr = finishedSizes(state.garment, state.geo, toSend(state.values[state.garment] || {}));
+      if (fr.length) h += `<details id="finbox" class="sew"${state.finOpen !== false ? " open" : ""}><summary>仕上がり寸法（目安）</summary>${finishedTable(fr)}<p class="hint">描いた仕上がり線から測った値です（点の編集も入ります）。ゆとり = 仕上がり − 採寸。縫い代・ひだ・ギャザー・布の伸びは含みません。</p></details>`;
+    }
     h += cutList(g.parts);
     const sw = sewSteps(g.parts, state.garment, state.values[state.garment] || {});
     h += `<details id="sewsteps" class="sew"${state.sewOpen ? " open" : ""}><summary>縫う順番（あらまし）</summary><ol>${sw.map((t) => `<li>${esc(t)}</li>`).join("")}</ol><p class="hint">一般的な順番の目安で、仮の決めです。作り方メモにも入ります。</p></details>`;
@@ -1718,6 +1794,7 @@ function propPane() {
   el.innerHTML = h;
   if ($("sewsteps")) $("sewsteps").addEventListener("toggle", (e) => { state.sewOpen = e.target.open; });
   if ($("silbox")) $("silbox").addEventListener("toggle", (e) => { state.silOpen = e.target.open; });
+  if ($("finbox")) $("finbox").addEventListener("toggle", (e) => { state.finOpen = e.target.open; });
   for (const b of el.querySelectorAll("[data-silb]")) b.addEventListener("click", () => { state.silBack = b.dataset.silb === "1"; propPane(); const f = el.querySelector(`[data-silb="${b.dataset.silb}"]`); if (f) f.focus(); });
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   if ($("seamv")) $("seamv").addEventListener("change", () => {
@@ -2601,6 +2678,10 @@ function specHtml() {
       [[false, "前", "f"], [true, "後ろ", "b"]].map(([bk, cap, suf]) => `<figure>${silhouetteSvg(state.garment, sv, g.ja, bk, { suf: "-" + suf, pal })}<figcaption>${cap}</figcaption></figure>`).join("") +
       `</div><p class="note">${esc(notes.join("・"))}。欄の値から作った模式図で、型紙の形そのものではありません${edn ? "（点の編集は反映しません）" : ""}。</p></section>`;
   }
+  {
+    const fr = finishedSizes(state.garment, state.geo, toSend(vals));
+    if (fr.length) h += `<section style="break-inside:avoid"><h2>仕上がり寸法（目安）</h2>${finishedTable(fr)}<p class="note">描いた仕上がり線から測った値です（点の編集も入ります）。ゆとり = 仕上がり − 採寸。縫い代・ひだ・ギャザー・布の伸びは含みません。</p></section>`;
+  }
   h += `<h2>採寸・設定</h2><table>`;
   for (const f of g.fields) {
     const v = vals[f.name];
@@ -2842,7 +2923,7 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, toSend, migrateHemFold, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, finishedSizes, toSend, migrateHemFold, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
 
 </script>
