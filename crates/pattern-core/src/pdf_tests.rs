@@ -392,6 +392,7 @@ fn lettering_images_are_shared_xobjects() {
         ],
         note: "note".into(),
         note_img: Some(0),
+        ui: HashMap::new(),
         imgs: vec![
             img.clone(),
             Img {
@@ -538,4 +539,51 @@ fn test_square_avoids_pattern_lines() {
     let (pdf, _) = tiled_pdf(&full);
     assert!(streams(&pdf).iter().skip(1).all(|p| squares(p).is_empty()));
     assert_eq!(squares(&streams(&pdf)[0]).len(), 1);
+}
+
+#[test]
+fn ui_phrases_use_images_when_given() {
+    let img = Img {
+        cols: 8,
+        rows: 1,
+        hex: "FF".into(),
+        w: 30.0,
+        h: 3.0,
+        descent: 0.5,
+    };
+    let keys = ui_texts_ja(10.0);
+    assert_eq!(keys.len(), 5);
+    assert_eq!(ui_texts_ja(0.0).len(), 4);
+    let mut lt = Lettering::default();
+    for (i, (k, _)) in keys.iter().enumerate() {
+        lt.imgs.push(img.clone());
+        lt.ui.insert(k.to_string(), i);
+    }
+    let r = [rect(0.0, 0.0, 400.0, 100.0)];
+    let p = Paper {
+        overlap: 10.0,
+        ..Paper::A4
+    };
+    let (pdf, _) = tiled_pdf_lettered(&r, &lt, p);
+    let s = text(&pdf);
+    for en in [
+        "(Page map)",
+        "pages after this one",
+        "Overlap 10 mm",
+        "Print at 100%",
+        "Test square",
+    ] {
+        assert!(!s.contains(en), "{en}");
+    }
+    let (pdf, _) = tiled_pdf_lettered(&r, &Lettering::default(), p);
+    let s = text(&pdf);
+    for en in [
+        "(Page map)",
+        "pages after this one",
+        "Overlap 10 mm",
+        "Print at 100%",
+        "Test square",
+    ] {
+        assert!(s.contains(en), "{en}");
+    }
 }

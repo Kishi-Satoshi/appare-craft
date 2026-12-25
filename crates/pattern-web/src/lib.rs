@@ -18,7 +18,9 @@ use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
-use pattern_core::pdf::{Img, Lettering, Paper, PdfText, single_pdf_lettered, tiled_pdf_lettered};
+use pattern_core::pdf::{
+    Img, Lettering, Paper, PdfText, single_pdf_lettered, tiled_pdf_lettered, ui_texts_ja,
+};
 /// PDF ののりしろの上限（mm）。
 const PDF_OVERLAP_MAX: f64 = 20.0;
 use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat, zip_length};
@@ -4180,16 +4182,28 @@ fn pdf(v: &Value) -> Res {
     // images: { 日本語の文字列: {cols, rows, hex, w, h, descent} } があれば、その文字は絵で置く
     let mut imgs = Vec::new();
     let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let img_of = |x: &Value| Img {
+        cols: x["cols"].as_u64().unwrap_or(0) as usize,
+        rows: x["rows"].as_u64().unwrap_or(0) as usize,
+        hex: x["hex"].as_str().unwrap_or("").into(),
+        w: x["w"].as_f64().unwrap_or(0.0),
+        h: x["h"].as_f64().unwrap_or(0.0),
+        descent: x["descent"].as_f64().unwrap_or(0.0),
+    };
+    // ui_images: { 決まり文句のキー: 絵 }
+    let mut ui = std::collections::HashMap::new();
+    if let Some(m) = v["ui_images"].as_object() {
+        for (k, x) in m.iter().take(16) {
+            let img = img_of(x);
+            if img.valid() {
+                ui.insert(k.clone(), imgs.len());
+                imgs.push(img);
+            }
+        }
+    }
     if let Some(m) = v["images"].as_object() {
         for (k, x) in m.iter().take(PDF_IMAGES_MAX) {
-            let img = Img {
-                cols: x["cols"].as_u64().unwrap_or(0) as usize,
-                rows: x["rows"].as_u64().unwrap_or(0) as usize,
-                hex: x["hex"].as_str().unwrap_or("").into(),
-                w: x["w"].as_f64().unwrap_or(0.0),
-                h: x["h"].as_f64().unwrap_or(0.0),
-                descent: x["descent"].as_f64().unwrap_or(0.0),
-            };
+            let img = img_of(x);
             if img.valid() {
                 index.insert(k.clone(), imgs.len());
                 imgs.push(img);
@@ -4208,6 +4222,7 @@ fn pdf(v: &Value) -> Res {
         note: note.into(),
         note_img: v["note_ja"].as_str().and_then(|s| index.get(s).copied()),
         imgs,
+        ui,
     };
     let overlap = v["overlap"].as_f64().unwrap_or(0.0);
     if !(0.0..=PDF_OVERLAP_MAX).contains(&overlap) {
@@ -4252,7 +4267,12 @@ fn pdf_texts(v: &Value) -> Res {
     if let Some(n) = v["note_ja"].as_str() {
         add(n);
     }
-    Ok(json!({"texts": out}))
+    // 決まり文句（ページ配置図の説明など）。web はこれを小さめの字で絵にして ui_images で返す
+    let ui: serde_json::Map<String, Value> = ui_texts_ja(v["overlap"].as_f64().unwrap_or(0.0))
+        .into_iter()
+        .map(|(k, s)| (k.to_string(), json!(s)))
+        .collect();
+    Ok(json!({"texts": out, "ui": ui}))
 }
 
 fn dxf(v: &Value) -> Res {
