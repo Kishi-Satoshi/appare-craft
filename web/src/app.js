@@ -540,8 +540,16 @@ const STYLE_PRESETS = [
   ["ジーンズ風パンツ", "pants", { front_fly: 1, back_yoke: 80, back_pocket: 1, seam_pocket: 1, belt_loops: 1 }, "前あき・後ろヨーク・後ろポケット・ベルト通し"],
   ["ジョガーパンツ", "pants", { elastic_waist: 1, hem_elastic: 1, hem_width: 340, side_pocket: 1 }, "ゴムのウエスト・裾ゴム・脇ポケット"],
   ["フレアスカート", "flare", { sweep: 150, seam_pocket: 1, belt_loops: 1 }, "ゆるやかなフレア（150 度、110 cm 幅の生地に入る）・脇ポケット・ベルト通し"],
-  ["タイトスカート（裏地つき）", "tight", { slit_length: 150, lining: 1 }, "後ろスリット 15 cm・裏地"],
+  ["裏地つきタイトスカート", "tight", { slit_length: 150, lining: 1 }, "後ろスリット 15 cm・裏地"],
+  ["V ネックワンピース", "dress", { sleeve_length: 250, cuff_width: 280, neck_v: 80, skirt_gather: 1.5, skirt_flare: 60, seam_pocket: 1 }, "半袖・V ネック・裾が少し広がるギャザースカート・脇ポケット"],
+  ["ワイドパンツ", "pants", { hem_width: 640, front_tuck: 25, seam_pocket: 1, belt_loops: 1 }, "裾まわり 64 cm・前タック・脇ポケット・ベルト通し"],
+  ["ティアードスカート", "gather", { tiers: 3, gather: 1.5, tier_gather: 1.3, seam_pocket: 1, length: 750 }, "3 段のギャザー・ウエストベルト・右脇ポケット・丈 75 cm"],
+  ["巻きスカート", "aline", { wrap_overlap: 150, length: 700 }, "前を 15 cm 重ねてひもで結ぶ A ライン・丈 70 cm"],
+  ["スタンドカラーシャツ", "bodice_sleeve_collar", { front_extension: 15, buttons: 6, sleeve_length: 250, cuff_width: 280, below_waist: 150 }, "半袖・スタンドカラー・前あき・腰丈 15 cm"],
+  ["プリーツスカート", "pleat", { pleats: 8, pleat_depth: 25, lining: 1, seam_pocket: 1, length: 650 }, "車ひだ（半身 8 本）・裏地・脇ポケット・丈 65 cm"],
 ];
+// ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
+const STYLE_GROUPS = [["トップス", /^bodice/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth"]);
 function stylePreset(i) {
@@ -1658,7 +1666,7 @@ $("fopen").addEventListener("click", () => {
   if (!state.openAll) state.open = Object.fromEntries([...new Set(G().fields.map((f) => f.group))].map((g) => [g, false]));
   panelState();
 });
-$("styles").innerHTML = STYLE_PRESETS.map((p, i) => `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>`).join("");
+$("styles").innerHTML = STYLE_GROUPS.map(([label, re]) => `<span class="sg">${esc(label)}</span>` + STYLE_PRESETS.map((p, i) => re.test(p[1]) ? `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>` : "").join("")).join("");
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
 window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE }; // 動作確認用
 }
