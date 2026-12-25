@@ -6139,3 +6139,87 @@ fn chest_pocket_scales_for_kids() {
         }
     }
 }
+
+#[test]
+fn back_pocket_scales_for_small_hips() {
+    // 幅と高さ（出来上がり線の外接矩形）
+    let size = |d: &Value, name: &str| -> (f64, f64) {
+        let p = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("{name} {d}"))
+            .clone();
+        let r = render_of(&json!({"seam": d["seam"], "pieces": [p]}));
+        let st = r["parts"][0]["stitch"].as_array().unwrap().clone();
+        let span = |i: usize| {
+            let v: Vec<f64> = st.iter().map(|q| q[i].as_f64().unwrap()).collect();
+            v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min)
+        };
+        (span(0), span(1))
+    };
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "pants")
+        .unwrap()
+        .clone();
+    let mut kids = 0;
+    for row in g["sizes"].as_array().unwrap() {
+        let hip = row["values"]["hip"].as_f64().unwrap();
+        // 幅 = 13 cm × ヒップ / 84 cm（5 mm 単位、大人は 13 cm）、高さ = 14 cm × 幅 / 13 cm（5 mm 単位）
+        let w = ((130.0 * (hip / 840.0).min(1.0)) / 5.0).round() * 5.0;
+        let h = (140.0 * w / 130.0 / 5.0).round() * 5.0;
+        if row["table"] == "k" {
+            kids += 1;
+            assert!(w < 130.0, "{}", row["name"]);
+        } else {
+            assert_eq!((w, h), (130.0, 140.0), "{}", row["name"]);
+        }
+        for extra in [
+            json!({"back_pocket": 1}),
+            json!({"back_pocket": 1, "elastic_waist": 1}),
+            json!({"back_pocket": 1, "pocket_flap": 1, "elastic_waist": 1}),
+            json!({"back_pocket": 1, "back_yoke": 60}),
+            json!({"back_pocket": 1, "back_yoke": 60, "pocket_flap": 1}),
+            json!({"back_pocket": 1, "pocket_flap": 1, "pocket_width": 100, "pocket_round": 1}),
+        ] {
+            let mut v = row["values"].clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+            assert_eq!(d["ok"], true, "{} {extra} {d}", row["name"]);
+            let warns: Vec<&Value> = d["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|x| x["field"] == "back_pocket" || x["field"] == "pocket_flap")
+                .collect();
+            assert!(warns.is_empty(), "{} {extra} {warns:?}", row["name"]);
+            let (sw, sh) = size(&d, "BackPocket");
+            assert!(
+                (sw - w).abs() < 0.5 && (sh - h).abs() < 0.5,
+                "{} {extra} {sw} {sh} {w} {h}",
+                row["name"]
+            );
+            if extra.get("pocket_flap").is_some() {
+                // フラップの幅 = ポケット + 6 mm、高さ = 55 mm × 倍率
+                let (fw, fh) = size(&d, "PocketFlap");
+                assert!((fw - w - 6.0).abs() < 0.5, "{} {fw}", row["name"]);
+                assert!((fh - 55.0 * w / 130.0).abs() < 0.5, "{} {fh}", row["name"]);
+            }
+        }
+    }
+    assert_eq!(kids, 6);
+    // とても小さいヒップでも 6 cm より小さくしない
+    let d = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"back_pocket": 1, "hip": 300.0, "waist": 280.0}}),
+    );
+    if d["ok"] == true {
+        assert!(size(&d, "BackPocket").0 >= 59.5);
+    }
+}

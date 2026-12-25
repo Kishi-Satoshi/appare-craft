@@ -602,7 +602,7 @@ const STYLE_PRESETS = [
 const KID_STYLE = {
   "シャツ": [{ below_waist: null, buttons: null }, "長袖・カフス・腰丈・小さめの胸ポケット"],
   "ノースリーブワンピース": [{ skirt_flare: 60 }, "裾が広がるスカート・脇ポケット・共布ベルト"],
-  "ジーンズ風パンツ": [{ front_fly: 0, belt_loops: 0, elastic_waist: 1, back_pocket: 0, back_yoke: 0 }, "ゴムのウエスト・脇ポケット（股上が浅いので前あき・ヨーク・後ろポケットなし）"],
+  "ジーンズ風パンツ": [{ front_fly: 0, belt_loops: 0, elastic_waist: 1, back_yoke: 0 }, "ゴムのウエスト・脇ポケット・小さめの後ろポケット（股上が浅いので前あき・ヨークなし）"],
   "V ネックワンピース": [{ neck_v: (r) => Math.round(0.14 * r.back_length), cuff_width: null, sleeve_length: null }, "五分袖・浅い V ネック・裾が少し広がるギャザースカート・脇ポケット"],
   "ショートパンツ": [{ length: (r) => Math.round(0.45 * r.length), hem_width: (r) => Math.round(1.4 * r.hem_width) }, "股下 5〜8 cm・ゴムのウエスト・脇ポケット"],
   "キュロット": [{ length: (r) => Math.round(0.55 * r.length), hem_width: (r) => Math.round(1.5 * r.hem_width), crotch_ease: null, front_tuck: 15 }, "ひざ丈・裾の広いパンツ・前タック・脇ポケット"],
@@ -1319,8 +1319,10 @@ function silhouette(id, v, h, back) {
       const yd = n("back_yoke", 0), flap = on("back_pocket") && on("pocket_flap");
       if (yd > 0) { const ys = -bw - yd / 2, xs = xAt(outer, ys); line.push(D([[-xs, ys], [0, -bw - yd], [xs, ys]], false)); notes.push("後ろヨーク"); }
       if (on("back_pocket")) {
-        const r = lowerPockets(outer, bw + (yd > 0 ? 0.75 * yd + (flap ? 55 : 35) : 80), 0.5, Math.max(-len + 30, cy), 130, 140, "後ろポケット");
-        if (r && flap) { const [x0, y, w] = r; for (const s of [1, -1]) line.push(D([[s * (x0 - 2), y + 15], [s * (x0 + w + 2), y + 15], [s * (x0 + w - 4), y - 25], [s * (x0 + 4), y - 25]])); }
+        // ヒップ 84 cm 未満は比例して小さく（仮の決め B-27、型紙と同じ 5 mm 単位）
+        const r5 = (x) => Math.round(x / 5) * 5, pw = Math.max(60, r5(130 * Math.min(1, hip / 840))), kb = pw / 130;
+        const r = lowerPockets(outer, bw + kb * (yd > 0 ? 0.75 * yd / kb + (flap ? 55 : 35) : 80), 0.5, Math.max(-len + 30, cy), pw, r5(140 * kb), "後ろポケット");
+        if (r && flap) { const [x0, y, w] = r; for (const s of [1, -1]) line.push(D([[s * (x0 - 2), y + 15 * kb], [s * (x0 + w + 2), y + 15 * kb], [s * (x0 + w - 4), y - 25 * kb], [s * (x0 + 4), y - 25 * kb]])); }
       }
     }
     if (on("seam_pocket")) notes.push("脇ポケット");

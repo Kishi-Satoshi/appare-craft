@@ -337,6 +337,10 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
       fb("bodice_sleeve_shirt", { chest_pocket: 1 }, 1, 0), fb("tight", { pocket_width: 140 }, 2, 0), fb("pants", { front_fly: 1 }, 1, 0), fb("tee", { kangaroo: 1 }, 1, 0), fb("aline", { wrap_overlap: 150 }, 1, -1),
       fb("tight", { belt_loops: 1 }, 2, 2), fb("flare", { belt_loops: 1 }, 2, 3), fb("pants", { belt_loops: 1 }, 2, 3), fb("tight", { slit_length: 150, length: 300 }, 0, 1)].map((x, i) => (x ? "" : i)).join("");
     out.v05 = out.v05 === "" || "FAILED " + out.v05; if (out.v05 !== true) out.ok = false;
+    // 後ろポケットは子どものヒップ（56 cm）でも描き、大人より小さい（B-27）
+    { const sb = (hip) => __cad.silhouette("pants", { ...dv("pants"), hip, waist: hip - 30, back_pocket: 1, pocket_flap: 1 }, undefined, true), base = (hip) => __cad.silhouette("pants", { ...dv("pants"), hip, waist: hip - 30 }, undefined, true);
+      const ext = (s) => { const xs = s.line[s.line.length - 1].match(/-?[\d.]+/g).filter((_, i) => i % 2 === 0).map(Number); return Math.max(...xs) - Math.min(...xs); };
+      const a = sb(900), k = sb(560); out.backPocketKid = a.line.length - base(900).line.length === 4 && k.line.length - base(560).line.length === 4 && ext(k) < ext(a); }
     out.backAll = meta.every((g) => { const b = __cad.silhouette(g.id, dv(g.id), undefined, true), k = __cad.silhouette(g.id, dv(g.id), 1100, true); return b.garm.length && k.garm.length && nums(b).concat(nums(k)).every((x) => Number.isFinite(+x)) && b.notes[0] === "後ろ姿"; });
     out.backHood = __cad.silhouette("tee", { ...dv("tee"), hood: 1 }, undefined, true).garm.length === __cad.silhouette("tee", dv("tee"), undefined, true).garm.length + 1;
     out.backZip = __cad.silhouette("tight", dv("tight"), undefined, true).notes.includes("後ろファスナー") && !__cad.silhouette("aline", { ...dv("aline"), wrap_overlap: 150 }, undefined, true).notes.includes("後ろファスナー") && __cad.silhouette("flare", dv("flare"), undefined, true).notes.includes("左脇ファスナー") && __cad.silhouette("dress", dv("dress"), undefined, true).notes.includes("後ろファスナー");
