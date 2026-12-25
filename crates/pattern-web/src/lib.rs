@@ -1754,7 +1754,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
-                | "puff_sleeve" => "flag",
+                | "puff_sleeve" | "dress_sleeveless" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1893,6 +1893,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "bodice" {
+                if id == "dress" {
+                    f.extend(fields_json(
+                        &[("dress_sleeveless", 0.0, "袖なし（ノースリーブ）")],
+                        "sleeve",
+                    ));
+                }
                 f.extend(fields_json(&SleeveOptions::default().fields(), "sleeve"));
                 f.extend(fields_json(
                     &[
@@ -1903,7 +1909,8 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     ],
                     "sleeve",
                 ));
-            } else {
+            }
+            if id == "bodice" || id == "dress" {
                 f.extend(fields_json(
                     &[
                         ("armhole_raise", 0.0, "脇を上げる量（マイナスで下げる）"),
@@ -2906,7 +2913,13 @@ fn draft(v: &Value) -> Res {
             validate_bodice(&m)?;
             // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）
             let (mut raise, mut narrow) = (0.0, 0.0);
-            if id == "bodice" {
+            let mut sl_off = 0.0;
+            if id == "dress" {
+                read_into(values, [("dress_sleeveless", &mut sl_off)]);
+            }
+            // 袖なし: 身頃原型と、袖なしにしたワンピース
+            let sleeveless = id == "bodice" || sl_off >= 0.5;
+            if sleeveless {
                 read_into(
                     values,
                     [
@@ -2957,7 +2970,7 @@ fn draft(v: &Value) -> Res {
                 piece("FrontBodice").ok_or_else(|| fail("", "前身頃がありません"))?,
                 piece("BackBodice").ok_or_else(|| fail("", "後ろ身頃がありません"))?,
             );
-            if id != "bodice" {
+            if !sleeveless {
                 let mut o = SleeveOptions::default();
                 read_into(values, o.fields_mut());
                 let mut flare = 0.0;
@@ -3259,7 +3272,7 @@ fn draft(v: &Value) -> Res {
                 }
             }
             // 袖なし（身頃原型）は袖ぐりの見返しも、衿ぐりの見返しの下に置く
-            if id == "bodice" && fw > 0.0 && !combined {
+            if sleeveless && fw > 0.0 && !combined {
                 let low = pieces
                     .iter()
                     .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
