@@ -72,6 +72,7 @@
     <section class="pane" id="tab-mark" role="tabpanel" hidden>
       <h2>一枚裁ちの配置と用尺</h2>
       <label class="row"><span>生地幅</span><select id="fw"><option value="90">90 cm</option><option value="110" selected>110 cm</option><option value="120">120 cm</option><option value="140">140 cm</option><option value="150">150 cm</option></select></label>
+      <label class="chk"><input type="checkbox" id="folded">二つ折りで裁つ（生地を縦に半分に折り、左右 2 枚を一度に）</label>
       <label class="chk"><input type="checkbox" id="oneway">一方向の柄（パーツを 180° 回さない）</label>
       <label class="row"><span>柄の繰り返し・長さ方向（cm、0 でなし）</span><input id="rpa" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="0"></label>
       <label class="row"><span>柄の繰り返し・幅方向（cm、0 でなし）</span><input id="rpc" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="0"></label>
@@ -79,7 +80,7 @@
       <label class="row"><span>接着芯の幅</span><select id="ifw"><option value="90" selected>90 cm</option><option value="100">100 cm</option><option value="112">112 cm</option></select></label>
       <button class="tb primary" id="mkrun" style="justify-content:center">用尺を計算</button>
       <div id="mkres"></div>
-      <p class="hint">左右対称のパーツは 2 枚（2 枚目は裏返し）、ベルトは 1 枚、衿は 2 枚として並べます。耳を片側 1 cm ずつ除いた幅に置き、10 cm 単位で切り上げます。柄の繰り返しを入れると、チェックやボーダーの柄が前後の脇の同じ高さで合い、前中心・後ろ中心が縦の柄の線に乗るように置きます。袖は前の合印が身頃の袖ぐりの前の合印と同じ横の柄に、袖山の頂点が縦の柄の線に乗るように置きます（カフス・衿・リブ・フードは合わせません）。T シャツは前中心・後ろ中心を縦の柄に乗せ、ボーダーが脇と袖でそろいます。上下・左右が対称の柄を前提に、2 枚目の裏返しや 180° の回転もします。上下のある柄や左右非対称のチェックは「一方向の柄」にチェックを入れてください。PDF の配置図にも柄の格子を薄く描きます。裏地のパーツがあれば、裏地だけを裏地の生地幅に向き自由で並べた用尺と配置図（PDF でも保存できます）も出します。接着芯を貼るパーツ（見返し・ベルト・表衿・カフスなど）があれば、芯の用尺も出します。保存した型紙の枚数の行にも芯の枚数（FUSE）を書きます。</p>
+      <p class="hint">左右対称のパーツは 2 枚（2 枚目は裏返し）、ベルトは 1 枚、衿は 2 枚として並べます。耳を片側 1 cm ずつ除いた幅に置き、10 cm 単位で切り上げます。柄の繰り返しを入れると、チェックやボーダーの柄が前後の脇の同じ高さで合い、前中心・後ろ中心が縦の柄の線に乗るように置きます。袖は前の合印が身頃の袖ぐりの前の合印と同じ横の柄に、袖山の頂点が縦の柄の線に乗るように置きます（カフス・衿・リブ・フードは合わせません）。T シャツは前中心・後ろ中心を縦の柄に乗せ、ボーダーが脇と袖でそろいます。上下・左右が対称の柄を前提に、2 枚目の裏返しや 180° の回転もします。上下のある柄や左右非対称のチェックは「一方向の柄」にチェックを入れてください。PDF の配置図にも柄の格子を薄く描きます。裏地のパーツがあれば、裏地だけを裏地の生地幅に向き自由で並べた用尺と配置図（PDF でも保存できます）も出します。接着芯を貼るパーツ（見返し・ベルト・表衿・カフスなど）があれば、芯の用尺も出します。保存した型紙の枚数の行にも芯の枚数（FUSE）を書きます。「二つ折りで裁つ」にすると、生地を縦に中表に二つ折りにした半分の幅に並べます。左右 2 枚のパーツは 1 回置くだけで 2 枚（左右の対）になり、後ろ身頃などの輪（わ）のパーツは半身の形を折り山に付けて置きます。1 枚だけのパーツ（ベルトなど）は 2 枚裁てるので、1 枚は使いません（結果に書きます）。裏地と接着芯は 1 枚ずつ広げて並べます。</p>
     </section>
   </aside>
   <div id="status"><span>X <b id="sx">—</b></span><span>Y <b id="sy">—</b></span><span>表示 <b id="sz">100%</b></span><span>ツール <b id="st">選択</b></span><span id="msg" role="status" aria-live="polite">点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。</span></div>

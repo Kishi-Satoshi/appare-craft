@@ -957,6 +957,7 @@ fn marking(params: &Value) -> Result<Value, PluginError> {
             grain,
             count,
             mirror_second,
+            fold: None,
         });
     }
     let usable = usable_width(fabric_width);

@@ -1520,7 +1520,7 @@ function markPane() {
   if (m.error) {
     let t = m.error;
     for (const p of (state.geo ? state.geo.parts : [])) t = t.split(p.name).join(p.ja);
-    if (/入りません/.test(t)) t += "。生地幅を広くするか、フレアスカートなら広がりの角度を小さくしてください。";
+    if (/入りません/.test(t)) t += $("folded").checked ? "。二つ折りをやめるか、生地幅を広くしてください。" : "。生地幅を広くするか、フレアスカートなら広がりの角度を小さくしてください。";
     el.innerHTML = `<p class="warn">${esc(t)}</p>`; return;
   }
   const len = m.length, uw = m.usable;
@@ -1531,10 +1531,12 @@ function markPane() {
     const [ra, rc] = r.repeat || [0, 0];
     if (ra > 0) for (let x = 0; x <= r.length; x += ra) grid += `<path d="M${(x * sc).toFixed(1)} 0V${(uw * sc).toFixed(1)}" stroke="var(--mute)" stroke-opacity=".35" stroke-width=".5"/>`;
     if (rc > 0) for (let y = 0; y <= uw; y += rc) grid += `<path d="M0 ${((uw - y) * sc).toFixed(1)}H${(r.length * sc).toFixed(1)}" stroke="var(--mute)" stroke-opacity=".35" stroke-width=".5"/>`;
-    const svg = grid + r.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
+    // 二つ折りは下の辺が折り山（太い線）
+    const fold = r.folded ? `<path d="M0 ${(uw * sc).toFixed(1)}H${(r.length * sc).toFixed(1)}" stroke="var(--ink)" stroke-width="1.6"/>` : "";
+    const svg = grid + fold + r.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
     return `<svg id="${id}" class="mkpic" viewBox="-2 -2 ${(r.length * sc + 4).toFixed(0)} ${(uw * sc + 4).toFixed(0)}"><rect x="0" y="0" width="${(r.length * sc).toFixed(1)}" height="${(uw * sc).toFixed(1)}" fill="none" stroke="var(--mute)" stroke-dasharray="3 2"/>${svg}</svg>`;
   };
-  const kv = (r) => `<dl class="kv"><dt>並べた長さ</dt><dd>${cm1(r.length)} cm</dd><dt>生地の使用率</dt><dd>${(r.efficiency * 100).toFixed(0)}%</dd><dt>パーツの枚数</dt><dd>${r.placed.length}</dd></dl>`;
+  const kv = (r) => `<dl class="kv"><dt>並べた長さ</dt><dd>${cm1(r.length)} cm</dd><dt>生地の使用率</dt><dd>${(r.efficiency * 100).toFixed(0)}%</dd><dt>${r.folded ? "置いた数（2 層で裁つ）" : "パーツの枚数"}</dt><dd>${r.placed.length}</dd></dl>`;
   let lh = "";
   if (m.lining) {
     const L = m.lining;
@@ -1554,11 +1556,13 @@ function markPane() {
       lh += `<p class="warn">${esc(t)}。芯の幅を広くしてください。</p>`;
     } else lh += `<div class="res">${F.meters.toFixed(1)} m</div>` + kv(F) + pic(F, "mkfus") + `<button class="tb" id="mkfpdf" style="border-color:var(--line)">芯のマーキング図を PDF で保存</button>`;
   }
+  const ja = (n) => { const p = state.geo && state.geo.parts.find((q) => q.name === n); return p ? p.ja : n; };
+  const fold = m.folded ? `<p class="note">二つ折り（下の辺が折り山）。1 回で 2 枚、輪のパーツは折り山に付けて 1 枚。${m.spare.length ? `${esc(m.spare.map(ja).join("・"))}は 1 枚余分に裁てます（使いません）。` : ""}</p>` : "";
   const plain = m.plain_meters != null ? `<p class="note">柄合わせなしなら ${m.plain_meters.toFixed(1)} m（柄合わせで +${(m.meters - m.plain_meters).toFixed(1)} m）。</p>` : "";
-  el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + plain + kv(m) + pic(m, "mk") +
+  el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + fold + plain + kv(m) + pic(m, "mk") +
     (m.stale ? `<p class="warn">型紙が変わりました。もう一度計算してください。</p>` : "") +
     `<button class="tb" id="mkpdf" style="border-color:var(--line)">マーキング図を PDF で保存</button>` + lh + `</div>`;
-  $("mkpdf").addEventListener("click", () => save(`marker-${state.garment}-${$("fw").value}cm.pdf`, fromB64(m.pdf), "マーキング図の PDF"));
+  $("mkpdf").addEventListener("click", () => save(`marker-${state.garment}-${$("fw").value}cm${m.folded ? "-folded" : ""}.pdf`, fromB64(m.pdf), "マーキング図の PDF"));
   if ($("mkfpdf")) $("mkfpdf").addEventListener("click", () => save(`marker-fusible-${state.garment}-${m.fusible.width}cm.pdf`, fromB64(m.fusible.pdf), "芯のマーキング図の PDF"));
   if ($("mklpdf")) $("mklpdf").addEventListener("click", () => save(`marker-lining-${state.garment}-${m.lining.width}cm.pdf`, fromB64(m.lining.pdf), "裏地のマーキング図の PDF"));
 }
@@ -2010,7 +2014,7 @@ $("fields").addEventListener("input", (e) => {
 $("mkrun").addEventListener("click", () => {
   if (!state.geo) return;
   const rp = [parseFloat($("rpa").value) || 0, parseFloat($("rpc").value) || 0].map((v) => Math.round(v * 100) / 10);
-  const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked, repeat: rp, match: (state.draft && state.draft.fit && state.draft.fit.match) || {} });
+  const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked, folded: $("folded").checked, repeat: rp, match: (state.draft && state.draft.fit && state.draft.fit.match) || {} });
   state.marker = r.ok ? { ...r, repeat: rp } : { error: r.reason };
   if (state.marker.error == null && state.geo.parts.some((p) => p.name.endsWith("Lining"))) {
     // 裏地は別の生地: 裏地のパーツだけを、裏地の生地幅に向き自由で並べる

@@ -6382,3 +6382,98 @@ fn aline_folded_hem_allowance_keeps_side_spec() {
         assert!((gf - mm).abs() < 1.0, "fold gap {gf} want {mm}");
     }
 }
+
+#[test]
+fn folded_marker_cuts_every_piece() {
+    let run = |d: &Value, folded: bool| {
+        let r = render_of(d);
+        let m = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0, "one_way": false, "folded": folded}),
+        );
+        (r, m)
+    };
+    let mut drafts: Vec<(String, Value)> = ALL
+        .iter()
+        .map(|id| (id.to_string(), draft_ok(id)))
+        .collect();
+    // 輪のパーツ（後ろ身頃を輪で）
+    let d = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"back_fold": 1, "shirt_yoke": 70.0}}),
+    );
+    assert_eq!(d["ok"], true, "{d}");
+    drafts.push(("back_fold".into(), d));
+    let mut too_wide = 0;
+    for (id, d) in &drafts {
+        let (r, m) = run(d, true);
+        if m["ok"] != true {
+            // 半円のフレア・プリーツスカートの前は 1 枚が二つ折りの幅（74 cm）より広い
+            assert!(
+                id != "back_fold" && m["reason"].as_str().unwrap().contains("入りません"),
+                "{id}: {m}"
+            );
+            too_wide += 1;
+            continue;
+        }
+        assert_eq!(m["folded"], true);
+        assert!((m["usable"].as_f64().unwrap() - 740.0).abs() < 1e-6);
+        let flat = run(d, false).1;
+        for p in r["parts"].as_array().unwrap() {
+            let name = p["name"].as_str().unwrap();
+            if name.ends_with("Lining") {
+                continue;
+            }
+            // 広げたときの枚数（輪は全身 1 回 = 1 枚）
+            let need = flat["placed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["name"] == name)
+                .count();
+            let placed: Vec<&Value> = m["placed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["name"] == name)
+                .collect();
+            let got: usize = placed
+                .iter()
+                .map(|q| if q["fold"] == true { 1 } else { 2 })
+                .sum();
+            assert!(
+                got >= need && got <= need + 1,
+                "{id} {name}: {got} vs {need}"
+            );
+            let spare = m["spare"].as_array().unwrap().iter().any(|s| s == name);
+            assert_eq!(spare, got == need + 1, "{id} {name}");
+            for q in &placed {
+                if q["fold"] == true {
+                    // 輪の線が折り山 y = 0 に付く
+                    let on = q["outline"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|v| v[1].as_f64().unwrap().abs() < 1e-6)
+                        .count();
+                    assert!(on >= 2, "{id} {name}");
+                }
+            }
+        }
+        if id == "back_fold" {
+            assert!(
+                m["placed"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|q| q["fold"] == true)
+            );
+        }
+        // 裏地・芯は二つ折りにしない
+        let l = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0, "fusible": true, "folded": true}),
+        );
+        if l["ok"] == true {
+            assert_eq!(l["folded"], false);
+        }
+    }
+    assert!(too_wide <= 3, "{too_wide}");
+}

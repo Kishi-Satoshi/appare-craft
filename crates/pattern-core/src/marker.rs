@@ -29,6 +29,9 @@ pub struct MarkerPiece {
     pub count: u32,
     /// 2 枚目以降を 1 枚おきに左右反転（裏返し）するか。
     pub mirror_second: bool,
+    /// 二つ折りの生地の折り山（y = 0）に付けて置く輪のパーツの、輪の線の x（パーツの座標、地の目線と平行）。
+    /// `outline` は半身の形（輪の線で縫い代 0）。回さない（仮の決め M-05）。
+    pub fold: Option<f64>,
 }
 
 /// 置いた 1 枚。`outline` は生地の座標（耳を除いた使える範囲の左下が原点）。
@@ -41,6 +44,8 @@ pub struct Placed {
     pub rotated: bool,
     /// 柄合わせのとき、柄の基準点の生地の上の位置（使える幅の端が y = 0）。
     pub anchor: Option<P>,
+    /// 折り山（y = 0）に付けて置いた輪のパーツか。
+    pub fold: bool,
 }
 
 /// 並べた結果。`length` は x の最大（mm）、`efficiency` は パーツの面積 / (使える幅 × 長さ)。
@@ -339,6 +344,7 @@ fn extent(pts: &[P]) -> (f64, f64) {
 type Matched = ((i32, i32, usize, bool), f64, f64, Vec<P>, Vec<(i32, i32)>);
 
 /// 柄合わせで、原点に寄せた輪郭 `pts`（基準点 `an`）を置ける最も左の場所を探す。
+#[allow(clippy::too_many_arguments)]
 fn place_matched(
     fabric: &Fabric,
     pts: &[P],
@@ -347,11 +353,14 @@ fn place_matched(
     usable: f64,
     repeat: (f64, f64),
     rotated: bool,
+    on_fold: bool,
 ) -> Option<Matched> {
     let (ra, rc) = repeat;
     let h = pts.iter().map(|p| p.1).fold(0.0, f64::max);
-    // 幅方向のずらしの候補
-    let dys: Vec<f64> = if rc > 0.0 {
+    // 幅方向のずらしの候補（輪のパーツは折り山の 0 だけ。幅方向の柄は輪の線から左右対称に出る）
+    let dys: Vec<f64> = if on_fold {
+        vec![0.0]
+    } else if rc > 0.0 {
         // 基準点がパーツの外（下）にあるときは k が負でもずらしは 0 以上になる
         let k0 = (an.1 / rc - 1e-9).ceil() as i64;
         (k0..)
@@ -405,26 +414,44 @@ fn layout_in_order(
 ) -> Result<Layout, String> {
     let nrows = (usable_width / CELL + 1e-9).floor() as usize;
     let matching = repeat.0 > 0.0 || repeat.1 > 0.0;
-    // 1 枚ずつ: (名前, 反転, 面積, 輪郭, 柄の基準点)
-    let mut copies: Vec<(String, bool, f64, Vec<P>, P)> = Vec::new();
+    // 1 枚ずつ: (名前, 反転, 面積, 輪郭, 柄の基準点, 折り山に付けるか)
+    let mut copies: Vec<(String, bool, f64, Vec<P>, P, bool)> = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
-        let base = align_grain(p)?;
+        let mut base = align_grain(p)?;
         // 基準点も輪郭と同じく回す
         let a = anchors.get(i).copied().unwrap_or((0.0, 0.0));
         let (gx, gy) = (p.grain.1.0 - p.grain.0.0, p.grain.1.1 - p.grain.0.1);
-        let a = if gx.abs() >= gy.abs() { a } else { (a.1, -a.0) };
+        let mut a = if gx.abs() >= gy.abs() { a } else { (a.1, -a.0) };
+        if let Some(fx) = p.fold {
+            // 輪の線は地の目線と平行（縦）。回すと y = −fx になる。輪の線が y の最小になるよう、要れば上下に反転
+            if gx.abs() >= gy.abs() {
+                return Err(format!(
+                    "{}: 輪のパーツの地の目線が輪の線と平行ではありません",
+                    p.name
+                ));
+            }
+            let fy = -fx;
+            let lo = base.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
+            let hi = base.iter().map(|q| q.1).fold(f64::NEG_INFINITY, f64::max);
+            if (hi - fy).abs() < (lo - fy).abs() {
+                base = base.iter().map(|&(x, y)| (x, -y)).collect();
+                a = (a.0, -a.1);
+            }
+        }
+        let on_fold = p.fold.is_some();
         for k in 0..p.count {
-            let mirrored = p.mirror_second && k % 2 == 1;
+            // 折り山に付ける半身は裏返さない（輪の線が折り山から離れる）
+            let mirrored = p.mirror_second && !on_fold && k % 2 == 1;
             let (pts, an) = if mirrored {
                 (base.iter().map(|&(x, y)| (x, -y)).collect(), (a.0, -a.1))
             } else {
                 (base.clone(), a)
             };
-            copies.push((p.name.clone(), mirrored, area(&pts), pts, an));
+            copies.push((p.name.clone(), mirrored, area(&pts), pts, an, on_fold));
         }
     }
     // 大きい順（同じなら元の順）: 0 は面積、1 は幅方向、2 は長さ方向
-    let size_of = |c: &(String, bool, f64, Vec<P>, P)| match order {
+    let size_of = |c: &(String, bool, f64, Vec<P>, P, bool)| match order {
         0 => c.2,
         1 => extent(&c.3).1,
         _ => extent(&c.3).0,
@@ -435,13 +462,14 @@ fn layout_in_order(
     };
     let mut placed = Vec::new();
     let mut total_area = 0.0;
-    for (name, mirrored, a, pts, an) in copies {
+    for (name, mirrored, a, pts, an, on_fold) in copies {
         total_area += a;
         if matching {
             let mut best: Option<Matched> = None;
             let mut best_an = (0.0, 0.0);
             for rotated in [false, true] {
-                if rotated && one_way {
+                // 輪のパーツは折り山に付けるので回さない
+                if rotated && (one_way || on_fold) {
                     continue;
                 }
                 let turned: Vec<P> = if rotated {
@@ -462,6 +490,7 @@ fn layout_in_order(
                     usable_width,
                     repeat,
                     rotated,
+                    on_fold,
                 ) && best.as_ref().is_none_or(|b| c.0 < b.0)
                 {
                     best = Some(c);
@@ -478,12 +507,13 @@ fn layout_in_order(
                 mirrored,
                 rotated,
                 anchor: Some((best_an.0 + dx, best_an.1 + dy)),
+                fold: on_fold,
             });
             continue;
         }
         let mut best: Option<Candidate> = None;
         for rotated in [false, true] {
-            if rotated && one_way {
+            if rotated && (one_way || on_fold) {
                 continue;
             }
             let shape_pts = to_origin(if rotated {
@@ -499,7 +529,9 @@ fn layout_in_order(
                 ));
             }
             let right = shape.iter().map(|s| s.1).max().unwrap_or(0);
-            for oy in 0..=(nrows - shape.len()) {
+            // 輪のパーツは折り山（行 0）だけ
+            let last = if on_fold { 0 } else { nrows - shape.len() };
+            for oy in 0..=last {
                 let x = fabric.min_x(&shape, oy);
                 let key = (x + right, x, oy, rotated);
                 if best.as_ref().is_none_or(|b| key < b.0) {
@@ -516,6 +548,7 @@ fn layout_in_order(
             mirrored,
             rotated,
             anchor: None,
+            fold: on_fold,
         });
     }
     let length = placed
@@ -631,7 +664,26 @@ pub fn marker_pdf_repeat(
     heading: &str,
     repeat: (f64, f64),
 ) -> Vec<u8> {
+    marker_pdf_folded(l, fabric_width, heading, repeat, false)
+}
+
+/// `marker_pdf_repeat` に、二つ折りの生地（`folded`、仮の決め M-05）を足した版。二つ折りは生地の半分の幅を描き、
+/// 下の辺が折り山（実線、耳はない）、上の辺の内に耳の線。パーツは折り山から置く。
+pub fn marker_pdf_folded(
+    l: &Layout,
+    fabric_width: f64,
+    heading: &str,
+    repeat: (f64, f64),
+    folded: bool,
+) -> Vec<u8> {
     const PT: f64 = 72.0 / 25.4;
+    // 描く生地の幅と、使える幅の下端（耳の線または折り山）
+    let full = fabric_width;
+    let (fabric_width, y0) = if folded {
+        (full / 2.0, 0.0)
+    } else {
+        (full, SELVEDGE)
+    };
     let (page_w, page_h) = (297.0, 210.0);
     let (area_w, area_h) = (page_w - 20.0, page_h - 50.0);
     let scale = [5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0]
@@ -656,18 +708,23 @@ pub fn marker_pdf_repeat(
         f,
     );
     s.push_str("0.3 w [2 2] 0 d\n");
-    stroke(
-        &mut s,
-        &[
-            vec![(0.0, SELVEDGE), (len, SELVEDGE)],
-            vec![
-                (0.0, fabric_width - SELVEDGE),
-                (len, fabric_width - SELVEDGE),
-            ],
-        ],
-        f,
-    );
+    let mut edges = vec![vec![
+        (0.0, fabric_width - SELVEDGE),
+        (len, fabric_width - SELVEDGE),
+    ]];
+    if !folded {
+        edges.push(vec![(0.0, SELVEDGE), (len, SELVEDGE)]);
+    }
+    stroke(&mut s, &edges, f);
     s.push_str("[] 0 d\n");
+    if folded {
+        // 折り山を太く
+        s.push_str("1.2 w\n");
+        stroke(&mut s, &[vec![(0.0, 0.0), (len, 0.0)]], f);
+        s.push_str("0.4 w\n");
+        let (x, y) = f((0.0, 0.0));
+        label(&mut s, x + 2.0, y - 9.0, 6.0, "FOLD");
+    }
     // 柄の格子（紙の上で 2 mm より詰まるときは間引く）
     let (ra, rc) = repeat;
     if ra > 0.0 || rc > 0.0 {
@@ -677,13 +734,13 @@ pub fn marker_pdf_repeat(
             let st = step(ra);
             let mut x = 0.0;
             while x <= len + 1e-9 {
-                lines.push(vec![(x, SELVEDGE), (x, fabric_width - SELVEDGE)]);
+                lines.push(vec![(x, y0), (x, fabric_width - SELVEDGE)]);
                 x += st;
             }
         }
         if rc > 0.0 {
             let st = step(rc);
-            let mut y = SELVEDGE;
+            let mut y = y0;
             while y <= fabric_width - SELVEDGE + 1e-9 {
                 lines.push(vec![(0.0, y), (len, y)]);
                 y += st;
@@ -698,7 +755,7 @@ pub fn marker_pdf_repeat(
         .placed
         .iter()
         .map(|p| {
-            let mut v: Vec<P> = p.outline.iter().map(|&(x, y)| (x, y + SELVEDGE)).collect();
+            let mut v: Vec<P> = p.outline.iter().map(|&(x, y)| (x, y + y0)).collect();
             v.push(v[0]);
             v
         })
@@ -711,7 +768,9 @@ pub fn marker_pdf_repeat(
             pts.iter().map(|q| q.1).sum::<f64>() / n,
         );
         let (x, y) = f(c);
-        let name = if p.mirrored {
+        let name = if p.fold {
+            format!("{} (FOLD)", p.name)
+        } else if p.mirrored {
             format!("{} (R)", p.name)
         } else {
             p.name.clone()
@@ -721,17 +780,24 @@ pub fn marker_pdf_repeat(
     let mut text = String::new();
     let _ = write!(
         text,
-        "{heading}: fabric width {} mm (usable {} mm), length {} mm = {:.1} m, efficiency {}%",
-        fabric_width.round(),
-        usable_width(fabric_width).round(),
+        "{heading}: fabric width {} mm (usable {} mm{}), length {} mm = {:.1} m, efficiency {}%",
+        full.round(),
+        (usable_width(full) / if folded { 2.0 } else { 1.0 }).round(),
+        if folded { " when folded" } else { "" },
         l.length.ceil(),
         meters(l.length),
         (l.efficiency * 100.0).round()
     );
     label(&mut s, 10.0 * PT, (page_h - 12.0) * PT, 10.0, &text);
-    let mut note = format!(
-        "Scale 1:{scale}. Not for cutting. One layer, face up. (R) = mirrored copy. Grain runs left-right."
-    );
+    let mut note = if folded {
+        format!(
+            "Scale 1:{scale}. Not for cutting. Folded in half lengthwise, right sides together; fold at the bottom. Each outline cuts 2 (a mirrored pair); (FOLD) = place on the fold, cuts 1 whole piece. Grain runs left-right."
+        )
+    } else {
+        format!(
+            "Scale 1:{scale}. Not for cutting. One layer, face up. (R) = mirrored copy. Grain runs left-right."
+        )
+    };
     if ra > 0.0 || rc > 0.0 {
         let _ = write!(
             note,

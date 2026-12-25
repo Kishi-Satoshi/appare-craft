@@ -133,6 +133,13 @@ await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); a
   check(/柄合わせなしなら/.test(t) && r.meters >= r.plain_meters && (await p.$$("#mk path[stroke-opacity]")).length > 3, "柄合わせの用尺", t.slice(0, 80));
 }
 await p.fill("#rpa", "0"); await p.fill("#rpc", "0");
+// 二つ折り（M-05）: 半分の幅、折り山の線、結果のひとこと
+await p.check("#folded"); await p.click("#mkrun"); await p.waitForTimeout(300);
+{
+  const t = await p.textContent("#mkres"), r = await st(() => __cad.state.marker), flat = await st(() => __cad.call({ op: "marker", parts: __cad.state.geo.parts, fabric_width: 1100, one_way: false }));
+  check(r.folded === true && Math.abs(r.usable * 2 - flat.usable) < 1e-6 && /二つ折り/.test(t) && (await p.$$("#mk path[stroke-width='1.6']")).length === 1, "二つ折りの用尺", t.slice(0, 80));
+}
+await p.uncheck("#folded");
 
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
 await p.fill("#f-pocket_width", "14"); await p.press("#f-pocket_width", "Tab"); await p.waitForTimeout(150);
