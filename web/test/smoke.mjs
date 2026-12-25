@@ -335,6 +335,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.selectOption("#size", "9"); await p.dispatchEvent("#size", "change"); await p.waitForTimeout(500);
   check(await p.inputValue("#f-shoulder_width") === "38", "9 号に戻すと肩幅も戻る");
 }
+{
+  await showPat(); await p.selectOption("#garment", "aline"); await p.waitForTimeout(500);
+  await p.fill("#f-wrap_overlap", "15"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Tie")) && (await p.textContent("#perr")).trim() === "", "A ラインの巻きスカート");
+  await p.fill("#f-wrap_overlap", "0"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(300);
+}
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 6), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
