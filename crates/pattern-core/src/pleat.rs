@@ -236,6 +236,11 @@ pub fn pleat_lines(m: &PleatMeasurements) -> (Vec<f64>, Vec<f64>) {
     (folds, place)
 }
 
+/// ファスナーの長さ（ウエストからあき止まりまで）: 20 cm、腰丈がそれより深ければ腰丈。
+pub fn zip_length(m: &PleatMeasurements) -> f64 {
+    m.hip_depth.max(200.0)
+}
+
 /// プリーツスカートの型紙: 前、後ろ、ウエストベルト。
 pub fn pleat_skirt(m: &PleatMeasurements) -> Result<Vec<Piece>, (String, String)> {
     validate_pleat(m)?;
@@ -263,6 +268,10 @@ pub fn pleat_skirt(m: &PleatMeasurements) -> Result<Vec<Piece>, (String, String)
             paths.push(line(Role::Notch, (dx + l - e, h), (dx + l - e, h - 5.0)));
             paths.push(line(Role::Notch, (dx + l, 0.0), (dx + l, 5.0)));
         }
+        // 左脇のあき止まり（表から見た図で、前は右の端、後ろは左の端）。腰丈より上はひだを縫い止められないので腰丈以上
+        let zy = h - zip_length(m);
+        let (zx, zd) = if front { (dx + w, -1.0) } else { (dx, 1.0) };
+        paths.push(line(Role::Notch, (zx + 0.1 * zd, zy), (zx + 5.1 * zd, zy)));
         let gx = dx + m.pleat_depth + m.pitch() / 2.0;
         paths.push(line(Role::Grain, (gx, h * 0.2), (gx, h * 0.8)));
         let (side, ja, en) = if front {

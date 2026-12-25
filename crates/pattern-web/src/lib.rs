@@ -1180,7 +1180,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "pocket",
         ));
     }
-    if ["tight", "aline", "gather", "dress", "flare"].contains(&id) {
+    if ["tight", "aline", "gather", "dress", "flare", "pleat"].contains(&id) {
         f.extend(fields_json(
             &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
             "pocket",
@@ -1638,7 +1638,19 @@ fn draft(v: &Value) -> Res {
         "pleat" => {
             let mut m = PleatMeasurements::default();
             read_into(values, m.fields_mut());
-            (pleat_skirt(&m)?, warnings_pleat(&m))
+            let mut ps = pleat_skirt(&m)?;
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                // 左脇があきなので右脇だけ（表から見た図で、前は左の端、後ろは右の端）。縫い目はひだの奥
+                for (name, left, right) in [("FrontPleat", true, false), ("BackPleat", false, true)]
+                {
+                    if let Some(p) = ps.iter_mut().find(|p| p.name == name) {
+                        rect_pocket_marks(p, left, right);
+                    }
+                }
+            }
+            (ps, warnings_pleat(&m))
         }
         "gather" => {
             let mut m = GatherMeasurements::default();
@@ -2281,7 +2293,11 @@ fn draft(v: &Value) -> Res {
                 ));
             }
         }
-        if ["tight", "aline", "gather", "dress", "pants", "flare"].contains(&id) {
+        if [
+            "tight", "aline", "gather", "dress", "pants", "flare", "pleat",
+        ]
+        .contains(&id)
+        {
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
@@ -2292,8 +2308,8 @@ fn draft(v: &Value) -> Res {
                     .map(|q| q.1)
                     .fold(0.0, f64::min);
                 let mut bag = seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0);
-                if id == "flare" || (id == "gather" && !elastic_on(values)) {
-                    // フレアとゴムなしのギャザーは右脇だけなので 1 組（2 枚）
+                if id == "flare" || id == "pleat" || (id == "gather" && !elastic_on(values)) {
+                    // フレア・プリーツ・ゴムなしのギャザーは右脇だけなので 1 組（2 枚）
                     bag.name = "SeamPocketBagOne".into();
                     for l in &mut bag.labels {
                         l.text_ja = "袋布（右脇のみ、左が脇の縫い目）".into();

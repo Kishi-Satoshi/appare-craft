@@ -314,6 +314,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(names === "FrontPleat,BackPleat,Waistband", "プリーツスカート " + names);
   check(await p.$eval("#f-pleats", (e) => e.closest("label").textContent.includes("本")), "ひだの数の単位");
 }
+{
+  await showPat(); await p.selectOption("#garment", "pleat"); await p.waitForTimeout(500);
+  await p.check("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBagOne")), "プリーツの脇ポケット");
+  await p.uncheck("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(300);
+}
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 5), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
