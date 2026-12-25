@@ -1171,7 +1171,7 @@ fn waist_darts(p: &Piece) -> Vec<(geom::P, geom::P)> {
 }
 
 /// 身頃のウエスト（最後の出来上がり線）の縫い目の長さの割合 `fr` の位置に、内側（y が大きい側）へ 5 mm の合印。
-/// 縫い目はダーツの口を飛ばして測る。ダーツの足から 3 mm 以内の合印は足の点と重なるので付けない。
+/// 縫い目はダーツの口を飛ばして測る。ダーツの足から 3 mm 以内に来る合印は、足から 3 mm 外へずらす（号ごとに合印の数を変えない）。
 fn waist_notches(p: &mut Piece, fr: &[f64]) {
     let Some(w) = p.paths.iter().rfind(|q| q.role == Role::Stitch) else {
         return;
@@ -1218,12 +1218,16 @@ fn waist_notches(p: &mut Piece, fr: &[f64]) {
                 t += g.1 - g.0;
             }
         }
-        if gaps
-            .iter()
-            .any(|g| (t - g.0).abs() < 3.0 || (t - g.1).abs() < 3.0)
-        {
-            continue;
+        // ダーツの足に 3 mm より近いときは、足から 3 mm 外へずらす（飛ばすと号ごとに合印の数が変わり、
+        // グレーディングで点の編集を当てられなくなる）
+        for g in &gaps {
+            if (t - g.0).abs() < 3.0 {
+                t = g.0 - 3.0;
+            } else if (t - g.1).abs() < 3.0 {
+                t = g.1 + 3.0;
+            }
         }
+        let t = t.clamp(0.0, total);
         let i = cum.partition_point(|&c| c < t).clamp(1, pts.len() - 1);
         let (a, b) = (pts[i - 1], pts[i]);
         let l = cum[i] - cum[i - 1];

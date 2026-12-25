@@ -1579,7 +1579,7 @@ fn dress_bodice_waist_notches() {
     assert!(d.get("field").is_none(), "{d}");
     assert_eq!(count(&d, "BackBodice"), count(&plain, "BackBodice") + 3);
     let extra = count(&d, "FrontBodice") - count(&plain, "FrontBodice");
-    assert!(extra <= 1);
+    assert_eq!(extra, 1);
 }
 
 #[test]
@@ -4433,4 +4433,70 @@ fn peplum_on_waist_length_tops() {
             .iter()
             .any(|p| p["name"] == "PeplumBack")
     );
+}
+
+/// 号を変えても、パーツの並びと各線の点の数が変わらない（グレーディングで点の編集をほかの号に当てられる）。
+#[test]
+fn shapes_keep_their_structure_across_sizes() {
+    let meta = call_json(json!({"op": "meta"}));
+    let shape = |d: &Value| -> Vec<String> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}:{}",
+                    p["name"].as_str().unwrap(),
+                    p["paths"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|q| q["pts"].as_array().unwrap().len().to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })
+            .collect()
+    };
+    let extra: [(&str, Value); 3] = [
+        (
+            "dress",
+            json!({"dress_sleeveless": 1, "skirt_flare": 100, "seam_pocket": 1, "sash": 1}),
+        ),
+        ("tight", json!({"slit_length": 150, "lining": 1})),
+        (
+            "pants",
+            json!({"front_fly": 1, "back_yoke": 80, "back_pocket": 1, "seam_pocket": 1, "belt_loops": 1}),
+        ),
+    ];
+    let mut cases: Vec<(String, Value)> = meta["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (g["id"].as_str().unwrap().to_string(), json!({})))
+        .collect();
+    cases.extend(extra.iter().map(|(i, v)| (i.to_string(), v.clone())));
+    for (id, style) in cases {
+        let g = meta["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id.as_str())
+            .unwrap();
+        let mut base: Option<Vec<String>> = None;
+        for row in g["sizes"].as_array().unwrap() {
+            let mut v = row["values"].clone();
+            for (k, x) in style.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+            assert_eq!(d["ok"], true, "{id} {}: {d}", row["name"]);
+            let s = shape(&d);
+            match &base {
+                None => base = Some(s),
+                Some(b) => assert_eq!(b, &s, "{id} {style} size {}", row["name"]),
+            }
+        }
+    }
 }
