@@ -154,6 +154,7 @@ const UNUSED = [
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
   ["shirt_yoke", (v) => v === 0, ["back_pleat", "back_fold", "front_yoke"], "後ろヨークがないときは使いません（ヨークに付く形です）"],
+  ["bow_tie", (v) => v === 0, ["bow_width"], "ボウタイを付けないときは使いません"],
   ["below_waist", (v) => v === 0, ["shirttail"], "裾のカーブは腰丈の身頃（ウエストから下の丈を入れたとき）に付けます"],
   ["shirttail", (v) => v !== 0, ["top_hem"], "裾のカーブのときは、細い三つ折りなので折り代は縫い代と同じにします"],
   ["cuff_height", (v) => v === 0, ["sleeve_placket"], "剣ボロはカフスのあきの始末なので、カフスがないときは使いません"],
@@ -1130,6 +1131,13 @@ function silhouette(id, v) {
     // 前ヨーク線（肩線に平行に前へずらした縫い目）
     if (id === "bodice_sleeve_shirt" && n("shirt_yoke", 0) > 0 && n("front_yoke", 0) > 0) { const f = n("front_yoke", 0); for (const s of [1, -1]) line.push(D([[s * nwG, NY - f * 1.1], [s * sx, SY - f]], false)); }
     if (n("shirt_collar_width", 0) > 0 && id === "bodice_sleeve_shirt") for (const s of [1, -1]) garm.push(D([[s * 2, NY - cd + 10], [s * (nwG + 5), NY + stand], [s * (nwG + 25), NY - n("point_length", 70) * 0.6]]));
+    // ボウタイ: 前中心の衿ぐりにリボン（輪 2 つと垂れ 2 本）
+    if (n("bow_tie", 0) > 0 && (id === "bodice" || id === "bodice_sleeve" || id === "dress")) {
+      const y = NY - cd, w = n("bow_width", 30);
+      garm.push(D([[0, y], [-60, y + w], [-60, y - w]]), D([[0, y], [60, y + w], [60, y - w]]));
+      line.push(D([[-4, y - 8], [-28, y - n("bow_tie", 500) * 0.45]], false), D([[4, y - 8], [22, y - n("bow_tie", 500) * 0.42]], false));
+      notes.push("ボウタイ");
+    }
     if (n("flat_collar_width", 0) > 0 && id === "bodice_sleeve_flat") { const w = n("flat_collar_width", 60); garm.push(D(mir([[0, NY - cd], [nwG + w * 0.9, NY - w * 0.3], [nwG + w * 0.6, NY + 5]]))); }
     if (tee && n("hood", 0) >= 0.5) { const r = 95 * sc, ry = n("hood_height", 350) * 0.5; line.push(`M${-nwG} ${(-NY).toFixed(1)}C${-r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${-r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} 0 ${(-NY - ry * 1.45).toFixed(1)}C${r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} ${r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${nwG} ${(-NY).toFixed(1)}`); }
     if (id === "dress") skirt(n("skirt_length", 600), (waist + n("waist_ease", 30)) * n("skirt_gather", 1.8) + 4 * n("skirt_flare", 0), null, 1);
@@ -1964,7 +1972,7 @@ function sewSteps(parts, garment, vals) {
   const plk = has("FrontPlacket");
   st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop"
-    && p.name !== "Cuff" && !p.name.startsWith("Placket") && p.name !== "FrontPlacket" && !(plk && p.name === "FrontBodice" && p.darts.every((d) => d.length <= 2)) && !(p.name === "Sleeve" && has("Cuff"))); // カフスつきの袖の印はタック（袖口の手順で書く）
+    && p.name !== "Cuff" && !p.name.startsWith("Placket") && p.name !== "FrontPlacket" && p.name !== "BowTie" && !(plk && p.name === "FrontBodice" && p.darts.every((d) => d.length <= 2)) && !(p.name === "Sleeve" && has("Cuff"))); // カフスつきの袖の印はタック（袖口の手順で書く）
   const lining = any((p) => p.name.endsWith("Lining"));
   const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
   if (garment === "tee") {
@@ -2059,6 +2067,10 @@ function sewSteps(parts, garment, vals) {
     if (has("CollarStand")) st.push("台衿の左端（着る人の左）の印にボタンホールを作り、右端の十字の印にボタンを付ける。");
     if (has("ShirtCollar") && on("button_down")) st.push("ボタンダウン: 上衿の衿先の印にボタンホールを作る。シャツを着せて（またはボディに着せて）前を留め、衿先を自然に落とした位置で穴の下に身頃の印を付け、小さいボタンを付ける。");
     else if (has("Collar") || has("FlatCollar")) st.push("衿を作り、見返しと一緒に衿ぐりに付ける。");
+    else if (has("BowTie")) {
+      st.push("ボウタイの 2 枚を後ろ中心で縫い合わせ" + (on("back_opening") || garment === "dress" ? "（後ろあきのときは縫わずに、端を始末してスナップやループで留める）" : "") + "、中表に二つ折りにして、前中心の合印から先（タイの部分）を縫って表に返す。");
+      st.push("ボウタイの表の側を衿ぐりに中表に合わせ（後ろ中心・肩・前中心の合印をそろえる）て縫い、裏の側の縫い代を折って衿ぐりの縫い目にまつる。前で結ぶ。");
+    }
     else if (has("FrontFacing") || longFacing()) st.push("見返しで衿ぐりを始末する。");
     if (v("neck_v") && (has("FrontFacing") || longFacing() || all)) st.push("V ネックの底は、衿ぐりを縫った後に縫い代へ底のきわまで切り込みを入れてから表に返す。");
     if (v("neck_square") && has("FrontFacing")) st.push("スクエアネックの角は、衿ぐりを縫った後に縫い代へ角のきわまで切り込みを入れてから表に返す（角は角の目打ちで整える）。");

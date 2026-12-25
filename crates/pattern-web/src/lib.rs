@@ -2178,6 +2178,21 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     ],
                     "facing",
                 ));
+                f.extend(fields_json(
+                    &[
+                        (
+                            "bow_tie",
+                            0.0,
+                            "ボウタイ（片側のタイの長さ、前中心から先、0 でなし）",
+                        ),
+                        (
+                            "bow_width",
+                            pattern_core::shirtyoke::BOW_WIDTH,
+                            "ボウタイの出来上がりの幅",
+                        ),
+                    ],
+                    "style",
+                ));
             }
             f.extend(fields_json(
                 &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
@@ -3742,6 +3757,30 @@ fn draft(v: &Value) -> Res {
                 // 見返しの欄は使わない（下の見返しの分岐を通らないように幅を 0 にする）
                 fw = 0.0;
             }
+            // ボウタイ: 帯が衿ぐりを包むので衿ぐりの見返しは作らない
+            let mut bow = 0.0;
+            if id == "bodice" || id == "bodice_sleeve" || id == "dress" {
+                read_into(values, [("bow_tie", &mut bow)]);
+            }
+            if bow != 0.0 {
+                let why = if ext > 0.0 {
+                    Some("前あき")
+                } else if lined {
+                    Some("身頃の裏地")
+                } else if combined {
+                    Some("一枚見返し")
+                } else if m.neck_square != 0.0 {
+                    Some("スクエアネック")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    return Err(fail(
+                        "bow_tie",
+                        format!("ボウタイは{why}と同時に使えません"),
+                    ));
+                }
+            }
             if m.neck_square != 0.0 && ext > 0.0 {
                 return Err(fail(
                     "neck_square",
@@ -3760,7 +3799,7 @@ fn draft(v: &Value) -> Res {
                     "一枚見返しと前あきは同時に使えません（どちらかをやめてください）",
                 ));
             }
-            if lined {
+            if lined || bow != 0.0 {
             } else if combined {
                 pieces.extend(all_in_one_facings(
                     &m,
@@ -3823,7 +3862,7 @@ fn draft(v: &Value) -> Res {
                         "スクエアネックの角の高さで衿ぐりと袖ぐりの見返しが重なります。見返し幅かスクエアネックの深さを小さくしてください",
                     ));
                 }
-                if facings_overlap_on_shoulder(&m, fw, narrow) {
+                if bow == 0.0 && facings_overlap_on_shoulder(&m, fw, narrow) {
                     w.push(fail(
                         "facing_width",
                         "肩で衿ぐりと袖ぐりの見返しが重なります。見返し幅を狭くするか、肩を狭める量を減らしてください",
@@ -4238,6 +4277,50 @@ fn draft(v: &Value) -> Res {
                 )?);
                 fitv["peplum_front_waist"] = json!(fh);
                 fitv["peplum_back_waist"] = json!(bh);
+            }
+        }
+        // ボウタイ（いちばん最後に、すべてのパーツの下へ）: 衿ぐりの長さは身頃の衿ぐりの線（線 1）の実測
+        if id == "bodice" || id == "bodice_sleeve" || id == "dress" {
+            let (mut bow, mut bw) = (0.0, pattern_core::shirtyoke::BOW_WIDTH);
+            read_into(values, [("bow_tie", &mut bow), ("bow_width", &mut bw)]);
+            if bow != 0.0 {
+                let neck_len = |n: &str| -> Option<f64> {
+                    let p = pieces.iter().find(|p| p.name == n)?;
+                    let q = p.paths.iter().filter(|q| q.role == Role::Stitch).nth(1)?;
+                    Some(geom::length(&geom::sample(q, geom::PER)))
+                };
+                let (Some(f), Some(b)) = (neck_len("FrontBodice"), neck_len("BackBodice")) else {
+                    return Err(fail("bow_tie", "身頃の衿ぐりが見つかりません"));
+                };
+                let low = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.1)
+                    .fold(0.0, f64::min);
+                pieces.push(pattern_core::shirtyoke::bow_tie_piece(
+                    b,
+                    f,
+                    bow,
+                    bw,
+                    0.0,
+                    low - 2.0 * seam - 150.0 - 2.0 * bw,
+                )?);
+                // 頭が通るか（帯は伸びないので、後ろあきがなければ衿ぐり一周と頭まわりの目安を比べる）
+                let mut bm = BodiceMeasurements::default();
+                read_into(values, bm.fields_mut());
+                let mut opening = 0.0;
+                read_into(values, [("back_opening", &mut opening)]);
+                let head = 400.0 + 0.43 * bm.neck;
+                if id != "dress" && opening == 0.0 && 2.0 * (b + f) < head {
+                    warns.push(fail(
+                        "bow_tie",
+                        format!(
+                            "衿ぐり一周（{:.0} cm）が頭まわりの目安（{:.0} cm）より小さいので、頭が通りません。後ろあきを付けてください",
+                            2.0 * (b + f) / 10.0,
+                            head / 10.0
+                        ),
+                    ));
+                }
             }
         }
         (pieces, warns)
