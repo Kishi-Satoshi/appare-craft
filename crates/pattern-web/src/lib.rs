@@ -1143,6 +1143,9 @@ fn garment_fields(id: &str) -> Vec<Value> {
     if id == "tight" || id == "aline" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
     }
+    if id == "flare" {
+        f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "style"));
+    }
     if id == "tight" {
         f.extend(fields_json(
             &[(
@@ -1536,6 +1539,50 @@ fn draft(v: &Value) -> Res {
             let mut m = FlareMeasurements::default();
             read_into(values, m.fields_mut());
             let mut ps = flare_skirt(&m)?;
+            let mut lining = 0.0;
+            read_into(values, [("lining", &mut lining)]);
+            if lining >= 0.5 {
+                // 裏地は同じ扇で丈を 25 mm 短く（裾の折り代は表と同じ。曲がった裾は深く折れないため）
+                if m.length - LINING_RAISE < 200.0 {
+                    return Err(fail(
+                        "lining",
+                        "スカート丈が短いので裏地を付けられません（22.5 cm 以上にしてください）",
+                    ));
+                }
+                let mut lm = m.clone();
+                lm.length -= LINING_RAISE;
+                let mut ls: Vec<Piece> = flare_skirt(&lm)?.into_iter().take(2).collect();
+                for (l, (name, ja)) in ls.iter_mut().zip([
+                    ("FrontFlareLining", "前裏地"),
+                    ("BackFlareLining", "後ろ裏地"),
+                ]) {
+                    l.name = name.into();
+                    for lb in &mut l.labels {
+                        lb.text_en = if name.starts_with("Front") {
+                            "FRONT LINING"
+                        } else {
+                            "BACK LINING"
+                        }
+                        .into();
+                        lb.text_ja = ja.into();
+                    }
+                }
+                let right = ps
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MIN, f64::max);
+                let left = ls
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MAX, f64::min);
+                let dx = right + 2.0 * m.seam_allowance + 150.0 - left;
+                for l in &mut ls {
+                    shift_x(l, dx);
+                }
+                ps.extend(ls);
+            }
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
@@ -1547,7 +1594,12 @@ fn draft(v: &Value) -> Res {
                         "スカート丈が短いので脇ポケットを付けられません（28 cm 以上にしてください）",
                     ));
                 }
-                for (name, idx, rev) in [("FrontFlare", 3, false), ("BackFlare", 1, true)] {
+                for (name, idx, rev) in [
+                    ("FrontFlare", 3, false),
+                    ("BackFlare", 1, true),
+                    ("FrontFlareLining", 3, false),
+                    ("BackFlareLining", 1, true),
+                ] {
                     let Some(p) = ps.iter_mut().find(|p| p.name == name) else {
                         continue;
                     };
@@ -2529,8 +2581,8 @@ use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::pantsyoke::{BACK_YOKE_RANGE, back_yoke};
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
 use pattern_core::sidepocket::side_pocket;
-use pattern_core::skirt::skirt_linings;
 use pattern_core::skirt::waistband_piece;
+use pattern_core::skirt::{LINING_RAISE, skirt_linings};
 use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
 };
