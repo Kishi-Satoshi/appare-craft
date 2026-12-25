@@ -445,6 +445,26 @@ function pantsPreset(kind) {
   if (redraft()) msg(`${PANTS_PRESETS.find((p) => p[0] === kind)[1]}にしました（${note}）。元に戻すで戻せます。`);
 }
 
+// ---- 採寸のしかた（欄の名前 → 測り方。length はアイテムで分ける） ----
+const MEASURE_HOW = {
+  waist: "いちばん細いところを水平に一周。締めずにぴったり（ゆとりは別の欄で足します）。",
+  hip: "おしりのいちばん出ているところを水平に一周。",
+  hip_depth: "ウエストからヒップの高さまで、脇で縦に。",
+  length: "ウエストから裾にしたい位置まで、脇で縦に（ベルトの分は含めない）。",
+  skirt_length: "ウエストからスカートの裾にしたい位置まで、脇で縦に。",
+  bust: "胸のいちばん出ているところを水平に一周。",
+  back_length: "首の後ろのいちばん出ている骨から、ウエストまで背中に沿って。",
+  shoulder_width: "背中側で、左右の肩先（肩の骨の端）の間をまっすぐ。",
+  neck: "首の付け根を一周。",
+  sleeve_length: "肩先から、ひじを通って手首の骨まで。腕を少し曲げて。",
+  crotch_depth: "いすに座って、ウエストから座面まで脇で縦に。",
+};
+const HOW_NOTE = "下着の上から、メジャーを締めすぎずに。2 回測って同じか確かめます。";
+function showHow(name) {
+  const el = $("howhint"), t = MEASURE_HOW[name];
+  if (el) el.textContent = t ? `${(G().fields.find((f) => f.name === name) || {}).ja || ""}の測り方: ${t}` : "";
+}
+
 // ---- パネル ----
 function patternPane() {
   const g = G();
@@ -455,6 +475,7 @@ function patternPane() {
   for (const f of g.fields) {
     if (f.group !== grp) {
       grp = f.group; h += `<h2>${esc(GROUP_JA[grp] || grp)}${g.fields.some((x) => x.group === grp && x.unit === "mm") ? "（cm）" : ""}</h2>`;
+      if (grp === "body") h += `<p class="hint" id="howhint" aria-live="polite">点線の付いた欄を選ぶと、ここに測り方が出ます（使い方 →「採寸のしかた」に一覧）。</p>`;
       if (grp === "body" && g.id === "pants") h += `<div class="presets" role="group" aria-label="パンツの型">${PANTS_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-ppreset="${k}">${ja}</button>`).join("")}</div>`;
       if (grp === "sleeve") h += `<div class="presets" role="group" aria-label="袖丈の型">${SLEEVE_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-preset="${k}">${ja}</button>`).join("")}</div>`;
     }
@@ -462,7 +483,8 @@ function patternPane() {
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
     if (f.unit === "flag") { h += `<label class="chk"><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="checkbox" ${v >= 0.5 ? "checked" : ""}>${esc(f.ja)}</label>`; continue; }
     const u = f.unit && f.unit !== "mm" ? `（${unitJa(f)}）` : "";
-    h += `<label class="row"><span>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${unitStep(f)}" value="${+(v / per(f)).toFixed(2)}"></label>`;
+    const how = MEASURE_HOW[f.name];
+    h += `<label class="row"><span${how ? ` class="how" title="${esc(how)}"` : ""}>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${unitStep(f)}" value="${+(v / per(f)).toFixed(2)}"></label>`;
   }
   $("fields").innerHTML = h;
 }
@@ -1064,6 +1086,8 @@ function setTool(t) {
 document.querySelectorAll("#tools button").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
 const typing = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA"); };
 // 使い方のダイアログ（? キーかボタン）。開いている間はキャンバスのショートカットを止める
+$("fields").addEventListener("focusin", (e) => { const f = e.target.dataset && e.target.dataset.f; if (f && MEASURE_HOW[f]) showHow(f); });
+$("howlist").innerHTML = Object.entries(MEASURE_HOW).map(([k, t]) => `<dt>${esc({ waist: "ウエスト", hip: "ヒップ", hip_depth: "腰丈", length: "丈（スカート・パンツ）", skirt_length: "スカート丈（ワンピース）", bust: "胸囲", back_length: "背丈", shoulder_width: "肩幅", neck: "首回り", sleeve_length: "袖丈", crotch_depth: "股上" }[k])}</dt><dd>${esc(t)}</dd>`).join("") + `<dt>共通</dt><dd>${esc(HOW_NOTE)}</dd>`;
 const helpDlg = $("helpdlg");
 const openHelp = () => { if (!helpDlg.open) helpDlg.showModal(); };
 $("help").addEventListener("click", openHelp);
