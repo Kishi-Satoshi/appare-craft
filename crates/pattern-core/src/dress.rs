@@ -160,6 +160,51 @@ pub fn dress_skirts(
     top: f64,
 ) -> Result<Vec<Piece>, Fail> {
     validate_dress_skirt(s, seam)?;
+    Ok(build(
+        s,
+        seam,
+        (front_half, back_half),
+        top,
+        ZIP_INTO_SKIRT.min(0.5 * s.length),
+        false,
+    ))
+}
+
+/// 前後のスカートの裏地。表の `face` から丈を `LINING_RAISE` 短く、ギャザーを 1.5 倍まで、
+/// 裾の折り代を max(30, 縫い代) にする（表で確かめた値から作るので、ここでは確かめない）。
+/// 後ろ中心のあき止まりは表と同じ高さ（上端から）。
+pub fn dress_linings(
+    face: &DressSkirt,
+    seam: f64,
+    front_half: f64,
+    back_half: f64,
+    top: f64,
+) -> Vec<Piece> {
+    let l = DressSkirt {
+        length: face.length - crate::skirt::LINING_RAISE,
+        gather: face.gather.min(1.5),
+        hem: 30.0f64.max(seam),
+        flare: face.flare,
+    };
+    build(
+        &l,
+        seam,
+        (front_half, back_half),
+        top,
+        ZIP_INTO_SKIRT.min(0.5 * face.length),
+        true,
+    )
+}
+
+fn build(
+    s: &DressSkirt,
+    seam: f64,
+    halves: (f64, f64),
+    top: f64,
+    zip: f64,
+    lining: bool,
+) -> Vec<Piece> {
+    let (front_half, back_half) = halves;
     let h = s.length;
     let (y0, y1) = (top - h, top);
     let extra = s.hem - seam;
@@ -187,7 +232,7 @@ pub fn dress_skirts(
         }
         if !front {
             // 後ろ中心（左の辺）にファスナーのあき止まり
-            let y = y1 - ZIP_INTO_SKIRT.min(0.5 * h);
+            let y = y1 - zip;
             paths.push(poly(Role::Notch, &[(dx + 0.1, y), (dx + 5.1, y)], false));
         }
         let gx = dx + w * 0.375;
@@ -196,10 +241,23 @@ pub fn dress_skirts(
             &[(gx, y0 + h * 0.2), (gx, y1 - h * 0.2)],
             false,
         ));
-        let (name, ja, en) = if front {
-            ("DressFrontSkirt", "前スカート（1 枚）", "FRONT SKIRT")
-        } else {
-            ("DressBackSkirt", "後ろスカート", "BACK SKIRT")
+        let (name, ja, en) = match (front, lining) {
+            (true, false) => (
+                "DressFrontSkirt",
+                "前スカート（1 枚）".to_string(),
+                "FRONT SKIRT",
+            ),
+            (false, false) => ("DressBackSkirt", "後ろスカート".to_string(), "BACK SKIRT"),
+            (true, true) => (
+                "DressFrontLining",
+                format!("前スカート裏地（1 枚、ギャザー {:.1} 倍）", s.gather),
+                "FRONT LINING",
+            ),
+            (false, true) => (
+                "DressBackLining",
+                format!("後ろスカート裏地（ギャザー {:.1} 倍）", s.gather),
+                "BACK LINING",
+            ),
         };
         out.push(Piece {
             name: name.into(),
@@ -207,11 +265,11 @@ pub fn dress_skirts(
             labels: vec![Label {
                 at: pt(dx + w * 0.5, y0 + h * 0.5),
                 text_en: en.into(),
-                text_ja: ja.into(),
+                text_ja: ja,
                 height: 8.0,
             }],
             outside: (dx - 100.0, y0 - extra - 100.0),
         });
     }
-    Ok(out)
+    out
 }
