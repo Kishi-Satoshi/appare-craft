@@ -1853,9 +1853,24 @@ fn skirt_lining() {
             assert!(ps.iter().any(|p| p["name"] == n), "{g} {n}");
         }
     }
-    let e = call_json(
+    let d = call_json(
         json!({"op": "draft", "garment": "tight", "values": {"lining": 1.0, "slit_length": 150.0}}),
     );
-    assert_eq!(e["field"], "lining");
+    assert!(d.get("field").is_none(), "{d}");
+    let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+    let bl = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "BackLining")
+        .unwrap()
+        .clone();
+    let ys: Vec<f64> = bl["notch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n[0][1].as_f64().unwrap())
+        .collect();
+    assert!(ys.iter().any(|y| (y - 160.0).abs() < 0.01), "{ys:?}");
     assert_eq!(pattern_core::marker::cut_counts("BackLining"), (2, true));
 }
