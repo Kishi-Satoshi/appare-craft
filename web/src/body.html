@@ -41,8 +41,12 @@
       <button role="tab" data-tab="mark" aria-selected="false">用尺</button>
     </div>
     <section class="pane" id="tab-pat" role="tabpanel">
+      <h2>完成形から選ぶ</h2>
+      <p class="hint">迷ったらここから。押すとアイテムと形がそろい、あとは号数や採寸を直すだけです。</p>
+      <div class="styles" id="styles" role="group" aria-label="完成形"></div>
       <h2>アイテム</h2>
       <label class="row" style="grid-template-columns:minmax(0,1fr)"><select id="garment" aria-label="アイテム"></select></label>
+      <p class="hint" id="stylenow" aria-live="polite"></p>
       <label class="row"><span>号数</span><select id="size"></select></label>
       <div id="fields"></div>
       <p class="warn" id="perr"></p>
@@ -67,6 +71,7 @@
 <dialog id="helpdlg" aria-labelledby="helpttl"><div class="hin">
   <div class="hhead"><h2 id="helpttl">使い方</h2><button type="button" class="tb" id="helpclose">閉じる</button></div>
   <h3>はじめに</h3>
+  <p>はじめての人は、右の「パターン」タブのいちばん上にある「完成形から選ぶ」のボタン（シャツ、ジョガーパンツなど）を押してください。1 着分の型紙がそろうので、号数か採寸を直して「PDF（実寸）」で印刷できます。</p>
   <p>右の「パターン」タブでアイテムと号数を選び、採寸の数字を直すと、型紙がすぐに描き直されます。寸法は cm で入れます。できた型紙は「PDF（実寸）」で印刷できます。式と係数はどれも仮のもので、パタンナーの確認はまだです。</p>
   <h3>採寸のしかた</h3>
   <dl class="howl" id="howlist"></dl>
