@@ -344,6 +344,10 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(Object.values(r).every(Boolean), "仕上がりのイメージ", JSON.stringify(r));
   await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
   check(await p.isVisible("#silbox svg[role=img]") && (await p.textContent("#silbox title")) === "仕上がりのイメージ", "プロパティにイメージの図");
+  { const m = await st(() => __cad.specHtml()), ids = [...m.matchAll(/ id="([^"]+)"/g)].map((x) => x[1]), lab = [...m.matchAll(/aria-labelledby="([^"]+)"/g)].flatMap((x) => x[1].split(" "));
+    const ok = (m.match(/class="sil"/g) || []).length === 2 && m.includes(">仕上がりのイメージ</title>") && m.includes(">仕上がりのイメージ（後ろ）</title>") && new Set(ids).size === ids.length && lab.every((x) => ids.includes(x)) && !m.includes("var(") && !m.includes("color-mix(") && m.includes("<figcaption>後ろ</figcaption>");
+    const pp = await p.evaluate(() => document.querySelector("#silbox svg").getAttribute("aria-labelledby"));
+    check(ok && pp === "silt sild", "作り方メモに前・後ろのイメージ", pp); }
   await p.click('#silbox [data-silb="1"]'); await p.waitForTimeout(200);
   { const t = await p.textContent("#silbox title"), pr = await p.getAttribute('#silbox [data-silb="1"]', "aria-pressed"), foc = await p.evaluate(() => document.activeElement && document.activeElement.dataset.silb);
     check(t === "仕上がりのイメージ（後ろ）" && pr === "true" && foc === "1", "イメージを後ろ姿に切り替え", t + " " + pr + " " + foc); }

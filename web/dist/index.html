@@ -207,7 +207,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
     <li>型紙を見て確かめます。欄の下に赤い文字が出たら読み、赤枠の欄があれば直します（直すまで型紙は前のまま）。</li>
     <li>「PDF（実寸）」で保存し、開いて「100%（実際のサイズ）」で印刷します。1 ページ目の 100 mm の四角を定規で測り（先に 1 ページ目だけ印刷すると安心です）、十字マークを重ねて貼り合わせて切ります（PDF の文字は英語、CUT 2 は 2 枚裁つ）。</li>
     <li>「用尺」タブで生地幅を入れ「用尺を計算」を押すと、生地の長さの目安が出ます。</li>
-    <li>「メモ」で作り方メモを保存し、ブラウザで開いて印刷します。裁断の一覧と縫う順番が入っています。</li>
+    <li>「メモ」で作り方メモを保存し、ブラウザで開いて印刷します。仕上がりのイメージ（前・後ろ）、裁断の一覧と縫う順番が入っています。</li>
   </ol>
   <p>式と係数はどれも仮のもので、パタンナーの確認はまだです。</p>
   <h3>採寸のしかた</h3>
@@ -1606,13 +1606,15 @@ function figHeight(id) {
   const row = sizeRow(id);
   return row && row.table === "k" ? Number(row.name) * 10 : undefined;
 }
-function silhouetteSvg(id, v, ja, back) {
+// opt.suf: title/desc の id の接尾辞（1 ページに 2 枚置くとき）、opt.pal: 単体の HTML 用の固定色 { ink, mute, fill }
+function silhouetteSvg(id, v, ja, back, opt = {}) {
   const s = silhouette(id, v, figHeight(id), back), b = s.bounds, W = 2 * b.x, H = b.top + b.bottom;
+  const suf = opt.suf || "", pal = opt.pal || { ink: "var(--ink)", mute: "var(--mute)", fill: "color-mix(in srgb, var(--blue) 22%, transparent)" };
   const desc = `${ja}の${back ? "後ろ" : "正面"}のシルエット（目安）。${s.notes.join("、")}`;
-  return `<svg class="sil" role="img" aria-labelledby="silt sild" viewBox="${(-b.x).toFixed(0)} ${(-b.top).toFixed(0)} ${W.toFixed(0)} ${H.toFixed(0)}"><title id="silt">仕上がりのイメージ${back ? "（後ろ）" : ""}</title><desc id="sild">${esc(desc)}</desc>` +
-    s.body.map((d) => `<path d="${d}" fill="none" stroke="var(--mute)" stroke-width="${(W / 400).toFixed(2)}" stroke-dasharray="${(W / 120).toFixed(1)} ${(W / 200).toFixed(1)}"/>`).join("") +
-    s.garm.map((d) => `<path class="silg" d="${d}" fill="color-mix(in srgb, var(--blue) 22%, transparent)" stroke="var(--ink)" stroke-width="${(W / 250).toFixed(2)}" stroke-linejoin="round"/>`).join("") +
-    s.line.map((d) => `<path d="${d}" fill="none" stroke="var(--ink)" stroke-width="${(W / 300).toFixed(2)}"/>`).join("") + `</svg>`;
+  return `<svg class="sil" role="img" aria-labelledby="silt${suf} sild${suf}" viewBox="${(-b.x).toFixed(0)} ${(-b.top).toFixed(0)} ${W.toFixed(0)} ${H.toFixed(0)}"><title id="silt${suf}">仕上がりのイメージ${back ? "（後ろ）" : ""}</title><desc id="sild${suf}">${esc(desc)}</desc>` +
+    s.body.map((d) => `<path d="${d}" fill="none" stroke="${pal.mute}" stroke-width="${(W / 400).toFixed(2)}" stroke-dasharray="${(W / 120).toFixed(1)} ${(W / 200).toFixed(1)}"/>`).join("") +
+    s.garm.map((d) => `<path class="silg" d="${d}" fill="${pal.fill}" stroke="${pal.ink}" stroke-width="${(W / 250).toFixed(2)}" stroke-linejoin="round"/>`).join("") +
+    s.line.map((d) => `<path d="${d}" fill="none" stroke="${pal.ink}" stroke-width="${(W / 300).toFixed(2)}"/>`).join("") + `</svg>`;
 }
 function propPane() {
   const el = $("tab-prop");
@@ -2546,8 +2548,18 @@ function specHtml() {
   const sizeJa = sizeLabel(sz, g);
   let h = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(g.ja)} ${esc(sizeJa)} 作り方メモ</title>` +
     `<style>body{font-family:sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#10131a;line-height:1.6}h1{font-size:22px}h2{font-size:17px;border-bottom:1px solid #ccc;margin-top:28px}` +
-    `table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #e3e3e3;padding:4px 6px;text-align:left}td.n{text-align:right;white-space:nowrap}.note{color:#555;font-size:13px}.red{color:#c1121f;font-weight:bold}svg{border:1px solid #ddd;margin-top:8px}@media print{h2{break-after:avoid}svg{break-inside:avoid}}</style></head><body>`;
+    `table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #e3e3e3;padding:4px 6px;text-align:left}td.n{text-align:right;white-space:nowrap}.note{color:#555;font-size:13px}.red{color:#c1121f;font-weight:bold}svg{border:1px solid #ddd;margin-top:8px}svg.sil{border:0;display:block;width:220px;height:auto;margin:0}.sils{display:flex;flex-wrap:wrap;gap:16px;break-inside:avoid}.sils figure{margin:0;text-align:center}@media print{h2{break-after:avoid}svg{break-inside:avoid}}</style></head><body>`;
   h += `<h1>${esc(g.ja)}（${esc(sizeJa)}）作り方メモ</h1><p class="note">保存した日: ${esc(today)}。試作の型紙です。式や係数は仮の決めで、パタンナーの確認はまだです。このメモは今の号だけのものです。</p>`;
+  // 仕上がりのイメージ（前・後ろ）: 単体の HTML なので固定色、id は 2 枚で別に
+  {
+    const sv = toSend(vals), pal = { ink: "#10131a", mute: "#5a6170", fill: "#cfdcf2" };
+    const nf = silhouette(state.garment, sv, figHeight(state.garment)).notes, nb = silhouette(state.garment, sv, figHeight(state.garment), true).notes.slice(1);
+    const notes = nf.concat(nb.filter((x) => !nf.includes(x)));
+    const edn = parts.some((r) => r.edited);
+    h += `<section style="break-inside:avoid"><h2>仕上がりのイメージ（目安）</h2><div class="sils">` +
+      [[false, "前", "f"], [true, "後ろ", "b"]].map(([bk, cap, suf]) => `<figure>${silhouetteSvg(state.garment, sv, g.ja, bk, { suf: "-" + suf, pal })}<figcaption>${cap}</figcaption></figure>`).join("") +
+      `</div><p class="note">${esc(notes.join("・"))}。欄の値から作った模式図で、型紙の形そのものではありません${edn ? "（点の編集は反映しません）" : ""}。</p></section>`;
+  }
   h += `<h2>採寸・設定</h2><table>`;
   for (const f of g.fields) {
     const v = vals[f.name];
