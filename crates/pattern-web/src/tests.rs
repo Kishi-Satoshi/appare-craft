@@ -2065,3 +2065,52 @@ fn pants_seam_pocket() {
         assert_eq!(n(&d, "FrontPants"), n(&base, "FrontPants") + 2);
     }
 }
+
+#[test]
+fn flare_seam_pocket() {
+    let marks = |v: &Value, name: &str| -> Vec<f64> {
+        v["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .map(|q| q["pts"][0][0].as_f64().unwrap())
+            .collect()
+    };
+    for sweep in [90.0, 180.0, 360.0] {
+        let base =
+            call_json(json!({"op": "draft", "garment": "flare", "values": {"sweep": sweep}}));
+        let d = call_json(
+            json!({"op": "draft", "garment": "flare", "values": {"sweep": sweep, "seam_pocket": 1.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        for n in ["FrontFlare", "BackFlare"] {
+            assert_eq!(marks(&d, n).len(), marks(&base, n).len() + 2, "{sweep} {n}");
+        }
+        // 前は図の左側（中心の合印より x が小さい）、後ろは図の右側
+        let f = marks(&d, "FrontFlare");
+        let b = marks(&d, "BackFlare");
+        assert!(f[f.len() - 1] < f[0], "{f:?}");
+        assert!(b[b.len() - 1] > b[0], "{b:?}");
+        assert!(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "SeamPocketBagOne")
+        );
+    }
+    assert_eq!(
+        pattern_core::marker::cut_counts("SeamPocketBagOne"),
+        (2, true)
+    );
+    let e = call_json(
+        json!({"op": "draft", "garment": "flare", "values": {"seam_pocket": 1.0, "length": 250.0}}),
+    );
+    assert_eq!(e["field"], "seam_pocket");
+}

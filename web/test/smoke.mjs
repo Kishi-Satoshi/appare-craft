@@ -248,6 +248,10 @@ await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeo
 await p.check("#f-seam_pocket"); await p.waitForTimeout(500);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "パンツの脇ポケット（縫い目）");
 await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
+await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(400);
+await p.check("#f-seam_pocket"); await p.waitForTimeout(500);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBagOne")), "フレアスカートの脇ポケット（右脇）");
+await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 5), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);

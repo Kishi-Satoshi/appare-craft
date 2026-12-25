@@ -627,6 +627,34 @@ fn side_len(p: &Piece) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// 直線の脇（a = ウエスト → b = 裾）に、上から口の両端の合印を付ける。内向きは `toward` の側。
+fn radial_marks(p: &mut Piece, a: P, b: P, toward: P) -> bool {
+    let len = (b.0 - a.0).hypot(b.1 - a.1);
+    if len < SEAM_POCKET.1 + 40.0 {
+        return false;
+    }
+    let u = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+    let mut nn = (-u.1, u.0);
+    if (toward.0 - a.0) * nn.0 + (toward.1 - a.1) * nn.1 < 0.0 {
+        nn = (-nn.0, -nn.1);
+    }
+    for s in [SEAM_POCKET.0, SEAM_POCKET.1] {
+        let q = (a.0 + s * u.0, a.1 + s * u.1);
+        let m = |d: f64| Pt {
+            x: Expr::mm(q.0 + d * nn.0),
+            y: Expr::mm(q.1 + d * nn.1),
+        };
+        p.paths.push(Path {
+            role: Role::Notch,
+            curve: Curve::Polyline {
+                pts: vec![m(0.1), m(5.1)],
+                closed: false,
+            },
+        });
+    }
+    true
+}
+
 /// 長方形の段（ギャザースカートの 1 段目）の両端（脇の縫い目）に、上端から口の両端の合印を付ける。
 fn rect_pocket_marks(p: &mut Piece) {
     let c = geom::contour(p, Role::Stitch, geom::PER);
@@ -1083,7 +1111,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "pocket",
         ));
     }
-    if ["tight", "aline", "gather", "dress"].contains(&id) {
+    if ["tight", "aline", "gather", "dress", "flare"].contains(&id) {
         f.extend(fields_json(
             &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
             "pocket",
@@ -1444,7 +1472,49 @@ fn draft(v: &Value) -> Res {
         "flare" => {
             let mut m = FlareMeasurements::default();
             read_into(values, m.fields_mut());
-            (flare_skirt(&m)?, warnings_flare(&m))
+            let mut ps = flare_skirt(&m)?;
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                // 左脇があきなので右脇だけ。表から見た図で、前は左の辺（輪郭の 4 本目、ウエスト → 裾）、
+                // 後ろは右の辺（輪郭の 2 本目、裾 → ウエスト）
+                if m.length < 280.0 {
+                    return Err(fail(
+                        "seam_pocket",
+                        "スカート丈が短いので脇ポケットを付けられません（28 cm 以上にしてください）",
+                    ));
+                }
+                for (name, idx, rev) in [("FrontFlare", 3, false), ("BackFlare", 1, true)] {
+                    let Some(p) = ps.iter_mut().find(|p| p.name == name) else {
+                        continue;
+                    };
+                    let st: Vec<Vec<P>> = p
+                        .paths
+                        .iter()
+                        .filter(|q| q.role == Role::Stitch)
+                        .map(geom::control_points)
+                        .collect();
+                    if st.len() < 4 {
+                        return Err(fail(
+                            "seam_pocket",
+                            "フレアスカートの脇の線が見つかりません",
+                        ));
+                    }
+                    let mut edge = st[idx].clone();
+                    if rev {
+                        edge.reverse();
+                    }
+                    let other = &st[4 - idx];
+                    let toward = (
+                        (other[0].0 + other[1].0) / 2.0,
+                        (other[0].1 + other[1].1) / 2.0,
+                    );
+                    if !radial_marks(p, edge[0], edge[edge.len() - 1], toward) {
+                        return Err(fail("seam_pocket", "フレアスカートの脇の線が短すぎます"));
+                    }
+                }
+            }
+            (ps, warnings_flare(&m))
         }
         "gather" => {
             let mut m = GatherMeasurements::default();
@@ -2091,7 +2161,7 @@ fn draft(v: &Value) -> Res {
                 ));
             }
         }
-        if ["tight", "aline", "gather", "dress", "pants"].contains(&id) {
+        if ["tight", "aline", "gather", "dress", "pants", "flare"].contains(&id) {
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
@@ -2101,7 +2171,15 @@ fn draft(v: &Value) -> Res {
                     .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
                     .map(|q| q.1)
                     .fold(0.0, f64::min);
-                pieces.push(seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0));
+                let mut bag = seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0);
+                if id == "flare" {
+                    // フレアは右脇だけなので 1 組（2 枚）
+                    bag.name = "SeamPocketBagOne".into();
+                    for l in &mut bag.labels {
+                        l.text_ja = "袋布（右脇のみ、左が脇の縫い目）".into();
+                    }
+                }
+                pieces.push(bag);
             }
         }
         (pieces, warns)
