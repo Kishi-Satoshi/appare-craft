@@ -23,6 +23,7 @@ pub mod peplum;
 pub mod pleat;
 pub mod pocket;
 pub mod shirtcollar;
+pub mod shirtyoke;
 pub mod sidepocket;
 pub mod sizes;
 pub mod skirt;

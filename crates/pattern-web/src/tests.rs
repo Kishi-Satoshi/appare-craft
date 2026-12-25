@@ -4882,3 +4882,54 @@ fn tee_stripes_match() {
         assert!(m.get("Hood").is_none() && m.get("NeckRib").is_none());
     }
 }
+
+#[test]
+fn shirt_back_yoke() {
+    let names = |d: &Value| -> Vec<String> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let plain = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {}}));
+    let zero = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"shirt_yoke": 0.0}}),
+    );
+    assert_eq!(plain, zero);
+    for extra in [
+        json!({}),
+        json!({"dartless": 1}),
+        json!({"dartless": 0, "below_waist": 250.0}),
+        json!({"chest_pocket": 1, "chest_flap": 1}),
+        json!({"peplum": 150.0}),
+    ] {
+        let mut v = extra.clone();
+        v["shirt_yoke"] = json!(70.0);
+        let d = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": v}));
+        assert!(d.get("field").is_none(), "{extra} {d}");
+        let n = names(&d);
+        assert!(
+            n.contains(&"ShirtYoke".to_string()) && n.contains(&"BackBodice".to_string()),
+            "{n:?}"
+        );
+        // 袖の合わせ（いせ分）はヨークなしと同じ
+        let mut w = extra.clone();
+        w["shirt_yoke"] = json!(0.0);
+        let p = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": w}));
+        assert_eq!(
+            d["fit"]["cap_ease_actual"], p["fit"]["cap_ease_actual"],
+            "{extra}"
+        );
+    }
+    // 範囲の外
+    for bad in [10.0, 250.0] {
+        let d = call_json(
+            json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"shirt_yoke": bad}}),
+        );
+        assert_eq!(d["field"], "shirt_yoke", "{bad} {d}");
+    }
+    // 用尺に入る（表・裏ヨーク 各 2 枚）
+    assert_eq!(pattern_core::marker::cut_counts("ShirtYoke"), (4, true));
+}
