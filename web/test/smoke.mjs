@@ -164,7 +164,13 @@ check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __
 await p.uncheck("#f-sleeve_elastic"); await p.dispatchEvent("#f-sleeve_elastic", "change"); await p.waitForTimeout(300);
 await p.check("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await p.waitForTimeout(400);
 check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("粗ミシン") && (await p.textContent("body")).includes("ギャザー分"), "パフスリーブ");
+const pw = () => p.evaluate(() => { const c = __cad.state.geo.parts.find((q) => q.name === "Sleeve").paths.find((q) => q.role === "Stitch" && q.pts.length === 7).pts; return c[6][0] - c[0][0]; });
+const w30 = await pw();
+await p.fill("#f-puff_amount", "5"); await p.press("#f-puff_amount", "Tab"); await p.waitForTimeout(400);
+check(Math.abs((await pw()) - w30 - 40) < 0.01 && (await p.textContent("#perr")).trim() === "", "パフの切り開き");
+await p.fill("#f-puff_amount", "3"); await p.press("#f-puff_amount", "Tab"); await p.waitForTimeout(300);
 await p.uncheck("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await p.waitForTimeout(300);
+check(await p.evaluate(() => document.getElementById("f-puff_amount").readOnly), "パフでないとき切り開きは使わない");
 await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
 await p.fill("#f-yoke_depth", "8"); await p.press("#f-yoke_depth", "Tab"); await p.waitForTimeout(250);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontYoke")) && (await p.textContent("#perr")) === "", "ヨーク");
