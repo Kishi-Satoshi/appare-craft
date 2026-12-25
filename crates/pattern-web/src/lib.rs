@@ -41,7 +41,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 12] = [
+const GARMENTS: [(&str, &str); 13] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -54,6 +54,7 @@ const GARMENTS: [(&str, &str); 12] = [
     ("bodice_sleeve_shirt", "身頃原型＋袖＋シャツカラー"),
     ("pants", "ストレートパンツ"),
     ("dress", "ワンピース（身頃＋袖＋ギャザースカート）"),
+    ("tee", "Tシャツ・カットソー（ニット）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -1759,7 +1760,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
         .map(|(n, v, ja)| {
             let unit = match *n {
                 "sweep" | "peplum_sweep" => "deg",
-                "gather" | "tier_gather" | "skirt_gather" => "ratio",
+                "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" => "ratio",
                 "tiers" => "count",
                 "pleats" => "folds",
                 "buttons" => "pieces",
@@ -1903,6 +1904,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         "flare" => f.extend(fields_json(&FlareMeasurements::default().fields(), "body")),
         "gather" => f.extend(fields_json(&GatherMeasurements::default().fields(), "body")),
         "pleat" => f.extend(fields_json(&PleatMeasurements::default().fields(), "body")),
+        "tee" => {
+            let m = TeeMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "dress" {
@@ -2087,6 +2093,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             "dress" => {
                 json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw}})
             }
+            "tee" => json!({"name": n, "values": {"hip": h, "bust": b, "shoulder_width": sw}}),
             _ if BODICE_ITEMS.contains(&id) => {
                 json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw, "hip": h}})
             }
@@ -3456,6 +3463,17 @@ fn draft(v: &Value) -> Res {
             }
             (pieces, w)
         }
+        "tee" => {
+            let mut m = TeeMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = tee_pieces(&m)?;
+            fitv["armhole_front"] = json!(info.armhole_front);
+            fitv["armhole_back"] = json!(info.armhole_back);
+            fitv["cap_height"] = json!(info.cap_height);
+            fitv["neckline"] = json!(info.neckline);
+            fitv["rib_length"] = json!(info.rib_length);
+            (ps, warnings_tee(&m))
+        }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
     let seam = values
@@ -3973,6 +3991,7 @@ use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
 };
 use pattern_core::slit::{SLIT_EXT, SLIT_MIN, back_slit, shift_x, zip_stop};
+use pattern_core::tee::{TeeMeasurements, tee_pieces, warnings_tee};
 use pattern_core::tuck::{TUCK_RANGE, front_tuck};
 use pattern_core::yoke::{YOKE_MIN, split_yoke};
 

@@ -28,6 +28,7 @@ pub mod sizes;
 pub mod skirt;
 pub mod sleeve;
 pub mod slit;
+pub mod tee;
 pub mod tuck;
 pub mod yoke;
 
