@@ -3556,6 +3556,7 @@ fn back_opening() {
 /// 組み合わせの総当たり: チェックボックスと「よく使う値」の欄を 0〜2 つ同時に入れ、落ちない・おかしな答えを返さないことを確かめる。
 fn combos(id: &str) {
     combos_with(id, &json!({}), true);
+    field_sweep(id);
     // 全部の号で、欄を 1 つずつ入れても落ちない
     let meta = call_json(json!({"op": "meta"}));
     let g = meta["garments"]
@@ -3566,6 +3567,90 @@ fn combos(id: &str) {
         .unwrap();
     for row in g["sizes"].as_array().unwrap() {
         combos_with(id, &row["values"], false);
+    }
+}
+
+/// 数の欄を 1 つずつ、既定の 0・0.5・1.5・2 倍（既定が 0 なら 5・30・100・−20 mm、数える欄は既定 −1・+1・+3）にして製図する。エラーならその欄か関わる欄の名前と理由、
+/// 製図できたら組み合わせのテストと同じ確かめ。
+fn field_sweep(id: &str) {
+    let meta = call_json(json!({"op": "meta"}));
+    let g = meta["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == id)
+        .unwrap();
+    let fields = g["fields"].as_array().unwrap();
+    for f in fields.iter().filter(|f| f["unit"] != "flag") {
+        let n = f["name"].as_str().unwrap();
+        let d = f["default"].as_f64().unwrap();
+        let tries: Vec<f64> = if f["unit"] != "mm" {
+            vec![d - 1.0, d + 1.0, d + 3.0]
+        } else if d == 0.0 {
+            vec![5.0, 30.0, 100.0, -20.0]
+        } else {
+            [0.0, 0.5, 1.5, 2.0].iter().map(|k| k * d).collect()
+        };
+        for v in tries {
+            check_case(
+                id,
+                fields,
+                &json!({n: v}),
+                &format!("{n}={v}"),
+                if id == "flare" { 1500.0 } else { 1100.0 },
+                v > d,
+            );
+        }
+    }
+}
+
+fn check_case(id: &str, fields: &[Value], vals: &Value, key: &str, width: f64, too_wide_ok: bool) {
+    let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    let d = call_json(json!({"op": "draft", "garment": id, "values": vals}));
+    if d["ok"] != true {
+        let f = d["field"].as_str().unwrap_or("");
+        assert!(names.contains(&f), "{id} {key}: field {f:?} {d}");
+        assert!(!d["reason"].as_str().unwrap_or("").is_empty(), "{id} {key}");
+        return;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for p in d["pieces"].as_array().unwrap() {
+        assert!(
+            seen.insert(p["name"].as_str().unwrap()),
+            "{id} {key}: dup {}",
+            p["name"]
+        );
+    }
+    let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+    assert_eq!(r["ok"], true, "{id} {key}: {r}");
+    assert_eq!(
+        r["parts"].as_array().unwrap().len(),
+        d["pieces"].as_array().unwrap().len(),
+        "{id} {key}"
+    );
+    let pts = |v: &Value| -> Vec<(f64, f64)> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+            .collect()
+    };
+    for p in r["parts"].as_array().unwrap() {
+        for k in ["cut", "stitch"] {
+            assert!(
+                !geom::self_intersects(&pts(&p[k])),
+                "{id} {key}: {k} of {} crosses itself",
+                p["name"]
+            );
+        }
+    }
+    let m = call_json(json!({"op": "marker", "fabric_width": width, "parts": r["parts"]}));
+    // 値を大きくしたときだけ、パーツが生地幅に入らないことがある（そのときは理由つきで断る）
+    if m["ok"] != true {
+        assert!(
+            too_wide_ok && m["reason"].as_str().unwrap_or("").contains("入りません"),
+            "{id} {key}: marker {m}"
+        );
     }
 }
 
