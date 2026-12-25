@@ -3,7 +3,7 @@
 //! 前と後ろの 2 枚の扇形とウエストベルト。各パーツの角度は全体の角度の半分。ウエスト半径
 //! r = (ウエスト + ゆとり) / 全体の角度（rad）、裾の半径 R = r + 丈。扇は中心線（二等分線）が縦になる向きで、
 //! 要は上、裾の最も低い点が y = 0。弧は端に寄せた通過点のスプラインで表す（自然スプラインは端で円から外れやすいため）。
-//! バイアスの伸びによる裾の下がりは扱わない。
+//! バイアスの伸びによる裾の下がりは `bias_drop`（地の目から 45° の向きで最大、仮の決め B-30）で裾を短くして見込む。
 
 use crate::expr::Expr;
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
@@ -20,6 +20,9 @@ pub struct FlareMeasurements {
     pub seam_allowance: f64,
     pub hem_allowance: f64,
     pub belt_width: f64,
+    /// バイアスの裾の下がり（mm、0 でなし）。半径の向き φ（各パーツの中心線 = 地の目から）の裾を
+    /// d·sin²(2φ) 短くする。fields() には入れない（ブラウザ版の欄）。
+    pub bias_drop: f64,
 }
 
 impl Default for FlareMeasurements {
@@ -32,6 +35,7 @@ impl Default for FlareMeasurements {
             seam_allowance: 10.0,
             hem_allowance: 15.0,
             belt_width: 30.0,
+            bias_drop: 0.0,
         }
     }
 }
@@ -91,6 +95,15 @@ pub fn validate_flare(m: &FlareMeasurements) -> Result<(), (String, String)> {
     if !(90.0..=360.0).contains(&m.sweep) {
         return Err(err("sweep", "広がりの角度は 90〜360° にしてください"));
     }
+    if !m.bias_drop.is_finite() || !(0.0..=BIAS_DROP_MAX).contains(&m.bias_drop) {
+        return Err(err("bias_drop", "裾の下がりは 0〜3 cm にしてください"));
+    }
+    if m.bias_drop > m.length / 10.0 {
+        return Err(err(
+            "bias_drop",
+            "裾の下がりはスカート丈の 1/10 以下にしてください",
+        ));
+    }
     if m.seam_allowance > m.hem_allowance {
         return Err(err(
             "seam_allowance",
@@ -122,6 +135,9 @@ pub fn warnings_flare(m: &FlareMeasurements) -> Vec<(String, String)> {
     out
 }
 
+/// 裾の下がりの上限（mm）。
+pub const BIAS_DROP_MAX: f64 = 30.0;
+
 /// 弧の通過点の割合（0〜1）。両端に寄せる（余弦の間隔）。
 pub const ARC_POINTS: usize = 17;
 
@@ -143,6 +159,8 @@ struct Fan {
     cx: f64,
     cy: f64,
     half: f64,
+    /// 裾の下がり（mm）
+    drop: f64,
 }
 
 impl Fan {
@@ -159,23 +177,33 @@ impl Fan {
             .collect()
     }
 
+    /// 向き phi の裾の半径（rh からバイアスの下がりを引く）。
+    fn hem_r(&self, rh: f64, phi: f64) -> f64 {
+        rh - self.drop * (2.0 * phi).sin().powi(2)
+    }
+
     /// 裾 → 右脇 → ウエスト → 左脇 の閉じた輪郭。
     fn outline(&self, role: Role, r: f64, rh: f64) -> Vec<Path> {
         let h = self.half;
         let path = |curve| Path { role, curve };
+        let hem = fractions()
+            .into_iter()
+            .map(|t| {
+                let phi = -h + 2.0 * h * t;
+                self.at(self.hem_r(rh, phi), phi)
+            })
+            .collect();
         vec![
-            path(Curve::Spline {
-                pts: self.arc(rh, -h, h),
-            }),
+            path(Curve::Spline { pts: hem }),
             path(Curve::Polyline {
-                pts: vec![self.at(rh, h), self.at(r, h)],
+                pts: vec![self.at(self.hem_r(rh, h), h), self.at(r, h)],
                 closed: false,
             }),
             path(Curve::Spline {
                 pts: self.arc(r, h, -h),
             }),
             path(Curve::Polyline {
-                pts: vec![self.at(r, -h), self.at(rh, -h)],
+                pts: vec![self.at(r, -h), self.at(self.hem_r(rh, -h), -h)],
                 closed: false,
             }),
         ]
@@ -197,6 +225,7 @@ pub fn flare_skirt(m: &FlareMeasurements) -> Result<Vec<Piece>, (String, String)
             cx: dx + side,
             cy: big,
             half,
+            drop: m.bias_drop,
         };
         let mut paths = fan.outline(Role::Stitch, r, big);
         // 縫い代の元線: 裾だけ (折り代 − 縫い代) 外へ

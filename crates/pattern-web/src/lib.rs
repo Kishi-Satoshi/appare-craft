@@ -307,6 +307,7 @@ fn flare_pocket_marks(
 ) {
     let mut m = FlareMeasurements::default();
     read_into(values, m.fields_mut());
+    read_into(values, [("bias_drop", &mut m.bias_drop)]);
     let Some(front) = pieces.iter_mut().find(|p| p.name == "FrontFlare") else {
         return;
     };
@@ -326,6 +327,8 @@ fn flare_pocket_marks(
     let rho = r + 120.0;
     // 裾から 30 mm（下の角で測る）、脇の縫い目から 15 mm（口の角から脇の線までの距離）は空ける
     let to_side = rho * (half / 2.0).sin() - w / 2.0 * (half / 2.0).cos();
+    // 裾はバイアスの下がりの分だけ短い（ポケットの向き half/2 で）
+    let big = big - m.bias_drop * half.sin().powi(2);
     if (rho + h).hypot(w / 2.0) > big - 30.0 || to_side < 15.0 {
         warns.push(fail(
             "pocket_width",
@@ -2164,7 +2167,17 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             }
         }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
-        "flare" => f.extend(fields_json(&FlareMeasurements::default().fields(), "body")),
+        "flare" => {
+            f.extend(fields_json(&FlareMeasurements::default().fields(), "body"));
+            f.extend(fields_json(
+                &[(
+                    "bias_drop",
+                    0.0,
+                    "裾の下がり（バイアス、0 でなし。半円・円形で 1〜2 cm くらい）",
+                )],
+                "style",
+            ));
+        }
         "gather" => f.extend(fields_json(&GatherMeasurements::default().fields(), "body")),
         "pleat" => f.extend(fields_json(&PleatMeasurements::default().fields(), "body")),
         "tee" => {
@@ -3065,6 +3078,7 @@ fn draft(v: &Value) -> Res {
         "flare" => {
             let mut m = FlareMeasurements::default();
             read_into(values, m.fields_mut());
+            read_into(values, [("bias_drop", &mut m.bias_drop)]);
             let mut ps = flare_skirt(&m)?;
             let mut lining = 0.0;
             read_into(values, [("lining", &mut lining)]);
@@ -3078,6 +3092,8 @@ fn draft(v: &Value) -> Res {
                 }
                 let mut lm = m.clone();
                 lm.length -= LINING_RAISE;
+                // 裾の下がりは表と同じ（丈の 1/10 の確かめは表で済んでいる）
+                lm.bias_drop = lm.bias_drop.min(lm.length / 10.0);
                 let mut ls: Vec<Piece> = flare_skirt(&lm)?.into_iter().take(2).collect();
                 for (l, (name, ja)) in ls.iter_mut().zip([
                     ("FrontFlareLining", "前裏地"),

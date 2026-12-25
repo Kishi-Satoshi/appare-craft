@@ -3803,6 +3803,7 @@ fn check_case(id: &str, fields: &[Value], vals: &Value, key: &str, width: f64, t
 fn combos_with(id: &str, base: &Value, pairs: bool) {
     let tab: std::collections::BTreeMap<&str, f64> = [
         ("pocket_width", 140.0),
+        ("bias_drop", 20.0),
         ("yoke_depth", 80.0),
         ("slit_length", 150.0),
         ("side_slit", 150.0),
@@ -6310,4 +6311,36 @@ fn front_pocket_fits_kids() {
     if let Some(r) = warn(&d) {
         assert!(r.contains("幅か深さを小さく"), "{r}");
     }
+}
+
+#[test]
+fn flare_bias_drop_with_lining_and_pockets() {
+    for sweep in [90.0, 180.0, 270.0, 360.0] {
+        for extra in [
+            json!({}),
+            json!({"lining": 1}),
+            json!({"seam_pocket": 1}),
+            json!({"pocket_width": 140.0}),
+            json!({"lining": 1, "length": 300.0}),
+        ] {
+            let mut v = json!({"sweep": sweep, "bias_drop": 30.0});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let d = call_json(json!({"op": "draft", "garment": "flare", "values": v}));
+            assert_eq!(d["ok"], true, "{sweep} {extra} {d}");
+            assert_eq!(
+                d["warnings"].as_array().map(|w| w.len()),
+                Some(0),
+                "{sweep} {extra} {}",
+                d["warnings"]
+            );
+        }
+    }
+    // 丈の 1/10 を超える下がりは欄の名前つきで製図できない
+    let d = call_json(
+        json!({"op": "draft", "garment": "flare", "values": {"bias_drop": 25.0, "length": 240.0}}),
+    );
+    assert_eq!(d["ok"], false);
+    assert_eq!(d["field"], "bias_drop");
 }
