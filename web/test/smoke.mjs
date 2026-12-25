@@ -342,6 +342,9 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(400);
   await p.check("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(400);
   check(await p.evaluate(() => ["FrontLining", "SeamPocketBag", "Tie"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "巻きスカートに裏地と脇ポケット");
+  await p.fill("#f-yoke_depth", "6"); await p.dispatchEvent("#f-yoke_depth", "change"); await p.waitForTimeout(400);
+  check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "FrontYoke")) && (await p.textContent("#perr")).trim() === "", "巻きスカートにヨーク");
+  await p.fill("#f-yoke_depth", "0"); await p.dispatchEvent("#f-yoke_depth", "change"); await p.waitForTimeout(300);
   await p.uncheck("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(300);
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
   await p.fill("#f-wrap_overlap", "0"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(300);
