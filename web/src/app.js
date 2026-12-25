@@ -405,6 +405,20 @@ function sleevePreset(kind) {
   if (redraft()) msg(`${SLEEVE_PRESETS.find((p) => p[0] === kind)[1]}にしました（袖丈 ${cm1(r5(len))} cm、${note}）。元に戻すで戻せます。`);
 }
 
+// ---- スカート丈の型（ウエストからの丈。9 号を目安にした固定値、号では変えない） ----
+const SKIRT_PRESETS = [["mini", "ミニ", 450], ["knee", "ひざ丈", 600], ["midi", "ミディ", 750], ["long", "ロング", 900]];
+const skirtLenField = (g) => (g.id === "dress" ? "skirt_length" : ["tight", "aline", "flare", "gather"].includes(g.id) ? "length" : null);
+function skirtPreset(kind) {
+  const g = G(), name = skirtLenField(g), f = name && g.fields.find((x) => x.name === name);
+  const p = SKIRT_PRESETS.find((q) => q[0] === kind);
+  if (!f || !p) return;
+  snapshot();
+  $(`f-${name}`).value = p[2] / per(f);
+  const slit = $("f-slit_length");
+  const hint = g.id === "tight" && p[2] >= 750 && slit && !(parseFloat(slit.value) > 0) ? "歩きやすいように後ろスリットを付けるとよいです。" : "";
+  if (redraft()) msg(`${p[1]}にしました（スカート丈 ${cm1(p[2])} cm）。元に戻すで戻せます。${hint}`);
+}
+
 // ---- パンツ丈・裾幅の型（フル・クロップド・ワイド） ----
 const PANTS_PRESETS = [["full", "フル"], ["crop", "クロップド"], ["wide", "ワイド"]];
 function pantsPreset(kind) {
@@ -444,6 +458,7 @@ function patternPane() {
       if (grp === "body" && g.id === "pants") h += `<div class="presets" role="group" aria-label="パンツの型">${PANTS_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-ppreset="${k}">${ja}</button>`).join("")}</div>`;
       if (grp === "sleeve") h += `<div class="presets" role="group" aria-label="袖丈の型">${SLEEVE_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-preset="${k}">${ja}</button>`).join("")}</div>`;
     }
+    if (f.name === skirtLenField(g)) h += `<div class="presets" role="group" aria-label="スカート丈の型">${SKIRT_PRESETS.map(([k, ja]) => `<button type="button" class="btn" data-lpreset="${k}">${ja}</button>`).join("")}</div>`;
     const v = vals[f.name] != null && Number.isFinite(vals[f.name]) ? vals[f.name] : f.default;
     if (f.unit === "flag") { h += `<label class="chk"><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="checkbox" ${v >= 0.5 ? "checked" : ""}>${esc(f.ja)}</label>`; continue; }
     const u = f.unit && f.unit !== "mm" ? `（${unitJa(f)}）` : "";
@@ -1066,6 +1081,7 @@ $("size").addEventListener("change", () => { state.size[state.garment] = $("size
 $("fields").addEventListener("click", (e) => {
   const b = e.target.closest("[data-preset]"); if (b) sleevePreset(b.dataset.preset);
   const pb = e.target.closest("[data-ppreset]"); if (pb) pantsPreset(pb.dataset.ppreset);
+  const lb = e.target.closest("[data-lpreset]"); if (lb) skirtPreset(lb.dataset.lpreset);
 });
 $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
