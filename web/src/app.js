@@ -143,6 +143,7 @@ const UNUSED = [
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
   ["wrap_overlap", (v) => v !== 0, ["belt_loops"], "巻きスカートにはベルト通しを付けません"],
+  ["elastic_waist", (v) => v >= 0.5, ["belt_loops"], "ゴム入りウエストにはベルト通しを付けません"],
 ];
 // 今の値で使われない欄と理由（元の欄が今のアイテムにあるものだけ）
 function unusedOf(vals) {

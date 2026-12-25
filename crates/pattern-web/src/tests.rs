@@ -3287,3 +3287,40 @@ fn skirt_belt_loops() {
     );
     assert_eq!(r["field"], "belt_loops");
 }
+
+#[test]
+fn even_skirt_belt_loops() {
+    for g in ["flare", "gather", "pleat"] {
+        for extra in [json!({}), json!({"lining": 1}), json!({"seam_pocket": 1})] {
+            if g == "gather" && extra.get("seam_pocket").is_some() {
+                continue;
+            }
+            let mut v = json!({"belt_loops": 1});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let r = call_json(json!({"op": "draft", "garment": g, "values": v}));
+            assert_eq!(r["ok"], true, "{g} {extra} {r}");
+            let ps = r["pieces"].as_array().unwrap();
+            assert_eq!(
+                ps.iter().filter(|p| p["name"] == "BeltLoop").count(),
+                1,
+                "{g}"
+            );
+            let wb = ps.iter().find(|p| p["name"] == "Waistband").unwrap();
+            assert_eq!(
+                wb["paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|q| q["role"] == "Dart")
+                    .count(),
+                5
+            );
+        }
+    }
+    let r = call_json(
+        json!({"op": "draft", "garment": "gather", "values": {"belt_loops": 1, "elastic_waist": 1}}),
+    );
+    assert_eq!(r["field"], "belt_loops");
+}
