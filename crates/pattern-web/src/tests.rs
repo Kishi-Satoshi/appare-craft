@@ -1842,3 +1842,20 @@ fn back_pocket_flap() {
     let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"pocket_flap": 1.0}}));
     assert_eq!(e["field"], "pocket_flap");
 }
+
+#[test]
+fn skirt_lining() {
+    for g in ["tight", "aline"] {
+        let d = call_json(json!({"op": "draft", "garment": g, "values": {"lining": 1.0}}));
+        assert!(d.get("field").is_none(), "{d}");
+        let ps = d["pieces"].as_array().unwrap();
+        for n in ["FrontLining", "BackLining"] {
+            assert!(ps.iter().any(|p| p["name"] == n), "{g} {n}");
+        }
+    }
+    let e = call_json(
+        json!({"op": "draft", "garment": "tight", "values": {"lining": 1.0, "slit_length": 150.0}}),
+    );
+    assert_eq!(e["field"], "lining");
+    assert_eq!(pattern_core::marker::cut_counts("BackLining"), (2, true));
+}

@@ -225,6 +225,13 @@ await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeo
 await p.check("#f-back_pocket"); await p.waitForTimeout(300); await p.check("#f-pocket_flap"); await p.waitForTimeout(400);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketFlap")), "後ろポケットのフラップ");
 await p.uncheck("#f-pocket_flap"); await p.waitForTimeout(300); await p.uncheck("#f-back_pocket"); await p.waitForTimeout(300);
+await showPat(); await p.selectOption("#garment", "aline"); await p.waitForTimeout(300);
+await p.check("#f-lining"); await p.waitForTimeout(400);
+check(await st(() => {
+  const g = __cad.state.geo.parts, lo = (n) => Math.min(...g.find((q) => q.name === n).stitch.map((q) => q[1]));
+  return Math.abs(lo("FrontLining") - lo("FrontSkirt") - 25) < 0.5;
+}), "スカートの裏地（裾 2.5 cm 上）");
+await p.uncheck("#f-lining"); await p.waitForTimeout(300);
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
