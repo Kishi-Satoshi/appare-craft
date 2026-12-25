@@ -237,6 +237,27 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(await p.inputValue("#f-sleeve_length") === "20", "婦人に戻すと袖丈も既定に", await p.inputValue("#f-sleeve_length"));
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
 }
+// 仕上がりのイメージ
+{
+  const r = await st(() => {
+    const out = {}, meta = __cad.call({ op: "meta" }).garments;
+    const dv = (id) => Object.fromEntries(meta.find((g) => g.id === id).fields.map((f) => [f.name, f.default]));
+    const nums = (si) => (si.body.concat(si.garm, si.line).join(" ").match(/-?[\d.]+|NaN|Infinity/g) || []);
+    out.finite = meta.every((g) => nums(__cad.silhouette(g.id, dv(g.id))).every((x) => Number.isFinite(+x)) && __cad.silhouette(g.id, dv(g.id)).garm.length > 0);
+    out.hem = __cad.silhouette("tight", { ...dv("tight"), length: 700 }).hemY < __cad.silhouette("tight", dv("tight")).hemY;
+    const d = dv("dress");
+    out.sleeveless = __cad.silhouette("dress", { ...d, dress_sleeveless: 1 }).garm.length === __cad.silhouette("dress", d).garm.length - 2;
+    out.hood = __cad.silhouette("tee", { ...dv("tee"), hood: 1 }).line.length === __cad.silhouette("tee", dv("tee")).line.length + 1;
+    out.legs = __cad.silhouette("pants", dv("pants")).garm.length === 2;
+    const fl = __cad.silhouette("flare", { ...dv("flare"), sweep: 360 });
+    out.cap = fl.bounds && Math.max(...(fl.garm[0].match(/-?[\d.]+/g).map(Number).filter((_, i) => i % 2 === 0))) < 700;
+    return out;
+  });
+  check(Object.values(r).every(Boolean), "仕上がりのイメージ", JSON.stringify(r));
+  await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
+  check(await p.isVisible("#silbox svg[role=img]") && (await p.textContent("#silbox title")) === "仕上がりのイメージ", "プロパティにイメージの図");
+  await showPat();
+}
 // 共有コード
 {
   await p.selectOption("#garment", "aline"); await p.waitForTimeout(300);

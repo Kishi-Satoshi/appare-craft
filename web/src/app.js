@@ -1001,6 +1001,116 @@ function grainHeads(g) {
   for (const [q, sg] of [[z, 1], [a, -1]]) for (const w of [0.45, -0.45]) out.push([q, [q[0] - sg * ux * k + uy * k * w, q[1] - sg * uy * k - ux * k * w]]);
   return out;
 }
+// ---- 仕上がりのイメージ（正面の模式図、欄の値から作る目安。仮の決め） ----
+// 座標は mm、ウエストが y = 0、上が +y。右半分の点を作って左右に写す。
+function silhouette(id, v) {
+  const n = (k, d) => (Number.isFinite(v[k]) ? v[k] : d);
+  const bl = n("back_length", 380), sc = bl / 380, WH = 1000 * sc;
+  const fw = (c) => (c * 1.15) / Math.PI / 2; // 周りの寸法 → 正面の半分の幅
+  const bust = n("bust", 830 * sc), waist = n("waist", 640 * sc), hip = n("hip", 910 * sc);
+  const neck = n("neck", 370 * sc), sw = n("shoulder_width", 380 * sc), hd = n("hip_depth", 200 * sc);
+  const NY = bl + 10 * sc, SY = bl - 45 * sc, AY = bl - bust / 6 - 70 * sc;
+  const nw = neck / 5 + 12;
+  const mir = (pts) => pts.concat(pts.slice().reverse().map(([x, y]) => [-x, y]));
+  const D = (pts, close = true) => pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + (-p[1]).toFixed(1)).join("") + (close ? "Z" : "");
+  const body = [], garm = [], line = [], notes = [];
+  // 人台
+  const crotch = -n("crotch_depth", 260 * sc);
+  body.push(D(mir([[nw - 8, NY], [sw / 2, SY], [fw(bust) * 0.95, AY], [fw(bust), AY - 40 * sc], [fw(waist), 0], [fw(hip), -hd], [fw(hip) * 0.92, crotch], [fw(hip) * 0.55, -0.55 * WH], [fw(hip) * 0.42, -WH], [12 * sc, -WH], [16 * sc, -0.55 * WH], [10 * sc, crotch - 20 * sc]])));
+  const hc = [0, NY + 140 * sc];
+  body.push(`M${-75 * sc} ${(-hc[1]).toFixed(1)}a${75 * sc} ${105 * sc} 0 1 0 ${150 * sc} 0a${75 * sc} ${105 * sc} 0 1 0 ${-150 * sc} 0Z`);
+  const armDir = [Math.sin(0.21), -Math.cos(0.21)];
+  for (const s of [1, -1]) body.push(D([[s * sw / 2, SY], [s * (sw / 2 + armDir[0] * 560 * sc), SY + armDir[1] * 560 * sc], [s * (sw / 2 + armDir[0] * 560 * sc - 60 * sc), SY + armDir[1] * 560 * sc], [s * fw(bust) * 0.95, AY]], false));
+  const top = ["bodice", "bodice_sleeve", "bodice_sleeve_collar", "bodice_sleeve_flat", "bodice_sleeve_shirt", "dress", "tee"].includes(id);
+  const skirtLike = ["tight", "aline", "flare", "gather", "pleat"].includes(id);
+  let hemY = 0;
+  const wx0 = fw(waist + n("waist_ease", 10));
+  // スカート（ワンピースのスカートも）: 裾の正面の幅は、ウエストの幅 + 丈 × tan 35° を上限にする
+  const skirt = (len, H, hipC, tiers) => {
+    const cap = wx0 + len * Math.tan((35 * Math.PI) / 180);
+    const hx = Math.min(fw(H), cap), hy = -len;
+    const pts = [[0, 0], [wx0, 0]];
+    if (hipC && hd < len) pts.push([Math.max(fw(hipC), wx0 + (hx - wx0) * (hd / len)), -hd]);
+    pts.push([hx, hy], [0, hy]);
+    garm.push(D(mir(pts.slice(1, -1))));
+    for (let k = 1; k < (tiers || 1); k++) { const y = -len * k / tiers, x = wx0 + (hx - wx0) * (k / tiers); line.push(D([[-x, y], [x, y]], false)); }
+    notes.push(`丈 ${(len / 10).toFixed(1)} cm`, `裾まわり ${(H / 10).toFixed(0)} cm`);
+    hemY = Math.min(hemY, hy);
+  };
+  if (top) {
+    const tee = id === "tee";
+    const ease = n("bust_ease", 100), chest = fw(bust + ease);
+    const nwG = nw + n("neck_wide", 0) + n("neck_widen", 0);
+    let cd = neck / 5 + 20 + n("neck_drop", 0);
+    if (n("neck_v", 0) > 0) cd = Math.max(cd, n("neck_v", 0));
+    if (n("neck_square", 0) > 0) cd += n("neck_square", 0);
+    const sx = sw / 2 - n("shoulder_narrow", 0);
+    const below = tee ? n("below_waist", 220) : id === "dress" ? 0 : n("below_waist", 0);
+    const wx = tee ? Math.max(chest - 10, fw(hip + n("hip_ease", 20)) * 0.97) : fw(waist + n("waist_ease", 30));
+    const pts = [[0, NY - cd]];
+    if (n("neck_square", 0) > 0) pts.push([nwG, NY - cd]);
+    else if (!(n("neck_v", 0) > 0)) pts.push([nwG * 0.55, NY - cd * 0.88], [nwG * 0.88, NY - cd * 0.5]); // 丸首は曲線に近づける
+    pts.push([nwG, NY], [sx, SY], [chest + 5, AY], [wx, 0]);
+    if (below > 0) {
+      const hx = fw(hip + n("hip_ease", 60));
+      if (below > hd) pts.push([hx, -hd], [hx, -below]); else pts.push([wx + (hx - wx) * (below / hd), -below]);
+      hemY = -below;
+    } else if (n("peplum", 0) > 0 && id !== "dress") {
+      const p = n("peplum", 0); pts.push([wx + p * Math.min(1, n("peplum_sweep", 180) / 180) * 0.8, -p]); hemY = -p;
+    }
+    pts.push([0, pts[pts.length - 1][1]]);
+    garm.push(D(mir(pts.slice(0, -1))));
+    if (n("front_extension", 0) > 0) for (let k = 0; k < n("buttons", 5); k++) { const y = NY - cd - 25 - k * ((NY - cd - 25 - hemY - 40) / Math.max(1, n("buttons", 5) - 1)); line.push(`M-4 ${(-y).toFixed(1)}h8`); }
+    notes.push(`着丈（首の横から）${((NY - hemY) / 10).toFixed(1)} cm`, `胸まわりのゆとり ${(ease / 10).toFixed(1)} cm`);
+    // 袖
+    const sl = n("sleeve_length", 0);
+    if (sl > 0 && !(n("dress_sleeveless", 0) >= 0.5)) {
+      const L = sl + n("cuff_height", 0);
+      let cw = n("cuff_width", 240) / 2 + 2 * n("sleeve_flare", 0);
+      // 袖を下ろす角度: 12° から、袖口の内側が体の脇より外に来るまで開く（短い袖は横へ張り出す）
+      let a = 0.21, d, o, out, inn;
+      for (; ; a += 0.05) {
+        d = [Math.sin(a), -Math.cos(a)]; o = [Math.cos(a), Math.sin(a)];
+        out = [sx + d[0] * L + o[0] * 10, SY + d[1] * L];
+        inn = [out[0] - o[0] * cw, out[1] - o[1] * cw];
+        if (inn[0] >= chest + 5 || a > 1.2) break;
+      }
+      const raglan = tee && n("raglan", 0) >= 0.5;
+      const start = raglan ? [nwG + 10, NY - 5] : [sx, SY];
+      const pts2 = [start, ...(n("puff_sleeve", 0) >= 0.5 ? [[sx + n("puff_amount", 30) * 0.6, SY - 20]] : []), out, inn, [chest + 5, AY]];
+      for (const s of [1, -1]) garm.push(D(pts2.map(([x, y]) => [s * x, y])));
+      if (n("cuff_height", 0) > 0) for (const s of [1, -1]) { const t = n("cuff_height", 0) / L; line.push(D([[s * (out[0] - d[0] * L * t), out[1] - d[1] * L * t], [s * (inn[0] - d[0] * L * t), inn[1] - d[1] * L * t]], false)); }
+      notes.push(`袖丈 ${(sl / 10).toFixed(1)} cm`);
+    }
+    // 衿・フード
+    const stand = n("collar_height", 0) || n("stand_height", 0);
+    if (stand > 0) garm.push(D([[-nwG, NY], [-nwG + 6, NY + stand], [nwG - 6, NY + stand], [nwG, NY], [0, NY - cd]]));
+    if (n("shirt_collar_width", 0) > 0 && id === "bodice_sleeve_shirt") for (const s of [1, -1]) garm.push(D([[s * 2, NY - cd + 10], [s * (nwG + 5), NY + stand], [s * (nwG + 25), NY - n("point_length", 70) * 0.6]]));
+    if (n("flat_collar_width", 0) > 0 && id === "bodice_sleeve_flat") { const w = n("flat_collar_width", 60); garm.push(D(mir([[0, NY - cd], [nwG + w * 0.9, NY - w * 0.3], [nwG + w * 0.6, NY + 5]]))); }
+    if (tee && n("hood", 0) >= 0.5) { const r = 95 * sc, ry = n("hood_height", 350) * 0.5; line.push(`M${-nwG} ${(-NY).toFixed(1)}C${-r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${-r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} 0 ${(-NY - ry * 1.45).toFixed(1)}C${r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} ${r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${nwG} ${(-NY).toFixed(1)}`); }
+    if (id === "dress") skirt(n("skirt_length", 600), (waist + n("waist_ease", 30)) * n("skirt_gather", 1.8) + 4 * n("skirt_flare", 0), null, 1);
+  } else if (skirtLike) {
+    const len = n("length", 600), he = hip + n("hip_ease", 40);
+    const H = id === "tight" ? he : id === "aline" ? he + 4 * n("flare", 40) : id === "flare" ? waist + n("waist_ease", 10) + 2 * Math.PI * len * n("sweep", 180) / 360 : id === "gather" ? (waist + n("waist_ease", 10)) * n("gather", 1.8) * Math.pow(n("tier_gather", 1.5), n("tiers", 1) - 1) : he;
+    skirt(len, H, ["tight", "aline", "pleat"].includes(id) ? he : null, id === "gather" ? n("tiers", 1) : 1);
+  } else if (id === "pants") {
+    const len = n("length", 950), hx = fw(hip + n("hip_ease", 60)), cy = -(n("crotch_depth", 260) + n("crotch_ease", 15));
+    const hw = fw(n("hem_width", 400)), x0 = Math.max(hx / 2 + 8, hw + 14);
+    const leg = [[0, 0], [wx0, 0], [hx, -Math.min(hd, -cy)], [x0 + hw, -len], [Math.max(4, x0 - hw), -len], [4, cy]];
+    for (const s of [1, -1]) garm.push(D(leg.map(([x, y]) => [s * x, y])));
+    hemY = -len;
+    notes.push(`丈 ${(len / 10).toFixed(1)} cm`, `裾まわり（片脚）${(n("hem_width", 400) / 10).toFixed(0)} cm`);
+  }
+  return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + 120 * sc, bottom: WH + 20 } };
+}
+function silhouetteSvg(id, v, ja) {
+  const s = silhouette(id, v), b = s.bounds, W = 2 * b.x, H = b.top + b.bottom;
+  const desc = `${ja}の正面のシルエット（目安）。${s.notes.join("、")}`;
+  return `<svg class="sil" role="img" aria-labelledby="silt sild" viewBox="${(-b.x).toFixed(0)} ${(-b.top).toFixed(0)} ${W.toFixed(0)} ${H.toFixed(0)}"><title id="silt">仕上がりのイメージ</title><desc id="sild">${esc(desc)}</desc>` +
+    s.body.map((d) => `<path d="${d}" fill="none" stroke="var(--mute)" stroke-width="${(W / 400).toFixed(2)}" stroke-dasharray="${(W / 120).toFixed(1)} ${(W / 200).toFixed(1)}"/>`).join("") +
+    s.garm.map((d) => `<path class="silg" d="${d}" fill="color-mix(in srgb, var(--blue) 22%, transparent)" stroke="var(--ink)" stroke-width="${(W / 250).toFixed(2)}" stroke-linejoin="round"/>`).join("") +
+    s.line.map((d) => `<path d="${d}" fill="none" stroke="var(--ink)" stroke-width="${(W / 300).toFixed(2)}"/>`).join("") + `</svg>`;
+}
 function propPane() {
   const el = $("tab-prop");
   const g = state.geo, sel = state.sel;
@@ -1072,6 +1182,11 @@ function propPane() {
     }
   } else {
     h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
+    {
+      const sv = toSend(state.values[state.garment] || {}), si = silhouette(state.garment, sv);
+      const edited = Object.keys(state.edits).some((k) => k.startsWith(state.garment + "|"));
+      h += `<details id="silbox" class="sew"${state.silOpen !== false ? " open" : ""}><summary>仕上がりのイメージ（目安）</summary>${silhouetteSvg(state.garment, sv, G().ja)}<p class="hint">${esc(si.notes.join("・"))}。欄の値から作った正面の模式図で、型紙の形そのものではありません${edited ? "（点の編集は反映しません）" : ""}。</p></details>`;
+    }
     h += cutList(g.parts);
     const sw = sewSteps(g.parts, state.garment, state.values[state.garment] || {});
     h += `<details id="sewsteps" class="sew"${state.sewOpen ? " open" : ""}><summary>縫う順番（あらまし）</summary><ol>${sw.map((t) => `<li>${esc(t)}</li>`).join("")}</ol><p class="hint">一般的な順番の目安で、仮の決めです。作り方メモにも入ります。</p></details>`;
@@ -1085,6 +1200,7 @@ function propPane() {
   if (state.grade && state.grades) h += `<button class="tb" id="nestpdf" style="border-color:var(--line);margin-top:8px">ネスト図（全サイズ）を PDF で保存</button>`;
   el.innerHTML = h;
   if ($("sewsteps")) $("sewsteps").addEventListener("toggle", (e) => { state.sewOpen = e.target.open; });
+  if ($("silbox")) $("silbox").addEventListener("toggle", (e) => { state.silOpen = e.target.open; });
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   if ($("seamv")) $("seamv").addEventListener("change", () => {
     const v = parseFloat($("seamv").value);
@@ -2122,5 +2238,5 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, silhouette, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
