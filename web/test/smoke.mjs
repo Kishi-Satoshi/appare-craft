@@ -401,6 +401,21 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(await st(() => __cad.figHeight("pleat")) === 1000 && await st(() => __cad.figHeight("tight")) === undefined, "子どもの号のイメージは身長 100 cm の体つき");
   check(pv.length === 350 && pv.pleats === 6 && pv.lining === 1 && !(await p.textContent("#perr")), "子どものスカートに見本: 丈・ひだは子どもの号の値", pv);
   await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  // 子どもの号からウエストを直して自分の寸法にしても、子どもとして扱う（元の号を覚える）
+  await p.evaluate(() => { let d = document.getElementById("f-waist").closest("details"); while (d) { d.open = true; d = d.parentElement.closest("details"); } });
+  await p.fill("#f-waist", "50"); await p.press("#f-waist", "Enter"); await p.waitForTimeout(400);
+  check(await p.inputValue("#size") === "custom" && await st(() => __cad.figHeight("pleat")) === 1000, "子どもの号から直した自分の寸法も子どもの体つき");
+  // 自分の寸法（子ども）で見本を 2 回当てても同じ値、直したウエストは残る。元に戻しても子どものまま
+  await p.click('[data-style="15"]'); await p.waitForTimeout(500);
+  const c1 = await st(() => JSON.stringify(__cad.state.values.pleat));
+  await p.click('[data-style="15"]'); await p.waitForTimeout(500);
+  const c2 = await st(() => JSON.stringify(__cad.state.values.pleat));
+  const cv = JSON.parse(c2);
+  check(c1 === c2 && cv.waist === 500 && cv.length === 350 && cv.pleats === 6, "自分の寸法（子ども）で見本を当て直しても同じ", c2);
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  check(await st(() => __cad.figHeight("pleat")) === 1000, "元に戻しても子どもの体つきのまま");
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  check(!(await st(() => __cad.state.values.pleat.lining)), "見本の前まで戻す");
   await p.selectOption("#size", "9"); await p.waitForTimeout(400);
 }
 // 印刷の紙
