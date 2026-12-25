@@ -538,7 +538,7 @@ const STYLE_PRESETS = [
   ["ノースリーブワンピース", "dress", { dress_sleeveless: 1, skirt_flare: 100, seam_pocket: 1, sash: 1 }, "裾が広がるスカート・脇ポケット・共布ベルト"],
   ["ジーンズ風パンツ", "pants", { front_fly: 1, back_yoke: 80, back_pocket: 1, seam_pocket: 1, belt_loops: 1 }, "前あき・後ろヨーク・後ろポケット・ベルト通し"],
   ["ジョガーパンツ", "pants", { elastic_waist: 1, hem_elastic: 1, hem_width: 340, side_pocket: 1 }, "ゴムのウエスト・裾ゴム・脇ポケット"],
-  ["フレアスカート", "flare", { seam_pocket: 1, belt_loops: 1 }, "半円のフレア・脇ポケット・ベルト通し"],
+  ["フレアスカート", "flare", { sweep: 150, seam_pocket: 1, belt_loops: 1 }, "ゆるやかなフレア（150 度、110 cm 幅の生地に入る）・脇ポケット・ベルト通し"],
   ["タイトスカート（裏地つき）", "tight", { slit_length: 150, lining: 1 }, "後ろスリット 15 cm・裏地"],
 ];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す

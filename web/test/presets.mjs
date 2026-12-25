@@ -1,0 +1,63 @@
+// 完成形のプリセットごとに、出力を通しで確かめる（PDF・DXF・SVG・メモ・用尺・グレーディング・ネスト図）
+import { createRequire } from "node:module";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+const tmp = mkdtempSync(join(tmpdir(), "cadp-"));
+let failed = 0;
+const check = (ok, what, info) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${!ok && info ? " (" + info + ")" : ""}`); if (!ok) failed++; };
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1366, height: 820 }, acceptDownloads: true });
+const p = await ctx.newPage();
+const errs = [];
+p.on("pageerror", (e) => errs.push(e.message));
+p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
+await p.goto(new URL("../dist/index.html", import.meta.url).href);
+await p.waitForTimeout(1500);
+const dl = async (sel, name) => {
+  const [d] = await Promise.all([p.waitForEvent("download", { timeout: 8000 }), p.click(sel)]);
+  const f = join(tmp, name); await d.saveAs(f); return readFileSync(f);
+};
+const n = await p.evaluate(() => __cad.STYLE_PRESETS.length);
+check(n === 8, "完成形は 8 つ", n);
+for (let i = 0; i < n; i++) {
+  const name = await p.evaluate((i) => __cad.STYLE_PRESETS[i][0], i);
+  await p.click("[data-tab=pat]");
+  await p.click(`[data-style="${i}"]`); await p.waitForTimeout(400);
+  const perr = (await p.textContent("#perr")).trim();
+  check(perr === "", `${name}: 製図（警告なし）`, perr);
+  const parts = await p.evaluate(() => __cad.state.geo.parts.map((q) => q.name));
+  const pdf = await dl("text=PDF（実寸）", `p${i}.pdf`);
+  check(pdf.length > 2000 && pdf.slice(0, 5).toString() === "%PDF-", `${name}: PDF`, pdf.length);
+  const dxf = (await dl("text=DXF", `p${i}.dxf`)).toString();
+  // パーツごとに「CUT n」の文字が 1 つ（DXF のパーツ名は英字のラベル）
+  const cuts = (dxf.match(/^CUT \d/gm) || []).length;
+  check(dxf.includes("STITCH") && dxf.includes("EOF") && cuts === parts.length, `${name}: DXF（全パーツ）`, `${cuts} / ${parts.length}`);
+  const svg = (await dl("#svgsave", `p${i}.svg`)).toString();
+  check(svg.startsWith("<svg") || svg.includes("<svg"), `${name}: SVG`);
+  check(!/NaN|undefined|Infinity/.test(svg), `${name}: SVG に NaN なし`);
+  // 用尺（表地と、裏地があれば裏地・接着芯）
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
+  const mk = (await p.textContent("#mkres")).trim();
+  const st = await p.evaluate(() => __cad.state.marker);
+  check(st && !st.error && /\d+(\.\d+)?\s*m/.test(mk) && !(st.fusible && st.fusible.error), `${name}: 用尺（表地・接着芯）`, mk.slice(0, 120));
+  if (parts.some((q) => q.endsWith("Lining"))) check(/裏地の用尺/.test(mk) && st.lining && !st.lining.error, `${name}: 裏地の用尺`, mk.slice(0, 160));
+  // メモ
+  const memo = (await dl("#specsave", `p${i}.html`)).toString();
+  check(memo.includes("縫う順番") && !/NaN|undefined|Infinity/.test(memo), `${name}: メモ`, (memo.match(/.{0,40}(NaN|undefined).{0,40}/) || [""])[0]);
+  // グレーディングとネスト図
+  await p.click("#grade"); await p.waitForTimeout(800);
+  const gr = await p.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`));
+  check(gr.length === 6 && gr.every((x) => x.endsWith(":ok")), `${name}: グレーディング`, gr.join(" "));
+  await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
+  if (await p.$("#nestpdf")) {
+    const nest = await dl("#nestpdf", `n${i}.pdf`);
+    check(nest.length > 2000, `${name}: ネスト図 PDF`);
+  } else check(false, `${name}: ネスト図のボタン`);
+  await p.click("#grade"); await p.waitForTimeout(300);
+}
+check(errs.length === 0, `コンソールエラーなし`, errs.join(" / "));
+await b.close();
+process.exit(failed ? 1 : 0);
