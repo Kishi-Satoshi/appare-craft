@@ -3452,3 +3452,55 @@ fn pants_hem_slit() {
         assert_eq!(r["field"], f, "{v}");
     }
 }
+
+#[test]
+fn skirt_side_slit() {
+    let notches = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .map(|p| {
+                p["paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|q| q["role"] == "Notch")
+                    .count()
+            })
+    };
+    for g in ["tight", "aline"] {
+        for extra in [
+            json!({}),
+            json!({"lining": 1}),
+            json!({"yoke_depth": 80.0, "lining": 1}),
+            json!({"slit_length": 150.0, "lining": 1}),
+            json!({"seam_pocket": 1}),
+            json!({"wrap_overlap": 150.0}),
+            json!({"flare": 105.0}),
+        ] {
+            if g == "tight" && (extra.get("wrap_overlap").is_some() || extra.get("flare").is_some())
+            {
+                continue;
+            }
+            let base = call_json(json!({"op": "draft", "garment": g, "values": extra.clone()}));
+            assert_eq!(base["ok"], true, "{g} {extra} {base}");
+            let mut v = extra.clone();
+            v["side_slit"] = json!(150.0);
+            let r = call_json(json!({"op": "draft", "garment": g, "values": v}));
+            assert_eq!(r["ok"], true, "{g} {extra} {r}");
+            for n in ["FrontSkirt", "BackSkirt", "FrontLining", "BackLining"] {
+                if let Some(c) = notches(&base, n) {
+                    assert_eq!(notches(&r, n).unwrap(), c + 1, "{g} {extra} {n}");
+                }
+            }
+        }
+    }
+    let r = call_json(json!({"op": "draft", "garment": "tight", "values": {"side_slit": 30.0}}));
+    assert_eq!(r["field"], "side_slit");
+    let r = call_json(
+        json!({"op": "draft", "garment": "tight", "values": {"side_slit": 400.0, "length": 600.0}}),
+    );
+    assert_eq!(r["field"], "side_slit");
+}
