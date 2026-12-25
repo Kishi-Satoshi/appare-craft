@@ -19,6 +19,29 @@ p.on("pageerror", (e) => errs.push(e.message));
 p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
 await p.goto(page_url);
 await p.waitForSelector("rect[data-h]");
+// 設定パネル: はじめは採寸以外のグループが閉じている。検索・すべて開く
+{
+  const openOf = () => p.$$eval("#fields details.grp", (ds) => ds.map((d) => `${d.dataset.grp}:${d.open}`));
+  const o0 = await openOf();
+  check(o0.includes("body:true") && o0.some((x) => x.endsWith(":false")), "グループの折りたたみ", o0.join(" "));
+  await p.fill("#fsearch", "ポケット"); await p.waitForTimeout(150);
+  const vis = await p.$$eval("#fields .fld", (fs) => fs.filter((f) => !f.hidden && f.closest("details").open).map((f) => f.dataset.q));
+  check(vis.length > 0 && vis.every((q) => q.includes("ポケット")) && /件/.test(await p.textContent("#fsres")), "欄を探す", vis.join("|"));
+  await p.fill("#fsearch", "ありえない欄"); await p.waitForTimeout(150);
+  check((await p.textContent("#fsres")).includes("見つかりません"), "欄が見つからない");
+  await p.fill("#fsearch", ""); await p.waitForTimeout(150);
+  check(JSON.stringify(await openOf()) === JSON.stringify(o0), "検索を消すと元の開き方");
+  await p.click("#fopen"); await p.waitForTimeout(150);
+  check((await openOf()).every((x) => x.endsWith(":true")), "すべて開く");
+  // 閉じたグループの欄がエラーになったら、そのグループを開く
+  await p.click("#fopen"); await p.waitForTimeout(150);
+  check((await openOf()).every((x) => x.endsWith(":false")), "すべて閉じる");
+  const setv = (v) => p.evaluate((v) => { const e = document.getElementById("f-pocket_width"); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); }, v);
+  await setv("-5"); await p.waitForTimeout(200);
+  check(await p.$eval("details[data-grp=pocket]", (d) => d.open) && (await p.textContent("#perr")).trim() !== "", "エラーの欄のグループが開く");
+  await setv("0"); await p.waitForTimeout(200);
+  await p.click("#fopen"); await p.waitForTimeout(150);
+}
 const box = await p.$eval("#cv", (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; });
 const st = (f) => p.evaluate(f);
 // 区間の中で、編集点からいちばん離れた位置（画面座標）
