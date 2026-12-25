@@ -160,6 +160,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
       <label class="row" style="grid-template-columns:minmax(0,1fr)"><select id="garment" aria-label="アイテム"></select></label>
       <p class="hint" id="stylenow" aria-live="polite"></p>
       <label class="row"><span>号数</span><select id="size"></select></label>
+      <p class="hint" id="sizehint" aria-live="polite"></p>
       <div class="prof" role="group" aria-label="採寸プロフィール">
         <div class="profrow"><select id="prof" aria-label="保存した採寸"></select><button type="button" class="tb" id="profapply">当てる</button><button type="button" class="tb" id="profdel">消す</button></div>
         <div class="profrow"><input id="profname" maxlength="20" placeholder="名前（例: 自分、母）" aria-label="採寸の名前" autocomplete="off"><button type="button" class="tb" id="profsave">採寸を保存</button></div>
@@ -501,6 +502,7 @@ function redraft() {
   updateUnused();
   const { vals, send, bad } = readValues();
   state.values[state.garment] = vals;
+  sizeHint();
   state.draftOk = false;
   if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); revealField($("f-" + bad)); $("perr").textContent = "数値を入れてください"; return false; }
   const d = call({ op: "draft", garment: state.garment, values: send });
@@ -1053,6 +1055,7 @@ function patternPane() {
   const used = TABLES.filter(([t]) => g.sizes.some((s) => s.table === t));
   $("size").innerHTML = (used.length > 1 ? used.map(([t, ja]) => `<optgroup label="${ja}">${g.sizes.filter((s) => s.table === t).map(opt).join("")}</optgroup>`).join("") : g.sizes.map(opt).join("")) + `<option value="custom">自分の寸法</option>`;
   $("size").value = state.size[g.id] || "9";
+  sizeHint();
   const vals = state.values[g.id] || {};
   $("stylenow").textContent = state.style ? `完成形: ${state.style}（ここから寸法や形を直せます）` : "";
   let h = "", grp = null;
@@ -1610,6 +1613,27 @@ function silhouette(id, v, h, back) {
 // 子どもの号を選んでいるときの身長（mm）
 // 号の行。自分の寸法は、号の欄から寸法を直して自分の寸法になったときの元の号（仮の決め S-13）。
 // 採寸プロフィールや開いたファイルの自分の寸法は元の号がないので、大人として扱う
+// 自分の寸法に近い号（仮の決め S-16）: 今の表（元の号の表、なければ婦人）で、体の主な寸法の差の和がいちばん小さい行
+const HINT_KEYS = ["bust", "waist", "hip", "shoulder_width"];
+function nearestSize(g, cur) {
+  const t = (sizeRow(g.id) || {}).table || "w", rows = g.sizes.filter((r) => r.table === t);
+  if (!rows.length) return null;
+  const keys = HINT_KEYS.filter((k) => rows.every((r) => Number.isFinite(r.values[k])) && Number.isFinite(cur[k]));
+  if (!keys.length) return null;
+  let best = rows[0], bd = Infinity;
+  for (const r of rows) { const d = keys.reduce((a, k) => a + Math.abs(cur[k] - r.values[k]), 0); if (d < bd) { bd = d; best = r; } }
+  return { row: best, diffs: keys.map((k) => [k, cur[k] - best.values[k]]) };
+}
+function sizeHint() {
+  const el = $("sizehint"); if (!el) return;
+  const g = G(), cur = state.values[g.id] || {};
+  const n = (state.size || {})[g.id] === "custom" && (g.sizes || []).length ? nearestSize(g, cur) : null;
+  if (!n) { el.textContent = ""; return; }
+  const ja = (k) => ((g.fields.find((f) => f.name === k) || {}).ja || k).replace(/（.*?）/g, "");
+  const ds = n.diffs.filter(([, d]) => Math.abs(d) >= 5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3);
+  const c = (mm) => (mm > 0 ? "+" : "−") + (Math.round(Math.abs(mm) / 5) / 2).toFixed(1);
+  el.textContent = `いちばん近い号: ${n.row.label}（${ds.length ? ds.map(([k, d]) => `${ja(k)} ${c(d)} cm`).join("・") : "ほぼ同じ"}）`;
+}
 function sizeRow(id) {
   const g = state.meta.garments.find((x) => x.id === id);
   if (!g || !(g.sizes || []).length) return undefined;
