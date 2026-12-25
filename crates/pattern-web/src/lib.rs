@@ -2085,6 +2085,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             0.0,
                             "後ろのひだ分（片側、ヨークの下の後ろ中心、0 でなし）",
                         ),
+                        (
+                            "front_yoke",
+                            0.0,
+                            "前ヨーク分（ヨークを肩から前へ回す幅、0 でなし）",
+                        ),
                     ],
                     "style",
                 ));
@@ -2342,6 +2347,8 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("dartless", 1.0);
             put("shirt_yoke", if kid { 50.0 } else { 70.0 });
             put("sleeve_placket", if kid { 0.0 } else { 1.0 });
+            // 紳士はヨークを肩から前へ 2.5 cm 回す（前ヨーク線）
+            put("front_yoke", if kid { 0.0 } else { 25.0 });
             // 紳士は後ろを輪で裁ち、ひだは表に縫い目の出ないボックスプリーツ
             put("back_fold", if kid { 0.0 } else { 1.0 });
             // 紳士は後ろ中心にひだ（左右で 4 cm）
@@ -4014,6 +4021,53 @@ fn draft(v: &Value) -> Res {
                 )?;
                 pieces[i] = low;
                 pieces.insert(i + 1, yoke);
+            }
+            let mut fy = 0.0;
+            read_into(values, [("front_yoke", &mut fy)]);
+            if fy != 0.0 {
+                if depth == 0.0 {
+                    return Err(fail(
+                        "front_yoke",
+                        "前ヨークは後ろヨークと一緒に使ってください（「後ろヨークの深さ」を入れてください）",
+                    ));
+                }
+                if pieces
+                    .iter()
+                    .any(|p| p.name == "FrontBodiceLining" || p.name == "BackFacing")
+                {
+                    return Err(fail(
+                        "front_yoke",
+                        "前ヨークは裏地・後ろ見返しと同時に使えません",
+                    ));
+                }
+                let mut front = pieces
+                    .iter()
+                    .find(|p| p.name == "FrontBodice")
+                    .cloned()
+                    .ok_or_else(|| fail("front_yoke", "前身頃がありません"))?;
+                let mut yoke = pieces
+                    .iter()
+                    .find(|p| p.name == "ShirtYoke")
+                    .cloned()
+                    .ok_or_else(|| fail("front_yoke", "ヨークがありません"))?;
+                let mut facings: Vec<Piece> = pieces
+                    .iter()
+                    .filter(|p| p.name.starts_with("FrontFacing"))
+                    .cloned()
+                    .collect();
+                {
+                    let mut refs: Vec<&mut Piece> = facings.iter_mut().collect();
+                    pattern_core::shirtyoke::add_front_yoke(&mut front, &mut yoke, &mut refs, fy)?;
+                }
+                for p in pieces.iter_mut() {
+                    if p.name == "FrontBodice" {
+                        *p = front.clone();
+                    } else if p.name == "ShirtYoke" {
+                        *p = yoke.clone();
+                    } else if let Some(f) = facings.iter().find(|f| f.name == p.name) {
+                        *p = f.clone();
+                    }
+                }
             }
             let mut pleat = 0.0;
             read_into(values, [("back_pleat", &mut pleat)]);
