@@ -1049,12 +1049,6 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "yoke",
         ));
     }
-    if ["tight", "aline", "gather", "dress"].contains(&id) {
-        f.extend(fields_json(
-            &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
-            "pocket",
-        ));
-    }
     if id == "tight" || id == "aline" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
     }
@@ -1086,6 +1080,12 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）"),
                 ("back_pocket", 0.0, "後ろポケット（パッチ、13 × 14 cm）"),
             ],
+            "pocket",
+        ));
+    }
+    if ["tight", "aline", "gather", "dress"].contains(&id) {
+        f.extend(fields_json(
+            &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
             "pocket",
         ));
     }
