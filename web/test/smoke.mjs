@@ -126,6 +126,13 @@ const [dp] = await Promise.all([p.waitForEvent("download"), p.click("text=PDF（
 check(dp.suggestedFilename().endsWith(".pdf"), "PDF");
 await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(150);
 check(/m/.test(await p.textContent("#mkres")), "用尺");
+await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); await p.waitForTimeout(300);
+{
+  const t = await p.textContent("#mkres");
+  const r = await st(() => __cad.state.marker);
+  check(/柄合わせなしなら/.test(t) && r.meters >= r.plain_meters && (await p.$$("#mk path[stroke-opacity]")).length > 3, "柄合わせの用尺", t.slice(0, 80));
+}
+await p.fill("#rpa", "0"); await p.fill("#rpc", "0");
 
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
 await p.fill("#f-pocket_width", "14"); await p.press("#f-pocket_width", "Tab"); await p.waitForTimeout(150);

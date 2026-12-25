@@ -4532,7 +4532,23 @@ fn marker_op(v: &Value) -> Res {
     if lining && fusible {
         return Err(fail("", "裏地と接着芯は別々に計算してください"));
     }
+    // 柄の繰り返し [長さ方向, 幅方向]（mm、0 でなし）。裏地と接着芯には使わない
+    let rep = |i: usize| v["repeat"][i].as_f64().unwrap_or(0.0);
+    let repeat = if lining || fusible {
+        (0.0, 0.0)
+    } else {
+        (rep(0), rep(1))
+    };
+    for r in [repeat.0, repeat.1] {
+        if !r.is_finite() || !(r == 0.0 || (10.0..=1000.0).contains(&r)) {
+            return Err(fail(
+                "repeat",
+                "柄の繰り返しは 0（なし）か 1〜100 cm にしてください",
+            ));
+        }
+    }
     let mut pieces = Vec::new();
+    let mut anchors = Vec::new();
     for p in parts_of(v) {
         let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
         if p.cut.len() < 3
@@ -4556,6 +4572,10 @@ fn marker_op(v: &Value) -> Res {
         } else {
             marker::cut_counts(&p.name)
         };
+        // 柄の基準点: 仕上がり線の左端（前中心・後ろ中心）の x と y = 0（同じアイテムの縫い合わせるパーツは
+        // 同じ高さの座標を持つので、脇の同じ高さに同じ横の柄が来る。仮の決め）
+        let left = p.stitch.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
+        anchors.push((if left.is_finite() { left } else { 0.0 }, 0.0));
         pieces.push(MarkerPiece {
             name: p.name,
             outline: p.cut,
@@ -4577,7 +4597,24 @@ fn marker_op(v: &Value) -> Res {
         ));
     }
     let usable = marker::usable_width(width);
-    let l = marker::layout(&pieces, usable, one_way).map_err(|e| fail("fabric_width", e))?;
+    let l = marker::layout_matched(&pieces, &anchors, usable, one_way, repeat).map_err(|e| {
+        fail(
+            if repeat != (0.0, 0.0) {
+                "repeat"
+            } else {
+                "fabric_width"
+            },
+            e,
+        )
+    })?;
+    // 柄合わせのときは、柄合わせなしの用尺も返す（差を見せる）
+    let plain = if repeat != (0.0, 0.0) {
+        marker::layout(&pieces, usable, one_way)
+            .ok()
+            .map(|p| marker::meters(p.length))
+    } else {
+        None
+    };
     let placed: Vec<Value> = l
         .placed
         .iter()
@@ -4587,6 +4624,7 @@ fn marker_op(v: &Value) -> Res {
         "length": l.length,
         "meters": marker::meters(l.length),
         "efficiency": l.efficiency,
+        "plain_meters": plain,
         "usable": usable,
         "placed": placed,
         "pdf": b64(&marker::marker_pdf_titled(&l, width, if fusible {

@@ -201,3 +201,39 @@ fn fusible_counts_table() {
         assert_eq!(fusible_counts(n), None, "{n}");
     }
 }
+
+#[test]
+fn matched_layout_puts_anchors_on_the_repeat() {
+    let pieces = [rect("A", 210.0, 330.0, 3), rect("B", 120.0, 170.0, 2)];
+    let anchors = [(37.0, 23.0), (11.0, 90.0)];
+    for repeat in [(63.5, 41.0), (25.4, 0.0), (0.0, 77.0)] {
+        let l = layout_matched(&pieces, &anchors, 1000.0, true, repeat).unwrap();
+        assert_valid(&l, 1000.0);
+        assert_eq!(l.placed.len(), 5);
+        for p in &l.placed {
+            let a = if p.name == "A" {
+                anchors[0]
+            } else {
+                anchors[1]
+            };
+            let (x, y) = (p.outline[0].0 + a.0, p.outline[0].1 + a.1);
+            let on = |v: f64, r: f64| r == 0.0 || ((v / r).round() * r - v).abs() < 1e-6;
+            assert!(
+                on(x, repeat.0) && on(y, repeat.1),
+                "{repeat:?} {} {x} {y}",
+                p.name
+            );
+        }
+        // 柄合わせなしより短くはならない
+        let plain = layout(&pieces, 1000.0, true).unwrap();
+        assert!(l.length >= plain.length - 1e-9);
+    }
+    // 繰り返し 0 は今までと同じ
+    assert_eq!(
+        layout_matched(&pieces, &anchors, 1000.0, false, (0.0, 0.0)).unwrap(),
+        layout(&pieces, 1000.0, false).unwrap()
+    );
+    // 幅方向の繰り返しが大きすぎて置けない
+    let e = layout_matched(&pieces, &anchors, 400.0, true, (0.0, 390.0)).unwrap_err();
+    assert!(e.contains("柄の繰り返し"), "{e}");
+}

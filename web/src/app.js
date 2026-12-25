@@ -1158,7 +1158,12 @@ function markPane() {
   const len = m.length, uw = m.usable;
   const pic = (r, id) => {
     const sc = 280 / Math.max(r.length, 1), uw = r.usable;
-    const svg = r.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
+    // 柄の繰り返しの格子（薄い線）
+    let grid = "";
+    const [ra, rc] = r.repeat || [0, 0];
+    if (ra > 0) for (let x = 0; x <= r.length; x += ra) grid += `<path d="M${(x * sc).toFixed(1)} 0V${(uw * sc).toFixed(1)}" stroke="var(--mute)" stroke-opacity=".35" stroke-width=".5"/>`;
+    if (rc > 0) for (let y = 0; y <= uw; y += rc) grid += `<path d="M0 ${((uw - y) * sc).toFixed(1)}H${(r.length * sc).toFixed(1)}" stroke="var(--mute)" stroke-opacity=".35" stroke-width=".5"/>`;
+    const svg = grid + r.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
     return `<svg id="${id}" class="mkpic" viewBox="-2 -2 ${(r.length * sc + 4).toFixed(0)} ${(uw * sc + 4).toFixed(0)}"><rect x="0" y="0" width="${(r.length * sc).toFixed(1)}" height="${(uw * sc).toFixed(1)}" fill="none" stroke="var(--mute)" stroke-dasharray="3 2"/>${svg}</svg>`;
   };
   const kv = (r) => `<dl class="kv"><dt>並べた長さ</dt><dd>${cm1(r.length)} cm</dd><dt>生地の使用率</dt><dd>${(r.efficiency * 100).toFixed(0)}%</dd><dt>パーツの枚数</dt><dd>${r.placed.length}</dd></dl>`;
@@ -1181,7 +1186,8 @@ function markPane() {
       lh += `<p class="warn">${esc(t)}。芯の幅を広くしてください。</p>`;
     } else lh += `<div class="res">${F.meters.toFixed(1)} m</div>` + kv(F) + pic(F, "mkfus") + `<button class="tb" id="mkfpdf" style="border-color:var(--line)">芯のマーキング図を PDF で保存</button>`;
   }
-  el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + kv(m) + pic(m, "mk") +
+  const plain = m.plain_meters != null ? `<p class="note">柄合わせなしなら ${m.plain_meters.toFixed(1)} m（柄合わせで +${(m.meters - m.plain_meters).toFixed(1)} m）。</p>` : "";
+  el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + plain + kv(m) + pic(m, "mk") +
     (m.stale ? `<p class="warn">型紙が変わりました。もう一度計算してください。</p>` : "") +
     `<button class="tb" id="mkpdf" style="border-color:var(--line)">マーキング図を PDF で保存</button>` + lh + `</div>`;
   $("mkpdf").addEventListener("click", () => save(`marker-${state.garment}-${$("fw").value}cm.pdf`, fromB64(m.pdf), "マーキング図の PDF"));
@@ -1595,8 +1601,9 @@ $("fields").addEventListener("input", (e) => {
 });
 $("mkrun").addEventListener("click", () => {
   if (!state.geo) return;
-  const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked });
-  state.marker = r.ok ? r : { error: r.reason };
+  const rp = [parseFloat($("rpa").value) || 0, parseFloat($("rpc").value) || 0].map((v) => Math.round(v * 100) / 10);
+  const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked, repeat: rp });
+  state.marker = r.ok ? { ...r, repeat: rp } : { error: r.reason };
   if (state.marker.error == null && state.geo.parts.some((p) => p.name.endsWith("Lining"))) {
     // 裏地は別の生地: 裏地のパーツだけを、裏地の生地幅に向き自由で並べる
     const lw = $("lfw").value, L = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat(lw) * 10, one_way: false, lining: true });

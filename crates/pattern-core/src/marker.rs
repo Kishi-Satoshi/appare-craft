@@ -210,7 +210,12 @@ struct Fabric {
 impl Fabric {
     /// 行 `oy` から置くとき、全行で重ならない最小の x のずらし。
     fn min_x(&self, shape: &[(i32, i32)], oy: usize) -> i32 {
-        let mut x = 0;
+        self.min_x_from(shape, oy, 0)
+    }
+
+    /// `min_x` と同じで、x を `start` から探す。
+    fn min_x_from(&self, shape: &[(i32, i32)], oy: usize, start: i32) -> i32 {
+        let mut x = start;
         loop {
             let mut moved = false;
             for (r, &(lo, hi)) in shape.iter().enumerate() {
@@ -245,9 +250,21 @@ impl Fabric {
 ///
 /// 置く順を 3 通り（面積、幅方向の大きさ、長さ方向の大きさの大きい順）試し、いちばん短いものを返す。
 pub fn layout(pieces: &[MarkerPiece], usable_width: f64, one_way: bool) -> Result<Layout, String> {
+    layout_matched(pieces, &[], usable_width, one_way, (0.0, 0.0))
+}
+
+/// 柄合わせつきの `layout`。`anchors[i]` はパーツ i の柄の基準点（パーツの座標）、`repeat` は柄の繰り返し
+/// （長さ方向, 幅方向、mm、0 でなし）。基準点の生地の上の位置が、それぞれの繰り返しの倍数に来るように置く。
+pub fn layout_matched(
+    pieces: &[MarkerPiece],
+    anchors: &[P],
+    usable_width: f64,
+    one_way: bool,
+    repeat: (f64, f64),
+) -> Result<Layout, String> {
     let mut best: Option<Layout> = None;
     for order in 0..3 {
-        let l = layout_in_order(pieces, usable_width, one_way, order)?;
+        let l = layout_in_order(pieces, anchors, usable_width, one_way, order, repeat)?;
         if best.as_ref().is_none_or(|b| l.length < b.length - 1e-9) {
             best = Some(l);
         }
@@ -269,29 +286,95 @@ fn extent(pts: &[P]) -> (f64, f64) {
     (span(|p| p.0), span(|p| p.1))
 }
 
+/// 柄合わせの置き場所: ((右端, 左端のマス, 行, 回したか), 長さ方向のずらし, 幅方向のずらし, 輪郭, マス)。
+type Matched = ((i32, i32, usize, bool), f64, f64, Vec<P>, Vec<(i32, i32)>);
+
+/// 柄合わせで、原点に寄せた輪郭 `pts`（基準点 `an`）を置ける最も左の場所を探す。
+fn place_matched(
+    fabric: &Fabric,
+    pts: &[P],
+    an: P,
+    nrows: usize,
+    usable: f64,
+    repeat: (f64, f64),
+    rotated: bool,
+) -> Option<Matched> {
+    let (ra, rc) = repeat;
+    let h = pts.iter().map(|p| p.1).fold(0.0, f64::max);
+    // 幅方向のずらしの候補
+    let dys: Vec<f64> = if rc > 0.0 {
+        let k0 = (an.1 / rc - 1e-9).ceil().max(0.0) as i64;
+        (k0..)
+            .map(|k| k as f64 * rc - an.1)
+            .take_while(|dy| dy + h <= usable + 1e-9)
+            .collect()
+    } else {
+        (0..nrows).map(|r| r as f64 * CELL).collect()
+    };
+    let mut best: Option<Matched> = None;
+    for dy in dys {
+        let row = (dy / CELL + 1e-9).floor() as usize;
+        let fy = dy - row as f64 * CELL;
+        let mut start = 0i32;
+        loop {
+            let dx = if ra > 0.0 {
+                let x0 = start as f64 * CELL;
+                ((x0 + an.0) / ra - 1e-9).ceil() * ra - an.0
+            } else {
+                start as f64 * CELL
+            };
+            let col = (dx / CELL + 1e-9).floor() as i32;
+            let fx = dx - col as f64 * CELL;
+            let shifted: Vec<P> = pts.iter().map(|&(x, y)| (x + fx, y + fy)).collect();
+            let shape = raster(&shifted);
+            if row + shape.len() > nrows {
+                break;
+            }
+            let m = fabric.min_x_from(&shape, row, col);
+            if m == col {
+                let right = shape.iter().map(|s| s.1).max().unwrap_or(0);
+                let key = (col + right, col, row, rotated);
+                if best.as_ref().is_none_or(|b| key < b.0) {
+                    best = Some((key, dx, dy, pts.to_vec(), shape));
+                }
+                break;
+            }
+            start = m.max(start + 1);
+        }
+    }
+    best
+}
+
 fn layout_in_order(
     pieces: &[MarkerPiece],
+    anchors: &[P],
     usable_width: f64,
     one_way: bool,
     order: u8,
+    repeat: (f64, f64),
 ) -> Result<Layout, String> {
     let nrows = (usable_width / CELL + 1e-9).floor() as usize;
-    // 1 枚ずつ: (名前, 反転, 向きごとの輪郭)
-    let mut copies: Vec<(String, bool, f64, Vec<P>)> = Vec::new();
-    for p in pieces {
+    let matching = repeat.0 > 0.0 || repeat.1 > 0.0;
+    // 1 枚ずつ: (名前, 反転, 面積, 輪郭, 柄の基準点)
+    let mut copies: Vec<(String, bool, f64, Vec<P>, P)> = Vec::new();
+    for (i, p) in pieces.iter().enumerate() {
         let base = align_grain(p)?;
+        // 基準点も輪郭と同じく回す
+        let a = anchors.get(i).copied().unwrap_or((0.0, 0.0));
+        let (gx, gy) = (p.grain.1.0 - p.grain.0.0, p.grain.1.1 - p.grain.0.1);
+        let a = if gx.abs() >= gy.abs() { a } else { (a.1, -a.0) };
         for k in 0..p.count {
             let mirrored = p.mirror_second && k % 2 == 1;
-            let pts = if mirrored {
-                base.iter().map(|&(x, y)| (x, -y)).collect()
+            let (pts, an) = if mirrored {
+                (base.iter().map(|&(x, y)| (x, -y)).collect(), (a.0, -a.1))
             } else {
-                base.clone()
+                (base.clone(), a)
             };
-            copies.push((p.name.clone(), mirrored, area(&pts), pts));
+            copies.push((p.name.clone(), mirrored, area(&pts), pts, an));
         }
     }
     // 大きい順（同じなら元の順）: 0 は面積、1 は幅方向、2 は長さ方向
-    let size_of = |c: &(String, bool, f64, Vec<P>)| match order {
+    let size_of = |c: &(String, bool, f64, Vec<P>, P)| match order {
         0 => c.2,
         1 => extent(&c.3).1,
         _ => extent(&c.3).0,
@@ -302,8 +385,49 @@ fn layout_in_order(
     };
     let mut placed = Vec::new();
     let mut total_area = 0.0;
-    for (name, mirrored, a, pts) in copies {
+    for (name, mirrored, a, pts, an) in copies {
         total_area += a;
+        if matching {
+            let mut best: Option<Matched> = None;
+            for rotated in [false, true] {
+                if rotated && one_way {
+                    continue;
+                }
+                let turned: Vec<P> = if rotated {
+                    pts.iter().map(|&(x, y)| (-x, -y)).collect()
+                } else {
+                    pts.clone()
+                };
+                let an2 = if rotated { (-an.0, -an.1) } else { an };
+                let x0 = turned.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let y0 = turned.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+                let shape_pts = to_origin(turned);
+                let an2 = (an2.0 - x0, an2.1 - y0);
+                if let Some(c) = place_matched(
+                    &fabric,
+                    &shape_pts,
+                    an2,
+                    nrows,
+                    usable_width,
+                    repeat,
+                    rotated,
+                ) && best.as_ref().is_none_or(|b| c.0 < b.0)
+                {
+                    best = Some(c);
+                }
+            }
+            let ((_, col, row, rotated), dx, dy, shape_pts, shape) = best.ok_or_else(|| {
+                format!("柄の繰り返しに合わせて {name} を置ける場所がありません（生地幅か繰り返しを見直してください）")
+            })?;
+            fabric.put(&shape, col, row);
+            placed.push(Placed {
+                name,
+                outline: shape_pts.iter().map(|&(x, y)| (x + dx, y + dy)).collect(),
+                mirrored,
+                rotated,
+            });
+            continue;
+        }
         let mut best: Option<Candidate> = None;
         for rotated in [false, true] {
             if rotated && one_way {
