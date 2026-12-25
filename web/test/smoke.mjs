@@ -384,6 +384,14 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(sk0 > 0 && sk0 < 400 && sk1 === sk0 && !(await p.textContent("#perr")), "子どもの号で見本を当ててもスカート丈は子どものまま", [sk0, sk1]);
   await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
   await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  // 子どものプリーツスカートに見本（プリーツスカート = 15 番目）: 丈とひだは子どもの号のまま
+  await p.selectOption("#garment", "pleat"); await p.waitForTimeout(400);
+  await p.selectOption("#size", "100"); await p.waitForTimeout(500);
+  await p.click('[data-style="15"]'); await p.waitForTimeout(500);
+  const pv = await st(() => __cad.state.values.pleat);
+  check(pv.length === 350 && pv.pleats === 6 && pv.lining === 1 && !(await p.textContent("#perr")), "子どものスカートに見本: 丈・ひだは子どもの号の値", pv);
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
 }
 // 印刷の紙
 {

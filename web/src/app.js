@@ -601,8 +601,12 @@ function stylePreset(i) {
   // 紳士・子どもの号のときは、その号の値（スカート丈・袖丈など）を見本が決めない所に残す（大人の既定に戻さない）
   const row = (g.sizes || []).find((r) => r.name === (state.size || {})[id]);
   if (row && row.table && row.table !== "w") for (const [k, x] of Object.entries(row.values)) if (!(k in values)) keep[k] = x;
+  // 子どものスカートでは、見本の丈・ひだも子どもの号の値にする（大人の丈では足首より長くなる）
+  const kidWins = row && row.table === "k" && ["gather", "flare", "pleat"].includes(id) ? ["length", "pleats", "pleat_depth"].filter((k) => k in row.values) : [];
   const hadEdits = Object.keys(state.edits).some((k) => k.startsWith(id + "|")) || (state.pops[id] || []).length || (state.notches[id] || []).length || Object.keys(state.seams[id] || {}).length;
-  state.values = { ...state.values, [id]: { ...keep, ...values } };
+  const vals = { ...keep, ...values };
+  for (const k of kidWins) vals[k] = row.values[k];
+  state.values = { ...state.values, [id]: vals };
   for (const k of Object.keys(state.edits)) if (k.startsWith(id + "|")) delete state.edits[k];
   state.pops = { ...state.pops, [id]: [] }; state.notches = { ...state.notches, [id]: [] }; state.seams = { ...state.seams, [id]: {} };
   if ((state.skip[id] || []).length) { state.skip = { ...state.skip, [id]: [] }; try { localStorage.setItem(SKIP_STORE, JSON.stringify(state.skip)); } catch (e) { /* 残せなくても使える */ } }

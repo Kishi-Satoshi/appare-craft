@@ -2390,6 +2390,24 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
                 put("back_pleat", 20.0);
             }
         }
+        // 子どものスカート（仮の決め）: 丈はパンツ丈（ウエストから足首）の半分（ひざ上、30 cm 以上、プリーツは 35 cm 以上）、
+        // ひだは半身 6 本・奥行き 2 cm（ヒップが小さく、大人の 8 本・3 cm では重なりすぎる）
+        "gather" | "flare" | "pleat" => {
+            put("waist", v[1]);
+            // プリーツは裏地（350 mm 以上）を付けられる丈から
+            let min = if id == "pleat" { 350.0 } else { 300.0 };
+            put("length", (0.5 * v[8]).round().max(min));
+            // 子どものギャザースカートはゴムのウエストを最初から
+            if id == "gather" {
+                put("elastic_waist", 1.0);
+            }
+            if id == "pleat" {
+                put("hip", v[2]);
+                put("hip_depth", v[6]);
+                put("pleats", 6.0);
+                put("pleat_depth", 20.0);
+            }
+        }
         "dress" => {
             // 子どものワンピース: 胸・ウエスト・肩・背丈・首は表から。ウエストのゆとりは、シャツと同じ式で
             // ダーツと脇のしぼりを小さく（子どもは胸とウエストの差が小さい）。胸のゆとりは肩幅との釣り合いで 13 cm（シャツと同じ）。スカート丈はひざ丈の目安でパンツ丈（ウエストから足首）の 0.55 倍、
@@ -2452,8 +2470,8 @@ fn size_rows(id: &str) -> Vec<Value> {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
         }
     }
-    // 子どものワンピース（紳士の表はなし）
-    if id == "dress" {
+    // 子どものワンピースとスカート（紳士の表はなし）
+    if matches!(id, "dress" | "gather" | "flare" | "pleat") {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
         }
