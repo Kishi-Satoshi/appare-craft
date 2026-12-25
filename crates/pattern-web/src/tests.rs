@@ -2379,13 +2379,7 @@ fn web_sizes_draft_everywhere() {
         assert_eq!(rows.len(), 6);
         for row in rows {
             let r = call_json(json!({"op": "draft", "garment": g["id"], "values": row["values"]}));
-            assert!(
-                r["error"].is_null(),
-                "{} {}: {}",
-                g["id"],
-                row["name"],
-                r["error"]
-            );
+            assert_eq!(r["ok"], true, "{} {}: {}", g["id"], row["name"], r);
         }
     }
     // 7・9・11 号は pattern-core の表と同じ
@@ -3561,6 +3555,21 @@ fn back_opening() {
 
 /// 組み合わせの総当たり: チェックボックスと「よく使う値」の欄を 0〜2 つ同時に入れ、落ちない・おかしな答えを返さないことを確かめる。
 fn combos(id: &str) {
+    combos_with(id, &json!({}), true);
+    // 全部の号で、欄を 1 つずつ入れても落ちない
+    let meta = call_json(json!({"op": "meta"}));
+    let g = meta["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == id)
+        .unwrap();
+    for row in g["sizes"].as_array().unwrap() {
+        combos_with(id, &row["values"], false);
+    }
+}
+
+fn combos_with(id: &str, base: &Value, pairs: bool) {
     let tab: std::collections::BTreeMap<&str, f64> = [
         ("pocket_width", 140.0),
         ("yoke_depth", 80.0),
@@ -3611,13 +3620,13 @@ fn combos(id: &str) {
     let mut cases: Vec<Vec<usize>> = vec![vec![]];
     for i in 0..opts.len() {
         cases.push(vec![i]);
-        for j in i + 1..opts.len() {
+        for j in (i + 1..opts.len()).filter(|_| pairs) {
             cases.push(vec![i, j]);
         }
     }
     let width = if id == "flare" { 1500.0 } else { 1100.0 };
     for c in cases {
-        let mut vals = serde_json::Map::new();
+        let mut vals = base.as_object().unwrap().clone();
         for &i in &c {
             vals.insert(opts[i].0.into(), json!(opts[i].1));
         }
@@ -3628,9 +3637,12 @@ fn combos(id: &str) {
         }
         let key: Vec<&str> = c.iter().map(|&i| opts[i].0).collect();
         let d = call_json(json!({"op": "draft", "garment": id, "values": vals}));
+        if c.is_empty() {
+            assert_eq!(d["ok"], true, "{id} {base}: {d}");
+        }
         if d["ok"] != true {
             let f = d["field"].as_str().unwrap_or("");
-            assert!(names.contains(&f), "{id} {key:?}: field {f:?} {d}");
+            assert!(names.contains(&f), "{id} {base} {key:?}: field {f:?} {d}");
             assert!(
                 !d["reason"].as_str().unwrap_or("").is_empty(),
                 "{id} {key:?}"
@@ -3641,12 +3653,12 @@ fn combos(id: &str) {
         for p in d["pieces"].as_array().unwrap() {
             assert!(
                 seen.insert(p["name"].as_str().unwrap()),
-                "{id} {key:?}: dup {}",
+                "{id} {base} {key:?}: dup {}",
                 p["name"]
             );
         }
         let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
-        assert_eq!(r["ok"], true, "{id} {key:?}: {r}");
+        assert_eq!(r["ok"], true, "{id} {base} {key:?}: {r}");
         let pts = |v: &Value| -> Vec<(f64, f64)> {
             v.as_array()
                 .unwrap()
@@ -3664,7 +3676,7 @@ fn combos(id: &str) {
             }
         }
         let m = call_json(json!({"op": "marker", "fabric_width": width, "parts": r["parts"]}));
-        assert_eq!(m["ok"], true, "{id} {key:?}: marker {m}");
+        assert_eq!(m["ok"], true, "{id} {base} {key:?}: marker {m}");
     }
 }
 
