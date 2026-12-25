@@ -530,6 +530,43 @@ function pantsPreset(kind) {
   if (redraft()) msg(`${PANTS_PRESETS.find((p) => p[0] === kind)[1]}にしました（${note}）。元に戻すで戻せます。`);
 }
 
+// ---- 完成形のプリセット（仮の決め）: [名前, アイテム, 値（mm・フラグは 1）, ひとこと] ----
+const STYLE_PRESETS = [
+  ["シャツ", "bodice_sleeve_shirt", { below_waist: 200, buttons: 7, cuff_height: 50, chest_pocket: 1 }, "長袖・カフス・胸ポケット・腰丈 20 cm"],
+  ["パフ袖ブラウス", "bodice_sleeve_flat", { front_extension: 15, buttons: 5, sleeve_length: 250, puff_sleeve: 1, sleeve_elastic: 1 }, "フラットカラー・前あき・袖口ゴムのパフスリーブ"],
+  ["ペプラムトップス", "bodice", { neck_square: 60, facing_width: 35, peplum: 150, back_opening: 1 }, "袖なし・スクエアネック・ペプラム 15 cm・後ろあき"],
+  ["ノースリーブワンピース", "dress", { dress_sleeveless: 1, skirt_flare: 100, seam_pocket: 1, sash: 1 }, "裾が広がるスカート・脇ポケット・共布ベルト"],
+  ["ジーンズ風パンツ", "pants", { front_fly: 1, back_yoke: 80, back_pocket: 1, seam_pocket: 1, belt_loops: 1 }, "前あき・後ろヨーク・後ろポケット・ベルト通し"],
+  ["ジョガーパンツ", "pants", { elastic_waist: 1, hem_elastic: 1, hem_width: 340, side_pocket: 1 }, "ゴムのウエスト・裾ゴム・脇ポケット"],
+  ["フレアスカート", "flare", { seam_pocket: 1, belt_loops: 1 }, "半円のフレア・脇ポケット・ベルト通し"],
+  ["タイトスカート（裏地つき）", "tight", { slit_length: 150, lining: 1 }, "後ろスリット 15 cm・裏地"],
+];
+// プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
+const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth"]);
+function stylePreset(i) {
+  const [name, id, values, note] = STYLE_PRESETS[i];
+  const g = state.meta.garments.find((x) => x.id === id);
+  if (!g) return;
+  snapshot();
+  const old = state.values[id] || {}, keep = {};
+  for (const f of g.fields) if (KEEP_ON_STYLE.has(f.name) && Number.isFinite(old[f.name])) keep[f.name] = old[f.name];
+  const hadEdits = Object.keys(state.edits).some((k) => k.startsWith(id + "|")) || (state.pops[id] || []).length || (state.notches[id] || []).length || Object.keys(state.seams[id] || {}).length;
+  state.values = { ...state.values, [id]: { ...keep, ...values } };
+  for (const k of Object.keys(state.edits)) if (k.startsWith(id + "|")) delete state.edits[k];
+  state.pops = { ...state.pops, [id]: [] }; state.notches = { ...state.notches, [id]: [] }; state.seams = { ...state.seams, [id]: {} };
+  state.garment = id; state.style = name; state.sel = null; state.measure = []; state.marker = null;
+  $("garment").value = id;
+  patternPane();
+  if (!redraft()) {
+    const reason = $("perr").textContent;
+    applyDoc(JSON.parse(state.undo.pop()));
+    msg(`${name}を当てられませんでした（${reason}）。`, true);
+    return;
+  }
+  fit(); markPane();
+  msg(`${name}にしました（${note}）。寸法はこのアイテムの号数か採寸の欄で直してください。${hadEdits ? "このアイテムの点の編集は取り消しました。" : ""}元に戻すで戻せます。`);
+}
+
 // ---- 採寸のしかた（欄の名前 → 測り方。length はアイテムで分ける） ----
 const MEASURE_HOW = {
   waist: "いちばん細いところを水平に一周。締めずにぴったり（ゆとりは別の欄で足します）。",
@@ -556,6 +593,7 @@ function patternPane() {
   $("size").innerHTML = g.sizes.map((s) => `<option value="${esc(s.name)}">${esc(s.name)} 号</option>`).join("") + `<option value="custom">自分の寸法</option>`;
   $("size").value = state.size[g.id] || "9";
   const vals = state.values[g.id] || {};
+  $("stylenow").textContent = state.style ? `完成形: ${state.style}（ここから寸法や形を直せます）` : "";
   let h = "", grp = null;
   for (const f of g.fields) {
     if (f.group !== grp) {
@@ -998,7 +1036,7 @@ function cleanDoc(d) {
 }
 function applyDoc(d) {
   state.garment = d.garment; state.size = d.size; state.values = d.values; state.edits = d.edits; state.seams = d.seams || {}; state.notches = d.notches || {}; state.pops = d.pops || {};
-  state.layers = d.layers || state.layers; state.grade = !!d.grade;
+  state.layers = d.layers || state.layers; state.grade = !!d.grade; state.style = null;
   state.sel = null; state.measure = []; state.marker = null;
   $("garment").value = state.garment;
   $("grade").setAttribute("aria-pressed", String(state.grade));
@@ -1231,7 +1269,7 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 $("tab-lay").addEventListener("change", (e) => { const k = e.target.dataset.layer; if (k) { state.layers[k] = e.target.checked; draw(); autosave(); } });
 
 $("garment").addEventListener("change", () => {
-  state.garment = $("garment").value; state.sel = null; state.measure = []; state.marker = null;
+  state.garment = $("garment").value; state.style = null; state.sel = null; state.measure = []; state.marker = null;
   patternPane(); redraft(); fit(); markPane();
 });
 $("size").addEventListener("change", () => { state.size[state.garment] = $("size").value; applySize($("size").value); redraft(); });
@@ -1558,5 +1596,7 @@ loadWasm().then(() => {
   else { patternPane(); redraft(); }
   ro.observe($("wrap"));
 }).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
-window.__cad = { state, toScreen, specHtml }; // 動作確認用
+$("styles").innerHTML = STYLE_PRESETS.map((p, i) => `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>`).join("");
+$("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
+window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE }; // 動作確認用
 }

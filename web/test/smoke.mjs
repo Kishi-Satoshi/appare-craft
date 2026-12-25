@@ -122,6 +122,37 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
 check(!/NaN/.test(await p.textContent("#panel")), "点を足しても袖山と袖ぐりの比較が出る");
 await p.keyboard.press("Control+z"); await p.waitForTimeout(200);
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 7)), "点の追加を元に戻す");
+// 完成形のプリセット: 全部を全号数で（wasm を直接）、画面でも順に押す
+{
+  const bad = await p.evaluate(() => {
+    const out = [];
+    for (const [name, id, values] of __cad.STYLE_PRESETS) {
+      const g = __cad.state.meta.garments.find((x) => x.id === id);
+      if (!g) { out.push(name + ": no garment"); continue; }
+      for (const k of Object.keys(values)) if (!g.fields.some((f) => f.name === k)) out.push(`${name}: no field ${k}`);
+      for (const s of g.sizes) {
+        const d = __cad.call({ op: "draft", garment: id, values: { ...s.values, ...values } });
+        if (!d.ok || d.warnings.length) out.push(`${name} ${s.name}: ${d.reason || d.warnings.map((w) => w.reason).join("/")}`);
+      }
+    }
+    return out;
+  });
+  check(bad.length === 0, "完成形のプリセットが全号数で警告なし", bad.join(" | "));
+  const before = await st(() => __cad.state.garment);
+  const n = await p.evaluate(() => __cad.STYLE_PRESETS.length);
+  let okAll = true, info = "";
+  for (let i = 0; i < n; i++) {
+    await p.click(`[data-style="${i}"]`); await p.waitForTimeout(350);
+    const e = (await p.textContent("#perr")).trim(), id = await st(() => __cad.state.garment);
+    const want = await p.evaluate((i) => __cad.STYLE_PRESETS[i][1], i);
+    if (id !== want || e.includes("にしてください") || !(await p.textContent("#stylenow")).includes("完成形")) { okAll = false; info += `${i}:${id}:${e} `; }
+  }
+  check(okAll, "完成形のボタンを順に押す", info);
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  check(await st(() => __cad.state.garment) === await p.evaluate(() => __cad.STYLE_PRESETS[__cad.STYLE_PRESETS.length - 2][1]), "完成形を元に戻す");
+  for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await p.waitForTimeout(250); }
+  check(await st(() => __cad.state.garment) === before && !(await p.textContent("#stylenow")), "元に戻すで完成形を選ぶ前に戻る");
+}
 // 袖なしの脇を上げる
 await p.keyboard.press("v");
 await p.selectOption("#garment", "bodice"); await p.waitForTimeout(200);
