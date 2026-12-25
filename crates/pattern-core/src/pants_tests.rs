@@ -192,12 +192,12 @@ fn validation_rejects_each_condition() {
     );
     assert_eq!(
         field(PantsMeasurements {
-            length: 500.0,
+            length: 320.0,
             ..ok.clone()
         }),
         "length"
     );
-    for hw in [190.0, 810.0] {
+    for hw in [190.0, 1010.0] {
         assert_eq!(
             field(PantsMeasurements {
                 hem_width: hw,
@@ -261,4 +261,60 @@ fn every_size_drafts() {
         })
         .unwrap();
     }
+}
+
+#[test]
+fn shorts_and_culottes_draft_cleanly() {
+    let base = PantsMeasurements::default();
+    let over = base.crotch_depth + base.crotch_ease;
+    for inseam in [50.0, 150.0, 300.0, 400.0] {
+        for hem in [400.0, 600.0, 860.0, 1000.0] {
+            let m = PantsMeasurements {
+                length: over + inseam,
+                hem_width: hem,
+                hem_allowance: 30.0f64.min(inseam - 10.0),
+                ..base.clone()
+            };
+            let Ok(p) = pants(&m) else {
+                // 広がりすぎは裾幅の欄の Err
+                assert_eq!(
+                    validate_pants(&m).unwrap_err().0,
+                    "hem_width",
+                    "{inseam} {hem}"
+                );
+                assert!(flare_overhang(&m) > 0.25 * inseam);
+                continue;
+            };
+            for piece in &p[..2] {
+                for role in [Role::Stitch, Role::AllowanceBase] {
+                    let c = crate::geom::contour(piece, role, crate::geom::PER);
+                    assert!(
+                        !crate::geom::self_intersects(&c),
+                        "{inseam} {hem} {}",
+                        piece.name
+                    );
+                }
+                // 地の目線は下から上へ、長さ 1 cm 以上
+                let g = pts(of(piece, Role::Grain)[0]);
+                assert!(g[1].y.value - g[0].y.value > 10.0, "{inseam} {hem}");
+            }
+            // 裾が太ももより狭くない（警告が出ない）とき、前後の股下の長さがそろう
+            if warnings_pants(&m).iter().all(|w| w.0 != "hem_width") {
+                let seam = |i: usize, k: usize| poly_len(pts(of(&p[i], Role::Stitch)[k]));
+                assert!((seam(0, 5) - seam(1, 5)).abs() <= 12.0, "{inseam} {hem}");
+            }
+        }
+    }
+    // 股下 15 cm で裾が狭いと警告
+    let short = PantsMeasurements {
+        length: over + 150.0,
+        hem_width: 400.0,
+        ..base.clone()
+    };
+    assert!(warnings_pants(&short).iter().any(|w| w.0 == "hem_width"));
+    let ok = PantsMeasurements {
+        hem_width: 600.0,
+        ..short
+    };
+    assert!(warnings_pants(&ok).iter().all(|w| w.0 != "hem_width"));
 }
