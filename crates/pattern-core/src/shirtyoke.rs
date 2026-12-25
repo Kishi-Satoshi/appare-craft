@@ -886,3 +886,172 @@ pub fn add_shirttail(piece: &mut Piece, si: usize, r: f64, flat: f64) -> Result<
     piece.paths = out;
     Ok(())
 }
+
+fn pfail<T>(r: &str) -> Result<T, Fail> {
+    Err(("front_placket".to_string(), r.to_string()))
+}
+
+/// 折れ線の x での y（x の範囲外は端の値）。折れ線は x が単調でなくてもよい（最初に見つかった区間）。
+fn y_at(pts: &[P], x: f64) -> Option<f64> {
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if (a.0 - x) * (b.0 - x) <= 0.0 && (a.0 - b.0).abs() > 1e-12 {
+            return Some(a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1));
+        }
+    }
+    None
+}
+
+/// 表前立て: 前身頃（左前として描いてある、前端 x = −ext）に前立て線（x = ext）と左前の裁ち線（x = ext − seam）を
+/// 足し、前見返しを右前だけ（FrontFacingRight）にして、表前立てのパーツを返す。
+/// 表前立て: 幅 2W（W = 2·ext、外の半分 + 内の半分、真ん中が折り山）、上は衿ぐり、下は裾に沿う。
+pub fn add_front_placket(front: &mut Piece, facing: &mut Piece, seam: f64) -> Result<Piece, Fail> {
+    let st = stitch_cp(front);
+    let ab: Vec<Vec<P>> = front
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::AllowanceBase)
+        .map(geom::control_points)
+        .collect();
+    if st.len() != 6 || ab.len() != 6 || st[0].len() != 3 {
+        return pfail("前身頃の線の数が違います");
+    }
+    let ext = st[0][2].0 - st[0][0].0;
+    let (cfx, ytop) = st[0][2];
+    if !(5.0..=40.0).contains(&ext) {
+        return pfail("表前立ては持ち出し 0.5〜4 cm のときに付けられます");
+    }
+    let samp = |i: usize| -> Vec<P> {
+        let p = front
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Stitch)
+            .nth(i)
+            .unwrap();
+        geom::sample(p, geom::PER)
+    };
+    let neck = samp(1);
+    let hem = samp(5);
+    let ny = |x: f64| if x <= cfx { Some(ytop) } else { y_at(&neck, x) };
+    let hy = |x: f64| y_at(&hem, x);
+    let w = 2.0 * ext;
+    // 裾の折り代の分（縫い代の基準線の裾が仕上がり線より下がっている分、前中心で）
+    let drop = st[0][0].1 - ab[0][0].1;
+    // 外の半分の x（身頃の座標）→ 前立ての u
+    let xs: Vec<f64> = (0..=8).map(|k| cfx - ext + w * k as f64 / 8.0).collect();
+    let mut top_o = Vec::new();
+    let mut bot_o = Vec::new();
+    for &x in &xs {
+        let (Some(t), Some(b)) = (ny(x), hy(x)) else {
+            return pfail("表前立ての幅が衿ぐりか裾から外れます");
+        };
+        top_o.push((x - (cfx - ext), t));
+        bot_o.push((x - (cfx - ext), b));
+    }
+    let mirror = |p: P| (2.0 * w - p.0, p.1);
+    let top_u: Vec<P> = top_o.iter().rev().map(|&p| mirror(p)).collect();
+    let bot_u: Vec<P> = bot_o.iter().rev().map(|&p| mirror(p)).collect();
+    // 置く場所: 見返しの右、見返しと同じ高さのずれ
+    let fst = stitch_cp(facing);
+    let fmax = fst.iter().flatten().map(|q| q.0).fold(f64::MIN, f64::max);
+    let dy = fst.first().and_then(|v| v.first()).map_or(0.0, |q| q.1) - st[0][0].1;
+    let x0 = fmax + 2.0 * seam + 40.0;
+    let mv = |p: P| (p.0 + x0, p.1 + dy);
+    let mut paths = Vec::new();
+    for (role, low) in [(Role::Stitch, 0.0), (Role::AllowanceBase, drop)] {
+        let down = |v: &[P]| -> Vec<P> { v.iter().map(|&p| mv((p.0, p.1 - low))).collect() };
+        let top_all: Vec<P> = top_o
+            .iter()
+            .chain(top_u.iter().skip(1))
+            .map(|&p| mv(p))
+            .collect();
+        // 0 外の端（裾 → 上）、1 上（衿ぐり、外 → 折り山 → 内）、2 内の端（上 → 裾）、3 裾（内 → 外）
+        paths.push(poly(role, &[mv((0.0, bot_o[0].1 - low)), mv(top_o[0])]));
+        paths.push(poly(role, &top_all));
+        paths.push(poly(
+            role,
+            &[
+                *top_all.last().unwrap(),
+                mv((2.0 * w, bot_u.last().unwrap().1 - low)),
+            ],
+        ));
+        // 裾は内の端から外の端へ: 内の半分（u = 2W → W）、外の半分（u = W → 0）
+        let mut line: Vec<P> = bot_u.iter().rev().copied().collect();
+        line.extend(bot_o.iter().rev().skip(1).copied());
+        paths.push(poly(role, &down(&line)));
+    }
+    // 折り山（真ん中）、地の目（内の半分）、上下の合印（折り山）、ボタンホール（外の半分の真ん中 = 前中心、縦 15 mm）
+    let (ft, fb) = (top_o.last().unwrap().1, bot_o.last().unwrap().1);
+    paths.push(poly(Role::Dart, &[mv((w, fb)), mv((w, ft))]));
+    let (gt, gb) = (ytop - 30.0, bot_o[0].1 + 30.0);
+    paths.push(poly(Role::Grain, &[mv((1.85 * w, gb)), mv((1.85 * w, gt))]));
+    let buttons: Vec<f64> = front
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Notch)
+        .map(geom::control_points)
+        .filter(|v| {
+            v.len() == 2
+                && (v[0].0 - (cfx - 2.0)).abs() < 0.5
+                && (v[1].0 - (cfx + 10.0)).abs() < 0.5
+        })
+        .map(|v| v[0].1)
+        .collect();
+    for &y in &buttons {
+        paths.push(poly(Role::Dart, &[mv((ext, y - 7.5)), mv((ext, y + 7.5))]));
+    }
+    // 前端の合印（ウエストなど）は外の端と内の端へ
+    for v in front
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Notch)
+        .map(geom::control_points)
+        .filter(|v| {
+            v.len() == 2 && (v[0].0 - (cfx - ext)).abs() < 0.5 && (v[1].1 - v[0].1).abs() < 1e-6
+        })
+    {
+        let y = v[0].1;
+        if y > bot_o[0].1 + 1.0 && y < ytop - 1.0 {
+            paths.push(poly(Role::Notch, &[mv((0.0, y)), mv((5.0, y))]));
+            paths.push(poly(
+                Role::Notch,
+                &[mv((2.0 * w, y)), mv((2.0 * w - 5.0, y))],
+            ));
+        }
+    }
+    let ymid = (ytop + bot_o[0].1) / 2.0;
+    let placket = Piece {
+        name: "FrontPlacket".into(),
+        paths,
+        labels: vec![Label {
+            at: mk(mv((1.4 * w, ymid))),
+            text_en: "FRONT PLACKET".into(),
+            text_ja: "表前立て".into(),
+            height: 4.0,
+        }],
+        outside: (x0 - 100.0, bot_o[0].1 + dy - drop - 100.0),
+    };
+    // 前身頃: 前立て線と左前の裁ち線（裾 → 衿ぐり）
+    for x in [cfx + ext, cfx + ext - seam] {
+        let (Some(t), Some(b)) = (ny(x), hy(x)) else {
+            return pfail("前立て線が衿ぐりか裾から外れます");
+        };
+        front.paths.push(poly(Role::Dart, &[(x, b), (x, t)]));
+    }
+    if let Some(l) = front.labels.first().cloned() {
+        let (lx, ly) = (l.at.x.value, l.at.y.value);
+        front.labels.push(Label {
+            at: mk((lx, ly - 90.0)),
+            text_en: "LEFT: CUT AT INNER DASH".into(),
+            text_ja: "左前は内側の破線で裁つ".into(),
+            height: 3.5,
+        });
+    }
+    facing.name = "FrontFacingRight".into();
+    if let Some(l) = facing.labels.first_mut() {
+        l.text_en = "FRONT FACING (RIGHT, FLIP)".into();
+        l.text_ja = "前見返し（右前・裏返す）".into();
+        l.height = l.height.min(3.5);
+    }
+    Ok(placket)
+}

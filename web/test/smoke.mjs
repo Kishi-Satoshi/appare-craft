@@ -239,7 +239,7 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
 }
 // ダーツなし
 {
-  const darts = () => st(() => __cad.state.geo.parts.filter((q) => q.name === "FrontBodice" || q.name === "BackBodice").reduce((s, q) => s + q.darts.length, 0));
+  const darts = () => st(() => __cad.state.geo.parts.filter((q) => q.name === "FrontBodice" || q.name === "BackBodice").reduce((s, q) => s + q.darts.filter((d) => d.length > 2).length, 0)); // 2 点の線は前立て線などの印
   await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(500);
   await p.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人のシャツはダーツあり");
@@ -258,6 +258,8 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     check(ykn === 7 && sp.includes("前ヨーク線"), "紳士のシャツはヨークを前へ回す", ykn);
     const hemK = await st(() => __cad.state.draft.pieces.find((q) => q.name === "FrontBodice").paths.filter((q) => q.role === "Stitch")[5].kind);
     check(hemK === "spline" && sp.includes("細い三つ折り"), "紳士のシャツの裾はカーブ", hemK);
+    const plk = await st(() => __cad.state.geo.parts.filter((q) => q.name === "FrontPlacket" || q.name === "FrontFacingRight").map((q) => q.name + q.cutn[0]).join(","));
+    check(plk === "FrontFacingRight1,FrontPlacket1" && sp.includes("表前立て") && !sp.includes("ダーツを縫う"), "紳士のシャツの表前立て", plk);
   }
   await p.selectOption("#size", "9"); await p.waitForTimeout(500);
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");

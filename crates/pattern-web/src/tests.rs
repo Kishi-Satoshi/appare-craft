@@ -5383,3 +5383,130 @@ fn shirt_shirttail() {
     );
     assert_eq!(a, b);
 }
+
+#[test]
+fn shirt_front_placket() {
+    let m = call_json(json!({"op": "meta"}));
+    let gm = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "bodice_sleeve_shirt")
+        .unwrap()
+        .clone();
+    let piece = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let pts = |q: &Value| -> Vec<(f64, f64)> {
+        q["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+            .collect()
+    };
+    for row in gm["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["table"] == "m")
+    {
+        let vals = row["values"].clone();
+        assert_eq!(vals["front_placket"], json!(1.0));
+        let d = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": vals}));
+        assert!(d.get("field").is_none(), "{d}");
+        assert!(piece(&d, "FrontFacingLong").is_none());
+        let fr = piece(&d, "FrontFacingRight").unwrap();
+        assert!(fr["labels"][0]["ja"].as_str().unwrap().contains("右前"));
+        let pl = piece(&d, "FrontPlacket").unwrap();
+        let front = piece(&d, "FrontBodice").unwrap();
+        let fst: Vec<Vec<(f64, f64)>> = front["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .map(pts)
+            .collect();
+        let pst: Vec<Vec<(f64, f64)>> = pl["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .map(pts)
+            .collect();
+        assert_eq!(pst.len(), 4);
+        // 外の端の長さ = 前身頃の前端（持ち出しの端）の長さ
+        let fe = (fst[0][1].1 - fst[0][0].1).abs();
+        let pe = (pst[0][1].1 - pst[0][0].1).abs();
+        assert!((fe - pe).abs() < 0.5, "{} {fe} {pe}", row["name"]);
+        // 幅 = 4 × 持ち出し、輪郭がつながる
+        let w = pst[2][0].0 - pst[0][0].0;
+        assert!((w - 60.0).abs() < 1e-6, "{w}");
+        for (i, s) in pst.iter().enumerate() {
+            let nx = &pst[(i + 1) % 4];
+            let (a, b) = (*s.last().unwrap(), nx[0]);
+            assert!((a.0 - b.0).hypot(a.1 - b.1) < 1e-6, "{i}");
+        }
+        // 上は衿ぐりに沿う（前中心より身頃側は上がる）: 折り山の上端 > 外の端の上端
+        assert!(pst[1][8].1 > pst[1][0].1 + 2.0);
+        // ボタンホール = ボタンの数 − 1（いちばん上は台衿）以上
+        let holes = pl["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Dart")
+            .count()
+            - 1;
+        let nb = vals["buttons"].as_f64().unwrap() as usize;
+        assert!(holes >= nb - 1 && holes <= nb, "{holes} {nb}");
+        // 前身頃に前立て線 2 本（Dart）、ラベル 2 つ
+        assert_eq!(
+            front["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["role"] == "Dart")
+                .count(),
+            2
+        );
+        assert_eq!(front["labels"].as_array().unwrap().len(), 2);
+    }
+    assert_eq!(
+        pattern_core::marker::cut_counts("FrontFacingRight"),
+        (1, false)
+    );
+    assert_eq!(pattern_core::marker::cut_counts("FrontPlacket"), (1, false));
+    assert_eq!(
+        pattern_core::marker::fusible_counts("FrontPlacket"),
+        Some((1, false))
+    );
+    // 見返しがないとエラー、旗 0 で今と同じ
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"front_placket": 1, "facing_width": 0.0}}),
+    );
+    assert!(
+        e["field"] == "front_placket" || e["field"] == "facing_width",
+        "{e}"
+    );
+    let a = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {}}));
+    let b = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"front_placket": 0}}),
+    );
+    assert_eq!(a, b);
+    // 用尺: 前見返し 1 枚、表前立て 1 枚
+    let vals = size_values("bodice_sleeve_shirt", "L");
+    let d = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": vals}));
+    let r = call_json(json!({"op": "render", "seam": 10.0, "pieces": d["pieces"]}));
+    let mk = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0, "one_way": false}),
+    );
+    let placed = mk["placed"].as_array().unwrap();
+    for n in ["FrontFacingRight", "FrontPlacket"] {
+        assert_eq!(placed.iter().filter(|p| p["name"] == n).count(), 1, "{n}");
+    }
+}

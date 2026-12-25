@@ -1853,7 +1853,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
-                | "sleeve_placket" | "back_fold" => "flag",
+                | "sleeve_placket" | "back_fold" | "front_placket" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -2094,6 +2094,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             "shirttail",
                             0.0,
                             "裾のカーブ（脇で裾を上げる高さ、0 で直線の裾）",
+                        ),
+                        (
+                            "front_placket",
+                            0.0,
+                            "表前立て（左前の前端を別の帯にする、前見返しは右前だけ）",
                         ),
                     ],
                     "style",
@@ -2356,6 +2361,8 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("front_yoke", if kid { 0.0 } else { 25.0 });
             // 裾は脇で上がるカーブ（シャツテール）
             put("shirttail", if kid { 40.0 } else { 60.0 });
+            // 紳士は左前に表前立て
+            put("front_placket", if kid { 0.0 } else { 1.0 });
             // 紳士は後ろを輪で裁ち、ひだは表に縫い目の出ないボックスプリーツ
             put("back_fold", if kid { 0.0 } else { 1.0 });
             // 紳士は後ろ中心にひだ（左右で 4 cm）
@@ -4166,6 +4173,26 @@ fn draft(v: &Value) -> Res {
                     let fl = if p.name == "FrontBodice" { flat } else { 0.0 };
                     pattern_core::shirtyoke::add_shirttail(p, si, tail, fl)?;
                 }
+            }
+            // 表前立て（いちばん最後: 前身頃の線は後ろに足す）
+            let mut plk = 0.0;
+            read_into(values, [("front_placket", &mut plk)]);
+            if plk >= 0.5 {
+                let fi = pieces.iter().position(|p| p.name == "FrontBodice");
+                let gi = pieces.iter().position(|p| p.name == "FrontFacingLong");
+                let (Some(fi), Some(gi)) = (fi, gi) else {
+                    return Err(fail(
+                        "front_placket",
+                        "表前立ては前見返し（前あき）があるときだけ付けられます（見返しの幅を入れ、裏地をはずしてください）",
+                    ));
+                };
+                let mut front = pieces[fi].clone();
+                let mut facing = pieces[gi].clone();
+                let placket =
+                    pattern_core::shirtyoke::add_front_placket(&mut front, &mut facing, seam)?;
+                pieces[fi] = front;
+                pieces[gi] = facing;
+                pieces.insert(gi + 1, placket);
             }
         }
         // ペプラム（ワンピース以外の身頃）: 身頃の半身のウエストの長さから作り、すべてのパーツの下に置く
