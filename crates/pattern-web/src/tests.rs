@@ -1874,3 +1874,44 @@ fn skirt_lining() {
     assert!(ys.iter().any(|y| (y - 160.0).abs() < 0.01), "{ys:?}");
     assert_eq!(pattern_core::marker::cut_counts("BackLining"), (2, true));
 }
+
+#[test]
+fn skirt_seam_pocket() {
+    for g in ["tight", "aline"] {
+        let base =
+            call_json(json!({"op": "draft", "garment": g, "values": {"pocket_width": 120.0}}));
+        let d = call_json(
+            json!({"op": "draft", "garment": g, "values": {"seam_pocket": 1.0, "lining": 1.0, "pocket_width": 120.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        let ps = d["pieces"].as_array().unwrap();
+        let notches = |v: &Value, n: &str| {
+            v["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .map(|p| {
+                    p["paths"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|q| q["role"] == "Notch")
+                        .count()
+                })
+        };
+        for n in ["FrontSkirt", "BackSkirt"] {
+            assert_eq!(
+                notches(&d, n).unwrap(),
+                notches(&base, n).unwrap() + 2,
+                "{g} {n}"
+            );
+        }
+        assert!(ps.iter().any(|p| p["name"] == "SeamPocketBag"));
+    }
+    let e = call_json(
+        json!({"op": "draft", "garment": "tight", "values": {"seam_pocket": 1.0, "yoke_depth": 80.0}}),
+    );
+    assert_eq!(e["field"], "seam_pocket");
+    assert_eq!(pattern_core::marker::cut_counts("SeamPocketBag"), (4, true));
+}

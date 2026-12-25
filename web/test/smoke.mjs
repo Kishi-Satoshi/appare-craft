@@ -232,6 +232,10 @@ check(await st(() => {
   return Math.abs(lo("FrontLining") - lo("FrontSkirt") - 25) < 0.5;
 }), "スカートの裏地（裾 2.5 cm 上）");
 await p.uncheck("#f-lining"); await p.waitForTimeout(300);
+await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(300);
+await p.check("#f-seam_pocket"); await p.waitForTimeout(400);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "スカートの脇ポケット（袋布）");
+await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
