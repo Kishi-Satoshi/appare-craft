@@ -307,6 +307,38 @@ const WRAP_MAX: f64 = 200.0;
 
 /// A ラインを巻きスカートにする: 前の前中心を外へ `ov` だけまっすぐ出し（左右 2 枚）、ベルトを前の端から端まで
 /// （2 ×（前 + 後ろ）+ 2·ov）に作り直し、ひも 2 本を足す。`f`・`b` は半身のウエストの縫い目。
+/// 巻きスカートの前（表・裏地）: 前中心の線を重なり `ov` の分だけ外へ出し、前中心のウエストと裾に合印を付ける。
+fn wrap_front(front: &mut Piece, ov: f64) {
+    let pt = |x: f64, y: f64| Pt {
+        x: Expr::mm(x),
+        y: Expr::mm(y),
+    };
+    let notch = |a: (f64, f64), b: (f64, f64)| Path {
+        role: Role::Notch,
+        curve: Curve::Polyline {
+            pts: vec![pt(a.0, a.1), pt(b.0, b.1)],
+            closed: false,
+        },
+    };
+    // 前中心の線（出来上がり線・縫い代の元線とも最後の線、x = 0 の縦線）を、重なりの分だけ外へ出した 3 辺に置き換える
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let Some(q) = front.paths.iter_mut().filter(|q| q.role == role).last() else {
+            continue;
+        };
+        let c = geom::control_points(q);
+        let (top, hem) = (c[0].1.max(c[c.len() - 1].1), c[0].1.min(c[c.len() - 1].1));
+        q.curve = Curve::Polyline {
+            pts: vec![pt(0.0, top), pt(-ov, top), pt(-ov, hem), pt(0.0, hem)],
+            closed: false,
+        };
+        if role == Role::Stitch {
+            // 前中心の合印（ウエストと裾）
+            front.paths.push(notch((0.0, top - 0.1), (0.0, top - 5.1)));
+            front.paths.push(notch((0.0, hem + 0.1), (0.0, hem + 5.1)));
+        }
+    }
+}
+
 fn wrap_skirt(
     values: &Value,
     ps: &mut Vec<Piece>,
@@ -326,19 +358,13 @@ fn wrap_skirt(
             ),
         ));
     }
-    for (k, ja) in [
-        ("yoke_depth", "ヨーク"),
-        ("lining", "裏地"),
-        ("seam_pocket", "脇ポケット（縫い目）"),
-    ] {
-        let mut v = 0.0;
-        read_into(values, [(k, &mut v)]);
-        if v != 0.0 {
-            return Err(fail(
-                "wrap_overlap",
-                format!("巻きスカートと{ja}は今は一緒に使えません"),
-            ));
-        }
+    let mut yoke = 0.0;
+    read_into(values, [("yoke_depth", &mut yoke)]);
+    if yoke != 0.0 {
+        return Err(fail(
+            "wrap_overlap",
+            "巻きスカートとヨークは今は一緒に使えません",
+        ));
     }
     let pt = |x: f64, y: f64| Pt {
         x: Expr::mm(x),
@@ -355,23 +381,7 @@ fn wrap_skirt(
         .iter_mut()
         .find(|p| p.name == "FrontSkirt")
         .ok_or_else(|| fail("", "前スカートがありません"))?;
-    // 前中心の線（出来上がり線・縫い代の元線とも最後の線、x = 0 の縦線）を、重なりの分だけ外へ出した 3 辺に置き換える
-    for role in [Role::Stitch, Role::AllowanceBase] {
-        let Some(q) = front.paths.iter_mut().filter(|q| q.role == role).last() else {
-            continue;
-        };
-        let c = geom::control_points(q);
-        let (top, hem) = (c[0].1.max(c[c.len() - 1].1), c[0].1.min(c[c.len() - 1].1));
-        q.curve = Curve::Polyline {
-            pts: vec![pt(0.0, top), pt(-ov, top), pt(-ov, hem), pt(0.0, hem)],
-            closed: false,
-        };
-        if role == Role::Stitch {
-            // 前中心の合印（ウエストと裾）
-            front.paths.push(notch((0.0, top - 0.1), (0.0, top - 5.1)));
-            front.paths.push(notch((0.0, hem + 0.1), (0.0, hem + 5.1)));
-        }
-    }
+    wrap_front(front, ov);
     for l in &mut front.labels {
         l.text_ja = format!(
             "前スカート（左右 2 枚、前中心から {:.0} cm 重ねる）",
@@ -1642,7 +1652,23 @@ fn draft(v: &Value) -> Res {
                     o.flare
                 });
                 let mut ls = skirt_linings(&m, flare);
-                zip_stop(&mut ls[1], hip_y + 20.0);
+                if ov != 0.0 {
+                    // 巻きスカート: 前の裏地も同じだけ前中心を伸ばす（前端は表と中表に縫って返す）。後ろはあきなし
+                    wrap_front(&mut ls[0], ov);
+                    for (l, ja) in ls.iter_mut().zip([
+                        format!(
+                            "前スカート裏地（左右 2 枚、前中心から {:.0} cm 重ねる）",
+                            ov / 10.0
+                        ),
+                        "後ろスカート裏地（後ろ中心は上まで縫う）".to_string(),
+                    ]) {
+                        for lb in &mut l.labels {
+                            lb.text_ja = ja.clone();
+                        }
+                    }
+                } else {
+                    zip_stop(&mut ls[1], hip_y + 20.0);
+                }
                 if seam_pocket {
                     for (l, off) in ls.iter_mut().zip(yoke_off) {
                         if !seam_pocket_marks(l, off) {
