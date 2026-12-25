@@ -563,6 +563,8 @@ const STYLE_PRESETS = [
   ["フレアスカート", "flare", { sweep: 150, seam_pocket: 1, belt_loops: 1 }, "ゆるやかなフレア（150 度、110 cm 幅の生地に入る）・脇ポケット・ベルト通し"],
   ["裏地つきタイトスカート", "tight", { slit_length: 150, lining: 1 }, "後ろスリット 15 cm・裏地"],
   ["V ネックワンピース", "dress", { sleeve_length: 250, cuff_width: 280, neck_v: 80, skirt_gather: 1.5, skirt_flare: 60, seam_pocket: 1 }, "半袖・V ネック・裾が少し広がるギャザースカート・脇ポケット"],
+  ["ショートパンツ", "pants", { length: 450, hem_width: 600, elastic_waist: 1, side_pocket: 1 }, "股下 15 cm 前後・ゴムのウエスト・脇ポケット"],
+  ["キュロット", "pants", { length: 650, hem_width: 860, crotch_ease: 30, front_tuck: 25, seam_pocket: 1, belt_loops: 1 }, "ひざ丈・裾の広いパンツ・前タック・脇ポケット"],
   ["ワイドパンツ", "pants", { hem_width: 640, front_tuck: 25, seam_pocket: 1, belt_loops: 1 }, "裾まわり 64 cm・前タック・脇ポケット・ベルト通し"],
   ["ティアードスカート", "gather", { tiers: 3, gather: 1.5, tier_gather: 1.3, seam_pocket: 1, length: 750 }, "3 段のギャザー・ウエストベルト・右脇ポケット・丈 75 cm"],
   ["巻きスカート", "aline", { wrap_overlap: 150, length: 700 }, "前を 15 cm 重ねてひもで結ぶ A ライン・丈 70 cm"],

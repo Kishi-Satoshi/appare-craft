@@ -242,17 +242,38 @@ pub fn validate_pants_e(m: &PantsMeasurements, elastic: bool) -> Result<(), (Str
             ),
         ));
     }
-    if m.length < m.crotch_depth + 300.0 {
-        return Err(err("length", "パンツ丈は 股上 + 300 mm 以上にしてください"));
+    if m.length < m.crotch_depth + m.crotch_ease + 50.0 {
+        return Err(err(
+            "length",
+            "パンツ丈は 股上 + 股上のゆとり + 50 mm 以上にしてください（股下 5 cm から）",
+        ));
     }
     if m.length > 1500.0 {
         return Err(err("length", "パンツ丈は 1500 mm 以下にしてください"));
     }
-    if !(200.0..=800.0).contains(&m.hem_width) {
-        return Err(err("hem_width", "裾幅は 200〜800 mm にしてください"));
+    if !(200.0..=1000.0).contains(&m.hem_width) {
+        return Err(err("hem_width", "裾幅は 200〜1000 mm にしてください"));
+    }
+    // 裾の広がり: 片側の張り出しが股下の 1/4 を越えると股下・脇の線が寝すぎる（キュロットでも 15° 前後まで）
+    let inseam = m.length - m.crotch_depth - m.crotch_ease;
+    let over = flare_overhang(m);
+    if over > 0.25 * inseam {
+        return Err(err(
+            "hem_width",
+            format!(
+                "股下に比べて裾幅が広すぎます（裾幅を {} mm 以下にするか丈を長く）",
+                Expr::mm(((m.hem_width - 4.0 * (over - 0.25 * inseam)) / 10.0).floor() * 10.0).text
+            ),
+        ));
     }
     if m.seam_allowance > 20.0 {
         return Err(err("seam_allowance", "縫い代は 20 mm 以下にしてください"));
+    }
+    if m.hem_allowance > inseam - 10.0 {
+        return Err(err(
+            "hem_allowance",
+            "裾の折り代は股下 − 1 cm 以下にしてください",
+        ));
     }
     if m.hem_allowance <= m.seam_allowance || m.hem_allowance > 60.0 {
         return Err(err(
@@ -261,6 +282,30 @@ pub fn validate_pants_e(m: &PantsMeasurements, elastic: bool) -> Result<(), (Str
         ));
     }
     Ok(())
+}
+
+/// 裾の、股の点・腰の脇より外への張り出し（前後・股下側と脇側のうち大きいほう、mm）。
+fn flare_overhang(m: &PantsMeasurements) -> f64 {
+    let v = Vars::new(m);
+    let mut over: f64 = 0.0;
+    for front in [true, false] {
+        let s = side(&v, front);
+        let (c, h) = (s.crease.value, s.hem_half.value);
+        over = over.max(h - c - s.ext.value).max(c + h - s.width.value);
+    }
+    over
+}
+
+/// 太ももの周り（股の高さで、前後の 幅 + 股の出 の和、mm）。
+fn thigh(m: &PantsMeasurements) -> f64 {
+    let v = Vars::new(m);
+    [true, false]
+        .into_iter()
+        .map(|f| {
+            let s = side(&v, f);
+            s.width.value + s.ext.value
+        })
+        .sum()
 }
 
 /// 製図はできるが一般的な範囲を外れる値。
@@ -294,6 +339,17 @@ pub fn warnings_pants_e(m: &PantsMeasurements, elastic: bool) -> Vec<(String, St
         out.push(err(
             "crotch_depth",
             "股上が腰丈 + 150 mm を超えています（股ぐりが深くなります）",
+        ));
+    }
+    // 短い丈で裾が太ももより狭い（股下 30 cm 未満。短いほど許す割合を下げる、仮の決め）
+    let inseam = m.length - m.crotch_depth - m.crotch_ease;
+    if inseam < 300.0 && m.hem_width < thigh(m) * (0.95 - 0.25 * inseam / 300.0) {
+        out.push(err(
+            "hem_width",
+            format!(
+                "裾が太ももより狭くなります（短い丈では裾幅を {} mm 以上に）",
+                Expr::mm((thigh(m) * (0.95 - 0.25 * inseam / 300.0) / 10.0).ceil() * 10.0).text
+            ),
         ));
     }
     let v = Vars::new(m);
@@ -450,7 +506,11 @@ fn piece(v: &Vars, front: bool, dx: &Expr, elastic: bool) -> Piece {
                 (zero(), v.yh.clone()),
                 (zero() - slant, v.yh.clone() - d),
                 via.clone(),
-                (zero() - s.ext.clone(), v.yc.clone() - Expr::mm(10.0)),
+                // 後ろの股の点の下げ: 10 mm（股下が短いときは股下の 2% まで。前後の股下の長さを合わせる）
+                (
+                    zero() - s.ext.clone(),
+                    v.yc.clone() - Expr::min(Expr::mm(10.0), v.yc.clone().scale(0.02)),
+                ),
             ],
             vec![ct.clone(), (zero(), v.yh.clone())],
             via,
@@ -538,8 +598,15 @@ fn piece(v: &Vars, front: bool, dx: &Expr, elastic: bool) -> Piece {
     paths.push(polyline(
         Role::Grain,
         pts_of(&[
-            (c.clone(), Expr::mm(100.0)),
-            (c.clone(), v.yc.clone() - Expr::mm(50.0)),
+            // 短い丈（ショートパンツ）でも長さが出るよう、裾から股下の 0.15 → 股下 − 5 cm（股下の 0.7 まで）
+            (
+                c.clone(),
+                Expr::min(Expr::mm(100.0), v.yc.clone().scale(0.15)),
+            ),
+            (
+                c.clone(),
+                emax(v.yc.clone() - Expr::mm(50.0), v.yc.clone().scale(0.7)),
+            ),
         ]),
     ));
     // 合印: 0.1 mm 内から 5 mm

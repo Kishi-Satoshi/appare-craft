@@ -1374,7 +1374,7 @@ fn wide_pants_hem() {
         xs("FrontPants"),
         xs("BackPants")
     );
-    let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"hem_width": 810.0}}));
+    let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"hem_width": 1010.0}}));
     assert_eq!(e["field"], "hem_width");
 }
 

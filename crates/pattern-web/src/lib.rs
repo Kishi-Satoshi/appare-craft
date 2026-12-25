@@ -2938,6 +2938,16 @@ fn draft(v: &Value) -> Res {
                         ),
                     ));
                 }
+                let inseam = m.length - m.crotch_depth - m.crotch_ease;
+                if inseam < 2.0 * tu + 50.0 {
+                    return Err(fail(
+                        "turn_up",
+                        format!(
+                            "股下が短いのでダブル裾を折れません（ダブル裾の幅は {:.1} cm 以下に）",
+                            ((inseam - 50.0) / 2.0).max(0.0) / 10.0
+                        ),
+                    ));
+                }
                 let extra = lengthen_hem(&mut ps[..2], 2.0 * tu + TURN_IN - m.hem_allowance);
                 for p in ps.iter_mut().skip(2) {
                     shift_y(p, -extra);
@@ -3112,6 +3122,12 @@ fn draft(v: &Value) -> Res {
                 }
                 let max = ((m.length - m.crotch_depth) / 3.0).min(150.0);
                 let min = 50.0f64.max(m.hem_allowance + 20.0);
+                if max < min {
+                    return Err(fail(
+                        "hem_slit",
+                        "股下が短いので裾スリットは作れません（股下 15 cm くらいから）",
+                    ));
+                }
                 if !hs.is_finite() || hs < min || hs > max {
                     return Err(fail(
                         "hem_slit",
@@ -3767,7 +3783,14 @@ fn draft(v: &Value) -> Res {
                 let mut m = PantsMeasurements::default();
                 read_into(values, m.fields_mut());
                 // 膝の線は pants.rs と同じ 0.55 × 股下の高さ（裾が y = 0）。膝裏はその 10 cm 下まで
-                let yk = 0.55 * (m.length - m.crotch_depth - m.crotch_ease);
+                let inseam = m.length - m.crotch_depth - m.crotch_ease;
+                if inseam < 300.0 {
+                    return Err(fail(
+                        "knee_lining",
+                        "膝裏は股下 30 cm 以上の長い丈のときだけ作れます",
+                    ));
+                }
+                let yk = 0.55 * inseam;
                 let lin = knee_lining(&pieces, yk - 100.0, seam)?;
                 pieces.push(lin);
             }
