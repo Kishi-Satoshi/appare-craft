@@ -16,7 +16,7 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 12] = [
+const ALL: [&str; 13] = [
     "tight",
     "flare",
     "gather",
@@ -29,13 +29,14 @@ const ALL: [&str; 12] = [
     "bodice_sleeve_shirt",
     "pants",
     "dress",
+    "tee",
 ];
 
 #[test]
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 12);
+    assert_eq!(g.len(), 13);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         assert_eq!(x["sizes"].as_array().unwrap().len(), 6);
@@ -3861,7 +3862,7 @@ macro_rules! combo_tests {
 combo_tests!(combos_tight => "tight", combos_flare => "flare", combos_gather => "gather", combos_pleat => "pleat",
     combos_aline => "aline", combos_bodice => "bodice", combos_bodice_sleeve => "bodice_sleeve",
     combos_collar => "bodice_sleeve_collar", combos_flat => "bodice_sleeve_flat", combos_shirt => "bodice_sleeve_shirt",
-    combos_pants => "pants", combos_dress => "dress");
+    combos_pants => "pants", combos_dress => "dress", combos_tee => "tee");
 
 #[test]
 fn sleeve_elastic() {

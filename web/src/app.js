@@ -553,9 +553,11 @@ const STYLE_PRESETS = [
   ["巻きスカート", "aline", { wrap_overlap: 150, length: 700 }, "前を 15 cm 重ねてひもで結ぶ A ライン・丈 70 cm"],
   ["スタンドカラーシャツ", "bodice_sleeve_collar", { front_extension: 15, buttons: 6, sleeve_length: 250, cuff_width: 280, below_waist: 150 }, "半袖・スタンドカラー・前あき・腰丈 15 cm"],
   ["プリーツスカート", "pleat", { pleats: 8, pleat_depth: 25, lining: 1, seam_pocket: 1, length: 650 }, "車ひだ（半身 8 本）・裏地・脇ポケット・丈 65 cm"],
+  ["Tシャツ", "tee", {}, "ニット・半袖・丸首（リブ）・腰が隠れる丈"],
+  ["ロングスリーブT", "tee", { sleeve_length: 600, cuff_width: 200, below_waist: 250 }, "ニット・長袖・丸首（リブ）"],
 ];
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
-const STYLE_GROUPS = [["トップス", /^bodice/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth"]);
 function stylePreset(i) {
@@ -1723,6 +1725,16 @@ function sewSteps(parts, garment, vals) {
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop");
   const lining = any((p) => p.name.endsWith("Lining"));
   const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
+  if (garment === "tee") {
+    // ニット: 縫い代の始末はロックミシン（4 本糸）で縫い合わせと同時にするのが一般的
+    st.splice(st.length - 1, 1, "ニット用の針（ボールポイント）と糸を使い、縫い合わせはロックミシン（4 本糸）か伸縮縫い（細かいジグザグ）にする。");
+    st.push("前と後ろの肩を縫う（伸びないように肩に伸び止めテープを入れるとよい）。");
+    st.push("リブを中表に輪にして縫い、外表に二つ折りにする。リブの四つ割りの印を衿ぐりの前中心・後ろ中心・両肩に合わせ、リブを伸ばしながら衿ぐりに縫い付ける。");
+    st.push("袖山の合印（前 1 本・後ろ 2 本、頂点は肩）を袖ぐりに合わせて袖を付ける（いせは入れない）。");
+    st.push("脇と袖下を続けて縫う。");
+    st.push("裾と袖口を折り代の線で折り、ツインニードルかカバーステッチ（なければ伸縮縫い）で押さえる。");
+    return st;
+  }
   if (["tight", "aline", "flare", "gather", "pleat"].includes(garment)) {
     const wrap = has("Tie"), elastic = on("elastic_waist");
     if (garment === "pleat") {

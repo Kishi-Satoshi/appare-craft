@@ -199,6 +199,14 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(await q.evaluate(() => document.getElementById("helpdlg").open) && !(await q.isVisible("#svgsave")), "メニューから使い方（メニューは閉じる）");
   await c.close();
 }
+// T シャツ（ニット）
+{
+  await p.selectOption("#garment", "tee"); await p.waitForTimeout(500);
+  const names = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
+  check(names === "FrontTee,BackTee,TeeSleeve,NeckRib", "T シャツのパーツ", names);
+  check((await st(() => __cad.specHtml())).includes("リブを中表に輪にして"), "T シャツの縫う順番");
+  await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
+}
 // 共有コード
 {
   await p.selectOption("#garment", "aline"); await p.waitForTimeout(300);
