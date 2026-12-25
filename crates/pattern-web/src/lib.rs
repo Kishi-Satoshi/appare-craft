@@ -632,6 +632,73 @@ fn rect_pocket_marks(p: &mut Piece) {
     }
 }
 
+/// ワンピースのスカート（長方形か裾広がりの台形）の脇の直線に、上端から口の両端の合印を付ける。
+/// 脇の線は、上の角から「x が最大（左は最小）の点のうち一番下の点」へ向かう直線（出来上がり線の制御点で見る）。
+fn side_pocket_marks(p: &mut Piece, both: bool) -> bool {
+    let pts: Vec<P> = p
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch)
+        .flat_map(geom::control_points)
+        .collect();
+    if pts.is_empty() {
+        return false;
+    }
+    let top = pts.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+    let tops: Vec<f64> = pts
+        .iter()
+        .filter(|q| (q.1 - top).abs() < 0.01)
+        .map(|q| q.0)
+        .collect();
+    let (tl, tr) = tops
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, &x| (a.0.min(x), a.1.max(x)));
+    let cx = 0.5 * (tl + tr);
+    let extreme = |right: bool| -> P {
+        let ex = if right {
+            pts.iter().map(|q| q.0).fold(f64::MIN, f64::max)
+        } else {
+            pts.iter().map(|q| q.0).fold(f64::MAX, f64::min)
+        };
+        pts.iter()
+            .filter(|q| (q.0 - ex).abs() < 0.01)
+            .copied()
+            .fold((ex, f64::MAX), |a, q| if q.1 < a.1 { q } else { a })
+    };
+    let mut sides = vec![((tr, top), extreme(true))];
+    if both {
+        sides.push(((tl, top), extreme(false)));
+    }
+    let mut marks = Vec::new();
+    for (a, b) in sides {
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        if len < SEAM_POCKET.1 + 40.0 {
+            return false;
+        }
+        let u = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+        let mut nn = (-u.1, u.0);
+        if (cx - a.0) * nn.0 < 0.0 {
+            nn = (-nn.0, -nn.1);
+        }
+        for s in [SEAM_POCKET.0, SEAM_POCKET.1] {
+            let q = (a.0 + s * u.0, a.1 + s * u.1);
+            let m = |d: f64| Pt {
+                x: Expr::mm(q.0 + d * nn.0),
+                y: Expr::mm(q.1 + d * nn.1),
+            };
+            marks.push(Path {
+                role: Role::Notch,
+                curve: Curve::Polyline {
+                    pts: vec![m(0.1), m(5.1)],
+                    closed: false,
+                },
+            });
+        }
+    }
+    p.paths.extend(marks);
+    true
+}
+
 /// 脇の縫い目ポケットの袋布（左上が口の 20 mm 上、縫い目側の辺は x = x0 のまっすぐな線）。
 fn seam_pocket_bag(x0: f64, y0: f64) -> Piece {
     let m = |x: f64, y: f64| Pt {
@@ -957,7 +1024,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "yoke",
         ));
     }
-    if id == "tight" || id == "aline" || id == "gather" {
+    if ["tight", "aline", "gather", "dress"].contains(&id) {
         f.extend(fields_json(
             &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
             "pocket",
@@ -1906,7 +1973,21 @@ fn draft(v: &Value) -> Res {
                 .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
                 .map(|q| q.1)
                 .fold(0.0, f64::min);
-            let sk = dress_skirts(&s, seam, fh, bh, low - 2.0 * seam - 150.0)?;
+            let mut sk = dress_skirts(&s, seam, fh, bh, low - 2.0 * seam - 150.0)?;
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                // 後ろ中心にファスナーがあるので左右の脇とも使える。前は両端、後ろは右端（左は後ろ中心）
+                for p in &mut sk {
+                    let both = p.name == "DressFrontSkirt";
+                    if !side_pocket_marks(p, both) {
+                        return Err(fail(
+                            "seam_pocket",
+                            "スカートが短いので脇ポケットを付けられません（22 cm 以上必要です）",
+                        ));
+                    }
+                }
+            }
             if 2.0 * fh * s.gather + 2.0 * s.flare > 1080.0 {
                 warns.push(fail(
                     "skirt_gather",
@@ -1918,7 +1999,7 @@ fn draft(v: &Value) -> Res {
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
         }
-        if id == "tight" || id == "aline" || id == "gather" {
+        if ["tight", "aline", "gather", "dress"].contains(&id) {
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
