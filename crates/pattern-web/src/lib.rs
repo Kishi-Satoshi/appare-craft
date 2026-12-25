@@ -236,21 +236,48 @@ fn add_pockets(
         if id == "tight" || id == "aline" {
             read_into(values, [("yoke_depth", &mut yd)]);
         }
-        let drop = (120.0 - yd).max(30.0);
+        // ヒップ 840 mm 未満（子どもの号など）は、口の高さをヒップに比例して上げる（仮の決め B-28、B-27 と同じ倍率）
+        let mut hip = 0.0;
+        if matches!(id, "tight" | "aline" | "pants") {
+            read_into(values, [("hip", &mut hip)]);
+        }
+        let k = if hip > 0.0 {
+            (hip / 840.0).min(1.0)
+        } else {
+            1.0
+        };
+        let drop = (120.0 * k - yd).max(30.0);
         let mut ov = 0.0;
         if id == "aline" {
             read_into(values, [("wrap_overlap", &mut ov)]);
         }
-        match pocket_spots(front, w, h, centers, id == "pants", (drop, drop), ov != 0.0) {
+        let spots =
+            |h: f64| pocket_spots(front, w, h, centers, id == "pants", (drop, drop), ov != 0.0);
+        match spots(h) {
             Some(spots) => {
                 for (x, y) in spots {
                     front.paths.extend(placement_marks(x, y, w, h));
                 }
             }
-            None => warns.push(fail(
-                "pocket_width",
-                "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。幅か深さを小さくしてください",
-            )),
+            None => {
+                // 深さを 5 mm ずつ浅くして（深さの最小まで）収まる深さを探し、あれば注意に書く
+                let lo = 80.0; // 深さの最小（validate_pocket）
+                let mut d = ((h - 5.0) / 5.0).floor() * 5.0;
+                while d >= lo && spots(d).is_none() {
+                    d -= 5.0;
+                }
+                warns.push(fail(
+                    "pocket_width",
+                    if d >= lo {
+                        format!(
+                            "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。この幅なら深さを {} cm 以下にすると収まります",
+                            d / 10.0
+                        )
+                    } else {
+                        "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。幅か深さを小さくしてください".into()
+                    },
+                ))
+            }
         }
     }
     let low = pieces
