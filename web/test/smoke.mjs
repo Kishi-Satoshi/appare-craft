@@ -276,6 +276,14 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     out.legs = __cad.silhouette("pants", dv("pants")).garm.length === 2;
     const fl = __cad.silhouette("flare", { ...dv("flare"), sweep: 360 });
     out.cap = fl.bounds && Math.max(...(fl.garm[0].match(/-?[\d.]+/g).map(Number).filter((_, i) => i % 2 === 0))) < 700;
+    // 細部: 欄を入れると線か注記が増える（旗は 0.5 以上だけ）
+    const more = (id, extra) => { const a = __cad.silhouette(id, dv(id)), b = __cad.silhouette(id, { ...dv(id), ...extra }); return b.line.length + b.notes.length + b.garm.length > a.line.length + a.notes.length + a.garm.length && nums(b).every((x) => Number.isFinite(+x)); };
+    out.details = [["gather", { elastic_waist: 1 }], ["pants", { elastic_waist: 1 }], ["pants", { hem_elastic: 1 }], ["pants", { turn_up: 40 }], ["pants", { hem_slit: 80 }], ["pants", { front_tuck: 25 }], ["pants", { front_fly: 1 }],
+      ["tight", { yoke_depth: 100 }], ["aline", { wrap_overlap: 150 }], ["tight", { side_slit: 150 }], ["tight", { slit_length: 150 }], ["dress", { sash: 1 }], ["bodice_sleeve", { sleeve_elastic: 1 }]].filter(([id, e]) => !more(id, e)).map(([id, e]) => id + JSON.stringify(e)).join(",");
+    out.details = out.details === "" || "FAILED " + out.details; if (out.details !== true) out.ok = false;
+    out.flag04 = !more("dress", { sash: 0.4 });
+    out.noElasticOnCuff = __cad.silhouette("bodice_sleeve", { ...dv("bodice_sleeve"), sleeve_elastic: 1, cuff_height: 50 }).line.length === __cad.silhouette("bodice_sleeve", { ...dv("bodice_sleeve"), cuff_height: 50 }).line.length;
+    out.wrapX = __cad.silhouette("aline", { ...dv("aline"), wrap_overlap: 150 }).line.some((l) => l.startsWith("M150.0 "));
     return out;
   });
   check(Object.values(r).every(Boolean), "仕上がりのイメージ", JSON.stringify(r));

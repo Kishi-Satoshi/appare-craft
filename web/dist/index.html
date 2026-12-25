@@ -1279,6 +1279,23 @@ function silhouette(id, v) {
   const mir = (pts) => pts.concat(pts.slice().reverse().map(([x, y]) => [-x, y]));
   const D = (pts, close = true) => pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + (-p[1]).toFixed(1)).join("") + (close ? "Z" : "");
   const body = [], garm = [], line = [], notes = [];
+  const on = (k) => n(k, 0) >= 0.5, pos = (k) => n(k, 0) > 0;
+  // 折れ線 pts（y が下へ減る）の高さ y での x
+  const xAt = (pts, y) => {
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      if ((y - a[1]) * (y - b[1]) <= 0 && a[1] !== b[1]) return a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]);
+    }
+    return pts[pts.length - 1][0];
+  };
+  // 波線（ゴムの寄せ）: (x0, y0) から (x1, y1) へ
+  const wave = (x0, y0, x1, y1) => {
+    const k = Math.max(4, Math.round(Math.hypot(x1 - x0, y1 - y0) / 12)), out = [];
+    for (let i = 0; i <= k; i++) { const t = i / k, nx = -(y1 - y0), ny = x1 - x0, l = Math.hypot(nx, ny) || 1, a = (i % 2 ? 3 : -3); out.push([x0 + (x1 - x0) * t + nx / l * a, y0 + (y1 - y0) * t + ny / l * a]); }
+    return D(out, false);
+  };
+  // 輪郭の上の切れ目（くさび）: 辺の点 (x, y) から長さ h 上へ、内へ 4 mm 開く。s は外側の向き（±1）
+  const slitAt = (x, y, h, s) => D([[x, y], [x - s * 4, y + h * 0.15], [x - s * 1, y + h]], false);
   // 人台
   const crotch = -n("crotch_depth", 260 * sc);
   body.push(D(mir([[nw - 8, NY], [sw / 2, SY], [fw(bust) * 0.95, AY], [fw(bust), AY - 40 * sc], [fw(waist), 0], [fw(hip), -hd], [fw(hip) * 0.92, crotch], [fw(hip) * 0.55, -0.55 * WH], [fw(hip) * 0.42, -WH], [12 * sc, -WH], [16 * sc, -0.55 * WH], [10 * sc, crotch - 20 * sc]])));
@@ -1298,6 +1315,7 @@ function silhouette(id, v) {
     if (hipC && hd < len) pts.push([Math.max(fw(hipC), wx0 + (hx - wx0) * (hd / len)), -hd]);
     pts.push([hx, hy], [0, hy]);
     garm.push(D(mir(pts.slice(1, -1))));
+    skirt.edge = pts.slice(1, -1);
     for (let k = 1; k < (tiers || 1); k++) { const y = -len * k / tiers, x = wx0 + (hx - wx0) * (k / tiers); line.push(D([[-x, y], [x, y]], false)); }
     notes.push(`丈 ${(len / 10).toFixed(1)} cm`, `裾まわり ${(H / 10).toFixed(0)} cm`);
     hemY = Math.min(hemY, hy);
@@ -1347,6 +1365,8 @@ function silhouette(id, v) {
       const pts2 = [start, ...(n("puff_sleeve", 0) >= 0.5 ? [[sx + n("puff_amount", 30) * 0.6, SY - 20]] : []), out, inn, [chest + 5, AY]];
       for (const s of [1, -1]) garm.push(D(pts2.map(([x, y]) => [s * x, y])));
       if (n("cuff_height", 0) > 0) for (const s of [1, -1]) { const t = n("cuff_height", 0) / L; line.push(D([[s * (out[0] - d[0] * L * t), out[1] - d[1] * L * t], [s * (inn[0] - d[0] * L * t), inn[1] - d[1] * L * t]], false)); }
+      // 袖口のゴム（カフス・袖口のフレアがあるときは使えない欄なので既定値に戻っている）
+      if (on("sleeve_elastic") && !(n("cuff_height", 0) > 0)) for (const s of [1, -1]) line.push(wave(s * (out[0] - d[0] * 20), out[1] - d[1] * 20, s * (inn[0] - d[0] * 20), inn[1] - d[1] * 20));
       notes.push(`袖丈 ${(sl / 10).toFixed(1)} cm`);
     }
     // 衿・フード
@@ -1356,16 +1376,47 @@ function silhouette(id, v) {
     if (n("flat_collar_width", 0) > 0 && id === "bodice_sleeve_flat") { const w = n("flat_collar_width", 60); garm.push(D(mir([[0, NY - cd], [nwG + w * 0.9, NY - w * 0.3], [nwG + w * 0.6, NY + 5]]))); }
     if (tee && n("hood", 0) >= 0.5) { const r = 95 * sc, ry = n("hood_height", 350) * 0.5; line.push(`M${-nwG} ${(-NY).toFixed(1)}C${-r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${-r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} 0 ${(-NY - ry * 1.45).toFixed(1)}C${r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} ${r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${nwG} ${(-NY).toFixed(1)}`); }
     if (id === "dress") skirt(n("skirt_length", 600), (waist + n("waist_ease", 30)) * n("skirt_gather", 1.8) + 4 * n("skirt_flare", 0), null, 1);
+    // 共布ベルト（ワンピース）: ウエストに幅 4 cm の帯、前の結び目と垂れ 2 本
+    if (id === "dress" && on("sash")) {
+      const x = fw(wE) + 4;
+      garm.push(D([[-x, 20], [x, 20], [x, -20], [-x, -20]]));
+      garm.push(D([[0, 0], [-40, 25], [-40, -25]]), D([[0, 0], [40, 25], [40, -25]]));
+      line.push(D([[-6, -10], [-30, -260]], false), D([[6, -10], [24, -240]], false));
+      notes.push("共布ベルト");
+    }
   } else if (skirtLike) {
     const len = n("length", 600), he = hip + n("hip_ease", 40);
     const H = id === "tight" ? he : id === "aline" ? he + 4 * n("flare", 40) : id === "flare" ? waist + n("waist_ease", 10) + 2 * Math.PI * len * n("sweep", 180) / 360 : id === "gather" ? (waist + n("waist_ease", 10)) * n("gather", 1.8) * Math.pow(n("tier_gather", 1.5), n("tiers", 1) - 1) : he;
     skirt(len, H, ["tight", "aline", "pleat"].includes(id) ? he : null, id === "gather" ? n("tiers", 1) : 1);
+    const edge = skirt.edge, bw = n("belt_width", 30);
+    // ベルト（ゴム入りウエストはベルトの幅に波線）
+    if (id === "gather" && on("elastic_waist")) { line.push(wave(-wx0, -bw, wx0, -bw)); notes.push("ゴム入りウエスト"); }
+    else line.push(D([[-xAt(edge, -bw), -bw], [xAt(edge, -bw), -bw]], false));
+    if ((id === "tight" || id === "aline") && pos("yoke_depth")) {
+      const yd = Math.min(n("yoke_depth", 0), len - 20), ys = -0.6 * yd, xs = xAt(edge, ys);
+      line.push(`M${(-xs).toFixed(1)} ${(-ys).toFixed(1)}Q0 ${(1.4 * yd).toFixed(1)} ${xs.toFixed(1)} ${(-ys).toFixed(1)}`);
+    }
+    // 巻きスカート: 上前（着る人の左 = 画面の右）の前端は前中心から重なりの分、縦にまっすぐ
+    if (id === "aline" && pos("wrap_overlap")) { const ov = n("wrap_overlap", 0); line.push(D([[ov, 0], [ov, -len]], false)); notes.push(`巻きの重なり ${(ov / 10).toFixed(1)} cm`); }
+    if ((id === "tight" || id === "aline") && pos("side_slit")) { const h = Math.min(n("side_slit", 0), len - 20), hx = edge[edge.length - 1][0]; for (const s of [1, -1]) line.push(slitAt(s * hx, -len, h, s)); }
+    if (pos("slit_length")) notes.push(`後ろスリット ${(n("slit_length", 0) / 10).toFixed(1)} cm`);
   } else if (id === "pants") {
     const len = n("length", 950), hx = fw(hip + n("hip_ease", 60)), cy = -(n("crotch_depth", 260) + n("crotch_ease", 15));
     const hw = fw(n("hem_width", 400)), x0 = Math.max(hx / 2 + 8, hw + 14);
     const leg = [[0, 0], [wx0, 0], [hx, -Math.min(hd, -cy)], [x0 + hw, -len], [Math.max(4, x0 - hw), -len], [4, cy]];
     for (const s of [1, -1]) garm.push(D(leg.map(([x, y]) => [s * x, y])));
     hemY = -len;
+    const outer = [leg[1], leg[2], leg[3]], inner = [leg[5], leg[4]], bw = n("belt_width", 30);
+    const across = (y) => { const a = xAt(inner, y), b = xAt(outer, y); return (s) => D([[s * a, y], [s * b, y]], false); };
+    if (on("elastic_waist")) { line.push(wave(-wx0, -bw, wx0, -bw)); notes.push("ゴム入りウエスト"); }
+    else {
+      line.push(D([[-wx0, -bw], [wx0, -bw]], false));
+      if (pos("front_tuck")) for (const s of [1, -1]) line.push(D([[s * wx0 / 2, -bw], [s * wx0 / 2, -bw - 80]], false));
+      if (on("front_fly")) line.push(D([[-2, -bw], [-2 - 30, -bw - 20], [-2 - 30, -170], [-2, -190]], false));
+    }
+    if (on("hem_elastic")) { for (const s of [1, -1]) { const y = -len + 20, a = xAt(inner, y), b = xAt(outer, y); line.push(wave(s * a, y, s * b, y)); } notes.push("裾にゴム"); }
+    else if (pos("turn_up")) { const y = -len + Math.min(n("turn_up", 0), len / 3); for (const s of [1, -1]) line.push(across(y)(s)); }
+    else if (pos("hem_slit")) { const h = Math.min(n("hem_slit", 0), len + cy - 20); for (const s of [1, -1]) line.push(slitAt(s * (x0 + hw), -len, h, s)); }
     notes.push(`丈 ${(len / 10).toFixed(1)} cm`, `裾まわり（片脚）${(n("hem_width", 400) / 10).toFixed(0)} cm`);
   }
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + 120 * sc, bottom: WH + 20 } };
@@ -2507,7 +2558,7 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, silhouette, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, silhouette, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
 
 </script>
