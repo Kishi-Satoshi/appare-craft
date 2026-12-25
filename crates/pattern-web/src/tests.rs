@@ -3675,6 +3675,7 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("waist_curve_adj", 5.0),
         ("puff_amount", 60.0),
         ("neck_v", 60.0),
+        ("neck_wide", 30.0),
     ]
     .into_iter()
     .collect();
@@ -4109,6 +4110,88 @@ fn neck_v() {
     // 衿つきでは読まない
     let c = d("bodice_sleeve_collar", json!({"neck_v": 60.0}));
     assert_eq!(c["ok"], true);
+    assert_eq!(
+        neck(&c, "FrontBodice"),
+        neck(&d("bodice_sleeve_collar", json!({})), "FrontBodice")
+    );
+}
+
+#[test]
+fn neck_wide() {
+    let d = |g: &str, v: Value| call_json(json!({"op": "draft", "garment": g, "values": v}));
+    let path = |r: &Value, n: &str, k: usize| -> Vec<(f64, f64)> {
+        let p = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        let st: Vec<&Value> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .collect();
+        st[k]["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+            .collect()
+    };
+    let neck = |r: &Value, n: &str| -> Vec<(f64, f64)> {
+        let p = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["role"] == "Stitch" && q["pts"].as_array().unwrap().len() == 3)
+            .unwrap()["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+            .collect()
+    };
+    let len = |v: &[(f64, f64)]| (v[1].0 - v[0].0).hypot(v[1].1 - v[0].1);
+    for g in ["bodice", "bodice_sleeve", "dress"] {
+        let (a, b) = (d(g, json!({})), d(g, json!({"neck_wide": 30.0})));
+        assert_eq!(b["ok"], true, "{g} {b}");
+        // 肩線（出来上がり線の 3 本目）は前後とも 30 mm 短く、いせ分は同じ
+        let sh = |r: &Value, n: &str| len(&path(r, n, 2));
+        for n in ["FrontBodice", "BackBodice"] {
+            assert!((sh(&a, n) - sh(&b, n) - 30.0).abs() < 1e-6, "{g} {n}");
+        }
+        // 後ろの衿ぐりの深さ（首の横の点の高さ − 後ろ中心の高さ）は同じ
+        let depth = |r: &Value| {
+            let k = neck(r, "BackBodice");
+            k[2].1 - k[0].1
+        };
+        assert!((depth(&a) - depth(&b)).abs() < 1e-6);
+        let f = neck(&b, "FrontFacing");
+        let nb = neck(&b, "FrontBodice");
+        let dy = f[0].1 - nb[0].1;
+        assert!((f[2].0 - nb[2].0).abs() < 1e-6 && (f[2].1 - nb[2].1 - dy).abs() < 1e-6);
+        assert_eq!(render_of(&b)["ok"], true);
+    }
+    assert_eq!(d("bodice", json!({"neck_wide": 5.0}))["field"], "neck_wide");
+    assert_eq!(
+        d("bodice", json!({"neck_wide": 70.0}))["field"],
+        "neck_wide"
+    );
+    assert_eq!(
+        d(
+            "bodice",
+            json!({"neck_wide": 30.0, "neck_v": 60.0, "facing_combined": 1})
+        )["ok"],
+        true
+    );
+    let c = d("bodice_sleeve_collar", json!({"neck_wide": 30.0}));
     assert_eq!(
         neck(&c, "FrontBodice"),
         neck(&d("bodice_sleeve_collar", json!({})), "FrontBodice")

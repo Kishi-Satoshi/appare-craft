@@ -9,7 +9,7 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const page_url = new URL("../dist/index.html", import.meta.url).href;
 const tmp = mkdtempSync(join(tmpdir(), "cad-"));
 let failed = 0;
-const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failed++; };
+const check = (ok, what, info) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${!ok && info ? " (" + info + ")" : ""}`); if (!ok) failed++; };
 
 const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1366, height: 820 }, acceptDownloads: true });
@@ -130,6 +130,9 @@ check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __
 await p.fill("#f-neck_v", "1"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(300);
 check((await p.textContent("#perr")).includes("V ネック"), "V ネックの範囲");
 await p.fill("#f-neck_v", "0"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(300);
+await p.fill("#f-neck_wide", "3"); await p.press("#f-neck_wide", "Tab"); await p.waitForTimeout(400);
+{ const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacing")), "衿ぐりを広げる", e); }
+await p.fill("#f-neck_wide", "0"); await p.press("#f-neck_wide", "Tab"); await p.waitForTimeout(300);
 const sideY = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts.at(-1)[1]);
 const sy0 = await sideY();
 await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await p.waitForTimeout(200);
