@@ -577,6 +577,67 @@ fn add_chest_pocket(
     Ok(())
 }
 
+/// 等分のベルト（左端が左脇のあき、右端に持ち出し 30 mm）のベルト通し: 付け位置は W の 1/8・3/8（前中心の左右）、
+/// 5/8・3/4・7/8（後ろ中心とその左右）。布は全パーツの右、ベルトの下端にそろえる。ゴム入りとはエラー。
+fn even_belt_loops(
+    values: &Value,
+    seam: f64,
+    pieces: &mut Vec<Piece>,
+) -> Result<(), (String, String)> {
+    let mut loops = 0.0;
+    read_into(values, [("belt_loops", &mut loops)]);
+    if loops < 0.5 {
+        return Ok(());
+    }
+    if elastic_on(values) {
+        return Err(fail(
+            "belt_loops",
+            "ベルト通しとゴム入りウエストは同時に使えません",
+        ));
+    }
+    let Some(i) = pieces.iter().position(|p| p.name == "Waistband") else {
+        return Ok(());
+    };
+    let c = geom::contour(&pieces[i], Role::Stitch, geom::PER);
+    let (x0, x1) = c
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.0), b.max(q.0)));
+    let (y0, y1) = c
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.1), b.max(q.1)));
+    let w = x1 - x0 - 30.0;
+    for k in [0.125, 0.375, 0.625, 0.75, 0.875] {
+        let x = x0 + k * w;
+        pieces[i].paths.push(Path {
+            role: Role::Dart,
+            curve: Curve::Polyline {
+                pts: vec![
+                    Pt {
+                        x: Expr::mm(x),
+                        y: Expr::mm(y1 - 0.1),
+                    },
+                    Pt {
+                        x: Expr::mm(x),
+                        y: Expr::mm(y1 - 10.0),
+                    },
+                ],
+                closed: false,
+            },
+        });
+    }
+    let yb = geom::contour(&pieces[i], Role::AllowanceBase, geom::PER)
+        .iter()
+        .map(|q| q.1)
+        .fold(f64::MAX, f64::min);
+    let xr = pieces
+        .iter()
+        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+        .map(|q| q.0)
+        .fold(f64::MIN, f64::max);
+    pieces.push(belt_loop_strip((y1 - y0) / 2.0, seam, xr + 100.0, yb));
+    Ok(())
+}
+
 /// 袖なし身頃の総裏: 前・後ろ身頃をそのまま写して名前とラベルだけ変え、裁ち線の上端を `top_to` に下げて並べる。
 /// 画面の編集は表の名前で裏地にも当てるので、線の順番は表と同じに保つ。
 fn bodice_linings(
@@ -1609,7 +1670,13 @@ fn garment_fields(id: &str) -> Vec<Value> {
         ));
     }
     if id == "flare" || id == "pleat" || id == "gather" {
-        f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "style"));
+        f.extend(fields_json(
+            &[
+                ("lining", 0.0, "裏地を付ける"),
+                ("belt_loops", 0.0, "ベルト通し（5 本）"),
+            ],
+            "style",
+        ));
     }
     if id == "tight" || id == "aline" {
         f.extend(fields_json(
@@ -2918,6 +2985,9 @@ fn draft(v: &Value) -> Res {
         .unwrap_or(10.0);
     let (pieces, warns) = {
         let (mut pieces, mut warns) = (pieces, warns);
+        if ["flare", "gather", "pleat"].contains(&id) {
+            even_belt_loops(values, seam, &mut pieces)?;
+        }
         if id == "dress" {
             let mut s = DressSkirt::default();
             read_into(
