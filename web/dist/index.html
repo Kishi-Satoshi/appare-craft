@@ -848,6 +848,8 @@ const STYLE_PRESETS = [
   ["Tシャツ", "tee", {}, "ニット・半袖・丸首（リブ）・腰が隠れる丈"],
   ["ロングスリーブT", "tee", { sleeve_length: 600, cuff_width: 200, below_waist: 250 }, "ニット・長袖・丸首（リブ）"],
   ["パーカー", "tee", { raglan: 1, hood: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・ゆったり"],
+  ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
+  ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
 ];
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
