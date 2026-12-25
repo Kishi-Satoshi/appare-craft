@@ -44,8 +44,8 @@ const state = {
 };
 const G = () => state.meta.garments.find((g) => g.id === state.garment);
 const per = (f) => (f.unit === "mm" || !f.unit ? 10 : 1); // 画面の値 × per = mm（角度・倍率・段数はそのまま）
-const unitJa = (f) => ({ deg: "°", ratio: "倍", count: "段", pieces: "個" })[f.unit] || "cm";
-const unitStep = (f) => ({ deg: 1, count: 1, pieces: 1 })[f.unit] || 0.1;
+const unitJa = (f) => ({ deg: "°", ratio: "倍", count: "段", pieces: "個", folds: "本" })[f.unit] || "cm";
+const unitStep = (f) => ({ deg: 1, count: 1, pieces: 1, folds: 1 })[f.unit] || 0.1;
 
 // ---- 編集点: 製図直後の点から決める ----
 const key = (x, y) => x.toFixed(3) + "," + y.toFixed(3);
@@ -407,7 +407,7 @@ function sleevePreset(kind) {
 
 // ---- スカート丈の型（ウエストからの丈。9 号を目安にした固定値、号では変えない） ----
 const SKIRT_PRESETS = [["mini", "ミニ", 450], ["knee", "ひざ丈", 600], ["midi", "ミディ", 750], ["long", "ロング", 900]];
-const skirtLenField = (g) => (g.id === "dress" ? "skirt_length" : ["tight", "aline", "flare", "gather"].includes(g.id) ? "length" : null);
+const skirtLenField = (g) => (g.id === "dress" ? "skirt_length" : ["tight", "aline", "flare", "gather", "pleat"].includes(g.id) ? "length" : null);
 function skirtPreset(kind) {
   const g = G(), name = skirtLenField(g), f = name && g.fields.find((x) => x.name === name);
   const p = SKIRT_PRESETS.find((q) => q[0] === kind);

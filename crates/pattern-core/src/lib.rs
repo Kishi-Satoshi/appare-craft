@@ -19,6 +19,7 @@ pub mod model;
 pub mod pants;
 pub mod pantsyoke;
 pub mod pdf;
+pub mod pleat;
 pub mod pocket;
 pub mod shirtcollar;
 pub mod sidepocket;

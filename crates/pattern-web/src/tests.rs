@@ -16,10 +16,11 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 11] = [
+const ALL: [&str; 12] = [
     "tight",
     "flare",
     "gather",
+    "pleat",
     "aline",
     "bodice",
     "bodice_sleeve",
@@ -34,7 +35,7 @@ const ALL: [&str; 11] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 11);
+    assert_eq!(g.len(), 12);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         assert_eq!(x["sizes"].as_array().unwrap().len(), 3);
