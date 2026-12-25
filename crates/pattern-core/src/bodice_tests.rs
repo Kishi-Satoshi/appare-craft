@@ -495,3 +495,59 @@ fn long_bodice_extends_below_the_waist() {
         );
     }
 }
+
+#[test]
+fn square_neck_is_a_three_point_polyline() {
+    for depth in [50.0, 90.0] {
+        let m = BodiceMeasurements {
+            neck_square: depth,
+            ..BodiceMeasurements::default()
+        };
+        let base = bodice_block(&BodiceMeasurements::default()).unwrap();
+        let p = bodice_block(&m).unwrap();
+        let neck = stitch(&p[0])[1];
+        assert!(matches!(neck.curve, Curve::Polyline { .. }));
+        let q: Vec<_> = pts(neck).iter().map(xy).collect();
+        let b: Vec<_> = pts(stitch(&base[0])[1]).iter().map(xy).collect();
+        assert_eq!(q.len(), 3);
+        assert!(near(q[0].1, b[0].1 - depth, 1e-9) && near(q[1].1, q[0].1, 1e-9));
+        assert!(near(q[1].0, q[2].0, 1e-9) && q[2] == b[2]);
+        // 後ろは変わらない
+        assert_eq!(format!("{:?}", p[1].paths), format!("{:?}", base[1].paths));
+        // 衿ぐりの見返し: 内側の角は外側の角から幅だけ内、内側も折れ線
+        let f = crate::facing::neck_facings(&m, 40.0, 0.0, 0.0, 0.0).unwrap();
+        let ff = &f[0];
+        let st: Vec<&Path> = ff.paths.iter().filter(|x| x.role == Role::Stitch).collect();
+        assert!(
+            matches!(st[1].curve, Curve::Polyline { .. })
+                && matches!(st[3].curve, Curve::Polyline { .. })
+        );
+        let o: Vec<_> = pts(st[1]).iter().map(xy).collect();
+        let i: Vec<_> = pts(st[3]).iter().map(xy).collect();
+        assert!(near(o[1].1 - i[1].1, 40.0, 1e-9) && i[1].0 > o[1].0);
+        assert!(!crate::geom::self_intersects(&crate::geom::contour(
+            ff,
+            Role::Stitch,
+            crate::geom::PER
+        )));
+    }
+    assert_eq!(
+        validate_bodice(&BodiceMeasurements {
+            neck_square: 10.0,
+            ..BodiceMeasurements::default()
+        })
+        .unwrap_err()
+        .0,
+        "neck_square"
+    );
+    assert_eq!(
+        validate_bodice(&BodiceMeasurements {
+            neck_square: 50.0,
+            neck_v: 50.0,
+            ..BodiceMeasurements::default()
+        })
+        .unwrap_err()
+        .0,
+        "neck_square"
+    );
+}
