@@ -569,9 +569,14 @@ fn seam_pocket_marks(p: &mut Piece, off: f64) -> bool {
 
 /// 脇の線（上 → 下の点の列）に沿って、上から 30 + off と 180 + off mm に内向き（−x 側）の合印を付ける。
 fn marks_along(p: &mut Piece, line: &[P], off: f64) -> bool {
+    marks_at(p, line, &[SEAM_POCKET.0 + off, SEAM_POCKET.1 + off])
+}
+
+/// 線（上 → 下の点の列）に沿って、上から `at` の各距離に内向き（−x 側）の合印を付ける。
+fn marks_at(p: &mut Piece, line: &[P], at: &[f64]) -> bool {
     let c = cum_len(line);
     let mut marks = Vec::new();
-    for s in [SEAM_POCKET.0 + off, SEAM_POCKET.1 + off] {
+    for &s in at {
         let Some(i) = c.windows(2).position(|w| w[0] <= s && s <= w[1]) else {
             return false;
         };
@@ -1590,16 +1595,9 @@ fn draft(v: &Value) -> Res {
                         "脇ポケット（縫い目）と脇ポケット（斜めの口）は同時に使えません",
                     ));
                 }
-                if yk != 0.0 {
-                    return Err(fail(
-                        "seam_pocket",
-                        "脇ポケット（縫い目）は後ろヨークとはまだ一緒に使えません",
-                    ));
-                }
-                for p in ps.iter_mut().take(2) {
-                    // 脇の出来上がり線は Stitch の 2 本目（裾 → ウエストの脇）。上から測るので逆向きにする
-                    let line = p
-                        .paths
+                // 脇の出来上がり線は Stitch の 2 本目（裾 → ウエストの脇）。上から測るので逆向きにする
+                let side_top = |p: &Piece| -> Option<Vec<P>> {
+                    p.paths
                         .iter()
                         .filter(|q| q.role == Role::Stitch)
                         .nth(1)
@@ -1607,10 +1605,31 @@ fn draft(v: &Value) -> Res {
                             let mut v = geom::sample(q, geom::PER);
                             v.reverse();
                             v
-                        });
-                    if !line.is_some_and(|l| marks_along(p, &l, 0.0)) {
-                        return Err(fail("seam_pocket", "パンツの脇の線が見つかりません"));
+                        })
+                };
+                let bad = || fail("seam_pocket", "パンツの脇の線が見つかりません");
+                let s = [SEAM_POCKET.0, SEAM_POCKET.1];
+                let front = side_top(&ps[0]).ok_or_else(bad)?;
+                if !marks_at(&mut ps[0], &front, &s) {
+                    return Err(bad());
+                }
+                let back = side_top(&ps[1]).ok_or_else(bad)?;
+                // 後ろヨーク付き: ヨークの脇の長さ d より上の合印はヨークに、下は下の後ろパンツに（上端から s − d）
+                let yi = ps.iter().position(|p| p.name == "BackYoke");
+                let on_back: Vec<f64> = match yi {
+                    Some(i) => {
+                        let ys = side_top(&ps[i]).ok_or_else(bad)?;
+                        let d = *cum_len(&ys).last().unwrap_or(&0.0);
+                        let (a, b): (Vec<f64>, Vec<f64>) = s.iter().partition(|&&v| v < d);
+                        if !a.is_empty() && !marks_at(&mut ps[i], &ys, &a) {
+                            return Err(bad());
+                        }
+                        b.iter().map(|v| v - d).collect()
                     }
+                    None => s.to_vec(),
+                };
+                if !marks_at(&mut ps[1], &back, &on_back) {
+                    return Err(bad());
                 }
             }
             // ウエストベルトの合印とベルト通し（ゴム入りでないとき）。脇ポケットで切る前に縫い目を測る

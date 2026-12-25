@@ -2047,11 +2047,21 @@ fn pants_seam_pocket() {
                 .any(|p| p["name"] == "SeamPocketBag")
         );
     }
-    for v in [
-        json!({"seam_pocket": 1.0, "side_pocket": 1.0}),
-        json!({"seam_pocket": 1.0, "back_yoke": 80.0}),
-    ] {
-        let e = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
-        assert_eq!(e["field"], "seam_pocket", "{e}");
+    let e = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"seam_pocket": 1.0, "side_pocket": 1.0}}),
+    );
+    assert_eq!(e["field"], "seam_pocket", "{e}");
+    // 後ろヨーク付き: 後ろの合印は下の後ろパンツとヨークに合わせて 2 つ
+    for yk in [60.0, 100.0] {
+        let base =
+            call_json(json!({"op": "draft", "garment": "pants", "values": {"back_yoke": yk}}));
+        let d = call_json(
+            json!({"op": "draft", "garment": "pants", "values": {"back_yoke": yk, "seam_pocket": 1.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        let added =
+            n(&d, "BackPants") + n(&d, "BackYoke") - n(&base, "BackPants") - n(&base, "BackYoke");
+        assert_eq!(added, 2, "{yk}");
+        assert_eq!(n(&d, "FrontPants"), n(&base, "FrontPants") + 2);
     }
 }
