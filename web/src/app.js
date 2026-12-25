@@ -153,6 +153,7 @@ const UNUSED = [
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
+  ["cuff_height", (v) => v === 0, ["sleeve_placket"], "剣ボロはカフスのあきの始末なので、カフスがないときは使いません"],
   ["cuff_height", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "カフスを付けるとパフスリーブは使いません"],
   ["sleeve_flare", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "フレア袖にはパフスリーブを使いません"],
   ["puff_sleeve", (v) => v < 0.5, ["puff_amount"], "パフスリーブにしないので使いません"],
@@ -1939,7 +1940,7 @@ function sewSteps(parts, garment, vals) {
   const bodLin = has("FrontBodiceLining");
   st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop"
-    && p.name !== "Cuff" && !(p.name === "Sleeve" && has("Cuff"))); // カフスつきの袖の印はタック（袖口の手順で書く）
+    && p.name !== "Cuff" && !p.name.startsWith("Placket") && !(p.name === "Sleeve" && has("Cuff"))); // カフスつきの袖の印はタック（袖口の手順で書く）
   const lining = any((p) => p.name.endsWith("Lining"));
   const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
   if (garment === "tee") {
@@ -2033,7 +2034,8 @@ function sewSteps(parts, garment, vals) {
     if (v("neck_square") && has("FrontFacing")) st.push("スクエアネックの角は、衿ぐりを縫った後に縫い代へ角のきわまで切り込みを入れてから表に返す（角は角の目打ちで整える）。");
     const puff = on("puff_sleeve") && !v("sleeve_flare") && !v("cuff_height");
     if (sleeve) st.push(puff ? "袖山の合印の間に粗ミシンを 2 本かけてギャザーを寄せ、袖ぐりに合わせて付ける。" : "袖山にいせを入れて、袖を袖ぐりに付ける。");
-    if (has("Cuff")) st.push("袖口のあきとタックを作る（袖下を縫う前に）。");
+    if (has("PlacketOver")) st.push("袖口のあきの後ろ側に短冊、前側に剣ボロを付け、剣ボロの先をあき止まりの上で押さえる。タックをたたむ（袖下を縫う前に）。カフスのボタン穴は剣ボロ側の端に。");
+    else if (has("Cuff")) st.push("袖口のあきとタックを作る（袖下を縫う前に）。");
     st.push(sleeve ? "脇と袖下を続けて縫う。" : "脇を縫う。");
     if (arm) st.push("袖ぐりの見返しで袖ぐりを始末する（脇を縫った後に）。");
     if (has("Cuff")) st.push("カフスを作って袖口に付ける。");

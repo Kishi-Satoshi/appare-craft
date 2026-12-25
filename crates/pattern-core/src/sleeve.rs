@@ -581,6 +581,15 @@ pub const CUFF_OVERLAP: f64 = 20.0;
 /// カフスをつける袖にする（袖は袖丈 − カフスの高さ、袖口幅 + タック分で製図済みのもの）。縫い代の元線を仕上がり線に
 /// （袖口はカフスに縫い付ける）し、後ろ側の袖口の中ほどにあきの切り込み線、その前寄りにタック 2 本の合印を足す。
 pub fn cuff_sleeve(piece: &Piece) -> Result<Piece, (String, String)> {
+    cuff_sleeve_slit(piece, false)
+}
+
+/// 剣ボロのあきの長さ（mm、袖下 − 50 まで）と、その下限。
+pub const PLACKET_SLIT: f64 = 120.0;
+pub const PLACKET_SLIT_MIN: f64 = 80.0;
+
+/// `cuff_sleeve` の、剣ボロ（`placket`）のときはあきを長く（120 mm、袖下 − 50 まで）し、タックを剣ボロの幅の外へずらす版。
+pub fn cuff_sleeve_slit(piece: &Piece, placket: bool) -> Result<Piece, (String, String)> {
     let fail = |r: &str| Err(("cuff_height".to_string(), r.to_string()));
     let st: Vec<&Path> = piece
         .paths
@@ -640,17 +649,102 @@ pub fn cuff_sleeve(piece: &Piece) -> Result<Piece, (String, String)> {
     );
     // あき: 後ろ（+x）側、袖口の中心から袖口幅の 1/4。長さ 80 mm（袖下の半分まで）
     let sx = x0 + hem_w / 4.0;
-    let slit = 80.0_f64.min(0.5 * under);
+    let slit = if placket {
+        let s = PLACKET_SLIT.min(under - 50.0);
+        if s < PLACKET_SLIT_MIN {
+            return Err((
+                "sleeve_placket".into(),
+                "袖下が短いので剣ボロのあきが取れません（半袖には使えません）".into(),
+            ));
+        }
+        s
+    } else {
+        80.0_f64.min(0.5 * under)
+    };
     paths.push(poly(Role::Dart, &[(sx, y), (sx, y + slit)]));
-    // タック: あきの前寄りに 15 mm × 2 本（あきから 20・35・50・65 mm）
+    // タック: あきの前寄りに 15 mm × 2 本（あきから 20・35・50・65 mm。剣ボロのときは剣ボロの幅 25 mm の外から）
+    let off = if placket { 15.0 } else { 0.0 };
     for d in [20.0, 35.0, 50.0, 65.0] {
-        let x = sx - d;
+        let x = sx - d - off;
         paths.push(poly(Role::Notch, &[(x, y + 0.1), (x, y + 5.1)]));
     }
     Ok(Piece {
         paths,
         ..piece.clone()
     })
+}
+
+/// 袖口の剣ボロ: 持ち出し側の短冊（出来上がり幅 10 mm の二つ折り、長さ あき + 10）と、上前の剣ボロ（出来上がり幅
+/// 25 mm の二つ折り。表側の半分は あき + 25 の上に先の三角 12 mm、裏側の半分は あき + 10 まで）。左下が (dx, dy)。
+pub fn placket_pieces(slit: f64, dx: f64, dy: f64) -> Vec<Piece> {
+    let mk = |p: P, ox: f64| Pt {
+        x: Expr::mm(p.0 + ox),
+        y: Expr::mm(p.1 + dy),
+    };
+    let poly = |role: Role, v: &[P], ox: f64| Path {
+        role,
+        curve: Curve::Polyline {
+            pts: v.iter().map(|&p| mk(p, ox)).collect(),
+            closed: false,
+        },
+    };
+    let ring = |v: &[P], ox: f64| -> Vec<Path> {
+        let mut out = Vec::new();
+        for role in [Role::Stitch, Role::AllowanceBase] {
+            for i in 0..v.len() {
+                out.push(poly(role, &[v[i], v[(i + 1) % v.len()]], ox));
+            }
+        }
+        out
+    };
+    // 短冊
+    let lu = slit + 10.0;
+    let under = [(0.0, 0.0), (20.0, 0.0), (20.0, lu), (0.0, lu)];
+    let mut pu = ring(&under, dx);
+    pu.push(poly(Role::Dart, &[(10.0, 0.0), (10.0, lu)], dx));
+    pu.push(poly(Role::Grain, &[(15.0, 0.2 * lu), (15.0, 0.8 * lu)], dx));
+    // 剣ボロ（x 0〜25 が裏側の半分、25〜50 が表側の半分）
+    let ox = dx + 60.0;
+    let over = [
+        (0.0, 0.0),
+        (50.0, 0.0),
+        (50.0, slit + 25.0),
+        (37.5, slit + 37.0),
+        (25.0, slit + 25.0),
+        (25.0, slit + 10.0),
+        (0.0, slit + 10.0),
+    ];
+    let mut po = ring(&over, ox);
+    po.push(poly(Role::Dart, &[(25.0, 0.0), (25.0, slit + 10.0)], ox));
+    for x in [0.0, 50.0] {
+        let d = if x == 0.0 { 5.0 } else { -5.0 };
+        po.push(poly(Role::Notch, &[(x, slit), (x + d, slit)], ox));
+    }
+    po.push(poly(
+        Role::Grain,
+        &[(37.5, 0.2 * slit), (37.5, 0.8 * slit)],
+        ox,
+    ));
+    let label = |at: P, ox: f64, en: &str, ja: &str| Label {
+        at: mk(at, ox),
+        text_en: en.into(),
+        text_ja: ja.into(),
+        height: 4.0,
+    };
+    vec![
+        Piece {
+            name: "PlacketUnder".into(),
+            paths: pu,
+            labels: vec![label((2.0, 0.5 * lu), dx, "UNDER PLACKET", "短冊")],
+            outside: (dx - 100.0, dy - 100.0),
+        },
+        Piece {
+            name: "PlacketOver".into(),
+            paths: po,
+            labels: vec![label((27.0, 0.5 * slit), ox, "PLACKET", "剣ボロ")],
+            outside: (ox - 100.0, dy - 100.0),
+        },
+    ]
 }
 
 /// カフス: 長さ = `cuff_width` + 持ち出し、幅 = 高さ × 2 の長方形を中央で二つ折り。左下が (dx, dy)。

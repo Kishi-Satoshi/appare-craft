@@ -4954,3 +4954,82 @@ fn shirt_back_pleat() {
         "back_pleat"
     );
 }
+
+#[test]
+fn shirt_sleeve_placket() {
+    let d =
+        |v: Value| call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": v}));
+    let base = json!({"cuff_height": 60.0});
+    assert_eq!(d(base.clone()), {
+        let mut v = base.clone();
+        v["sleeve_placket"] = json!(0);
+        d(v)
+    });
+    let mut v = base.clone();
+    v["sleeve_placket"] = json!(1);
+    let r = d(v);
+    assert!(r.get("field").is_none(), "{r}");
+    let piece = |n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+            .unwrap_or_else(|| panic!("{n}"))
+    };
+    let pts = |p: &Value, role: &str| -> Vec<(f64, f64)> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == role)
+            .flat_map(|q| q["pts"].as_array().unwrap().clone())
+            .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+            .collect()
+    };
+    // あきは 120 mm（剣ボロのとき）
+    let slit: Vec<(f64, f64)> = piece("Sleeve")["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["role"] == "Dart")
+        .map(|q| q["pts"].as_array().unwrap().clone())
+        .map(|v| (v[0][1].as_f64().unwrap(), v[1][1].as_f64().unwrap()))
+        .collect();
+    assert!(
+        slit.iter().any(|s| (s.1 - s.0 - 120.0).abs() < 1e-6),
+        "{slit:?}"
+    );
+    // 剣ボロ: 幅 50、表側の半分だけ先がとがり、高さ あき + 37
+    let over = pts(&piece("PlacketOver"), "Stitch");
+    let (x0, x1) = over
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+    let (y0, y1) = over
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    assert!((x1 - x0 - 50.0).abs() < 1e-6 && (y1 - y0 - 157.0).abs() < 1e-6);
+    let top = over.iter().find(|p| (p.1 - y1).abs() < 1e-6).unwrap();
+    assert!((top.0 - x0 - 37.5).abs() < 1e-6);
+    let under = pts(&piece("PlacketUnder"), "Stitch");
+    let uy = under
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    assert!((uy.1 - uy.0 - 130.0).abs() < 1e-6);
+    // カフスなしでは使えない、半袖では袖下が短い
+    assert_eq!(
+        d(json!({"cuff_height": 0.0, "sleeve_placket": 1}))["field"],
+        "sleeve_placket"
+    );
+    let short = d(json!({"cuff_height": 40.0, "sleeve_placket": 1, "sleeve_length": 200.0}));
+    assert!(
+        short["field"] == "sleeve_placket" || short["field"] == "sleeve_length",
+        "{short}"
+    );
+    assert_eq!(pattern_core::marker::cut_counts("PlacketOver"), (2, true));
+    assert_eq!(
+        pattern_core::marker::fusible_counts("PlacketOver"),
+        Some((2, true))
+    );
+}
