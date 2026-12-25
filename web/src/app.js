@@ -1274,7 +1274,9 @@ function silhouette(id, v, h, back) {
     if (id === "gather" && on("elastic_waist")) { line.push(wave(-wx0, -bw, wx0, -bw)); notes.push("ゴム入りウエスト"); }
     else line.push(D([[-xAt(edge, -bw), -bw], [xAt(edge, -bw), -bw]], false));
     loops(B && !["tight", "aline"].includes(id) ? [0, 0.5 * wx0, -0.5 * wx0] : [0.5 * wx0, -0.5 * wx0], bw);
-    if (!B) lowerPockets(edge, (id === "tight" || id === "aline") && pos("yoke_depth") ? Math.max(120, n("yoke_depth", 0) + 30) : 120, ["gather"].includes(id) ? 0.5 : 0.55, -len + 30);
+    // 口はウエストから 12 cm（ヒップ 84 cm 未満は比例して上げる、仮の決め B-28）
+    const kf = id === "tight" || id === "aline" ? Math.min(1, hip / 840) : 1;
+    if (!B) lowerPockets(edge, (id === "tight" || id === "aline") && pos("yoke_depth") ? Math.max(120 * kf, n("yoke_depth", 0) + 30) : 120 * kf, ["gather"].includes(id) ? 0.5 : 0.55, -len + 30);
     // プリーツ: 前（半身）の幅を N 等分した折り山の線（N − 1 本）。ベルトの下から裾まで
     if (id === "pleat") {
       const N = Math.min(12, Math.max(4, Math.floor(n("pleats", 8)))), ys = [-bw, -Math.min(hd, len - 10), -len].filter((y, i, a) => a.indexOf(y) === i);
@@ -1313,7 +1315,7 @@ function silhouette(id, v, h, back) {
       if (!B && on("front_fly")) line.push(D([[-2, -bw], [-2 - 30, -bw - 20], [-2 - 30, 0.65 * cy], [-2, 0.73 * cy]], false));
     }
     loops(B ? [0, 0.67 * wx0, -0.67 * wx0] : [0.35 * wx0, -0.35 * wx0], bw);
-    if (!B) lowerPockets(outer, 120, 0.55, Math.max(-len + 30, cy));
+    if (!B) lowerPockets(outer, 120 * Math.min(1, hip / 840), 0.55, Math.max(-len + 30, cy));
     else {
       // 後ろヨーク: 後ろ中心で深さ、脇で半分（ベルトの下端から測る）
       const yd = n("back_yoke", 0), flap = on("back_pocket") && on("pocket_flap");

@@ -6223,3 +6223,69 @@ fn back_pocket_scales_for_small_hips() {
         assert!(size(&d, "BackPocket").0 >= 59.5);
     }
 }
+
+#[test]
+fn front_pocket_fits_kids() {
+    let m = call_json(json!({"op": "meta"}));
+    let warn = |d: &Value| -> Option<String> {
+        d["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["field"] == "pocket_width")
+            .map(|x| x["reason"].as_str().unwrap().to_string())
+    };
+    let mut hinted = 0;
+    for id in ["aline", "gather", "dress", "pants"] {
+        let g = m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap()
+            .clone();
+        let kids: Vec<Value> = g["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["table"] == "k")
+            .cloned()
+            .collect();
+        assert!(!kids.is_empty(), "{id}");
+        for row in &kids {
+            let mut v = row["values"].clone();
+            v["pocket_width"] = json!(100.0);
+            let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+            assert_eq!(d["ok"], true, "{id} {}", row["name"]);
+            let Some(r) = warn(&d) else { continue };
+            // スカートは子どもの号でも収まる。パンツは収まる深さを知らせ、その深さなら注意なし
+            assert_eq!(id, "pants", "{} {r}", row["name"]);
+            let cm: f64 = r
+                .split("深さを ")
+                .nth(1)
+                .and_then(|t| t.split(" cm").next())
+                .and_then(|t| t.parse().ok())
+                .unwrap_or_else(|| panic!("{} {r}", row["name"]));
+            hinted += 1;
+            v["pocket_depth"] = json!(cm * 10.0);
+            let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+            assert!(warn(&d).is_none(), "{} {cm}", row["name"]);
+            v["pocket_depth"] = json!(cm * 10.0 + 5.0);
+            let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+            assert!(warn(&d).is_some(), "{} {cm}", row["name"]);
+        }
+    }
+    assert!(hinted > 0);
+    // タイトスカートは子どもの表がないので、ヒップを直接入れて確かめる
+    let d = call_json(
+        json!({"op": "draft", "garment": "tight", "values": {"waist": 520.0, "hip": 600.0, "hip_depth": 150.0, "length": 350.0, "pocket_width": 100.0}}),
+    );
+    assert_eq!(d["ok"], true, "{d}");
+    assert!(warn(&d).is_none(), "{d}");
+    // 幅が大きすぎて深さでは収まらないときは、元の文
+    let d =
+        call_json(json!({"op": "draft", "garment": "pants", "values": {"pocket_width": 250.0}}));
+    if let Some(r) = warn(&d) {
+        assert!(r.contains("幅か深さを小さく"), "{r}");
+    }
+}
