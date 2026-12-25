@@ -256,6 +256,8 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     check(fold === "BackBodice1,ShirtYoke2" && sp.includes("ボックスプリーツ"), "紳士のシャツは後ろを輪で裁つ", fold);
     const ykn = await st(() => __cad.state.geo.parts.find((q) => q.name === "ShirtYoke").curves.length);
     check(ykn === 7 && sp.includes("前ヨーク線"), "紳士のシャツはヨークを前へ回す", ykn);
+    const hemK = await st(() => __cad.state.draft.pieces.find((q) => q.name === "FrontBodice").paths.filter((q) => q.role === "Stitch")[5].kind);
+    check(hemK === "spline" && sp.includes("細い三つ折り"), "紳士のシャツの裾はカーブ", hemK);
   }
   await p.selectOption("#size", "9"); await p.waitForTimeout(500);
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");

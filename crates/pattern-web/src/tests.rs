@@ -5234,3 +5234,152 @@ fn shirt_front_yoke() {
     );
     assert_eq!(e["field"], "front_yoke");
 }
+
+#[test]
+fn shirt_shirttail() {
+    let m = call_json(json!({"op": "meta"}));
+    let gm = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "bodice_sleeve_shirt")
+        .unwrap()
+        .clone();
+    type V = Vec<Vec<(f64, f64)>>;
+    let stitch = |d: &Value, n: &str| -> (V, Vec<String>) {
+        let p = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        let st: Vec<&Value> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .collect();
+        (
+            st.iter()
+                .map(|q| {
+                    q["pts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+                        .collect()
+                })
+                .collect(),
+            st.iter()
+                .map(|q| q["kind"].as_str().unwrap().to_string())
+                .collect(),
+        )
+    };
+    let plen = |v: &Vec<(f64, f64)>| pattern_core::geom::length(v);
+    let mut shapes: std::collections::HashMap<String, String> = Default::default();
+    let mut worst_side = 0.0f64;
+    for row in gm["sizes"].as_array().unwrap() {
+        let mut vals = row["values"].clone();
+        if vals["below_waist"].as_f64().unwrap_or(0.0) == 0.0 {
+            vals["below_waist"] = json!(250.0);
+            vals["dartless"] = json!(1);
+        }
+        for r in [20.0, 40.0, 60.0, 100.0] {
+            vals["shirttail"] = json!(0.0);
+            let a =
+                call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": vals}));
+            assert!(a.get("field").is_none(), "{} {a}", row["name"]);
+            vals["shirttail"] = json!(r);
+            let b =
+                call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": vals}));
+            if b.get("field").is_some() {
+                // 幅の 0.35 倍を超えるときだけエラーでよい
+                assert_eq!(b["field"], "shirttail");
+                assert!(r > 50.0, "{} {r}: {b}", row["name"]);
+                continue;
+            }
+            let back_si = if vals["shirt_yoke"].as_f64().unwrap_or(0.0) > 0.0 {
+                3
+            } else {
+                4
+            };
+            for (n, si) in [("FrontBodice", 4usize), ("BackBodice", back_si)] {
+                let (pa, _) = stitch(&a, n);
+                let (pb, kinds) = stitch(&b, n);
+                assert_eq!(pa.len(), pb.len());
+                let key = format!("{n} {r} {}", row["table"]);
+                let shape = format!(
+                    "{:?} {:?}",
+                    pb.iter().map(|v| v.len()).collect::<Vec<_>>(),
+                    kinds
+                );
+                if let Some(old) = shapes.insert(key.clone(), shape.clone()) {
+                    assert_eq!(old, shape, "{key} {}", row["name"]);
+                }
+                assert_eq!(kinds[si + 1], "spline");
+                assert_ne!(pb[si + 1].len(), 4);
+                // 脇線は r 短く（ほぼ縦）、裾の中心の点は同じ
+                let dl = plen(&pa[si]) - plen(&pb[si]);
+                assert!((dl - r).abs() < 3.0, "{key} side {dl}");
+                assert_eq!(
+                    pa[si + 1][1],
+                    *pb[si + 1].iter().rev().nth(pa[si + 1].len() - 2).unwrap(),
+                    "{key}"
+                );
+                // 輪郭がつながる
+                for (i, w) in pb.iter().enumerate() {
+                    let nx = &pb[(i + 1) % pb.len()];
+                    let (p, q) = (*w.last().unwrap(), nx[0]);
+                    assert!((p.0 - q.0).hypot(p.1 - q.1) < 1e-6, "{key} {i}");
+                }
+                // 裾は脇でほぼ直角（脇線の向きと裾の始まりの向き）
+                let hs = pattern_core::geom::spline_points(&pb[si + 1], pattern_core::geom::PER);
+                let sv = &pb[si];
+                let ds = (
+                    sv[sv.len() - 1].0 - sv[sv.len() - 2].0,
+                    sv[sv.len() - 1].1 - sv[sv.len() - 2].1,
+                );
+                let dh = (hs[1].0 - hs[0].0, hs[1].1 - hs[0].1);
+                let cos = (ds.0 * dh.0 + ds.1 * dh.1) / (ds.0.hypot(ds.1) * dh.0.hypot(dh.1));
+                worst_side = worst_side.max((cos.acos().to_degrees() - 90.0).abs());
+                // 中心から 0.25 W までは、もとの裾の直線から 0.5 mm 以内（前見返しが合う）
+                let (s0, c0) = (pa[si + 1][0], pa[si + 1][1]);
+                let w = (c0.0 - s0.0).abs();
+                for q in &hs {
+                    let u = (q.0 - c0.0) / (s0.0 - c0.0);
+                    if (0.0..0.25).contains(&u) {
+                        let base = c0.1 + u * (s0.1 - c0.1);
+                        assert!(
+                            (q.1 - base).abs() < 0.5,
+                            "{key} flat {} at {}",
+                            q.1 - base,
+                            u * w
+                        );
+                    }
+                }
+            }
+            // 前後の脇線の差は同じ
+            let side = |d: &Value, n: &str, si: usize| plen(&stitch(d, n).0[si]);
+            let da = side(&a, "FrontBodice", 4) - side(&a, "BackBodice", back_si);
+            let db = side(&b, "FrontBodice", 4) - side(&b, "BackBodice", back_si);
+            assert!(
+                (da - db).abs() < 1.0,
+                "{} {r} side diff {da} {db}",
+                row["name"]
+            );
+        }
+    }
+    assert!(worst_side < 20.0, "{worst_side}");
+    // ウエスト丈ではエラー、0 で今と同じ
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"shirttail": 40.0}}),
+    );
+    assert_eq!(e["field"], "shirttail");
+    let a = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"below_waist": 250.0}}),
+    );
+    let b = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"below_waist": 250.0, "shirttail": 0.0}}),
+    );
+    assert_eq!(a, b);
+}
