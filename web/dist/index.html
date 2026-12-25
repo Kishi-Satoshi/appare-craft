@@ -851,19 +851,43 @@ const STYLE_PRESETS = [
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
 ];
+// 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
+// 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。
+// 大人の大きさの値（V の深さ・袖口・裾幅・丈・胸ポケットなど）をそのまま当てないため
+const KID_STYLE = {
+  "シャツ": [{ chest_pocket: 0, below_waist: null, buttons: null }, "長袖・カフス・腰丈（胸ポケットなし）"],
+  "ノースリーブワンピース": [{ skirt_flare: 60 }, "裾が広がるスカート・脇ポケット・共布ベルト"],
+  "ジーンズ風パンツ": [{ front_fly: 0, belt_loops: 0, elastic_waist: 1, back_pocket: 0, back_yoke: 0 }, "ゴムのウエスト・脇ポケット（股上が浅いので前あき・ヨーク・後ろポケットなし）"],
+  "V ネックワンピース": [{ neck_v: (r) => Math.round(0.14 * r.back_length), cuff_width: null, sleeve_length: null }, "五分袖・浅い V ネック・裾が少し広がるギャザースカート・脇ポケット"],
+  "ショートパンツ": [{ length: (r) => Math.round(0.45 * r.length), hem_width: (r) => Math.round(1.4 * r.hem_width) }, "股下 5〜8 cm・ゴムのウエスト・脇ポケット"],
+  "キュロット": [{ length: (r) => Math.round(0.55 * r.length), hem_width: (r) => Math.round(1.5 * r.hem_width), crotch_ease: null, front_tuck: 15 }, "ひざ丈・裾の広いパンツ・前タック・脇ポケット"],
+  "ワイドパンツ": [{ hem_width: (r) => Math.round(1.8 * r.hem_width), front_tuck: 15 }, "裾の広いパンツ・前タック・脇ポケット・ベルト通し"],
+  "ティアードスカート": [{ seam_pocket: 0 }, "3 段のギャザー・ゴムのウエスト・ひざ上の丈（脇ポケットなし）"],
+  "フレアスカート": [{}, "ゆるやかなフレア（150 度）・脇ポケット・ベルト通し・ひざ上の丈"],
+  "プリーツスカート": [{}, "車ひだ（半身 6 本）・裏地・脇ポケット・ひざ上の丈"],
+  "ロングスリーブT": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.3 * r.bust)), below_waist: null }, "ニット・長袖・丸首（リブ）"],
+  "パーカー": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.32 * r.bust)), below_waist: null, bust_ease: null }, "ニット・ラグラン袖・フードつき"],
+  "ボタンダウンシャツ": [{ chest_pocket: 0, shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・剣ボロとカフス（胸ポケットなし）"],
+};
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth"]);
 function stylePreset(i) {
-  const [name, id, values, note] = STYLE_PRESETS[i];
+  const [name, id, given, note] = STYLE_PRESETS[i];
   const g = state.meta.garments.find((x) => x.id === id);
   if (!g) return;
+  const row = (g.sizes || []).find((r) => r.name === (state.size || {})[id]);
+  const values = { ...given };
+  const kid = row && row.table === "k" && KID_STYLE[name];
+  if (kid) for (const [k, x] of Object.entries(kid[0])) {
+    if (x === null) delete values[k];
+    else values[k] = typeof x === "function" ? x(row.values, Number(row.name)) : x;
+  }
   snapshot();
   const old = state.values[id] || {}, keep = {};
   for (const f of g.fields) if (KEEP_ON_STYLE.has(f.name) && Number.isFinite(old[f.name])) keep[f.name] = old[f.name];
   // 紳士・子どもの号のときは、その号の値（スカート丈・袖丈など）を見本が決めない所に残す（大人の既定に戻さない）
-  const row = (g.sizes || []).find((r) => r.name === (state.size || {})[id]);
   if (row && row.table && row.table !== "w") for (const [k, x] of Object.entries(row.values)) if (!(k in values)) keep[k] = x;
   // 子どものスカートでは、見本の丈・ひだも子どもの号の値にする（大人の丈では足首より長くなる）
   const kidWins = row && row.table === "k" && ["gather", "flare", "pleat"].includes(id) ? ["length", "pleats", "pleat_depth"].filter((k) => k in row.values) : [];
@@ -884,7 +908,7 @@ function stylePreset(i) {
     return;
   }
   fit(); markPane();
-  msg(`${name}にしました（${note}）。寸法はこのアイテムの号数か採寸の欄で直してください。${hadEdits ? "このアイテムの点の編集は取り消しました。" : ""}元に戻すで戻せます。`);
+  msg(`${name}にしました（${kid ? kid[1] + "。子どもの号に合わせて変えています" : note}）。寸法はこのアイテムの号数か採寸の欄で直してください。${hadEdits ? "このアイテムの点の編集は取り消しました。" : ""}元に戻すで戻せます。`);
 }
 
 // ---- 採寸プロフィール（人ごとの体の寸法。このブラウザに残し、作業ファイルには入れない） ----
@@ -2626,7 +2650,7 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, silhouette, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, silhouette, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
 
 </script>

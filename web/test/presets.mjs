@@ -58,6 +58,22 @@ for (let i = 0; i < n; i++) {
   } else check(false, `${name}: ネスト図のボタン`);
   await p.click("#grade"); await p.waitForTimeout(300);
 }
+// 紳士・子どもの号でも、すべての見本が注意なしに当たる（子どもは KID_STYLE で差し替え）
+for (let i = 0; i < n; i++) {
+  const [name, id] = await p.evaluate((i) => __cad.STYLE_PRESETS[i], i);
+  const rows = await p.evaluate((id) => __cad.state.meta.garments.find((g) => g.id === id).sizes.filter((r) => r.table !== "w").map((r) => r.name), id);
+  const bad = [];
+  for (const r of rows) {
+    await p.click("[data-tab=pat]");
+    await p.selectOption("#garment", id); await p.waitForTimeout(200);
+    await p.selectOption("#size", r); await p.waitForTimeout(250);
+    await p.click(`[data-style="${i}"]`); await p.waitForTimeout(300);
+    const m = await p.textContent("#msg"), e = (await p.textContent("#perr")).trim();
+    if (!m.startsWith(`${name}にしました`) || e) bad.push(`${r}: ${e || m.slice(0, 60)}`);
+  }
+  check(bad.length === 0, `${name}: 紳士・子どもの ${rows.length} 号で当たる`, bad.join(" / "));
+  if (await p.evaluate((nm) => !!__cad.KID_STYLE[nm], name)) check(/子どもの号に合わせて/.test(await p.textContent("#msg")), `${name}: 子どもの号のひとこと`);
+}
 check(errs.length === 0, `コンソールエラーなし`, errs.join(" / "));
 await b.close();
 process.exit(failed ? 1 : 0);
