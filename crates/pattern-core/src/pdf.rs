@@ -196,6 +196,97 @@ impl Paper {
     }
 }
 
+/// 文字の絵（1 bit の画像マスク）。日本語の文字をブラウザで絵にしたもの。
+/// `hex` は 1 = 墨、各行の左が上位ビット、行はバイト単位で詰め、上の行から。`w`・`h` は紙の上の大きさ（mm）、
+/// `descent` は絵の下端から文字の基準線までの高さ（mm）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Img {
+    pub cols: usize,
+    pub rows: usize,
+    pub hex: String,
+    pub w: f64,
+    pub h: f64,
+    pub descent: f64,
+}
+
+/// 1 枚の絵の大きさの上限（ピクセル）。
+pub const IMG_MAX_COLS: usize = 2400;
+pub const IMG_MAX_ROWS: usize = 120;
+
+impl Img {
+    /// 大きさと中身の長さが合っているか。
+    pub fn valid(&self) -> bool {
+        self.cols > 0
+            && self.rows > 0
+            && self.cols <= IMG_MAX_COLS
+            && self.rows <= IMG_MAX_ROWS
+            && self.hex.len() == self.rows * self.cols.div_ceil(8) * 2
+            && self.hex.bytes().all(|b| b.is_ascii_hexdigit())
+            && self.w > 0.0
+            && self.h > 0.0
+            && self.w.is_finite()
+            && self.h.is_finite()
+            && self.descent.is_finite()
+    }
+}
+
+/// PDF に置く文字 1 つ。`img` は `imgs` の番号（あれば絵で、無ければ `text` を英字で）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfText {
+    pub at: (f64, f64),
+    pub text: String,
+    pub img: Option<usize>,
+}
+
+/// 絵つきの文字と注記で作る PDF の材料。
+#[derive(Debug, Clone, Default)]
+pub struct Lettering {
+    pub texts: Vec<PdfText>,
+    pub note: String,
+    pub note_img: Option<usize>,
+    pub imgs: Vec<Img>,
+}
+
+impl Lettering {
+    fn plain(texts: &[((f64, f64), String)], note: &str) -> Self {
+        Lettering {
+            texts: texts
+                .iter()
+                .map(|(at, t)| PdfText {
+                    at: *at,
+                    text: t.clone(),
+                    img: None,
+                })
+                .collect(),
+            note: note.into(),
+            note_img: None,
+            imgs: Vec::new(),
+        }
+    }
+    /// 番号が範囲の外か、中身の合わない絵は使わない（英字に戻す）。
+    fn img(&self, i: Option<usize>) -> Option<(usize, &Img)> {
+        let i = i?;
+        self.imgs.get(i).filter(|m| m.valid()).map(|m| (i, m))
+    }
+    fn foot(&self, s: &mut String) {
+        if let Some((i, m)) = self.img(self.note_img) {
+            place_img(s, i, m, MARGIN * PT, (4.0 - m.descent) * PT);
+        } else if !self.note.is_empty() {
+            label(s, MARGIN * PT, 4.0 * PT, 8.0, &pdf_text(&self.note));
+        }
+    }
+}
+
+/// 絵 `i` を左下 (x, y)（pt）に置く。
+fn place_img(s: &mut String, i: usize, m: &Img, x: f64, y: f64) {
+    let _ = writeln!(
+        s,
+        "q 0 g {:.3} 0 0 {:.3} {x:.2} {y:.2} cm /Im{i} Do Q",
+        m.w * PT,
+        m.h * PT
+    );
+}
+
 /// 大判 1 枚の紙の上限（mm）。PDF のページは 200 インチまで。
 pub const SINGLE_MAX: f64 = 5000.0;
 
@@ -232,6 +323,15 @@ pub fn tiled_pdf_paper(
     note: &str,
     paper: Paper,
 ) -> (Vec<u8>, Tiling) {
+    tiled_pdf_lettered(paths, &Lettering::plain(texts, note), paper)
+}
+
+/// `tiled_pdf_paper` の、文字に絵（日本語）を使えるもの。
+pub fn tiled_pdf_lettered(
+    paths: &[Vec<(f64, f64)>],
+    lt: &Lettering,
+    paper: Paper,
+) -> (Vec<u8>, Tiling) {
     let (x0, y0, x1, y1) = bounds(paths);
     let (aw, ah) = paper.area();
     let (pw, ph) = paper.pitch();
@@ -257,11 +357,7 @@ pub fn tiled_pdf_paper(
         }
     }
 
-    let foot = |s: &mut String| {
-        if !note.is_empty() {
-            label(s, MARGIN * PT, 4.0 * PT, 8.0, &pdf_text(note));
-        }
-    };
+    let foot = |s: &mut String| lt.foot(s);
     let mut first = page_map(paths, (x0, y0), cols, rows, &tiles, paper);
     foot(&mut first);
     let mut contents = vec![first];
@@ -272,13 +368,13 @@ pub fn tiled_pdf_paper(
             glue_lines(&mut s, paper, c, r, &tiles);
         }
         let (xa, ya, xb, yb) = owned(c, r);
-        put_texts(&mut s, texts, (tx, ty), (xa, ya, xb, yb));
+        put_texts(&mut s, lt, (tx, ty), (xa, ya, xb, yb));
         foot(&mut s);
         contents.push(s);
     }
     let pages = contents.len();
     (
-        write_pdf_sized(&contents, &paper.media()),
+        write_pdf_images(&contents, &paper.media(), &lt.imgs),
         Tiling { pages, cols, rows },
     )
 }
@@ -289,6 +385,14 @@ pub fn single_pdf(
     paths: &[Vec<(f64, f64)>],
     texts: &[((f64, f64), String)],
     note: &str,
+) -> Result<(Vec<u8>, (f64, f64)), String> {
+    single_pdf_lettered(paths, &Lettering::plain(texts, note))
+}
+
+/// `single_pdf` の、文字に絵（日本語）を使えるもの。
+pub fn single_pdf_lettered(
+    paths: &[Vec<(f64, f64)>],
+    lt: &Lettering,
 ) -> Result<(Vec<u8>, (f64, f64)), String> {
     let (x0, y0, x1, y1) = bounds(paths);
     let w = (x1 - x0 + 2.0 * MARGIN).max(Paper::A4.w).ceil();
@@ -305,25 +409,38 @@ pub fn single_pdf(
     let mut s = tile_page(paths, (x0, y0), paper, "1-1");
     put_texts(
         &mut s,
-        texts,
+        lt,
         (x0, y0),
         (f64::MIN, f64::MIN, f64::MAX, f64::MAX),
     );
-    if !note.is_empty() {
-        label(&mut s, MARGIN * PT, 4.0 * PT, 8.0, &pdf_text(note));
-    }
-    Ok((write_pdf_sized(&[s], &paper.media()), (w, h)))
+    lt.foot(&mut s);
+    Ok((write_pdf_images(&[s], &paper.media(), &lt.imgs), (w, h)))
 }
 
 /// 受け持つ範囲にある文字を、そのページに 1 回だけ置く。
 fn put_texts(
     s: &mut String,
-    texts: &[((f64, f64), String)],
+    lt: &Lettering,
     (tx, ty): (f64, f64),
     (xa, ya, xb, yb): (f64, f64, f64, f64),
 ) {
-    for ((x, y), t) in texts {
+    for PdfText {
+        at: (x, y),
+        text: t,
+        img,
+    } in &lt.texts
+    {
         if *x >= xa && *x < xb && *y >= ya && *y < yb {
+            if let Some((i, m)) = lt.img(*img) {
+                place_img(
+                    s,
+                    i,
+                    m,
+                    (x - tx + MARGIN - m.w / 2.0) * PT,
+                    (y - ty + MARGIN - m.descent) * PT,
+                );
+                continue;
+            }
             let t = pdf_text(t);
             let w = t.len() as f64 * 14.0 * 0.55;
             label(
@@ -550,24 +667,55 @@ fn page_map(
 
 /// ページの内容を並べた PDF 1.4。`media` は MediaBox の幅と高さ（pt）。
 pub(crate) fn write_pdf_sized(contents: &[String], media: &str) -> Vec<u8> {
+    write_pdf_images(contents, media, &[])
+}
+
+/// `write_pdf_sized` に、文字の絵（画像マスク）を足したもの。絵は各ページから /Im0, /Im1 … で使える。
+/// 中身の合わない絵も番号をずらさないように置く（空の 1×1）。
+pub(crate) fn write_pdf_images(contents: &[String], media: &str, imgs: &[Img]) -> Vec<u8> {
     let n = contents.len();
-    // 1: Catalog, 2: Pages, 3: Font, 4..: Page と Contents を交互に
+    let k = imgs.len();
+    // 1: Catalog, 2: Pages, 3: Font, 4..4+k: 絵, その後に Page と Contents を交互に
     let mut objs: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".into(),
         format!(
             "<< /Type /Pages /Kids [{}] /Count {n} >>",
             (0..n)
-                .map(|i| format!("{} 0 R", 4 + 2 * i))
+                .map(|i| format!("{} 0 R", 4 + k + 2 * i))
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
     ];
+    for m in imgs {
+        let (c, r, hex) = if m.valid() {
+            (m.cols, m.rows, m.hex.as_str())
+        } else {
+            (1, 1, "00")
+        };
+        let data = format!("{hex}>");
+        objs.push(format!(
+            "<< /Type /XObject /Subtype /Image /Width {c} /Height {r} /ImageMask true \
+             /BitsPerComponent 1 /Decode [1 0] /Filter /ASCIIHexDecode /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        ));
+    }
+    let xobj = if k == 0 {
+        String::new()
+    } else {
+        format!(
+            " /XObject << {} >>",
+            (0..k)
+                .map(|i| format!("/Im{i} {} 0 R", 4 + i))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+    };
     for (i, c) in contents.iter().enumerate() {
         objs.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {media}] \
-             /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
-            5 + 2 * i
+             /Resources << /Font << /F1 3 0 R >>{xobj} >> /Contents {} 0 R >>",
+            5 + k + 2 * i
         ));
         objs.push(format!("<< /Length {} >>\nstream\n{c}endstream", c.len()));
     }

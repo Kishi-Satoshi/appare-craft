@@ -18,7 +18,7 @@ use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
-use pattern_core::pdf::{Paper, single_pdf, tiled_pdf_paper};
+use pattern_core::pdf::{Img, Lettering, Paper, PdfText, single_pdf_lettered, tiled_pdf_lettered};
 /// PDF ののりしろの上限（mm）。
 const PDF_OVERLAP_MAX: f64 = 20.0;
 use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat, zip_length};
@@ -64,6 +64,7 @@ pub fn handle(req: &str) -> String {
             "render" => render(&v),
             "sample" => sample_op(&v),
             "pdf" => pdf(&v),
+            "pdf_texts" => pdf_texts(&v),
             "dxf" => dxf(&v),
             "marker" => marker_op(&v),
             op => Err(fail("op", format!("知らない op です: {op}"))),
@@ -4037,7 +4038,8 @@ struct Part {
     darts: Vec<Vec<P>>,
     grain: Vec<Vec<P>>,
     notch: Vec<Vec<P>>,
-    labels: Vec<(P, String)>,
+    /// (位置, 英字, 日本語)。日本語が無ければ英字と同じ。
+    labels: Vec<(P, String, String)>,
 }
 
 fn parts_of(v: &Value) -> Vec<Part> {
@@ -4058,7 +4060,14 @@ fn parts_of(v: &Value) -> Vec<Part> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|l| Some((pt_of(&l["at"])?, l["en"].as_str()?.to_string())))
+                .filter_map(|l| {
+                    let en = l["en"].as_str()?.to_string();
+                    let ja = l["ja"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map_or_else(|| en.clone(), str::to_string);
+                    Some((pt_of(&l["at"])?, en, ja))
+                })
                 .collect(),
         })
         .collect()
@@ -4101,6 +4110,13 @@ fn cut_line_en(name: &str) -> String {
     }
 }
 
+fn cut_line_ja(name: &str) -> String {
+    match marker::cut_counts(name) {
+        (n, true) if n >= 2 && n % 2 == 0 => format!("裁断 {n} 枚（左右 {} 組）", n / 2),
+        (n, _) => format!("裁断 {n} 枚"),
+    }
+}
+
 /// `counts` のとき、各パーツの最初のラベルの 12 mm 下に裁つ枚数の行を足す（ラベルのないパーツは足さない）。
 fn with_counts(parts: &mut [Part], v: &Value) {
     if !v["counts"].as_bool().unwrap_or(false) {
@@ -4109,12 +4125,14 @@ fn with_counts(parts: &mut [Part], v: &Value) {
     for p in parts {
         // 芯を貼るパーツは同じ行に「/ FUSE n」（行を増やすと小さいパーツで線にかかるため）
         let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
-        if let Some(&((x, y), _)) = p.labels.first() {
+        if let Some(&((x, y), _, _)) = p.labels.first() {
             let mut t = cut_line_en(&p.name);
+            let mut j = cut_line_ja(&p.name);
             if let Some((n, _)) = fus {
                 t.push_str(&format!(" / FUSE {n}"));
+                j.push_str(&format!("・芯 {n} 枚"));
             }
-            p.labels.insert(1, ((x, y - 12.0), t));
+            p.labels.insert(1, ((x, y - 12.0), t, j));
         }
     }
 }
@@ -4159,6 +4177,38 @@ fn pdf(v: &Value) -> Res {
         texts.extend(p.labels.iter().cloned());
     }
     let note = v["note"].as_str().unwrap_or("");
+    // images: { 日本語の文字列: {cols, rows, hex, w, h, descent} } があれば、その文字は絵で置く
+    let mut imgs = Vec::new();
+    let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    if let Some(m) = v["images"].as_object() {
+        for (k, x) in m.iter().take(PDF_IMAGES_MAX) {
+            let img = Img {
+                cols: x["cols"].as_u64().unwrap_or(0) as usize,
+                rows: x["rows"].as_u64().unwrap_or(0) as usize,
+                hex: x["hex"].as_str().unwrap_or("").into(),
+                w: x["w"].as_f64().unwrap_or(0.0),
+                h: x["h"].as_f64().unwrap_or(0.0),
+                descent: x["descent"].as_f64().unwrap_or(0.0),
+            };
+            if img.valid() {
+                index.insert(k.clone(), imgs.len());
+                imgs.push(img);
+            }
+        }
+    }
+    let lt = Lettering {
+        texts: texts
+            .iter()
+            .map(|(at, en, ja)| PdfText {
+                at: *at,
+                text: en.clone(),
+                img: index.get(ja).copied(),
+            })
+            .collect(),
+        note: note.into(),
+        note_img: v["note_ja"].as_str().and_then(|s| index.get(s).copied()),
+        imgs,
+    };
     let overlap = v["overlap"].as_f64().unwrap_or(0.0);
     if !(0.0..=PDF_OVERLAP_MAX).contains(&overlap) {
         return Err(fail(
@@ -4170,13 +4220,39 @@ fn pdf(v: &Value) -> Res {
         "a4" => Paper::A4,
         "a3" => Paper::A3,
         "single" => {
-            let (bytes, (w, h)) = single_pdf(&paths, &texts, note).map_err(|e| fail("paper", e))?;
-            return Ok(json!({"pdf": b64(&bytes), "pages": 1, "width": w, "height": h}));
+            let (bytes, (w, h)) = single_pdf_lettered(&paths, &lt).map_err(|e| fail("paper", e))?;
+            return Ok(
+                json!({"pdf": b64(&bytes), "pages": 1, "width": w, "height": h, "images": lt.imgs.len()}),
+            );
         }
         p => return Err(fail("paper", format!("知らない紙です: {p}"))),
     };
-    let (bytes, t) = tiled_pdf_paper(&paths, &texts, note, Paper { overlap, ..paper });
-    Ok(json!({"pdf": b64(&bytes), "pages": t.pages}))
+    let (bytes, t) = tiled_pdf_lettered(&paths, &lt, Paper { overlap, ..paper });
+    Ok(json!({"pdf": b64(&bytes), "pages": t.pages, "images": lt.imgs.len()}))
+}
+
+/// PDF に入れる文字の絵の数の上限。
+const PDF_IMAGES_MAX: usize = 400;
+
+/// `pdf` で絵にしてほしい文字列（英数字だけのものは除く。重なりなし、出てくる順）。`note_ja` も入れる。
+fn pdf_texts(v: &Value) -> Res {
+    let mut parts = parts_of(v);
+    with_counts(&mut parts, v);
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |s: &str| {
+        if !s.is_ascii() && !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    };
+    for p in &parts {
+        for (_, _, ja) in &p.labels {
+            add(ja);
+        }
+    }
+    if let Some(n) = v["note_ja"].as_str() {
+        add(n);
+    }
+    Ok(json!({"texts": out}))
 }
 
 fn dxf(v: &Value) -> Res {
@@ -4205,7 +4281,7 @@ fn dxf(v: &Value) -> Res {
         for n in &p.notch {
             lines(n, Layer::Notch);
         }
-        for (at, t) in &p.labels {
+        for (at, t, _) in &p.labels {
             texts.push(Text {
                 at: *at,
                 height: 10.0,

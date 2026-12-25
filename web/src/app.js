@@ -1604,6 +1604,59 @@ function pdfDone(r, what) {
 }
 try { const v = localStorage.getItem(PAPER_STORE); if (v && PAPERS[v]) $("paper").value = v; } catch (e) { /* 読めなければ A4 */ }
 $("paper").addEventListener("change", () => { try { localStorage.setItem(PAPER_STORE, $("paper").value); } catch (e) { /* 残せなくても使える */ } });
+// ---- PDF の日本語: 日本語の文字をブラウザのフォントで白黒の絵（1 bit、12 px/mm）にして、PDF に画像で入れる ----
+const PDFJA_STORE = "appare-craft-web/pdfja/v1";
+const JA_PX = 12, JA_H = 4.0, JA_NOTE_H = 2.8;
+const JA_FONT = '"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","YuGothic","Meiryo","Noto Sans JP","Noto Sans CJK JP","IPAGothic",sans-serif';
+try { const v = localStorage.getItem(PDFJA_STORE); if (v !== null) $("pdfja").checked = v === "1"; } catch (e) { /* 既定は ON */ }
+$("pdfja").addEventListener("change", () => { try { localStorage.setItem(PDFJA_STORE, $("pdfja").checked ? "1" : "0"); } catch (e) { /* 残せなくても使える */ } });
+// 文字 1 行を絵に。h は文字の大きさ（mm）。だめなら null
+function jaImage(text, h) {
+  let px = h * JA_PX;
+  const cv = document.createElement("canvas"), cx = cv.getContext("2d");
+  if (!cx) return null;
+  const font = () => `${px}px ${JA_FONT}`;
+  cx.font = font();
+  let m = cx.measureText(text);
+  let w = Math.ceil((m.actualBoundingBoxLeft || 0) + m.actualBoundingBoxRight) + 2;
+  if (w > 2400) { px = px * 2390 / w; cx.font = font(); m = cx.measureText(text); w = Math.ceil((m.actualBoundingBoxLeft || 0) + m.actualBoundingBoxRight) + 2; }
+  const asc = Math.ceil(m.actualBoundingBoxAscent) + 1, desc = Math.max(0, Math.ceil(m.actualBoundingBoxDescent)) + 1;
+  const rows = asc + desc, cols = Math.max(1, Math.min(2400, w));
+  if (!(rows > 0 && rows <= 120 && cols > 0)) return null;
+  cv.width = cols; cv.height = rows;
+  cx.font = font(); cx.fillStyle = "#000"; cx.textBaseline = "alphabetic";
+  cx.fillText(text, 1 + (m.actualBoundingBoxLeft || 0), asc);
+  const a = cx.getImageData(0, 0, cols, rows).data, bpr = Math.ceil(cols / 8);
+  let hex = "", ink = 0;
+  for (let y = 0; y < rows; y++) {
+    for (let b = 0; b < bpr; b++) {
+      let v = 0;
+      for (let k = 0; k < 8; k++) { const x = b * 8 + k; if (x < cols && a[(y * cols + x) * 4 + 3] >= 128) { v |= 0x80 >> k; ink++; } }
+      hex += (v < 16 ? "0" : "") + v.toString(16);
+    }
+  }
+  if (!ink) return null;
+  return { cols, rows, hex, w: cols / JA_PX, h: rows / JA_PX, descent: desc / JA_PX };
+}
+// このブラウザに日本語のフォントがあるか（無いと「裁」と「断」が同じ四角になる）
+let jaFontOk = null;
+function jaFont() {
+  if (jaFontOk === null) { const a = jaImage("裁", 4), b = jaImage("断", 4); jaFontOk = !!(a && b && a.hex !== b.hex); }
+  return jaFontOk;
+}
+// PDF の op に日本語の絵を足す。日本語を使わないとき・使えないときは英字のまま。戻り値は「英字にした」理由（無ければ ""）
+function withJa(q, noteJa) {
+  if (!$("pdfja").checked) return "";
+  if (!jaFont()) return "（このブラウザに日本語のフォントが見つからないので、PDF の文字は英字にしました）";
+  q.note_ja = noteJa;
+  const l = call({ op: "pdf_texts", parts: q.parts, counts: !!q.counts, note_ja: noteJa });
+  if (!l.ok) return "";
+  const images = {};
+  for (const s of l.texts) { const im = jaImage(s, s === noteJa ? JA_NOTE_H : JA_H); if (im) images[s] = im; }
+  q.images = images;
+  return "";
+}
+const sizeJa = () => { const o = $("size").selectedOptions[0]; return o ? o.textContent : ""; };
 $("pdf").addEventListener("click", () => {
   if (!state.geo) return;
   const ed = state.geo.parts.some((r) => r.edited);
@@ -1611,9 +1664,11 @@ $("pdf").addEventListener("click", () => {
   const note = `SAMPLE - provisional formulas, not checked by a pattern maker. ${g.id} size ${$("size").value}${ed ? " (edited)" : ""}`;
   const parts = exportParts(), tg = exportTag();
   if (!parts.length) { msg("出力するパーツがありません（プロパティの裁断の一覧で「出力」にチェックを入れてください）。", true); return; }
-  const r = call({ op: "pdf", parts, note: note + tg.en, counts: true, ...paperOpts() });
+  const q = { op: "pdf", parts, note: note + tg.en, counts: true, ...paperOpts() };
+  const why = withJa(q, `見本・仮の式（パタンナー未確認）。${g.ja} ${sizeJa()}${ed ? "（手直しあり）" : ""}${tg.note}`);
+  const r = call(q);
   if (!r.ok) { msg(r.reason, true); return; }
-  save(baseName() + tg.suffix + paperSuffix() + ".pdf", fromB64(r.pdf), pdfDone(r, "PDF") + tg.note);
+  save(baseName() + tg.suffix + paperSuffix() + ".pdf", fromB64(r.pdf), pdfDone(r, "PDF") + tg.note + why);
 });
 $("dxfsave").addEventListener("click", () => {
   if (!state.geo) return;
@@ -1834,12 +1889,14 @@ function nestPdf() {
       const mv = (pts) => pts.map(([x, y]) => [x + dx, y + dy]);
       const lb = (p.labels[0] || { at: [0, 0], en: p.name });
       parts.push({ name: p.name, stitch: mv(p.stitch), cut: [], darts: [], grain: gi === 0 ? p.grain.map(mv) : [], notch: (p.userNotch || []).map((u) => mv(u.line)),
-        labels: [{ at: [lb.at[0] + dx, lb.at[1] + dy - 14 * gi], en: `${lb.en} ${gs.size}` }] });
+        labels: [{ at: [lb.at[0] + dx, lb.at[1] + dy - 14 * gi], en: `${lb.en} ${gs.size}`, ja: `${lb.ja || lb.en} ${gs.size}号` }] });
     }
   });
-  const r = call({ op: "pdf", parts, note: `SAMPLE - provisional grading (size-table items only). ${state.garment} sizes ${state.grades.map((g) => g.size).join("/")}`, ...paperOpts() });
+  const q = { op: "pdf", parts, note: `SAMPLE - provisional grading (size-table items only). ${state.garment} sizes ${state.grades.map((g) => g.size).join("/")}`, ...paperOpts() };
+  const why = withJa(q, `見本・仮のグレーディング（寸法表の項目だけ）。${G().ja} ${state.grades.map((g) => g.size).join("・")}号`);
+  const r = call(q);
   if (!r.ok) { msg(r.reason, true); return; }
-  save(`${state.garment}-nest${paperSuffix()}.pdf`, fromB64(r.pdf), pdfDone(r, "ネスト図の PDF"));
+  save(`${state.garment}-nest${paperSuffix()}.pdf`, fromB64(r.pdf), pdfDone(r, "ネスト図の PDF") + why);
 }
 function setGrade(on) {
   state.grade = on;

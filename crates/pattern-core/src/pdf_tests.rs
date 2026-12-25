@@ -359,3 +359,113 @@ fn single_page_fits_the_pattern() {
     assert_eq!((w, h), (210.0, 297.0));
     assert!(single_pdf(&[rect(0.0, 0.0, 6000.0, 10.0)], &[], "").is_err());
 }
+
+#[test]
+fn lettering_images_are_shared_xobjects() {
+    let img = Img {
+        cols: 16,
+        rows: 2,
+        hex: "FF00FF00".into(),
+        w: 8.0,
+        h: 1.0,
+        descent: 0.2,
+    };
+    let lt = Lettering {
+        texts: vec![
+            PdfText {
+                at: (50.0, 50.0),
+                text: "FRONT".into(),
+                img: Some(0),
+            },
+            PdfText {
+                at: (60.0, 70.0),
+                text: "BACK".into(),
+                img: Some(7),
+            },
+        ],
+        note: "note".into(),
+        note_img: Some(0),
+        imgs: vec![
+            img.clone(),
+            Img {
+                hex: "F".into(),
+                ..img.clone()
+            },
+        ],
+    };
+    let r = [rect(0.0, 0.0, 400.0, 100.0)];
+    let (pdf, t) = tiled_pdf_lettered(&r, &lt, Paper::A4);
+    let s = text(&pdf);
+    // 絵は 1 つずつ（ページごとに繰り返さない）。中身の合わない絵は空の 1×1
+    assert_eq!(s.matches("/Subtype /Image").count(), 2);
+    assert!(s.contains("/Width 16 /Height 2 /ImageMask true /BitsPerComponent 1 /Decode [1 0] /Filter /ASCIIHexDecode /Length 9 >>\nstream\nFF00FF00>\nendstream"));
+    assert!(s.contains("/Width 1 /Height 1 "));
+    assert_eq!(
+        s.matches("/XObject << /Im0 4 0 R /Im1 5 0 R >>").count(),
+        t.pages
+    );
+    let pages: Vec<String> = streams(&pdf)
+        .into_iter()
+        .filter(|p| !p.ends_with(">\n"))
+        .collect();
+    assert_eq!(pages.len(), t.pages);
+    // 注記は全ページに絵で、英字は出さない
+    assert!(
+        pages
+            .iter()
+            .all(|p| p.contains("/Im0 Do") && !p.contains("(note) Tj"))
+    );
+    // 番号が範囲の外の文字は英字に戻る
+    assert!(pages.iter().any(|p| p.contains("(BACK) Tj")));
+    assert!(!pages.iter().any(|p| p.contains("(FRONT) Tj")));
+    // xref の位置が合っている
+    let xref: usize = s
+        .rsplit("startxref\n")
+        .next()
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(s[xref..].starts_with("xref"));
+    for (i, l) in s[xref..].lines().skip(3).take(5).enumerate() {
+        let off: usize = l[..10].parse().unwrap();
+        assert!(s[off..].starts_with(&format!("{} 0 obj", i + 1)), "{i}");
+    }
+}
+
+#[test]
+fn img_valid_checks_size() {
+    let ok = Img {
+        cols: 9,
+        rows: 1,
+        hex: "FF80".into(),
+        w: 1.0,
+        h: 1.0,
+        descent: 0.0,
+    };
+    assert!(ok.valid());
+    assert!(
+        !Img {
+            hex: "FF8".into(),
+            ..ok.clone()
+        }
+        .valid()
+    );
+    assert!(
+        !Img {
+            hex: "FFZZ".into(),
+            ..ok.clone()
+        }
+        .valid()
+    );
+    assert!(
+        !Img {
+            cols: IMG_MAX_COLS + 1,
+            ..ok.clone()
+        }
+        .valid()
+    );
+    assert!(!Img { w: f64::NAN, ..ok }.valid());
+}

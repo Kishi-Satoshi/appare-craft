@@ -125,6 +125,47 @@ fn pdf_has_pages() {
 }
 
 #[test]
+fn pdf_japanese_texts_and_images() {
+    let r = render_of(&draft_ok("pants"));
+    let q = json!({"op": "pdf_texts", "parts": r["parts"], "counts": true, "note_ja": "見本 9号"});
+    let l = call_json(q);
+    assert_eq!(l["ok"], true, "{l}");
+    let texts: Vec<String> = l["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        texts
+            .iter()
+            .any(|s| s.starts_with("裁断 2 枚（左右 1 組）")),
+        "{texts:?}"
+    );
+    assert_eq!(texts.last().unwrap(), "見本 9号");
+    assert!(texts.iter().all(|s| !s.is_ascii()));
+    let mut images = serde_json::Map::new();
+    for s in &texts {
+        images.insert(
+            s.clone(),
+            json!({"cols": 8, "rows": 1, "hex": "FF", "w": 10.0, "h": 4.0, "descent": 1.0}),
+        );
+    }
+    images.insert(
+        "bad".into(),
+        json!({"cols": 8, "rows": 2, "hex": "FF", "w": 10.0, "h": 4.0}),
+    );
+    for paper in ["a4", "single"] {
+        let p = call_json(
+            json!({"op": "pdf", "parts": r["parts"], "counts": true, "paper": paper,
+            "note": "SAMPLE", "note_ja": "見本 9号", "images": images}),
+        );
+        assert_eq!(p["ok"], true, "{p}");
+        assert_eq!(p["images"].as_u64().unwrap() as usize, texts.len());
+    }
+}
+
+#[test]
 fn pdf_paper_options() {
     let r = render_of(&draft_ok("pants"));
     let n = |paper: &str, overlap: f64| {
