@@ -205,6 +205,15 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   const names = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
   check(names === "FrontTee,BackTee,TeeSleeve,NeckRib", "T シャツのパーツ", names);
   check((await st(() => __cad.specHtml())).includes("リブを中表に輪にして"), "T シャツの縫う順番");
+  await p.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  await p.check("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await p.waitForTimeout(300);
+  await p.check("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await p.waitForTimeout(500);
+  const n2 = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
+  check(n2 === "FrontTee,BackTee,TeeSleeve,Hood", "パーカーのパーツ", n2);
+  const sp = await st(() => __cad.specHtml());
+  check(sp.includes("ラグラン線で縫い合わせる") && sp.includes("後ろの丸みを縫う") && !sp.includes("リブを中表"), "パーカーの縫う順番");
+  await p.uncheck("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await p.waitForTimeout(300);
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
 }
 // 共有コード

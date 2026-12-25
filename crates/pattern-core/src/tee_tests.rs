@@ -138,3 +138,123 @@ fn long_sleeve_and_short_body() {
         );
     }
 }
+
+fn parka(name: &str) -> TeeMeasurements {
+    TeeMeasurements {
+        raglan: 1.0,
+        hood: 1.0,
+        sleeve_length: 600.0,
+        cuff_width: 220.0,
+        below_waist: 260.0,
+        bust_ease: 120.0,
+        ..sized(name)
+    }
+}
+
+fn closed_ok(ps: &[Piece]) {
+    for p in ps {
+        for role in [Role::Stitch, Role::AllowanceBase] {
+            let c = geom::contour(p, role, geom::PER);
+            assert!(!geom::self_intersects(&c), "{} {role:?}", p.name);
+        }
+    }
+}
+
+#[test]
+fn raglan_and_hood_draft_for_every_size_and_option() {
+    for &(name, ..) in WEB_SIZES.iter() {
+        for ease in [40.0, 120.0, 150.0] {
+            for drop in [0.0, 60.0] {
+                for widen in [0.0, 40.0] {
+                    for len in [200.0, 600.0] {
+                        let m = TeeMeasurements {
+                            bust_ease: ease,
+                            armhole_drop: drop,
+                            neck_widen: widen,
+                            sleeve_length: len,
+                            cuff_width: 220.0,
+                            ..parka(name)
+                        };
+                        let (ps, _) = tee_pieces(&m).unwrap_or_else(|e| {
+                            panic!("{name} {ease} {drop} {widen} {len}: {e:?}")
+                        });
+                        let names: Vec<&str> = ps.iter().map(|p| p.name.as_str()).collect();
+                        assert_eq!(names, ["FrontTee", "BackTee", "TeeSleeve", "Hood"]);
+                        closed_ok(&ps);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn raglan_lines_and_necklines_match() {
+    let m = parka("9");
+    for front in [true, false] {
+        let h = half(&m, front);
+        let rg = raglan_half(&h);
+        let (ah, nh) = half_lengths(&h);
+        // 身頃に残る衿ぐり（半分）+ 袖へ移す衿ぐり = もとの衿ぐりの半分
+        let body = spline_len(&rg.neck_body) / 2.0;
+        let sl = spline_len(&rg.neck_sleeve_pts);
+        assert!(
+            (body + sl - nh).abs() < 1.0,
+            "{front}: {body} + {sl} vs {nh}"
+        );
+        assert!((sl - rg.sleeve_neck).abs() < 1.0);
+        // 袖ぐりの下の部分は脇から NOTCH_AT
+        assert!((spline_len(&rg.arm_low) - NOTCH_AT * ah).abs() < 1.0);
+    }
+    // 袖の袖下からラグラン線の端までが、身頃の脇から A までと合う（差 5 mm 未満）
+    let hf = half(&m, true);
+    let hb = half(&m, false);
+    let (ahf, _) = half_lengths(&hf);
+    let (ahb, _) = half_lengths(&hb);
+    let ch = TEE_CAP_RATIO * (ahf + ahb);
+    let (mut wb, mut wf) = (ahb * 0.9, ahf * 0.9);
+    for _ in 0..6 {
+        wb = solve_width(ahb, |w| cap_halves(&cap_points(w, wf, ch, 600.0)).0);
+        wf = solve_width(ahf, |w| cap_halves(&cap_points(wb, w, ch, 600.0)).1);
+    }
+    let cap = cap_points(wb, wf, ch, 600.0);
+    let (rgf, rgb) = (raglan_half(&hf), raglan_half(&hb));
+    let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, 600.0 - ch).unwrap();
+    let low_b = spline_len(&sl.paths[0].1);
+    let low_f = spline_len(&sl.paths[7].1);
+    assert!((low_b - spline_len(&rgb.arm_low)).abs() < 5.0, "{low_b}");
+    assert!((low_f - spline_len(&rgf.arm_low)).abs() < 5.0, "{low_f}");
+    // ラグラン線は回して移すだけなので長さが同じ
+    assert!((spline_len(&sl.paths[1].1) - spline_len(&rgb.rag)).abs() < 0.1);
+    // 肩のダーツが開いている（前と後ろの首の横が離れている）
+    let (p, q) = (sl.paths[3].1[0], sl.paths[4].1[1]);
+    assert!((p.0 - q.0).hypot(p.1 - q.1) > 15.0, "{p:?} {q:?}");
+}
+
+#[test]
+fn hood_base_matches_half_neckline_and_rib_is_dropped() {
+    let m = parka("9");
+    let (ps, info) = tee_pieces(&m).unwrap();
+    let hood = ps.iter().find(|p| p.name == "Hood").unwrap();
+    // 付け線（最後から 2 本目の縫い線のスプライン）の長さ = 衿ぐりの半分
+    let base = hood
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .nth(2)
+        .unwrap();
+    let pts: Vec<P> = match &base.curve {
+        Curve::Spline { pts } => pts.iter().map(|p| (p.x.value, p.y.value)).collect(),
+        _ => panic!(),
+    };
+    assert!((spline_len(&pts) - info.neckline / 2.0).abs() < 0.5);
+    assert!(ps.iter().all(|p| p.name != "NeckRib"));
+    // 前の衿ぐりを深くするとフードが浅すぎて作れない
+    let deep = TeeMeasurements {
+        neck_drop: 90.0,
+        neck_widen: 40.0,
+        hood_width: 200.0,
+        ..m
+    };
+    assert_eq!(tee_pieces(&deep).unwrap_err().0, "hood_width");
+}
