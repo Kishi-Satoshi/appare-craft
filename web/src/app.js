@@ -135,6 +135,7 @@ function edited(piece) {
 // ---- ほかの欄の値で使われなくなる欄: [元の欄, 条件, 使わない欄, 理由] ----
 const UNUSED = [
   ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve"], "袖なしなので袖は作りません"],
+  ["dress_sleeveless", (v) => v < 0.5, ["facing_combined"], "袖つきなので袖ぐりの見返しはありません（一枚見返しは袖なしのときだけ）"],
   ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
   ["bodice_lining", (v) => v >= 0.5, ["facing_width", "facing_combined"], "身頃に裏地を付けたので見返しは作りません"],
   ["facing_width", (v) => v === 0, ["facing_combined"], "見返し幅が 0 なので見返しを作りません"],
