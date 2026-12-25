@@ -618,6 +618,52 @@ check(await p.evaluate(() => !document.getElementById("helpdlg").open), "Esc で
 await p.click("#cv", { position: { x: 5, y: 5 } }); await p.keyboard.press("?"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open), "? キーで開く");
 await p.click("#helpclose"); await p.waitForTimeout(200);
+// 指の操作（タッチの画面）
+{
+  const tc = await b.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: false });
+  const tp = await tc.newPage();
+  tp.on("pageerror", (e) => errs.push(e.message));
+  await tp.goto(new URL("../dist/index.html", import.meta.url).href); await tp.waitForTimeout(1500);
+  await tp.selectOption("#garment", "tight"); await tp.waitForTimeout(300);
+  const cdp = await tc.newCDPSession(tp);
+  const box = await tp.locator("#cv").boundingBox();
+  const T = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], i) => ({ x: box.x + x, y: box.y + y, id: i })) });
+  const ts = (f) => tp.evaluate(f);
+  // ピンチで拡大
+  const s0 = await ts(() => __cad.state.view.s);
+  const cx = box.width / 2, cy = box.height / 2;
+  await T("touchStart", [[cx - 40, cy]]); await T("touchStart", [[cx - 40, cy], [cx + 40, cy]]);
+  for (let k = 1; k <= 5; k++) await T("touchMove", [[cx - 40 - 12 * k, cy], [cx + 40 + 12 * k, cy]]);
+  await T("touchEnd", []); await tp.waitForTimeout(200);
+  const s1 = await ts(() => __cad.state.view.s);
+  check(s1 > s0 * 1.4, "2 本指のピンチで拡大", `${s0} → ${s1}`);
+  await tp.keyboard.press("f"); await tp.waitForTimeout(200);
+  // 点の 15 px 横を 1 本指でドラッグすると点が動く
+  const hp = await ts(() => { const h = __cad.state.geo.parts[0].handles[1]; return { s: __cad.toScreen(h.pos), pos: h.pos.slice(), n: __cad.state.undo.length }; });
+  const [hx, hy] = hp.s;
+  await T("touchStart", [[hx + 15, hy]]);
+  for (let k = 1; k <= 4; k++) await T("touchMove", [[hx + 15 + 6 * k, hy + 6 * k]]);
+  await T("touchEnd", []); await tp.waitForTimeout(300);
+  const moved = await ts(() => __cad.state.geo.parts[0].handles[1].pos.slice());
+  check(Math.hypot(moved[0] - hp.pos[0], moved[1] - hp.pos[1]) > 5 && await ts(() => __cad.state.undo.length) === hp.n + 1, "指で点の近くをドラッグすると点が動く", JSON.stringify(moved));
+  await tp.keyboard.press("Control+z"); await tp.waitForTimeout(300);
+  // 点のドラッグ中に 2 本目の指が来たら、点は元に戻り、元に戻すの履歴も増えない
+  const h2 = await ts(() => { const h = __cad.state.geo.parts[0].handles[1]; return { s: __cad.toScreen(h.pos), pos: h.pos.slice(), n: __cad.state.undo.length }; });
+  await T("touchStart", [[h2.s[0], h2.s[1]]]);
+  for (let k = 1; k <= 3; k++) await T("touchMove", [[h2.s[0] + 8 * k, h2.s[1]]]);
+  await T("touchStart", [[h2.s[0] + 24, h2.s[1]], [h2.s[0] + 120, h2.s[1] + 40]]);
+  await T("touchMove", [[h2.s[0] + 20, h2.s[1]], [h2.s[0] + 140, h2.s[1] + 50]]);
+  await T("touchEnd", [[h2.s[0] + 20, h2.s[1]]]); await T("touchMove", [[h2.s[0] + 60, h2.s[1]]]); await T("touchEnd", []); await tp.waitForTimeout(300);
+  const back = await ts(() => __cad.state.geo.parts[0].handles[1].pos.slice());
+  check(Math.hypot(back[0] - h2.pos[0], back[1] - h2.pos[1]) < 1e-6 && await ts(() => __cad.state.undo.length) === h2.n, "ピンチが来たら点のドラッグを取り消す", JSON.stringify(back));
+  // 計測ツールは、指を離したときに 1 点目を置く（ピンチでは置かない）
+  await tp.keyboard.press("m");
+  await T("touchStart", [[cx, cy]]); await T("touchStart", [[cx, cy], [cx + 80, cy]]); await T("touchEnd", []); await tp.waitForTimeout(150);
+  check((await ts(() => __cad.state.measure.length)) === 0, "ピンチでは計測の点を置かない");
+  await T("touchStart", [[cx, cy]]); await T("touchEnd", []); await tp.waitForTimeout(150);
+  check((await ts(() => __cad.state.measure.length)) === 1, "タップで計測の点を置く");
+  await tc.close();
+}
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

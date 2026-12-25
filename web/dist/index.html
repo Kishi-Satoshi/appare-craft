@@ -32,7 +32,7 @@ body{margin:0;background:var(--chrome);color:var(--ink);font:14px/1.45 "Noto San
 #tools button:hover:not([aria-pressed=true]){border-color:var(--line)}
 #tools svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #wrap{grid-area:canvas;position:relative;background:var(--canvas);overflow:hidden;touch-action:none}
-#cv{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}button,select{touch-action:manipulation}@media(pointer:coarse){.tb{height:44px;min-width:44px}#tools button{width:44px;height:44px}}
 #zoom{position:absolute;right:10px;bottom:10px;display:flex;gap:4px;background:var(--chrome2);border:1px solid var(--line);border-radius:6px;padding:3px}
 #panel{grid-area:panel;background:var(--chrome2);border-left:1px solid var(--line);overflow:auto;display:flex;flex-direction:column}
 .tabs{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--chrome2);z-index:1}
@@ -185,6 +185,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
   <h3>画面の操作</h3>
   <ul>
     <li>V: 選択。点（□）をドラッグして線を直します。Shift を押すと 1 mm のスナップを外します。</li>
+    <li>タブレット（指）: 1 本指でドラッグすると画面の移動（点の近くなら点を動かす）、動かさずに離すとクリックと同じ。2 本指でつまむと拡大・縮小と移動。指のときは点や線の当たりを広くしています。</li>
     <li>H か Space を押しながらドラッグ: 画面の移動。ホイールで拡大・縮小。F: 全体表示。</li>
     <li>P: 曲線に点を足す・消す。N: 合印を足す・消す。M: 2 点の距離を測る。Esc: 選択と計測を消す。</li>
     <li>線をクリックすると長さを表示します。Shift で足し算、Alt で比べる組に入れます。線を選ぶと、その辺だけの縫い代を変えられます。</li>
@@ -266,6 +267,8 @@ const state = {
   draft: null, geo: null, marker: null,
 };
 const G = () => state.meta.garments.find((g) => g.id === state.garment);
+// 指の画面では編集点を大きく描く
+const COARSE = typeof matchMedia === "function" && matchMedia("(any-pointer: coarse)").matches;
 const per = (f) => (f.unit === "mm" || !f.unit ? 10 : 1); // 画面の値 × per = mm（角度・倍率・段数はそのまま）
 const unitJa = (f) => ({ deg: "°", ratio: "倍", count: "段", pieces: "個", folds: "本" })[f.unit] || "cm";
 const unitStep = (f) => ({ deg: 1, count: 1, pieces: 1, folds: 1 })[f.unit] || 0.1;
@@ -647,7 +650,7 @@ function draw() {
   }
   if (L.handle) {
     state.geo.parts.forEach((r, pi) => r.handles.forEach((h, hi) => {
-      const z = h.small ? 3 : 4.5;
+      const z = (h.small ? 3 : 4.5) * (COARSE ? 1.5 : 1);
       const [x, y] = toScreen(h.pos);
       const on = state.sel && state.sel.kind === "handle" && state.sel.piece === r.name && state.sel.hi === hi;
       const moved = Math.hypot(h.pos[0] - h.orig[0], h.pos[1] - h.orig[1]) > 1e-6;
@@ -1072,7 +1075,7 @@ function distToPolyline(sx, sy, pts) {
   }
   return best;
 }
-function hitLine(sx, sy, r = 6) {
+function hitLine(sx, sy, r = 6 * HIT) {
   let best = null, bd = r;
   for (const p of state.geo.parts) (p.curves || []).forEach((c, ci) => (c.segs || []).forEach((s, si) => {
     const d = distToPolyline(sx, sy, s.pts);
@@ -1426,16 +1429,15 @@ function msg(t, err) { $("msg").textContent = t; $("msg").className = err ? "err
 
 // ---- 操作 ----
 let drag = null, space = false;
+// 指で押したときは当たり判定を広げる（HIT 倍）
+let HIT = 1;
 const pt = (e) => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
-function nearestHandle(sx, sy, r = 10) {
+function nearestHandle(sx, sy, r = 10 * HIT) {
   let best = null, bd = r;
   state.geo.parts.forEach((p) => p.handles.forEach((h) => { const [x, y] = toScreen(h.pos); const d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; best = h; } }));
   return best;
 }
-cv.addEventListener("pointerdown", (e) => {
-  if (!state.geo) return;
-  const [sx, sy] = pt(e);
-  cv.setPointerCapture(e.pointerId);
+function press(e, sx, sy) {
   if (state.tool === "pan" || space || e.button === 1) { drag = { kind: "pan", sx, sy, cx: state.view.cx, cy: state.view.cy }; cv.style.cursor = "grabbing"; return; }
   if (state.tool === "measure") {
     const h = nearestHandle(sx, sy);
@@ -1446,7 +1448,7 @@ cv.addEventListener("pointerdown", (e) => {
   if (state.tool === "point") { pointTool(e, sx, sy); return; }
   if (state.tool === "notch") {
     // 自分の合印の近くなら消す、仕上がり線の近くなら足す
-    let hit = null, hd = 8;
+    let hit = null, hd = 8 * HIT;
     for (const p of state.geo.parts) for (const un of p.userNotch || []) {
       const [x, y] = toScreen(un.pos), d = Math.hypot(x - sx, y - sy);
       if (d < hd) { hd = d; hit = un; }
@@ -1491,10 +1493,92 @@ cv.addEventListener("pointerdown", (e) => {
     drag = { kind: "pan", sx, sy, cx: state.view.cx, cy: state.view.cy };
   }
   draw(); propPane();
+}
+// ---- 指の操作: 1 本指は動かすと移動（点の近くなら点を動かす）、動かさずに離すとタップ（マウスのクリックと同じ）。
+// 2 本指はピンチで拡大縮小と移動。2 本目が来たら 1 本目の操作は取り消す ----
+const touches = new Map();
+let tap = null, pinch = null, pinchLift = false;
+const SLOP = 6, TOUCH_HIT = 2.4;
+function handleAt(sx, sy, r) {
+  if (!state.layers.handle) return null;
+  let best = null, bd = r;
+  state.geo.parts.forEach((p, pi) => p.handles.forEach((h, hi) => { const [x, y] = toScreen(h.pos); const d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; best = { pi, hi }; } }));
+  return best;
+}
+function cancelTouchDrag() {
+  if (drag && drag.kind === "handle") {
+    if (drag.moved) { moveHandle(drag.h, drag.start); rebuild(); }
+    state.undo.pop();
+  }
+  drag = null;
+}
+function touchDown(e, sx, sy) {
+  touches.set(e.pointerId, [sx, sy]);
+  if (touches.size === 2) {
+    cancelTouchDrag(); tap = null; pinchLift = true;
+    const [a, b] = [...touches.values()];
+    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+    return;
+  }
+  if (touches.size === 1 && !pinchLift) tap = { id: e.pointerId, sx, sy, moved: false };
+}
+function touchMove(e, sx, sy) {
+  if (!touches.has(e.pointerId)) return false;
+  touches.set(e.pointerId, [sx, sy]);
+  if (pinch) {
+    if (touches.size < 2) return true;
+    const [a, b] = [...touches.values()];
+    const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    zoomAt(m[0], m[1], d / pinch.d);
+    state.view.cx -= (m[0] - pinch.m[0]) / state.view.s; state.view.cy += (m[1] - pinch.m[1]) / state.view.s;
+    pinch = { d, m }; draw();
+    return true;
+  }
+  if (tap && tap.id === e.pointerId && !tap.moved) {
+    if (Math.hypot(sx - tap.sx, sy - tap.sy) < SLOP) return true;
+    tap.moved = true;
+    const hh = state.tool === "select" ? handleAt(tap.sx, tap.sy, 10 * TOUCH_HIT) : null;
+    if (hh) {
+      const r = state.geo.parts[hh.pi], h = r.handles[hh.hi];
+      state.sel = { kind: "handle", piece: r.name, hi: hh.hi };
+      snapshot();
+      drag = { kind: "handle", h, moved: false, start: h.pos.slice(), id: e.pointerId };
+      showTab("prop"); propPane();
+    } else drag = { kind: "pan", sx: tap.sx, sy: tap.sy, cx: state.view.cx, cy: state.view.cy, id: e.pointerId };
+  }
+  return false;
+}
+function touchUp(e) {
+  if (!touches.has(e.pointerId)) return;
+  touches.delete(e.pointerId);
+  if (touches.size < 2) pinch = null;
+  if (tap && tap.id === e.pointerId && !tap.moved && !pinchLift && e.type === "pointerup") {
+    // タップ: 広い当たり判定で、マウスのクリックと同じことをする
+    HIT = TOUCH_HIT;
+    try {
+      const hh = handleAt(tap.sx, tap.sy, 10 * TOUCH_HIT);
+      const target = hh ? { dataset: { h: `${hh.pi}:${hh.hi}` } } : document.elementFromPoint(e.clientX, e.clientY) || cv;
+      press({ target, shiftKey: false, altKey: false, button: 0, pointerId: e.pointerId }, tap.sx, tap.sy);
+    } finally { HIT = 1; }
+    if (drag) endDrag();
+  }
+  if (tap && tap.id === e.pointerId) tap = null;
+  if (drag && drag.id === e.pointerId) endDrag();
+  if (touches.size === 0) pinchLift = false;
+}
+cv.addEventListener("pointerdown", (e) => {
+  if (!state.geo) return;
+  const [sx, sy] = pt(e);
+  cv.setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch") { touchDown(e, sx, sy); return; }
+  press(e, sx, sy);
+  if (drag && drag.id === undefined) drag.id = e.pointerId;
 });
 cv.addEventListener("pointermove", (e) => {
   if (!state.geo) return;
   const [sx, sy] = pt(e);
+  if (e.pointerType === "touch" && touchMove(e, sx, sy)) return;
+  if (drag && drag.id !== undefined && drag.id !== e.pointerId) return;
   const w = toWorld(sx, sy);
   $("sx").textContent = cm1(w[0]) + " cm"; $("sy").textContent = cm1(w[1]) + " cm";
   if (state.tool === "measure" && state.measure.length === 1) { const h = nearestHandle(sx, sy); state.hover = h ? h.pos : w; draw(); }
@@ -1517,8 +1601,13 @@ const endDrag = () => {
   }
   drag = null; cv.style.cursor = state.tool === "pan" ? "grab" : state.tool === "measure" || state.tool === "notch" || state.tool === "point" ? "crosshair" : "";
 };
-cv.addEventListener("pointerup", endDrag);
-cv.addEventListener("pointercancel", endDrag);
+const pointerEnd = (e) => {
+  if (e.pointerType === "touch") { touchUp(e); return; }
+  if (!drag || drag.id === undefined || drag.id === e.pointerId) endDrag();
+};
+cv.addEventListener("pointerup", pointerEnd);
+cv.addEventListener("pointercancel", pointerEnd);
+$("wrap").addEventListener("gesturestart", (e) => e.preventDefault());
 cv.addEventListener("wheel", (e) => { e.preventDefault(); const [sx, sy] = pt(e); zoomAt(sx, sy, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
 function zoomAt(sx, sy, k) {
   const before = toWorld(sx, sy);
