@@ -1835,6 +1835,10 @@ fn ext_default(id: &str) -> f64 {
 
 /// フラットカラーの衿幅の既定（mm）。
 const FLAT_WIDTH: f64 = pattern_core::flatcollar::DEFAULT_WIDTH;
+/// 共布ベルトの結んだ先の長さ（片側、mm）の既定と範囲（仮の決め B-22）。
+/// 子どもの号は 30 cm（子ども服の腰ひもの端は 36 cm 以下という JIS L 4129 の考え方に合わせる）
+const SASH_TAIL: f64 = 550.0;
+const SASH_TAIL_RANGE: (f64, f64) = (150.0, 800.0);
 
 /// 見返し幅の既定（mm）。
 const FACING_WIDTH: f64 = 50.0;
@@ -2152,6 +2156,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ),
                         ("lining", 0.0, "スカートに裏地を付ける"),
                         ("sash", 0.0, "共布ベルト（前で結ぶ）"),
+                        (
+                            "sash_tail",
+                            SASH_TAIL,
+                            "共布ベルトの結んだ先の長さ（片側、蝶結びの輪も含む）",
+                        ),
                     ],
                     "skirt",
                 ));
@@ -2449,6 +2458,8 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("skirt_length", (0.55 * v[8]).round());
             // 袖なしにしたとき、肩で衿ぐりと袖ぐりの見返しが重ならない幅
             put("facing_width", 30.0);
+            // 共布ベルトの結んだ先は 30 cm（子ども服の腰ひもは端まで 36 cm 以下）
+            put("sash_tail", 300.0);
             put("sleeve_length", (0.75 * v[4]).round());
             put("cuff_width", (0.36 * v[0]).round());
         }
@@ -4039,10 +4050,21 @@ fn draft(v: &Value) -> Res {
                 ));
             }
             pieces.extend(sk);
-            // 共布ベルト: 出来上がり幅 4 cm（布 8 cm を二つ折り）、全長 ウエスト + 120 cm を後ろ中心ではぐ半分ずつの 2 枚
-            let mut sash = 0.0;
-            read_into(values, [("sash", &mut sash)]);
+            // 共布ベルト: 出来上がり幅 4 cm（布 8 cm を二つ折り）、全長 ウエスト + 結んだ先 × 2 + 結び目 10 cm を
+            // 後ろ中心ではぐ半分ずつの 2 枚（結んだ先 55 cm で以前のウエスト + 120 cm と同じ）
+            let (mut sash, mut tail) = (0.0, SASH_TAIL);
+            read_into(values, [("sash", &mut sash), ("sash_tail", &mut tail)]);
             if sash >= 0.5 {
+                if !(SASH_TAIL_RANGE.0..=SASH_TAIL_RANGE.1).contains(&tail) {
+                    return Err(fail(
+                        "sash_tail",
+                        format!(
+                            "共布ベルトの結んだ先の長さは {:.0}〜{:.0} cm にしてください",
+                            SASH_TAIL_RANGE.0 / 10.0,
+                            SASH_TAIL_RANGE.1 / 10.0
+                        ),
+                    ));
+                }
                 let mut bm = BodiceMeasurements::default();
                 read_into(values, bm.fields_mut());
                 let low = pieces
@@ -4052,7 +4074,7 @@ fn draft(v: &Value) -> Res {
                     .fold(0.0, f64::min);
                 let h = 80.0;
                 let mut sp = waistband_piece(
-                    Expr::mm((bm.waist + 1200.0) / 2.0),
+                    Expr::mm((bm.waist + 2.0 * tail + 100.0) / 2.0),
                     Expr::mm(h),
                     Expr::mm(low - 2.0 * seam - 150.0 - h),
                 );
