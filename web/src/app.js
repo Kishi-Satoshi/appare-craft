@@ -144,6 +144,7 @@ function readValues() {
 function redraft() {
   const { vals, bad } = readValues();
   state.values[state.garment] = vals;
+  state.draftOk = false;
   if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); $("perr").textContent = "数値を入れてください"; return false; }
   const d = call({ op: "draft", garment: state.garment, values: vals });
   if (!d.ok) {
@@ -151,6 +152,7 @@ function redraft() {
     $("perr").textContent = d.reason;
     return false;
   }
+  state.draftOk = true;
   $("perr").textContent = d.warnings.map((w) => w.reason).join("／");
   const fi = [];
   if (d.fit.cap_ease_actual != null) fi.push(`袖山は袖ぐりより ${cm1(d.fit.cap_ease_actual)} cm 長く合わせました（いせ分）。`);
@@ -1176,8 +1178,8 @@ $("dxfsave").addEventListener("click", () => {
   if (!r.ok) { msg(r.reason, true); return; }
   save(baseName() + ".dxf", r.dxf, "DXF");
 });
-$("svgsave").addEventListener("click", () => {
-  if (!state.geo) return;
+// 型紙の絵（SVG）: mm の座標で y を反転。保存用は mm の大きさ、メモ用は viewBox だけ
+function patternSvg(mm) {
   const b = bboxOf(state.geo.parts.flatMap((r) => r.cut.length ? r.cut : r.stitch)), pad = 20;
   const D = (pts, c) => pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(2) + " " + (-p[1]).toFixed(2)).join("") + (c ? "Z" : "");
   let s = "";
@@ -1191,7 +1193,63 @@ $("svgsave").addEventListener("click", () => {
     if (r.labels[0]) s += `<text x="${r.labels[0].at[0].toFixed(1)}" y="${(-r.labels[0].at[1] + 18).toFixed(1)}" font-size="12" text-anchor="middle">${esc(cutText(r.cutn))}</text>`;
   }
   const w = b.x1 - b.x0 + 2 * pad, h = b.y1 - b.y0 + 2 * pad;
-  save(baseName() + ".svg", `<svg xmlns="${NS}" width="${w.toFixed(1)}mm" height="${h.toFixed(1)}mm" viewBox="${(b.x0 - pad).toFixed(1)} ${(-b.y1 - pad).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">${s}</svg>`, "SVG");
+  const size = mm ? ` width="${w.toFixed(1)}mm" height="${h.toFixed(1)}mm"` : ` style="width:100%;height:auto"`;
+  return `<svg xmlns="${NS}"${size} viewBox="${(b.x0 - pad).toFixed(1)} ${(-b.y1 - pad).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">${s}</svg>`;
+}
+$("svgsave").addEventListener("click", () => {
+  if (!state.geo) return;
+  save(baseName() + ".svg", patternSvg(true), "SVG");
+});
+// 作り方メモ: 日本語のまとめを 1 枚の HTML に（PDF は英字だけなので）
+function specHtml() {
+  const g = G(), sz = $("size").value, parts = state.geo.parts;
+  const vals = state.values[state.garment] || {};
+  const today = new Date().toLocaleDateString("ja-JP");
+  const sizeJa = sz === "custom" ? "自分の寸法" : `${sz} 号`;
+  let h = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(g.ja)} ${esc(sizeJa)} 作り方メモ</title>` +
+    `<style>body{font-family:sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#10131a;line-height:1.6}h1{font-size:22px}h2{font-size:17px;border-bottom:1px solid #ccc;margin-top:28px}` +
+    `table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #e3e3e3;padding:4px 6px;text-align:left}td.n{text-align:right;white-space:nowrap}.note{color:#555;font-size:13px}.red{color:#c1121f;font-weight:bold}svg{border:1px solid #ddd;margin-top:8px}@media print{h2{break-after:avoid}svg{break-inside:avoid}}</style></head><body>`;
+  h += `<h1>${esc(g.ja)}（${esc(sizeJa)}）作り方メモ</h1><p class="note">保存した日: ${esc(today)}。試作の型紙です。式や係数は仮の決めで、パタンナーの確認はまだです。このメモは今の号だけのものです。</p>`;
+  h += `<h2>採寸・設定</h2><table>`;
+  for (const f of g.fields) {
+    const v = vals[f.name];
+    if (v == null) continue;
+    const t = f.unit === "flag" ? (v >= 0.5 ? "あり" : "なし") : `${+(v / per(f)).toFixed(2)} ${unitJa(f)}`;
+    h += `<tr><td>${esc(f.ja)}</td><td class="n">${esc(t)}</td></tr>`;
+  }
+  h += `</table>`;
+  const nSeam = Object.keys(state.seams[state.garment] || {}).length;
+  if (nSeam) h += `<p class="note">縫い代を個別に変えた線が ${nSeam} 本あります（型紙の裁ち線に入っています）。</p>`;
+  const ed = parts.filter((r) => r.edited).map((r) => bareJa(r.ja));
+  if (ed.length) h += `<p class="note">点を手で直したパーツ: ${esc(ed.join("、"))}</p>`;
+  h += `<h2>裁断の一覧</h2><table><tr><th>パーツ</th><th class="n">枚数</th></tr>`;
+  let total = 0;
+  for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}</td><td class="n">${esc(cutText(r.cutn))}</td></tr>`; }
+  h += `<tr><td><b>合計</b></td><td class="n"><b>${total} 枚</b></td></tr></table>`;
+  h += `<h2>用尺の目安</h2><table><tr><th>生地幅</th><th class="n">向き自由</th><th class="n">一方向の柄</th></tr>`;
+  for (const fw of [110, 150]) {
+    const cell = (one) => { const r = call({ op: "marker", parts: partsForOps(), fabric_width: fw * 10, one_way: one }); return r.ok ? `${r.meters.toFixed(1)} m` : "入りません"; };
+    h += `<tr><td>${fw} cm</td><td class="n">${cell(false)}</td><td class="n">${cell(true)}</td></tr>`;
+  }
+  h += `</table><p class="note">1 枚ずつ並べたときの長さです。縮み・柄合わせ・接着芯・裏地は入っていません。少し多めに買ってください。</p>`;
+  const c = checks();
+  if (c.length) {
+    h += `<h2>縫い合わせのチェック</h2><table>`;
+    for (const [n, v, lim, note, unit] of c) {
+      const over = lim != null && Math.abs(v) > lim;
+      const t = unit === "ratio" ? v.toFixed(2) + " 倍" : (v >= 0 ? "+" : "") + cm1(v) + " cm";
+      h += `<tr><td>${esc(n)}<br><span class="note">${esc(note)}</span></td><td class="n${over ? " red" : ""}">${esc(t)}${over ? "（要確認）" : ""}</td></tr>`;
+    }
+    h += `</table>`;
+  }
+  const w = (state.draft.warnings || []).map((x) => x.reason);
+  if (w.length) h += `<h2>注意</h2><ul>${w.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  h += `<h2>型紙（縮小）</h2><p class="note">赤が裁ち線、黒が仕上がり線、青が地の目とダーツです。実寸の型紙は PDF で保存してください。</p>${patternSvg(false)}`;
+  return h + `</body></html>`;
+}
+$("specsave").addEventListener("click", () => {
+  if (!state.geo || !state.draft || state.draft.garment !== state.garment || state.draftOk === false) { msg("型紙ができていないので、メモを作れません。入力を直してください。", true); return; }
+  save(baseName() + "-memo.html", specHtml(), "作り方メモ");
 });
 
 function nestPdf() {
@@ -1252,5 +1310,5 @@ loadWasm().then(() => {
   else { patternPane(); redraft(); }
   ro.observe($("wrap"));
 }).catch((e) => { $("loading").textContent = "製図の計算を読み込めませんでした: " + e.message; });
-window.__cad = { state, toScreen }; // 動作確認用
+window.__cad = { state, toScreen, specHtml }; // 動作確認用
 }

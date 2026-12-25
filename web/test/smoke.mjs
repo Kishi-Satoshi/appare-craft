@@ -341,6 +341,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Tie")) && (await p.textContent("#perr")).trim() === "", "A ラインの巻きスカート");
   await p.fill("#f-wrap_overlap", "0"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(300);
 }
+{
+  await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(500);
+  const m = await p.evaluate(() => __cad.specHtml());
+  check(m.includes("フレアスカート") && m.includes("裁断の一覧") && m.includes("用尺の目安") && m.includes("<svg") && m.includes('charset="utf-8"') && !/Flare/.test(m.replace(/<svg[\s\S]*<\/svg>/, "")), "作り方メモ");
+  check(await p.isVisible("#specsave"), "メモのボタン");
+}
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 6), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
