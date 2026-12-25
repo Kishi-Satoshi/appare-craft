@@ -55,6 +55,7 @@ pub struct Layout {
 pub fn cut_counts(sketch: &str) -> (u32, bool) {
     match sketch {
         "FrontFacingRight" | "FrontPlacket" => (1, false),
+        "BowTie" => (2, false),
         "FrontSkirt" | "BackSkirt" | "FrontBodice" | "BackBodice" | "FrontPants" | "BackPants"
         | "Sleeve" | "FrontFacing" | "BackFacing" | "FrontArmFacing" | "BackArmFacing"
         | "FrontAllFacing" | "BackAllFacing" | "FrontFacingLong" | "FrontYoke" | "BackYoke"

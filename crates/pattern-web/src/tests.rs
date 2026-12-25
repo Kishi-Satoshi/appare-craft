@@ -3792,12 +3792,14 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("below_waist", 250.0),
         ("neck_square", 60.0),
         ("peplum", 120.0),
+        ("bow_tie", 500.0),
     ]
     .into_iter()
     .collect();
     // 親の欄がないと使えない欄は、親も一緒にオンにする。
-    let needs: [(&str, &str, f64); 8] = [
+    let needs: [(&str, &str, f64); 9] = [
         ("peplum_sweep", "peplum", 120.0),
+        ("bow_width", "bow_tie", 500.0),
         ("hip", "below_waist", 250.0),
         ("hip_ease", "below_waist", 250.0),
         ("top_hem", "below_waist", 250.0),
@@ -5589,4 +5591,149 @@ fn shirt_collar_buttons() {
         fb["paths"].as_array().unwrap()[..4]
     );
     assert_eq!(piece(&a, "CollarStand"), piece(&b, "CollarStand"));
+}
+
+#[test]
+fn bow_tie_strip() {
+    let piece = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let stitch = |p: &Value| -> Vec<Vec<(f64, f64)>> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+                    .collect()
+            })
+            .collect()
+    };
+    for (id, extra) in [
+        ("bodice", json!({})),
+        ("bodice_sleeve", json!({"back_opening": 1})),
+        ("dress", json!({})),
+        ("bodice_sleeve", json!({"neck_v": 80.0})),
+        (
+            "bodice_sleeve",
+            json!({"neck_wide": 30.0, "neck_v_back": 60.0}),
+        ),
+    ] {
+        let mut vals = extra.clone();
+        vals["bow_tie"] = json!(500.0);
+        let d = call_json(json!({"op": "draft", "garment": id, "values": vals}));
+        assert!(d.get("field").is_none(), "{id} {d}");
+        assert!(
+            piece(&d, "FrontFacing").is_none() && piece(&d, "BackFacing").is_none(),
+            "{id}"
+        );
+        let bt = piece(&d, "BowTie").unwrap();
+        // 衿ぐりの長さは描いた身頃（render）の衿ぐりの線から
+        let r = call_json(json!({"op": "render", "seam": 10.0, "pieces": d["pieces"]}));
+        let part = |n: &str| {
+            r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap()
+                .clone()
+        };
+        let neck = |n: &str| part(n)["curves"][1]["len"].as_f64().unwrap();
+        let (f, b) = (neck("FrontBodice"), neck("BackBodice"));
+        let st = stitch(&bt);
+        let l = st[0][1].0 - st[0][0].0;
+        let h = st[1][1].1 - st[1][0].1;
+        assert!((l - (b + f + 500.0)).abs() < 0.5, "{id} {l} {b} {f}");
+        assert!((h - 60.0).abs() < 1e-6);
+        // 合印は 肩（b）と前中心（b + f）
+        let xs: Vec<f64> = bt["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .map(|q| q["pts"][0][0].as_f64().unwrap() - st[0][0].0)
+            .collect();
+        assert!(
+            xs.iter().any(|x| (x - b).abs() < 0.5) && xs.iter().any(|x| (x - b - f).abs() < 0.5),
+            "{id} {xs:?}"
+        );
+        assert_eq!(part("BowTie")["cutn"], json!([2, false, false]));
+        // ほかのパーツより下
+        let top = st.iter().flatten().map(|q| q.1).fold(f64::MIN, f64::max);
+        for p in d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["name"] != "BowTie")
+        {
+            let lo = stitch(p)
+                .iter()
+                .flatten()
+                .map(|q| q.1)
+                .fold(f64::MAX, f64::min);
+            assert!(lo > top + 20.0, "{id} {}", p["name"]);
+        }
+    }
+    for (id, v, field) in [
+        (
+            "bodice",
+            json!({"bow_tie": 500.0, "neck_square": 60.0}),
+            "bow_tie",
+        ),
+        (
+            "bodice",
+            json!({"bow_tie": 500.0, "bodice_lining": 1}),
+            "bow_tie",
+        ),
+        (
+            "bodice",
+            json!({"bow_tie": 500.0, "facing_combined": 1}),
+            "bow_tie",
+        ),
+        (
+            "bodice_sleeve",
+            json!({"bow_tie": 500.0, "front_extension": 15.0}),
+            "bow_tie",
+        ),
+        ("bodice_sleeve", json!({"bow_tie": 100.0}), "bow_tie"),
+        (
+            "bodice_sleeve",
+            json!({"bow_tie": 500.0, "bow_width": 90.0}),
+            "bow_width",
+        ),
+    ] {
+        let e = call_json(json!({"op": "draft", "garment": id, "values": v}));
+        assert_eq!(e["field"], field, "{id} {v}");
+    }
+    // 後ろあきがないと頭が通らない注意（標準の衿ぐり）
+    let d =
+        call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": {"bow_tie": 500.0}}));
+    let ws = d["warnings"]
+        .as_array()
+        .map(|w| w.iter().any(|x| x["field"] == "bow_tie"))
+        .unwrap_or(false);
+    let wide = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve", "values": {"bow_tie": 500.0, "back_opening": 1}}),
+    );
+    let ws2 = wide["warnings"]
+        .as_array()
+        .map(|w| w.iter().any(|x| x["field"] == "bow_tie"))
+        .unwrap_or(false);
+    assert!(ws && !ws2, "{d}");
+    // 0 で今と同じ
+    let a = call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": {}}));
+    let b =
+        call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": {"bow_tie": 0.0}}));
+    assert_eq!(a, b);
 }

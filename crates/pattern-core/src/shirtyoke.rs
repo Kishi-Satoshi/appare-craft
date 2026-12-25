@@ -1055,3 +1055,62 @@ pub fn add_front_placket(front: &mut Piece, facing: &mut Piece, seam: f64) -> Re
     }
     Ok(placket)
 }
+
+/// ボウタイのタイの長さ（片側、前中心から先、mm）と出来上がりの幅（mm）の範囲。
+pub const BOW_TIE_RANGE: (f64, f64) = (350.0, 700.0);
+pub const BOW_WIDTH_RANGE: (f64, f64) = (20.0, 50.0);
+pub const BOW_WIDTH: f64 = 30.0;
+
+/// ボウタイの半分（後ろ中心ではぐ 2 枚）: 長さ b + f + T × 幅 2W の長方形、幅の真ん中が折り山。
+/// 両方の長い辺に 肩（x = b）と前中心（x = b + f）の合印。左端（x = 0）が後ろ中心。(x0, y0) は左下。
+pub fn bow_tie_piece(b: f64, f: f64, t: f64, w: f64, x0: f64, y0: f64) -> Result<Piece, Fail> {
+    let bf = |r: &str| -> Result<Piece, Fail> { Err(("bow_tie".to_string(), r.to_string())) };
+    if !t.is_finite() || t < BOW_TIE_RANGE.0 || t > BOW_TIE_RANGE.1 {
+        return bf(&format!(
+            "ボウタイのタイの長さは {}〜{} mm にしてください",
+            BOW_TIE_RANGE.0, BOW_TIE_RANGE.1
+        ));
+    }
+    if !w.is_finite() || w < BOW_WIDTH_RANGE.0 || w > BOW_WIDTH_RANGE.1 {
+        return Err((
+            "bow_width".to_string(),
+            format!(
+                "ボウタイの幅は {}〜{} mm にしてください",
+                BOW_WIDTH_RANGE.0, BOW_WIDTH_RANGE.1
+            ),
+        ));
+    }
+    if !(b > 0.0 && f > 0.0) {
+        return bf("衿ぐりの長さが測れません");
+    }
+    let l = b + f + t;
+    let h = 2.0 * w;
+    let mv = |p: P| (p.0 + x0, p.1 + y0);
+    let mut paths = Vec::new();
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        paths.push(poly(role, &[mv((0.0, 0.0)), mv((l, 0.0))]));
+        paths.push(poly(role, &[mv((l, 0.0)), mv((l, h))]));
+        paths.push(poly(role, &[mv((l, h)), mv((0.0, h))]));
+        paths.push(poly(role, &[mv((0.0, h)), mv((0.0, 0.0))]));
+    }
+    paths.push(poly(Role::Dart, &[mv((0.0, w)), mv((l, w))]));
+    for x in [b, b + f] {
+        paths.push(poly(Role::Notch, &[mv((x, 0.0)), mv((x, 5.0))]));
+        paths.push(poly(Role::Notch, &[mv((x, h)), mv((x, h - 5.0))]));
+    }
+    paths.push(poly(
+        Role::Grain,
+        &[mv((l * 0.55, w * 0.5)), mv((l * 0.85, w * 0.5))],
+    ));
+    Ok(Piece {
+        name: "BowTie".into(),
+        paths,
+        labels: vec![Label {
+            at: mk(mv((l * 0.3, w * 0.5 - 2.0))),
+            text_en: "BOW TIE".into(),
+            text_ja: "ボウタイ".into(),
+            height: (w * 0.3).min(6.0),
+        }],
+        outside: (x0 - 100.0, y0 - 100.0),
+    })
+}

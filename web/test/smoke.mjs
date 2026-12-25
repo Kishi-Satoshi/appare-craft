@@ -261,6 +261,8 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     const plk = await st(() => __cad.state.geo.parts.filter((q) => q.name === "FrontPlacket" || q.name === "FrontFacingRight").map((q) => q.name + q.cutn[0]).join(","));
     check(plk === "FrontFacingRight1,FrontPlacket1" && sp.includes("表前立て") && !sp.includes("ダーツを縫う"), "紳士のシャツの表前立て", plk);
     check(sp.includes("右端の十字の印にボタン"), "台衿のボタン付けの印");
+    const bow = await st(() => { const r = __cad.call({ op: "draft", garment: "bodice_sleeve", values: { bow_tie: 500, back_opening: 1 } }); return r.pieces.map((q) => q.name).join(","); });
+    check(bow.includes("BowTie") && !bow.includes("FrontFacing"), "ボウタイ", bow);
   }
   await p.selectOption("#size", "9"); await p.waitForTimeout(500);
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");
