@@ -559,22 +559,14 @@ const SEAM_POCKET: (f64, f64) = (30.0, 180.0);
 
 /// スカート（タイト・A ライン、ヨークなし）の脇の縫い目に、ポケットの口の両端の合印を付ける。
 /// 出来上がり線の順は [裾…, 脇の直線（最後の点が腰）, 脇の曲線（腰 → ウエスト）, ウエスト, 中心]。
-fn seam_pocket_marks(p: &mut Piece) -> bool {
-    let st: Vec<&Path> = p.paths.iter().filter(|q| q.role == Role::Stitch).collect();
-    let n = st.len();
-    if n < 4 {
+/// `off` は脇の上端から口までのずらし量（ヨークなしの裏地を、ヨーク付きの表地に合わせるとき）。
+fn seam_pocket_marks(p: &mut Piece, off: f64) -> bool {
+    let Some(line) = side_line(p) else {
         return false;
-    }
-    let mut line: Vec<P> = geom::sample(st[n - 3], geom::PER);
-    line.reverse();
-    let straight = geom::control_points(st[n - 4]);
-    if straight.len() < 2 {
-        return false;
-    }
-    line.push(straight[straight.len() - 2]);
+    };
     let c = cum_len(&line);
     let mut marks = Vec::new();
-    for s in [SEAM_POCKET.0, SEAM_POCKET.1] {
+    for s in [SEAM_POCKET.0 + off, SEAM_POCKET.1 + off] {
         let Some(i) = c.windows(2).position(|w| w[0] <= s && s <= w[1]) else {
             return false;
         };
@@ -600,6 +592,29 @@ fn seam_pocket_marks(p: &mut Piece) -> bool {
     }
     p.paths.extend(marks);
     true
+}
+
+/// スカートの脇の線（ウエスト（ヨーク付きはヨークの線）の脇の点 → 裾の脇の点）。
+fn side_line(p: &Piece) -> Option<Vec<P>> {
+    let st: Vec<&Path> = p.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+    let n = st.len();
+    if n < 4 {
+        return None;
+    }
+    let mut line: Vec<P> = geom::sample(st[n - 3], geom::PER);
+    line.reverse();
+    let straight = geom::control_points(st[n - 4]);
+    if straight.len() < 2 {
+        return None;
+    }
+    line.push(straight[straight.len() - 2]);
+    Some(line)
+}
+
+fn side_len(p: &Piece) -> f64 {
+    side_line(p)
+        .map(|l| *cum_len(&l).last().unwrap_or(&0.0))
+        .unwrap_or(0.0)
 }
 
 /// 長方形の段（ギャザースカートの 1 段目）の両端（脇の縫い目）に、上端から口の両端の合印を付ける。
@@ -1279,6 +1294,8 @@ fn draft(v: &Value) -> Res {
             };
             let mut depth = 0.0;
             read_into(values, [("yoke_depth", &mut depth)]);
+            // ヨークの前の脇の線の長さ（裏地の脇ポケットの合印を表地に合わせるため）
+            let side0 = [side_len(&ps[0]), side_len(&ps[1])];
             if depth != 0.0 {
                 let max = m.hip_depth - 30.0;
                 if !depth.is_finite() || depth < YOKE_MIN || depth > max {
@@ -1332,15 +1349,11 @@ fn draft(v: &Value) -> Res {
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             let seam_pocket = sp >= 0.5;
+            // ヨーク付きは下のスカートの脇の上端（ヨークの縫い目）から測る。d はヨークの脇の深さ
+            let yoke_off = [side0[0] - side_len(&ps[0]), side0[1] - side_len(&ps[1])];
             if seam_pocket {
-                if yk {
-                    return Err(fail(
-                        "seam_pocket",
-                        "脇ポケットはヨークとはまだ一緒に使えません（ヨークの深さを 0 にしてください）",
-                    ));
-                }
                 for p in ps.iter_mut().take(2) {
-                    if !seam_pocket_marks(p) {
+                    if !seam_pocket_marks(p, 0.0) {
                         return Err(fail(
                             "seam_pocket",
                             "脇の縫い目が短いので脇ポケットを付けられません",
@@ -1384,8 +1397,13 @@ fn draft(v: &Value) -> Res {
                 let mut ls = skirt_linings(&m, flare);
                 zip_stop(&mut ls[1], hip_y + 20.0);
                 if seam_pocket {
-                    for l in &mut ls {
-                        seam_pocket_marks(l);
+                    for (l, off) in ls.iter_mut().zip(yoke_off) {
+                        if !seam_pocket_marks(l, off) {
+                            return Err(fail(
+                                "seam_pocket",
+                                "裏地の脇が短いので、脇ポケットの合印を付けられません",
+                            ));
+                        }
                     }
                 }
                 if slit != 0.0 {

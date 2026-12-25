@@ -1909,10 +1909,35 @@ fn skirt_seam_pocket() {
         }
         assert!(ps.iter().any(|p| p["name"] == "SeamPocketBag"));
     }
-    let e = call_json(
-        json!({"op": "draft", "garment": "tight", "values": {"seam_pocket": 1.0, "yoke_depth": 80.0}}),
-    );
-    assert_eq!(e["field"], "seam_pocket");
+    // ヨーク付き: 下のスカートに合印、裏地の合印は表地と同じ高さ
+    let last_notch_y = |v: &Value, name: &str| -> Vec<f64> {
+        let p = v["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap();
+        let ys: Vec<f64> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .map(|q| q["pts"][0][1].as_f64().unwrap())
+            .collect();
+        ys[ys.len() - 2..].to_vec()
+    };
+    for (g, depth) in [("tight", 60.0), ("tight", 140.0), ("aline", 100.0)] {
+        let d = call_json(
+            json!({"op": "draft", "garment": g, "values": {"seam_pocket": 1.0, "yoke_depth": depth, "lining": 1.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        for (s, l) in [("FrontSkirt", "FrontLining"), ("BackSkirt", "BackLining")] {
+            let (a, b) = (last_notch_y(&d, s), last_notch_y(&d, l));
+            for k in 0..2 {
+                assert!((a[k] - b[k]).abs() < 1.0, "{g} {depth} {s} {a:?} {b:?}");
+            }
+        }
+    }
     assert_eq!(pattern_core::marker::cut_counts("SeamPocketBag"), (4, true));
 }
 
