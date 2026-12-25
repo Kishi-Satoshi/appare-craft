@@ -610,6 +610,8 @@ const KID_STYLE = {
   "ティアードスカート": [{ seam_pocket: 0 }, "3 段のギャザー・ゴムのウエスト・ひざ上の丈（脇ポケットなし）"],
   "フレアスカート": [{}, "ゆるやかなフレア（150 度）・脇ポケット・ベルト通し・ひざ上の丈"],
   "プリーツスカート": [{}, "車ひだ（半身 6 本）・裏地・脇ポケット・ひざ上の丈"],
+  // 重なりは 10 cm（巻きの最小。大人の 15 cm は子どもの前ウエストの幅を超える、仮の決め S-14）
+  "巻きスカート": [{ wrap_overlap: 100, length: null }, "前を 10 cm 重ねてひもで結ぶ A ライン（丈は号の値）"],
   "ロングスリーブT": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.3 * r.bust)), below_waist: null }, "ニット・長袖・丸首（リブ）"],
   "パーカー": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.32 * r.bust)), below_waist: null, bust_ease: null }, "ニット・ラグラン袖・フードつき・前のポケット"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
@@ -643,7 +645,7 @@ function stylePreset(i) {
   // 紳士・子どもの号のときは、その号の値（スカート丈・袖丈など）を見本が決めない所に残す（大人の既定に戻さない）
   if (row && row.table && row.table !== "w") for (const [k, x] of Object.entries(rv)) if (!(k in values)) keep[k] = x;
   // 子どものスカートでは、見本の丈・ひだも子どもの号の値にする（大人の丈では足首より長くなる）
-  const kidWins = row && row.table === "k" && ["gather", "flare", "pleat"].includes(id) ? ["length", "pleats", "pleat_depth"].filter((k) => k in rv) : [];
+  const kidWins = row && row.table === "k" && ["gather", "flare", "pleat", "aline"].includes(id) ? ["length", "pleats", "pleat_depth"].filter((k) => k in rv) : [];
   const hadEdits = Object.keys(state.edits).some((k) => k.startsWith(id + "|")) || (state.pops[id] || []).length || (state.notches[id] || []).length || Object.keys(state.seams[id] || {}).length;
   const vals = { ...keep, ...values };
   for (const k of kidWins) vals[k] = rv[k];

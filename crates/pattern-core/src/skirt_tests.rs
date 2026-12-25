@@ -361,7 +361,7 @@ fn warns_but_drafts_for_unusual_hip() {
     let w = warnings(&m);
     assert_eq!(w.len(), 1);
     assert_eq!(w[0].0, "hip");
-    assert!(w[0].1.contains("609") && w[0].1.contains("1425"));
+    assert!(w[0].1.contains("522") && w[0].1.contains("1425"));
     assert!(warnings(&SkirtMeasurements::default()).is_empty());
     let short = SkirtMeasurements {
         length: 250.0,
