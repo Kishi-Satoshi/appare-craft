@@ -554,6 +554,122 @@ fn waist_notches(p: &mut Piece, fr: &[f64]) {
 }
 
 /// 折れ線の弧長の累計。
+/// スカートの脇の縫い目ポケットの口: ウエストの脇の点から縫い目に沿って 30〜180 mm。
+const SEAM_POCKET: (f64, f64) = (30.0, 180.0);
+
+/// スカート（タイト・A ライン、ヨークなし）の脇の縫い目に、ポケットの口の両端の合印を付ける。
+/// 出来上がり線の順は [裾…, 脇の直線（最後の点が腰）, 脇の曲線（腰 → ウエスト）, ウエスト, 中心]。
+fn seam_pocket_marks(p: &mut Piece) -> bool {
+    let st: Vec<&Path> = p.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+    let n = st.len();
+    if n < 4 {
+        return false;
+    }
+    let mut line: Vec<P> = geom::sample(st[n - 3], geom::PER);
+    line.reverse();
+    let straight = geom::control_points(st[n - 4]);
+    if straight.len() < 2 {
+        return false;
+    }
+    line.push(straight[straight.len() - 2]);
+    let c = cum_len(&line);
+    let mut marks = Vec::new();
+    for s in [SEAM_POCKET.0, SEAM_POCKET.1] {
+        let Some(i) = c.windows(2).position(|w| w[0] <= s && s <= w[1]) else {
+            return false;
+        };
+        let t = (s - c[i]) / (c[i + 1] - c[i]).max(1e-9);
+        let (a, b) = (line[i], line[i + 1]);
+        let q = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let len = (b.0 - a.0).hypot(b.1 - a.1).max(1e-9);
+        let mut nn = ((b.1 - a.1) / len, -(b.0 - a.0) / len);
+        if nn.0 > 0.0 {
+            nn = (-nn.0, -nn.1);
+        }
+        let m = |d: f64| Pt {
+            x: Expr::mm(q.0 + d * nn.0),
+            y: Expr::mm(q.1 + d * nn.1),
+        };
+        marks.push(Path {
+            role: Role::Notch,
+            curve: Curve::Polyline {
+                pts: vec![m(0.1), m(5.1)],
+                closed: false,
+            },
+        });
+    }
+    p.paths.extend(marks);
+    true
+}
+
+/// 脇の縫い目ポケットの袋布（左上が口の 20 mm 上、縫い目側の辺は x = x0 のまっすぐな線）。
+fn seam_pocket_bag(x0: f64, y0: f64) -> Piece {
+    let m = |x: f64, y: f64| Pt {
+        x: Expr::mm(x0 + x),
+        y: Expr::mm(y0 + y),
+    };
+    let open = SEAM_POCKET.1 - SEAM_POCKET.0;
+    let bottom = -(20.0 + open + 40.0);
+    let outline = |role: Role| {
+        vec![
+            Path {
+                role,
+                curve: Curve::Polyline {
+                    pts: vec![m(150.0, 10.0), m(0.0, 0.0), m(0.0, bottom)],
+                    closed: false,
+                },
+            },
+            Path {
+                role,
+                curve: Curve::Spline {
+                    pts: vec![
+                        m(0.0, bottom),
+                        m(60.0, bottom - 50.0),
+                        m(160.0, bottom - 20.0),
+                        m(180.0, bottom + 70.0),
+                    ],
+                },
+            },
+            Path {
+                role,
+                curve: Curve::Polyline {
+                    pts: vec![m(180.0, bottom + 70.0), m(150.0, 10.0)],
+                    closed: false,
+                },
+            },
+        ]
+    };
+    let mut paths = outline(Role::Stitch);
+    paths.extend(outline(Role::AllowanceBase));
+    for y in [-20.0, -20.0 - open] {
+        paths.push(Path {
+            role: Role::Notch,
+            curve: Curve::Polyline {
+                pts: vec![m(0.1, y), m(5.1, y)],
+                closed: false,
+            },
+        });
+    }
+    paths.push(Path {
+        role: Role::Grain,
+        curve: Curve::Polyline {
+            pts: vec![m(110.0, -30.0), m(110.0, bottom + 20.0)],
+            closed: false,
+        },
+    });
+    Piece {
+        name: "SeamPocketBag".into(),
+        paths,
+        labels: vec![Label {
+            at: m(70.0, bottom / 2.0),
+            text_en: "POCKET BAG".into(),
+            text_ja: "袋布（左が脇の縫い目）".into(),
+            height: 4.0,
+        }],
+        outside: (x0 - 100.0, y0 + 100.0),
+    }
+}
+
 fn cum_len(pts: &[P]) -> Vec<f64> {
     let mut c = vec![0.0];
     for s in pts.windows(2) {
@@ -789,7 +905,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "tiers" => "count",
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
-                | "front_fly" | "belt_loops" | "pocket_flap" | "lining" => "flag",
+                | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -813,6 +929,10 @@ fn garment_fields(id: &str) -> Vec<Value> {
     }
     if id == "tight" || id == "aline" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
+        f.extend(fields_json(
+            &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
+            "pocket",
+        ));
     }
     if id == "tight" {
         f.extend(fields_json(
@@ -1110,6 +1230,25 @@ fn draft(v: &Value) -> Res {
             // ファスナーのあき止まり: 後ろ中心で腰の線から 20 mm 上
             let hip_y = m.length - m.hip_depth;
             zip_stop(&mut ps[1], hip_y + 20.0);
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            let seam_pocket = sp >= 0.5;
+            if seam_pocket {
+                if yk {
+                    return Err(fail(
+                        "seam_pocket",
+                        "脇ポケットはヨークとはまだ一緒に使えません（ヨークの深さを 0 にしてください）",
+                    ));
+                }
+                for p in ps.iter_mut().take(2) {
+                    if !seam_pocket_marks(p) {
+                        return Err(fail(
+                            "seam_pocket",
+                            "脇の縫い目が短いので脇ポケットを付けられません",
+                        ));
+                    }
+                }
+            }
             let mut slit = 0.0;
             if id == "tight" {
                 read_into(values, [("slit_length", &mut slit)]);
@@ -1145,6 +1284,11 @@ fn draft(v: &Value) -> Res {
                 });
                 let mut ls = skirt_linings(&m, flare);
                 zip_stop(&mut ls[1], hip_y + 20.0);
+                if seam_pocket {
+                    for l in &mut ls {
+                        seam_pocket_marks(l);
+                    }
+                }
                 if slit != 0.0 {
                     // 裏地は後ろ中心を裾からスリットの上端 + 10 mm まで縫わずに開けておく（あき止まりの合印）
                     zip_stop(&mut ls[1], slit + 10.0);
@@ -1720,6 +1864,19 @@ fn draft(v: &Value) -> Res {
         }
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
+        }
+        if id == "tight" || id == "aline" {
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                // 袋布はすべてのパーツ（貼りポケットを含む）の下に置く
+                let low = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.1)
+                    .fold(0.0, f64::min);
+                pieces.push(seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0));
+            }
         }
         if id == "pants" {
             add_back_pocket(values, seam, &mut pieces, &mut warns)?;
