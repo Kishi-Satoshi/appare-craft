@@ -87,7 +87,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
 #glegend{position:absolute;left:10px;top:10px;background:var(--chrome2);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 20px)}
 #glegend i{display:inline-block;width:18px;border-top:2px solid;vertical-align:middle;margin-right:4px}
 :root{--g5:light-dark(#6b46c1,#b794f4);--g7:light-dark(#2b6cb0,#7fb2ee);--g9:light-dark(#2f855a,#6fd3a0);--g11:light-dark(#c05621,#f6ad55);--g13:light-dark(#b7791f,#f6e05e);--g15:light-dark(#c53030,#fc8181)}
-.styles{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 0 8px}.styles .btn{padding:7px 4px;border:1px solid var(--line,#ccd);border-radius:6px;background:#fff;cursor:pointer;font:inherit;font-size:13px}.styles .btn:hover{background:#eef3f8}.presets{display:flex;gap:6px;margin:4px 0 8px}.presets .btn{flex:1;padding:6px 0;border:1px solid var(--line,#ccd);border-radius:6px;background:#fff;cursor:pointer;font:inherit}.presets .btn:hover{background:#eef3f8}
+.styles{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 0 8px}.styles .btn{padding:7px 4px;border:1px solid var(--line,#ccd);border-radius:6px;background:#fff;cursor:pointer;font:inherit;font-size:13px}.styles .btn:hover{background:#eef3f8}.styles .sg{grid-column:1/-1;font-size:11px;color:#667;margin-top:2px}.presets{display:flex;gap:6px;margin:4px 0 8px}.presets .btn{flex:1;padding:6px 0;border:1px solid var(--line,#ccd);border-radius:6px;background:#fff;cursor:pointer;font:inherit}.presets .btn:hover{background:#eef3f8}
 </style>
 </head>
 <body>
@@ -758,7 +758,15 @@ const STYLE_PRESETS = [
   ["ジョガーパンツ", "pants", { elastic_waist: 1, hem_elastic: 1, hem_width: 340, side_pocket: 1 }, "ゴムのウエスト・裾ゴム・脇ポケット"],
   ["フレアスカート", "flare", { sweep: 150, seam_pocket: 1, belt_loops: 1 }, "ゆるやかなフレア（150 度、110 cm 幅の生地に入る）・脇ポケット・ベルト通し"],
   ["タイトスカート（裏地つき）", "tight", { slit_length: 150, lining: 1 }, "後ろスリット 15 cm・裏地"],
+  ["半袖 V ネックワンピース", "dress", { sleeve_length: 250, cuff_width: 280, neck_v: 80, skirt_gather: 1.5, skirt_flare: 60, seam_pocket: 1 }, "半袖・V ネック・裾が少し広がるギャザースカート・脇ポケット"],
+  ["ワイドパンツ", "pants", { hem_width: 640, front_tuck: 25, seam_pocket: 1, belt_loops: 1 }, "裾まわり 64 cm・前タック・脇ポケット・ベルト通し"],
+  ["ティアードスカート", "gather", { tiers: 3, gather: 1.5, tier_gather: 1.3, seam_pocket: 1, length: 750 }, "3 段のギャザー・ウエストベルト・右脇ポケット・丈 75 cm"],
+  ["巻きスカート", "aline", { wrap_overlap: 150, length: 700 }, "前を 15 cm 重ねてひもで結ぶ A ライン・丈 70 cm"],
+  ["半袖スタンドカラーシャツ", "bodice_sleeve_collar", { front_extension: 15, buttons: 6, sleeve_length: 250, cuff_width: 280, below_waist: 150 }, "半袖・スタンドカラー・前あき・腰丈 15 cm"],
+  ["プリーツスカート", "pleat", { pleats: 8, pleat_depth: 25, lining: 1, seam_pocket: 1, length: 650 }, "車ひだ（半身 8 本）・裏地・脇ポケット・丈 65 cm"],
 ];
+// ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
+const STYLE_GROUPS = [["トップス", /^bodice/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth"]);
 function stylePreset(i) {
@@ -1875,7 +1883,7 @@ $("fopen").addEventListener("click", () => {
   if (!state.openAll) state.open = Object.fromEntries([...new Set(G().fields.map((f) => f.group))].map((g) => [g, false]));
   panelState();
 });
-$("styles").innerHTML = STYLE_PRESETS.map((p, i) => `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>`).join("");
+$("styles").innerHTML = STYLE_GROUPS.map(([label, re]) => `<span class="sg">${esc(label)}</span>` + STYLE_PRESETS.map((p, i) => re.test(p[1]) ? `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>` : "").join("")).join("");
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
 window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE }; // 動作確認用
 }
