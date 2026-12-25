@@ -3676,6 +3676,7 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("puff_amount", 60.0),
         ("neck_v", 60.0),
         ("neck_wide", 30.0),
+        ("neck_v_back", 100.0),
     ]
     .into_iter()
     .collect();
@@ -4195,5 +4196,79 @@ fn neck_wide() {
     assert_eq!(
         neck(&c, "FrontBodice"),
         neck(&d("bodice_sleeve_collar", json!({})), "FrontBodice")
+    );
+}
+
+#[test]
+fn neck_v_back() {
+    let d = |g: &str, v: Value| call_json(json!({"op": "draft", "garment": g, "values": v}));
+    let neck = |r: &Value, n: &str| -> Vec<(f64, f64)> {
+        let p = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["role"] == "Stitch" && q["pts"].as_array().unwrap().len() == 3)
+            .unwrap()["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+            .collect()
+    };
+    for g in ["bodice", "bodice_sleeve", "dress"] {
+        let (a, b) = (d(g, json!({})), d(g, json!({"neck_v_back": 100.0})));
+        assert_eq!(b["ok"], true, "{g} {b}");
+        let (na, nb) = (neck(&a, "BackBodice"), neck(&b, "BackBodice"));
+        assert!((na[0].1 - nb[0].1 - 100.0).abs() < 1e-6, "{na:?} {nb:?}");
+        let (p0, p1, p2) = (nb[0], nb[1], nb[2]);
+        assert!(((p1.0 - p0.0) * (p2.1 - p0.1) - (p1.1 - p0.1) * (p2.0 - p0.0)).abs() < 1e-6);
+        let f = neck(&b, "BackFacing");
+        let dy = f[0].1 - nb[0].1;
+        let dx = f[0].0 - nb[0].0;
+        for i in 0..3 {
+            assert!(
+                (f[i].0 - nb[i].0 - dx).abs() < 1e-6 && (f[i].1 - nb[i].1 - dy).abs() < 1e-6,
+                "{g}"
+            );
+        }
+        assert_eq!(neck(&a, "FrontBodice"), neck(&b, "FrontBodice"));
+        assert_eq!(render_of(&b)["ok"], true);
+    }
+    assert_eq!(
+        d("bodice", json!({"neck_v_back": 10.0}))["field"],
+        "neck_v_back"
+    );
+    assert_eq!(
+        d("bodice", json!({"neck_v_back": 400.0}))["field"],
+        "neck_v_back"
+    );
+    assert_eq!(
+        d(
+            "bodice",
+            json!({"neck_v_back": 100.0, "back_opening": 1, "neck_wide": 40.0})
+        )["ok"],
+        true
+    );
+    // 一枚見返しは深さと見返し幅によっては細くなりすぎて断る（そのときは見返しの欄の理由つき）
+    for (dep, fw) in [(110.0, 30.0), (160.0, 40.0), (60.0, 50.0)] {
+        let r = d(
+            "bodice",
+            json!({"neck_v_back": dep, "facing_combined": 1, "facing_width": fw}),
+        );
+        assert!(
+            r["ok"] == true || r["field"].as_str().unwrap().starts_with("facing"),
+            "{dep} {fw} {r}"
+        );
+    }
+    let c = d("bodice_sleeve_collar", json!({"neck_v_back": 100.0}));
+    assert_eq!(
+        neck(&c, "BackBodice"),
+        neck(&d("bodice_sleeve_collar", json!({})), "BackBodice")
     );
 }

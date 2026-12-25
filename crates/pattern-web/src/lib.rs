@@ -1987,6 +1987,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             0.0,
                             "衿ぐりを広げる（肩線に沿って、0 でそのまま）",
                         ),
+                        (
+                            "neck_v_back",
+                            0.0,
+                            "後ろ V ネックの深さ（後ろ中心で下げる、0 でそのまま）",
+                        ),
                     ],
                     "facing",
                 ));
@@ -2933,7 +2938,11 @@ fn draft(v: &Value) -> Res {
             if id == "bodice" || id == "bodice_sleeve" || id == "dress" {
                 read_into(
                     values,
-                    [("neck_v", &mut m.neck_v), ("neck_wide", &mut m.neck_wide)],
+                    [
+                        ("neck_v", &mut m.neck_v),
+                        ("neck_wide", &mut m.neck_wide),
+                        ("neck_v_back", &mut m.neck_v_back),
+                    ],
                 );
             }
             validate_bodice(&m)?;
