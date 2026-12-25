@@ -454,6 +454,106 @@ fn waist_notches(p: &mut Piece, fr: &[f64]) {
     p.paths.extend(new);
 }
 
+/// ダブル裾の幅の範囲と、中へ折り込む分（mm）。
+const TURN_UP_RANGE: (f64, f64) = (30.0, 50.0);
+const TURN_IN: f64 = 30.0;
+
+fn set_pt(q: &mut Pt, p: P) {
+    q.x = Expr::mm(p.0);
+    q.y = Expr::mm(p.1);
+}
+
+/// 前・後ろパンツの裾の折り代の延長（縫い代の元線の ext 点）を、裾の点から同じ向きのまま `add` mm 下まで伸ばす。
+/// 伸ばした縦の長さを返す。外の点も同じだけ下げる。
+fn lengthen_hem(pants: &mut [Piece], add: f64) -> f64 {
+    let mut moved = 0.0;
+    for pc in pants {
+        let idx: Vec<usize> = (0..pc.paths.len())
+            .filter(|&i| pc.paths[i].role == Role::AllowanceBase)
+            .collect();
+        if idx.len() != 8 {
+            continue;
+        }
+        let pts = |pc: &Piece, i: usize| geom::control_points(&pc.paths[i]);
+        let (e, last) = (pts(pc, idx[0]), pts(pc, idx[7]));
+        let (ext_in, ext_out) = (e[0], e[1]);
+        let hem_out = pts(pc, idx[1])[1];
+        let hem_in = last[0];
+        let drop = -ext_in.1;
+        if drop <= 0.0 {
+            continue;
+        }
+        let k = (drop + add) / drop;
+        let far = |h: P, x: P| (h.0 + (x.0 - h.0) * k, h.1 + (x.1 - h.1) * k);
+        let (ni, no) = (far(hem_in, ext_in), far(hem_out, ext_out));
+        let mut set = |i: usize, j: usize, p: P| {
+            if let Curve::Polyline { pts, .. } = &mut pc.paths[i].curve {
+                set_pt(&mut pts[j], p);
+            }
+        };
+        set(idx[0], 0, ni);
+        set(idx[0], 1, no);
+        set(idx[1], 0, no);
+        set(idx[7], 1, ni);
+        pc.outside.1 -= add;
+        moved = add;
+    }
+    moved
+}
+
+/// パーツを縦に動かす（数値の点にする）。
+fn shift_y(p: &mut Piece, dy: f64) {
+    for path in &mut p.paths {
+        let pts = match &mut path.curve {
+            Curve::Polyline { pts, .. } => pts,
+            Curve::Spline { pts } => pts,
+        };
+        for q in pts.iter_mut() {
+            let v = (q.x.value, q.y.value + dy);
+            set_pt(q, v);
+        }
+    }
+    for l in &mut p.labels {
+        let v = (l.at.x.value, l.at.y.value + dy);
+        set_pt(&mut l.at, v);
+    }
+    p.outside.1 += dy;
+}
+
+/// ダブル裾の折り線（裾線から T と 2T 下、縫い代の元線の左右の延長の間）を前・後ろパンツに足す。
+fn turn_up_folds(pants: &mut [Piece], t: f64) {
+    for pc in pants {
+        let ab: Vec<Vec<P>> = pc
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::AllowanceBase)
+            .map(geom::control_points)
+            .collect();
+        if ab.len() != 8 {
+            continue;
+        }
+        let (ext_in, ext_out) = (ab[0][0], ab[0][1]);
+        let (hem_out, hem_in) = (ab[1][1], ab[7][0]);
+        let at = |h: P, x: P, y: f64| (h.0 + (x.0 - h.0) * (y - h.1) / (x.1 - h.1), y);
+        for k in [1.0, 2.0] {
+            let y = hem_in.1 - k * t;
+            pc.paths.push(Path {
+                role: Role::Dart,
+                curve: Curve::Polyline {
+                    pts: [at(hem_in, ext_in, y), at(hem_out, ext_out, y)]
+                        .iter()
+                        .map(|&p| Pt {
+                            x: Expr::mm(p.0),
+                            y: Expr::mm(p.1),
+                        })
+                        .collect(),
+                    closed: false,
+                },
+            });
+        }
+    }
+}
+
 /// ゴム入りウエストか（チェックボックス）。
 fn elastic_on(values: &Value) -> bool {
     let mut e = 0.0;
@@ -547,6 +647,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("front_fly", 0.0, "前あき（ファスナー）"),
                 ("belt_loops", 0.0, "ベルト通し（5 本）"),
                 ("back_yoke", 0.0, "後ろヨークの深さ（後ろ中心、0 でなし）"),
+                ("turn_up", 0.0, "ダブル裾の幅（0 でなし）"),
             ],
             "style",
         ));
@@ -901,6 +1002,25 @@ fn draft(v: &Value) -> Res {
                 validate_pants(&m)?;
                 (pants(&m)?, warnings_pants(&m))
             };
+            // ダブル裾: 裾の折り代を 2T + 30 mm に伸ばし、下に置いたベルトを同じだけ下げる（折り線は最後に足す）
+            let mut tu = 0.0;
+            read_into(values, [("turn_up", &mut tu)]);
+            if tu != 0.0 {
+                if !tu.is_finite() || !(TURN_UP_RANGE.0..=TURN_UP_RANGE.1).contains(&tu) {
+                    return Err(fail(
+                        "turn_up",
+                        format!(
+                            "ダブル裾の幅は 0（なし）か {:.0}〜{:.0} cm にしてください",
+                            TURN_UP_RANGE.0 / 10.0,
+                            TURN_UP_RANGE.1 / 10.0
+                        ),
+                    ));
+                }
+                let extra = lengthen_hem(&mut ps[..2], 2.0 * tu + TURN_IN - m.hem_allowance);
+                for p in ps.iter_mut().skip(2) {
+                    shift_y(p, -extra);
+                }
+            }
             // 後ろヨーク（ジーンズのような切り替え）
             let mut yk = 0.0;
             read_into(values, [("back_yoke", &mut yk)]);
@@ -1386,6 +1506,19 @@ fn draft(v: &Value) -> Res {
         if id == "pants" {
             add_back_pocket(values, seam, &mut pieces, &mut warns)?;
             add_fly(values, &mut pieces)?;
+            let mut tu = 0.0;
+            read_into(values, [("turn_up", &mut tu)]);
+            if tu > 0.0 {
+                for name in ["FrontPants", "BackPants"] {
+                    if let Some(i) = pieces.iter().position(|p| p.name == name) {
+                        turn_up_folds(&mut pieces[i..=i], tu);
+                    }
+                }
+                warns.push(fail(
+                    "hem_allowance",
+                    "ダブル裾のときは「裾の折り代」を使いません（ダブル裾の幅 × 2 ＋ 3 cm）",
+                ));
+            }
         }
         (pieces, warns)
     };

@@ -1720,3 +1720,68 @@ fn pants_back_yoke_with_back_pocket() {
         assert!((cx(&m) - c0).abs() < 5.0, "{yk} {} {c0}", cx(&m));
     }
 }
+
+#[test]
+fn pants_turn_up() {
+    for v in [
+        json!({"turn_up": 40.0}),
+        json!({"turn_up": 50.0, "back_yoke": 80.0, "belt_loops": 1.0, "pocket_width": 140.0}),
+        json!({"turn_up": 30.0, "elastic_waist": 1.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert!(d.get("field").is_none(), "{d}");
+        let t = v["turn_up"].as_f64().unwrap();
+        let r = call_json(json!({"op": "render", "seam": 10.0, "pieces": d["pieces"]}));
+        let parts = r["parts"].as_array().unwrap();
+        let fp = parts.iter().find(|p| p["name"] == "FrontPants").unwrap();
+        let low = fp["cut"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| q[1].as_f64().unwrap())
+            .fold(f64::MAX, f64::min);
+        assert!((low + 2.0 * t + 30.0).abs() < 3.0, "{low}");
+        let folds = fp["darts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| {
+                q.as_array().unwrap().len() == 2
+                    && (q[0][1].as_f64().unwrap() - q[1][1].as_f64().unwrap()).abs() < 1e-6
+                    && q[0][1].as_f64().unwrap() < 0.0
+            })
+            .count();
+        assert_eq!(folds, 2);
+        // パーツの外枠（裁ち線）がたがいに重ならない
+        let bb = |p: &Value| {
+            let c = p["cut"].as_array().unwrap();
+            let xs = c.iter().map(|q| q[0].as_f64().unwrap());
+            let ys = c.iter().map(|q| q[1].as_f64().unwrap());
+            (
+                xs.clone().fold(f64::MAX, f64::min),
+                xs.fold(f64::MIN, f64::max),
+                ys.clone().fold(f64::MAX, f64::min),
+                ys.fold(f64::MIN, f64::max),
+            )
+        };
+        let pants: Vec<_> = parts
+            .iter()
+            .filter(|p| p["name"] == "FrontPants" || p["name"] == "BackPants")
+            .map(bb)
+            .collect();
+        for p in parts.iter().filter(|p| {
+            p["name"] != "FrontPants" && p["name"] != "BackPants" && p["name"] != "BackYoke"
+        }) {
+            let b = bb(p);
+            for a in &pants {
+                assert!(
+                    b.1 < a.0 || b.0 > a.1 || b.3 < a.2 || b.2 > a.3,
+                    "{} {b:?} {a:?}",
+                    p["name"]
+                );
+            }
+        }
+    }
+    let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"turn_up": 20.0}}));
+    assert_eq!(e["field"], "turn_up");
+}
