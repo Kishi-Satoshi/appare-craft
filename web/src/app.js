@@ -1013,8 +1013,16 @@ function setTool(t) {
 }
 document.querySelectorAll("#tools button").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
 const typing = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA"); };
+// 使い方のダイアログ（? キーかボタン）。開いている間はキャンバスのショートカットを止める
+const helpDlg = $("helpdlg");
+const openHelp = () => { if (!helpDlg.open) helpDlg.showModal(); };
+$("help").addEventListener("click", openHelp);
+$("helpclose").addEventListener("click", () => helpDlg.close());
+helpDlg.addEventListener("click", (e) => { if (e.target === helpDlg) helpDlg.close(); });
 window.addEventListener("keydown", (e) => {
+  if (helpDlg.open) return;
   if (typing()) return;
+  if (e.key === "?") { e.preventDefault(); openHelp(); return; }
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? undoRedo(state.redo, state.undo) : undoRedo(state.undo, state.redo); return; }
   if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); undoRedo(state.redo, state.undo); return; }
@@ -1134,7 +1142,7 @@ function setGrade(on) {
   computeGrades(); draw(); propPane(); autosave();
 }
 $("grade").addEventListener("click", () => setGrade(!state.grade));
-window.addEventListener("keydown", (e) => { if (!typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
+window.addEventListener("keydown", (e) => { if (!helpDlg.open && !typing() && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "g") setGrade(!state.grade); });
 $("new").addEventListener("click", () => {
   snapshot();
   applyDoc({ garment: state.meta.garments[0].id, size: {}, values: {}, edits: {}, seams: {}, notches: {}, pops: {}, layers: Object.fromEntries(LAYERS.map((l) => [l[0], l[3]])), grade: false });
