@@ -2567,3 +2567,72 @@ fn pleat_lining() {
     assert_eq!(r3["ok"], false, "{r3}");
     assert_eq!(r3["field"], "lining");
 }
+
+#[test]
+fn gather_lining() {
+    let piece = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let ext = |p: &Value| -> (f64, f64) {
+        let v: Vec<(f64, f64)> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let w = v.iter().map(|q| q.0).fold(f64::MIN, f64::max)
+            - v.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+        let h = v.iter().map(|q| q.1).fold(f64::MIN, f64::max)
+            - v.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+        (w, h)
+    };
+    let r =
+        call_json(json!({"op": "draft", "garment": "gather", "values": {"lining": 1, "tiers": 2}}));
+    assert_eq!(r["ok"], true, "{r}");
+    let fl = piece(&r, "FrontGatherLining").unwrap();
+    assert!(piece(&r, "BackGatherLining").is_some());
+    let (w, h) = ext(&fl);
+    assert!((w - 650.0 * 1.5 / 2.0).abs() < 1.0, "{w}");
+    assert!((h - 575.0).abs() < 1.0, "{h}");
+    assert_eq!(
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["name"] == "Waistband")
+            .count(),
+        1
+    );
+    // ゴム入りは表と同じ倍率
+    let r = call_json(
+        json!({"op": "draft", "garment": "gather", "values": {"lining": 1, "elastic_waist": 1, "gather": 2.0, "seam_pocket": 1}}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let fl = piece(&r, "FrontGatherLining").unwrap();
+    assert!((ext(&fl).0 - 650.0).abs() < 1.0);
+    let notches = fl["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["role"] == "Notch")
+        .count();
+    assert!(notches >= 4, "{notches}");
+    let r = call_json(
+        json!({"op": "draft", "garment": "gather", "values": {"lining": 1, "length": 210}}),
+    );
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["field"], "lining");
+}

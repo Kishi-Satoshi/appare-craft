@@ -1265,7 +1265,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
     if id == "tight" || id == "aline" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
     }
-    if id == "flare" || id == "pleat" {
+    if id == "flare" || id == "pleat" || id == "gather" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "style"));
     }
     if id == "tight" {
@@ -1901,6 +1901,71 @@ fn draft(v: &Value) -> Res {
                         rect_pocket_marks(p, left, right);
                     }
                 }
+            }
+            let mut lining = 0.0;
+            read_into(values, [("lining", &mut lining)]);
+            if lining >= 0.5 {
+                // 裏地は段なしの 1 枚のギャザー。ゴム入りはベルト（ゴム通し）と同じ長さが要るので表と同じ倍率、
+                // ゴムなしは 1.5 倍までにしてもたつかないようにする
+                let el = elastic_on(values);
+                let mut lm = m.clone();
+                lm.tiers = 1.0;
+                if !el {
+                    lm.gather = m.gather.min(1.5);
+                }
+                lm.length = m.length - LINING_RAISE;
+                lm.hem_allowance = 30.0f64.max(m.seam_allowance);
+                if lm.length < 200.0 {
+                    return Err(fail(
+                        "lining",
+                        "スカート丈が短いので裏地を付けられません（22.5 cm 以上にしてください）",
+                    ));
+                }
+                let mut ls: Vec<Piece> = gather_skirt(&lm)
+                    .map_err(|e| fail("lining", format!("裏地を作れません（{}）", e.1)))?
+                    .into_iter()
+                    .take(2)
+                    .collect();
+                for l in &mut ls {
+                    let back = l.name.starts_with("Back");
+                    l.name = if back {
+                        "BackGatherLining"
+                    } else {
+                        "FrontGatherLining"
+                    }
+                    .into();
+                    for lb in &mut l.labels {
+                        lb.text_en = if back { "BACK LINING" } else { "FRONT LINING" }.into();
+                        lb.text_ja = format!(
+                            "{}裏地（ギャザー {:.1} 倍{}）",
+                            if back { "後ろ" } else { "前" },
+                            lm.gather,
+                            if el {
+                                ""
+                            } else {
+                                "、左脇は表のあきに合わせて縫い残す"
+                            }
+                        );
+                    }
+                    if sp >= 0.5 {
+                        rect_pocket_marks(l, !back || el, back || el);
+                    }
+                }
+                let right = ps
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MIN, f64::max);
+                let left = ls
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MAX, f64::min);
+                let dx = right + 2.0 * m.seam_allowance + 150.0 - left;
+                for l in &mut ls {
+                    shift_x(l, dx);
+                }
+                ps.extend(ls);
             }
             (ps, w)
         }
