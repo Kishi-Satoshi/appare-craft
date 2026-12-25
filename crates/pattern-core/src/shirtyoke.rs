@@ -771,3 +771,118 @@ pub fn add_front_yoke(
     }
     Ok(())
 }
+
+/// 裾のカーブ（脇での上がり、mm）の範囲。上限は中心から脇までの幅の 0.35 倍まで。
+pub const SHIRTTAIL_RANGE: (f64, f64) = (20.0, 100.0);
+
+fn tfail<T>(r: &str) -> Result<T, Fail> {
+    Err(("shirttail".to_string(), r.to_string()))
+}
+
+/// 裾のカーブ（シャツテール）: 脇線（仕上がり線 `si`、折れ線、上 → 裾）の裾側を `r` 上げ、裾（線 si+1、
+/// 折れ線 [脇, 中心] か [脇, 中心, 前端]）を、上げた脇の点 → 中心 のスプラインにする。
+/// 上がりは中心からの割合 u で r·g(s)、s = (u − u0)/(1 − u0)、g = s²(3 − 2s)（脇で水平、u0 より中心側は平ら）。
+/// `flat` = 中心から平らにしておく幅（mm、見返しの幅など）。
+pub fn add_shirttail(piece: &mut Piece, si: usize, r: f64, flat: f64) -> Result<(), Fail> {
+    if !r.is_finite() || r < SHIRTTAIL_RANGE.0 || r > SHIRTTAIL_RANGE.1 {
+        return tfail(&format!(
+            "裾のカーブは {}〜{} mm にしてください",
+            SHIRTTAIL_RANGE.0, SHIRTTAIL_RANGE.1
+        ));
+    }
+    let mut cut_y = None;
+    let mut out: Vec<Path> = Vec::new();
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let ps: Vec<Path> = piece
+            .paths
+            .iter()
+            .filter(|p| p.role == role)
+            .cloned()
+            .collect();
+        let (Some(side), Some(hem)) = (ps.get(si), ps.get(si + 1)) else {
+            return tfail("身頃の線の数が違います");
+        };
+        if !matches!(side.curve, Curve::Polyline { .. })
+            || !matches!(hem.curve, Curve::Polyline { .. })
+        {
+            return tfail("裾のカーブは裾が直線の身頃だけに付けられます");
+        }
+        let sv = geom::control_points(side);
+        let hv = geom::control_points(hem);
+        if !(2..=3).contains(&hv.len()) || sv.len() < 2 {
+            return tfail(
+                "裾のカーブは裾が直線の身頃だけに付けられます（裾にダーツがあると使えません）",
+            );
+        }
+        let s = *sv.last().unwrap();
+        let c = hv[1];
+        let w = (c.0 - s.0).abs();
+        if r > 0.35 * w {
+            return tfail(&format!(
+                "裾のカーブは中心から脇までの幅の 0.35 倍（{} mm）までにしてください",
+                (0.35 * w).floor()
+            ));
+        }
+        let yc = s.1 + r;
+        // 脇線を高さ yc で切る（下の点は、点の数が変わらないよう残る線の上に並べ直す）
+        let Some(k) = (1..sv.len())
+            .rev()
+            .find(|&k| sv[k - 1].1 >= yc && sv[k].1 < yc)
+        else {
+            return tfail("脇線が短くて裾を上げられません");
+        };
+        let (a, b) = (sv[k - 1], sv[k]);
+        let t = (yc - a.1) / (b.1 - a.1);
+        let x = (a.0 + t * (b.0 - a.0), yc);
+        let removed = sv.len() - k;
+        let mut nv: Vec<P> = sv[..k].to_vec();
+        for j in 1..removed {
+            let f = j as f64 / removed as f64;
+            nv.push((a.0 + f * (x.0 - a.0), a.1 + f * (x.1 - a.1)));
+        }
+        nv.push(x);
+        if role == Role::Stitch {
+            cut_y = Some((yc, s));
+        }
+        // 裾のスプライン
+        let u0 = (flat + 10.0).max(0.3 * w) / w;
+        if u0 > 0.8 {
+            return tfail("見返しが広くて裾のカーブを付けられません");
+        }
+        let g = |u: f64| {
+            let q = ((u - u0) / (1.0 - u0)).clamp(0.0, 1.0);
+            q * q * (3.0 - 2.0 * q)
+        };
+        let mut hp = vec![x];
+        for u in [0.97, 0.9, 0.75, 0.6, 0.45, 0.3, 0.15] {
+            hp.push((c.0 + u * (s.0 - c.0), c.1 + u * (s.1 - c.1) + r * g(u)));
+        }
+        hp.extend_from_slice(&hv[1..]);
+        for (i, p) in ps.iter().enumerate() {
+            if i == si {
+                out.push(poly(role, &nv));
+            } else if i == si + 1 {
+                out.push(spl(role, &hp));
+            } else {
+                out.push(p.clone());
+            }
+        }
+    }
+    let (yc, s) = cut_y.unwrap();
+    // 切り取った脇の部分にある合印は外す
+    for p in piece
+        .paths
+        .iter()
+        .filter(|p| !matches!(p.role, Role::Stitch | Role::AllowanceBase))
+    {
+        let v = geom::control_points(p);
+        let on_cut = p.role == Role::Notch
+            && v.first()
+                .is_some_and(|q| q.1 < yc - 1e-6 && (q.0 - s.0).abs() < 15.0);
+        if !on_cut {
+            out.push(p.clone());
+        }
+    }
+    piece.paths = out;
+    Ok(())
+}

@@ -154,6 +154,8 @@ const UNUSED = [
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
   ["shirt_yoke", (v) => v === 0, ["back_pleat", "back_fold", "front_yoke"], "後ろヨークがないときは使いません（ヨークに付く形です）"],
+  ["below_waist", (v) => v === 0, ["shirttail"], "裾のカーブは腰丈の身頃（ウエストから下の丈を入れたとき）に付けます"],
+  ["shirttail", (v) => v !== 0, ["top_hem"], "裾のカーブのときは、細い三つ折りなので折り代は縫い代と同じにします"],
   ["cuff_height", (v) => v === 0, ["sleeve_placket"], "剣ボロはカフスのあきの始末なので、カフスがないときは使いません"],
   ["cuff_height", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "カフスを付けるとパフスリーブは使いません"],
   ["sleeve_flare", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "フレア袖にはパフスリーブを使いません"],
@@ -1089,6 +1091,9 @@ function silhouette(id, v) {
       const hx = fw(hip + n("hip_ease", 60));
       if (below > hd) pts.push([hx, -hd], [hx, -below]); else pts.push([wx + (hx - wx) * (below / hd), -below]);
       hemY = -below;
+      // シャツの裾のカーブ: 脇で r 上げ、中心へなだらかに下げる
+      const tail = id === "bodice_sleeve_shirt" ? n("shirttail", 0) : 0;
+      if (tail > 0) { const e = pts[pts.length - 1]; e[1] += tail; pts.push([e[0] * 0.85, -below + tail * 0.8], [e[0] * 0.6, -below + tail * 0.25], [e[0] * 0.35, -below]); }
     } else if (n("peplum", 0) > 0 && id !== "dress") {
       const p = n("peplum", 0); pts.push([wx + p * Math.min(1, n("peplum_sweep", 180) / 180) * 0.8, -p]); hemY = -p;
     }
@@ -1755,7 +1760,7 @@ $("garment").addEventListener("change", () => {
   state.garment = $("garment").value; state.style = null; state.sel = null; state.measure = []; state.marker = null;
   patternPane(); redraft(); fit(); markPane();
 });
-$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); if ($("f-dartless")) shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト"); if ($("f-shirt_yoke")) shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃"); if ($("f-front_yoke")) shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩"); redraft(); });
+$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); if ($("f-dartless")) shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト"); if ($("f-shirt_yoke")) shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃"); if ($("f-front_yoke")) shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩"); if ($("f-shirttail")) shapeToggled("shirttail", ["FrontBodice", "BackBodice"], "裾"); redraft(); });
 $("fields").addEventListener("click", (e) => {
   const sm = e.target.closest("summary");
   if (sm) { const d = sm.parentElement; state.open = { ...state.open, [d.dataset.grp]: !d.open }; return; }
@@ -1781,6 +1786,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
   if (e.target.dataset.f === "neck_square") shapeToggled("neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり");
   if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontBodiceLining", "BackBodiceLining"], "身頃の裾", 200);
+  if (e.target.dataset.f === "shirttail") shapeToggled("shirttail", ["FrontBodice", "BackBodice"], "裾");
   if (e.target.dataset.f === "front_yoke") shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩");
   if (e.target.dataset.f === "back_fold") shapeToggled("back_fold", ["BackBodice", "ShirtYoke"], "後ろ中心");
   if (e.target.dataset.f === "back_pleat") shapeToggled("back_pleat", ["BackBodice"], "後ろ中心");
@@ -2068,7 +2074,7 @@ function sewSteps(parts, garment, vals) {
     } else if (has("PeplumFront")) {
       st.push("ペプラムの前後を脇で縫い合わせ（後ろ中心も縫う）、裾を細い三つ折りかロックで始末する" + (has("FrontFacingLong") ? "。前端も三つ折りで始末する" : "") + "。");
       st.push("ペプラムを身頃のウエストに中表に合わせ（合印で前中心・脇・後ろ中心をそろえる）、内側の弧の縫い代に切り込みを入れて縫う。");
-    } else st.push(v("below_waist") ? "裾を折り代の線で三つ折りにして縫う" + (has("FrontFacingLong") ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : "裾を始末する。");
+    } else st.push(v("below_waist") && v("shirttail") > 0 ? "裾は脇で上がるカーブなので、0.5〜0.6 cm 幅の細い三つ折りにして縫う（カーブの所はアイロンで少しずつ折る）" + (has("FrontFacingLong") ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : v("below_waist") ? "裾を折り代の線で三つ折りにして縫う" + (has("FrontFacingLong") ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : "裾を始末する。");
     if (has("FrontFacingLong")) st.push("前あきにボタンホールを作り、ボタンを付ける。");
     else if (on("back_opening")) st.push("後ろ中心をあき止まりから下を縫う。あきは見返しのある所は見返しと一緒に、その下は縫い代を折ってステッチで始末し、衿ぐりの上にループとボタンを付ける。");
     else if (garment !== "dress") st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");

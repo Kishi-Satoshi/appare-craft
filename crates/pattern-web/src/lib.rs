@@ -2090,6 +2090,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             0.0,
                             "前ヨーク分（ヨークを肩から前へ回す幅、0 でなし）",
                         ),
+                        (
+                            "shirttail",
+                            0.0,
+                            "裾のカーブ（脇で裾を上げる高さ、0 で直線の裾）",
+                        ),
                     ],
                     "style",
                 ));
@@ -2349,6 +2354,8 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("sleeve_placket", if kid { 0.0 } else { 1.0 });
             // 紳士はヨークを肩から前へ 2.5 cm 回す（前ヨーク線）
             put("front_yoke", if kid { 0.0 } else { 25.0 });
+            // 裾は脇で上がるカーブ（シャツテール）
+            put("shirttail", if kid { 40.0 } else { 60.0 });
             // 紳士は後ろを輪で裁ち、ひだは表に縫い目の出ないボックスプリーツ
             put("back_fold", if kid { 0.0 } else { 1.0 });
             // 紳士は後ろ中心にひだ（左右で 4 cm）
@@ -3326,6 +3333,14 @@ fn draft(v: &Value) -> Res {
                     ],
                 );
             }
+            // シャツの裾のカーブ: 裾は細い三つ折りなので、折り代は縫い代と同じにする（裁ち線もカーブに沿う）
+            if id == "bodice_sleeve_shirt" {
+                let mut tail = 0.0;
+                read_into(values, [("shirttail", &mut tail)]);
+                if tail != 0.0 {
+                    m.top_hem = m.seam_allowance;
+                }
+            }
             validate_bodice(&m)?;
             validate_long(&m)?;
             // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）
@@ -4104,6 +4119,52 @@ fn draft(v: &Value) -> Res {
                     .filter(|p| p.name == "BackBodice" || p.name == "ShirtYoke")
                 {
                     pattern_core::shirtyoke::mark_fold(p);
+                }
+            }
+            // 裾のカーブ（ひだ・輪・前ヨークのあと）: 腰丈の身頃だけ
+            let (mut tail, mut below) = (0.0, 0.0);
+            read_into(
+                values,
+                [("shirttail", &mut tail), ("below_waist", &mut below)],
+            );
+            if tail != 0.0 {
+                if below == 0.0 {
+                    return Err(fail(
+                        "shirttail",
+                        "裾のカーブは「ウエストから下の丈」を入れた身頃だけに付けられます",
+                    ));
+                }
+                if pieces.iter().any(|p| {
+                    p.name.ends_with("Lining")
+                        || p.name == "BackFacing"
+                        || p.name.starts_with("Peplum")
+                }) {
+                    return Err(fail(
+                        "shirttail",
+                        "裾のカーブは裏地・後ろ見返し・ペプラムと同時に使えません",
+                    ));
+                }
+                let flat = pieces
+                    .iter()
+                    .filter(|p| p.name.starts_with("FrontFacing"))
+                    .flat_map(|p| p.paths.iter().filter(|q| q.role == Role::Stitch))
+                    .flat_map(pattern_core::geom::control_points)
+                    .map(|q| q.0)
+                    .fold(0.0, f64::max);
+                for p in pieces.iter_mut() {
+                    let si = match p.name.as_str() {
+                        "FrontBodice" => 4,
+                        "BackBodice" => {
+                            if depth != 0.0 {
+                                3
+                            } else {
+                                4
+                            }
+                        }
+                        _ => continue,
+                    };
+                    let fl = if p.name == "FrontBodice" { flat } else { 0.0 };
+                    pattern_core::shirtyoke::add_shirttail(p, si, tail, fl)?;
                 }
             }
         }
