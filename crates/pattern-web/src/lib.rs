@@ -2518,6 +2518,14 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("hip_depth", v[6]);
             put("crotch_depth", v[7]);
             put("length", v[8]);
+            // 子どもの号は股上が浅く、深さ 15 cm の前のパッチポケットが収まらない（ヒップ 80 cm 未満）ので、
+            // 深さ = 15 cm × ヒップ / 84 cm を 5 mm 単位に切り下げて 5 mm 浅く（仮の決め B-29）
+            if table == "k" && v[2] < 800.0 {
+                put(
+                    "pocket_depth",
+                    (POCKET_DEPTH * v[2] / 840.0 / 5.0).floor() * 5.0 - 5.0,
+                );
+            }
             put("hem_width", v[9]);
         }
         "bodice_sleeve_shirt" => {
