@@ -219,6 +219,8 @@ await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeo
 await p.fill("#f-turn_up", "4"); await p.dispatchEvent("#f-turn_up", "change"); await p.waitForTimeout(400);
 check(await st(() => { const f = __cad.state.geo.parts.find((q) => q.name === "FrontPants"); return !!f && Math.min(...f.cut.map((q) => q[1])) < -100; }), "ダブル裾");
 await p.fill("#f-turn_up", "0"); await p.dispatchEvent("#f-turn_up", "change"); await p.waitForTimeout(300);
+await showPat(); await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(400);
+check(await st(() => { const f = __cad.state.geo.parts.find((q) => q.name === "FrontBodice"), b = __cad.state.geo.parts.find((q) => q.name === "BackBodice"); return !!f && !!b && f.notch.length >= 2 && b.notch.length >= 3; }), "袖ぐりの合印");
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
