@@ -17,7 +17,7 @@ use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
 use pattern_core::pdf::tiled_pdf_with;
-use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat};
+use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat, zip_length};
 use pattern_core::pocket::{placement_marks, pocket_piece, validate_pocket};
 use pattern_core::{
     ALineOptions, BodiceMeasurements, CollarOptions, Curve, Expr, Label, PantsMeasurements, Path,
@@ -1265,7 +1265,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
     if id == "tight" || id == "aline" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
     }
-    if id == "flare" {
+    if id == "flare" || id == "pleat" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "style"));
     }
     if id == "tight" {
@@ -1786,6 +1786,72 @@ fn draft(v: &Value) -> Res {
                         rect_pocket_marks(p, left, right);
                     }
                 }
+            }
+            let mut lining = 0.0;
+            read_into(values, [("lining", &mut lining)]);
+            if lining >= 0.5 {
+                // 裏地はひだを取らない A ライン（ダーツはタックにしてもよい）。丈は Body.lining が 25 mm 短くする
+                let sm = SkirtMeasurements {
+                    waist: m.waist,
+                    hip: m.hip,
+                    hip_depth: m.hip_depth,
+                    length: m.length,
+                    hip_ease: m.hip_ease,
+                    waist_ease: m.waist_ease,
+                    seam_allowance: m.seam_allowance,
+                    hem_allowance: m.hem_allowance,
+                    belt_width: m.belt_width,
+                    ..SkirtMeasurements::default()
+                };
+                if let Err((_, why)) = pattern_core::skirt::validate(&sm) {
+                    return Err(fail("lining", format!("裏地を作れません（{why}）")));
+                }
+                let mut ls = skirt_linings(&sm, Some(ALineOptions::default().flare));
+                let zl = zip_length(&m) + 10.0;
+                for l in &mut ls {
+                    // 半身の型紙なので、1 本の脇の線が左右の両方を表す。あき止まりは左脇だけ、ポケット口は右脇だけ
+                    let Some(line) = side_line(l) else {
+                        return Err(fail("lining", "裏地の脇の線が見つかりません"));
+                    };
+                    if !marks_at(l, &line, &[zl]) || (sp >= 0.5 && !seam_pocket_marks(l, 0.0)) {
+                        return Err(fail("lining", "裏地の脇が短いので、合印を付けられません"));
+                    }
+                    let back = l.name.starts_with("Back");
+                    for lb in &mut l.labels {
+                        let mut t = format!(
+                            "{}裏地（左脇のあき止まり {:.1} cm",
+                            if back {
+                                "後ろスカート"
+                            } else {
+                                "前スカート"
+                            },
+                            zl / 10.0
+                        );
+                        if sp >= 0.5 {
+                            t.push_str("、右脇のポケット口 3〜18 cm");
+                        }
+                        if back {
+                            t.push_str("、後ろ中心は上まで縫う");
+                        }
+                        t.push('）');
+                        lb.text_ja = t;
+                    }
+                }
+                let right = ps
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MIN, f64::max);
+                let left = ls
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MAX, f64::min);
+                let dx = right + 2.0 * m.seam_allowance + 150.0 - left;
+                for l in &mut ls {
+                    shift_x(l, dx);
+                }
+                ps.extend(ls);
             }
             (ps, warnings_pleat(&m))
         }
