@@ -2013,3 +2013,45 @@ fn dress_seam_pocket() {
         );
     }
 }
+
+#[test]
+fn pants_seam_pocket() {
+    let n = |v: &Value, name: &str| {
+        v["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    for el in [0.0, 1.0] {
+        let base =
+            call_json(json!({"op": "draft", "garment": "pants", "values": {"elastic_waist": el}}));
+        let d = call_json(
+            json!({"op": "draft", "garment": "pants", "values": {"elastic_waist": el, "seam_pocket": 1.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        for t in ["FrontPants", "BackPants"] {
+            assert_eq!(n(&d, t), n(&base, t) + 2, "{t}");
+        }
+        assert!(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "SeamPocketBag")
+        );
+    }
+    for v in [
+        json!({"seam_pocket": 1.0, "side_pocket": 1.0}),
+        json!({"seam_pocket": 1.0, "back_yoke": 80.0}),
+    ] {
+        let e = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert_eq!(e["field"], "seam_pocket", "{e}");
+    }
+}

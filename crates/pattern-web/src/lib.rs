@@ -564,7 +564,12 @@ fn seam_pocket_marks(p: &mut Piece, off: f64) -> bool {
     let Some(line) = side_line(p) else {
         return false;
     };
-    let c = cum_len(&line);
+    marks_along(p, &line, off)
+}
+
+/// 脇の線（上 → 下の点の列）に沿って、上から 30 + off と 180 + off mm に内向き（−x 側）の合印を付ける。
+fn marks_along(p: &mut Piece, line: &[P], off: f64) -> bool {
+    let c = cum_len(line);
     let mut marks = Vec::new();
     for s in [SEAM_POCKET.0 + off, SEAM_POCKET.1 + off] {
         let Some(i) = c.windows(2).position(|w| w[0] <= s && s <= w[1]) else {
@@ -1073,6 +1078,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
         f.extend(fields_json(
             &[
                 ("side_pocket", 0.0, "脇ポケット（斜めの口）"),
+                ("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）"),
                 ("back_pocket", 0.0, "後ろポケット（パッチ、13 × 14 cm）"),
             ],
             "pocket",
@@ -1575,6 +1581,38 @@ fn draft(v: &Value) -> Res {
                 }
                 front_tuck(&mut ps[0], tuck)?;
             }
+            let mut spk = 0.0;
+            read_into(values, [("seam_pocket", &mut spk)]);
+            if spk >= 0.5 {
+                if sp >= 0.5 {
+                    return Err(fail(
+                        "seam_pocket",
+                        "脇ポケット（縫い目）と脇ポケット（斜めの口）は同時に使えません",
+                    ));
+                }
+                if yk != 0.0 {
+                    return Err(fail(
+                        "seam_pocket",
+                        "脇ポケット（縫い目）は後ろヨークとはまだ一緒に使えません",
+                    ));
+                }
+                for p in ps.iter_mut().take(2) {
+                    // 脇の出来上がり線は Stitch の 2 本目（裾 → ウエストの脇）。上から測るので逆向きにする
+                    let line = p
+                        .paths
+                        .iter()
+                        .filter(|q| q.role == Role::Stitch)
+                        .nth(1)
+                        .map(|q| {
+                            let mut v = geom::sample(q, geom::PER);
+                            v.reverse();
+                            v
+                        });
+                    if !line.is_some_and(|l| marks_along(p, &l, 0.0)) {
+                        return Err(fail("seam_pocket", "パンツの脇の線が見つかりません"));
+                    }
+                }
+            }
             // ウエストベルトの合印とベルト通し（ゴム入りでないとき）。脇ポケットで切る前に縫い目を測る
             let (mut fly, mut loops) = (0.0, 0.0);
             read_into(
@@ -2017,19 +2055,6 @@ fn draft(v: &Value) -> Res {
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
         }
-        if ["tight", "aline", "gather", "dress"].contains(&id) {
-            let mut sp = 0.0;
-            read_into(values, [("seam_pocket", &mut sp)]);
-            if sp >= 0.5 {
-                // 袋布はすべてのパーツ（貼りポケットを含む）の下に置く
-                let low = pieces
-                    .iter()
-                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
-                    .map(|q| q.1)
-                    .fold(0.0, f64::min);
-                pieces.push(seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0));
-            }
-        }
         if id == "pants" {
             add_back_pocket(values, seam, &mut pieces, &mut warns)?;
             add_fly(values, &mut pieces)?;
@@ -2045,6 +2070,19 @@ fn draft(v: &Value) -> Res {
                     "hem_allowance",
                     "ダブル裾のときは「裾の折り代」を使いません（ダブル裾の幅 × 2 ＋ 3 cm）",
                 ));
+            }
+        }
+        if ["tight", "aline", "gather", "dress", "pants"].contains(&id) {
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                // 袋布はすべてのパーツ（貼りポケットを含む）の下に置く
+                let low = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.1)
+                    .fold(0.0, f64::min);
+                pieces.push(seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0));
             }
         }
         (pieces, warns)
