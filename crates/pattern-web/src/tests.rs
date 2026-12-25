@@ -3149,6 +3149,7 @@ fn chest_pocket() {
                 }
                 let base = call_json(json!({"op": "draft", "garment": g, "values": v.clone()}));
                 v["chest_pocket"] = json!(1);
+                let mut v2 = v.clone();
                 let r = call_json(json!({"op": "draft", "garment": g, "values": v}));
                 assert_eq!(r["ok"], true, "{g} {size} {extra} {r}");
                 assert!(
@@ -3174,9 +3175,41 @@ fn chest_pocket() {
                 };
                 assert_eq!(f(&r), f(&base) + 3, "{g} {size}");
                 assert_eq!(base["pieces"].as_array().unwrap().len() + 1, ps.len());
+                v2["chest_flap"] = json!(1);
+                let r2 = call_json(json!({"op": "draft", "garment": g, "values": v2}));
+                assert_eq!(r2["ok"], true, "{g} {size} {extra} {r2}");
+                assert!(
+                    r2["warnings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|w| w["field"] != "chest_pocket"),
+                    "flap {g} {size} {extra}"
+                );
+                assert_eq!(f(&r2), f(&base) + 6, "{g} {size}");
+                assert_eq!(
+                    r2["pieces"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|p| p["name"] == "ChestFlap")
+                        .count(),
+                    1
+                );
             }
         }
     }
+}
+
+#[test]
+fn chest_flap_needs_pocket() {
+    let r = call_json(json!({"op": "draft", "garment": "bodice", "values": {"chest_flap": 1}}));
+    assert_eq!(r["field"], "chest_flap");
+    assert_eq!(pattern_core::marker::cut_counts("ChestFlap"), (2, false));
+    assert_eq!(
+        pattern_core::marker::fusible_counts("ChestFlap"),
+        Some((1, false))
+    );
 }
 
 #[test]

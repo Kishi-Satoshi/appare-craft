@@ -61,7 +61,7 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "PocketBag" | "SeamPocketBag" => (4, true),
         "PocketFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
-        | "Cuff" | "Tie" => (2, false),
+        | "Cuff" | "Tie" | "ChestFlap" => (2, false),
         _ => (1, false),
     }
 }
@@ -75,6 +75,7 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "FlyFacing"
         | "FlyShield" => Some((1, false)),
         "Cuff" | "PocketFlap" => Some((2, false)),
+        "ChestFlap" => Some((1, false)),
         _ => None,
     }
 }

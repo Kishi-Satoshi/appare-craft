@@ -389,7 +389,11 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts, l = ps.find((q) => q.name === "FrontBodiceLining"); return !!l && l.handles.length === 0 && !ps.some((q) => q.name.includes("Facing")); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を中表"), "身頃の裏地");
   await p.check("#f-chest_pocket"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => __cad.state.geo.parts.filter((q) => q.name === "ChestPocket").length === 1) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("胸ポケットを作り"), "胸ポケット");
-  await p.uncheck("#f-chest_pocket"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(300);
+  await p.check("#f-chest_flap"); await p.dispatchEvent("#f-chest_flap", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "ChestFlap")) && (await p.textContent("#perr")).trim() === "", "胸ポケットのフラップ");
+  await p.uncheck("#f-chest_flap"); await p.dispatchEvent("#f-chest_flap", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-chest_pocket");
+  check(await p.evaluate(() => document.getElementById("f-chest_flap").disabled), "胸ポケットなしのフラップは使わない欄"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(300);
   check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return e.readOnly && e.getAttribute("aria-disabled") === "true" && !!document.getElementById("un-facing_width"); }), "使わない欄（見返し幅）");
   await p.uncheck("#f-bodice_lining");
   check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return !e.readOnly && !document.getElementById("un-facing_width"); }), "使わない欄を戻す"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(300);
