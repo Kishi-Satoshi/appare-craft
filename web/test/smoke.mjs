@@ -211,6 +211,9 @@ check(await st(() => { const b = __cad.state.geo.parts.find((q) => q.name === "B
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
 await p.fill("#f-back_yoke", "8"); await p.dispatchEvent("#f-back_yoke", "change"); await p.waitForTimeout(400);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackYoke")), "パンツの後ろヨーク");
+await p.check("#f-back_pocket"); await p.waitForTimeout(400);
+check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackPocket")), "後ろヨークと後ろポケット");
+await p.uncheck("#f-back_pocket"); await p.waitForTimeout(300);
 await p.fill("#f-back_yoke", "0"); await p.dispatchEvent("#f-back_yoke", "change"); await p.waitForTimeout(300);
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();

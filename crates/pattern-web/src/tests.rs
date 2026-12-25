@@ -1663,9 +1663,60 @@ fn pants_back_yoke() {
             json!({"back_yoke": 80.0, "elastic_waist": 1.0}),
             "back_yoke",
         ),
-        (json!({"back_yoke": 80.0, "back_pocket": 1.0}), "back_yoke"),
     ] {
         let e = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
         assert_eq!(e["field"], f, "{e}");
+    }
+}
+
+#[test]
+fn pants_back_yoke_with_back_pocket() {
+    let marks = |d: &Value| {
+        let b = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "BackPants")
+            .unwrap()
+            .clone();
+        b["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch" && q["pts"].as_array().unwrap().len() == 3)
+            .map(|q| q["pts"].clone())
+            .collect::<Vec<_>>()
+    };
+    let plain =
+        call_json(json!({"op": "draft", "garment": "pants", "values": {"back_pocket": 1.0}}));
+    let cx = |m: &Vec<Value>| {
+        let xs: Vec<f64> = m
+            .iter()
+            .flat_map(|p| {
+                p.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|q| q[0].as_f64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        0.5 * (xs.iter().cloned().fold(f64::MAX, f64::min)
+            + xs.iter().cloned().fold(f64::MIN, f64::max))
+    };
+    let c0 = cx(&marks(&plain));
+    for yk in [60.0, 80.0, 100.0] {
+        let d = call_json(
+            json!({"op": "draft", "garment": "pants", "values": {"back_yoke": yk, "back_pocket": 1.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        assert!(
+            d["warnings"]
+                .as_array()
+                .is_none_or(|w| w.iter().all(|x| x["field"] != "back_pocket")),
+            "{d}"
+        );
+        let m = marks(&d);
+        assert!(!m.is_empty());
+        assert!((cx(&m) - c0).abs() < 5.0, "{yk} {} {c0}", cx(&m));
     }
 }

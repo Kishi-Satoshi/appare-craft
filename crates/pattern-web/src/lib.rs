@@ -125,7 +125,7 @@ fn pocket_spots(
     h: f64,
     centers: &[f64],
     crotch: bool,
-    drop: f64,
+    (chord_drop, drop): (f64, f64),
 ) -> Option<Vec<P>> {
     let poly = geom::contour(front, Role::Stitch, geom::PER);
     let top = poly.iter().map(|q| q.1).fold(f64::MIN, f64::max);
@@ -141,7 +141,7 @@ fn pocket_spots(
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map_or(f64::MIN, |q| q.1);
     // 弦はウエスト（ヨークがあればヨーク線）から drop 下の高さで取る
-    let (l, r) = chord(&poly, top - drop)?;
+    let (l, r) = chord(&poly, top - chord_drop)?;
     let mut out = Vec::new();
     for &f in centers {
         let cx = l + f * (r - l);
@@ -206,7 +206,7 @@ fn add_pockets(
             read_into(values, [("yoke_depth", &mut yd)]);
         }
         let drop = (120.0 - yd).max(30.0);
-        match pocket_spots(front, w, h, centers, id == "pants", drop) {
+        match pocket_spots(front, w, h, centers, id == "pants", (drop, drop)) {
             Some(spots) => {
                 for (x, y) in spots {
                     front.paths.extend(placement_marks(x, y, w, h));
@@ -308,10 +308,14 @@ fn add_back_pocket(
             (0.0, low - seam - 150.0 - h - fold - seam)
         }
     };
+    let pieces_has_yoke = pieces.iter().any(|p| p.name == "BackYoke");
     if let Some(back) = pieces.iter_mut().find(|p| p.name == "BackPants") {
         let mut probe = back.clone();
         probe.paths.retain(|p| p.role != Role::Dart);
-        match pocket_spots(&probe, w, h, &[0.5], true, 80.0) {
+        // 後ろヨークがあれば、口はヨーク線から 35 mm 下（弦はヨークなしと同じ高さで取り、ポケットの中心をそろえる）
+        let yoke = pieces_has_yoke;
+        let drop = if yoke { (80.0, 35.0) } else { (80.0, 80.0) };
+        match pocket_spots(&probe, w, h, &[0.5], true, drop) {
             Some(spots) => {
                 for (x, y) in spots {
                     back.paths.extend(placement_marks(x, y, w, h));
@@ -915,14 +919,6 @@ fn draft(v: &Value) -> Res {
                     return Err(fail(
                         "back_yoke",
                         "後ろヨークとゴム入りウエストは同時に使えません",
-                    ));
-                }
-                let mut bp = 0.0;
-                read_into(values, [("back_pocket", &mut bp)]);
-                if bp >= 0.5 {
-                    return Err(fail(
-                        "back_yoke",
-                        "後ろヨークと後ろポケットは、今は同時に使えません",
                     ));
                 }
                 let (lower, yoke) = back_yoke(&ps[1], yk, 2.0 * m.seam_allowance + 50.0)?;
