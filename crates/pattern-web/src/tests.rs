@@ -1972,8 +1972,40 @@ fn gather_seam_pocket() {
             .iter()
             .any(|p| p["name"] == "SeamPocketBag")
     );
-    let e = call_json(json!({"op": "draft", "garment": "gather", "values": {"seam_pocket": 1.0}}));
-    assert_eq!(e["field"], "seam_pocket");
+    // ゴムなし: 右脇だけ（前は図の左の端、後ろは右の端）、袋布は 1 組
+    let base = call_json(json!({"op": "draft", "garment": "gather", "values": {}}));
+    let d = call_json(json!({"op": "draft", "garment": "gather", "values": {"seam_pocket": 1.0}}));
+    assert!(d.get("field").is_none(), "{d}");
+    let xs = |v: &Value, name: &str| -> Vec<f64> {
+        v["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .map(|q| q["pts"][0][0].as_f64().unwrap())
+            .collect()
+    };
+    for (t, left) in [("FrontTier1", true), ("BackTier1", false)] {
+        let (a, b) = (xs(&base, t), xs(&d, t));
+        assert_eq!(b.len(), a.len() + 2, "{t}");
+        let lo = a.iter().cloned().fold(f64::MAX, f64::min);
+        let hi = a.iter().cloned().fold(f64::MIN, f64::max);
+        for x in &b[a.len()..] {
+            assert!(if left { *x < lo } else { *x > hi }, "{t} {x}");
+        }
+    }
+    let names: Vec<&str> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"SeamPocketBagOne") && !names.contains(&"SeamPocketBag"));
     let e = call_json(
         json!({"op": "draft", "garment": "gather", "values": {"elastic_waist": 1.0, "seam_pocket": 1.0, "tiers": 3.0}}),
     );
