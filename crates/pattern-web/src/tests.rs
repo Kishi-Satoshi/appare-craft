@@ -1596,3 +1596,14 @@ fn exports_write_cut_counts() {
     let pdf = call_json(json!({"op": "pdf", "parts": r["parts"], "counts": true}));
     assert!(pdf["pdf"].as_str().is_some());
 }
+
+#[test]
+fn grain_heads_scale_with_short_lines() {
+    let long = grain_heads(&[(0.0, 0.0), (0.0, 300.0)]);
+    assert_eq!(long.len(), 4);
+    let len = |s: &Vec<P>| (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1);
+    assert!((len(&long[0]) - 10.0 * (1.0f64 + 0.45 * 0.45).sqrt()).abs() < 1e-9);
+    let short = grain_heads(&[(0.0, 0.0), (15.0, 0.0)]);
+    assert!(short.iter().all(|s| len(s) < 6.0));
+    assert!(grain_heads(&[(0.0, 0.0), (0.5, 0.0)]).is_empty());
+}
