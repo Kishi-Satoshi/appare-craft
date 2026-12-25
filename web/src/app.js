@@ -157,6 +157,8 @@ const UNUSED = [
   ["sleeve_flare", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "フレア袖にはパフスリーブを使いません"],
   ["puff_sleeve", (v) => v < 0.5, ["puff_amount"], "パフスリーブにしないので使いません"],
   ["sleeve_flare", (v) => v !== 0, ["sleeve_elastic"], "フレア袖には袖口ゴムを使いません"],
+  ["hood", (v) => v < 0.5, ["hood_height", "hood_width"], "フードを付けないので使いません"],
+  ["hood", (v) => v >= 0.5, ["rib_width", "rib_ratio"], "フードを付けるので衿ぐりのリブは作りません"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
@@ -555,6 +557,7 @@ const STYLE_PRESETS = [
   ["プリーツスカート", "pleat", { pleats: 8, pleat_depth: 25, lining: 1, seam_pocket: 1, length: 650 }, "車ひだ（半身 8 本）・裏地・脇ポケット・丈 65 cm"],
   ["Tシャツ", "tee", {}, "ニット・半袖・丸首（リブ）・腰が隠れる丈"],
   ["ロングスリーブT", "tee", { sleeve_length: 600, cuff_width: 200, below_waist: 250 }, "ニット・長袖・丸首（リブ）"],
+  ["パーカー", "tee", { raglan: 1, hood: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・ゆったり"],
 ];
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
@@ -1728,9 +1731,18 @@ function sewSteps(parts, garment, vals) {
   if (garment === "tee") {
     // ニット: 縫い代の始末はロックミシン（4 本糸）で縫い合わせと同時にするのが一般的
     st.splice(st.length - 1, 1, "ニット用の針（ボールポイント）と糸を使い、縫い合わせはロックミシン（4 本糸）か伸縮縫い（細かいジグザグ）にする。");
-    st.push("前と後ろの肩を縫う（伸びないように肩に伸び止めテープを入れるとよい）。");
-    st.push("リブを中表に輪にして縫い、外表に二つ折りにする。リブの四つ割りの印を衿ぐりの前中心・後ろ中心・両肩に合わせ、リブを伸ばしながら衿ぐりに縫い付ける。");
-    st.push("袖山の合印（前 1 本・後ろ 2 本、頂点は肩）を袖ぐりに合わせて袖を付ける（いせは入れない）。");
+    const raglan = has("TeeSleeve") && on("raglan"), hood = has("Hood");
+    if (raglan) {
+      st.push("袖の肩のダーツを縫う（首の横から袖山の頂点へ）。");
+      st.push("身頃と袖をラグラン線で縫い合わせる（合印は前 1 本・後ろ 2 本、袖の右が前）。");
+    } else st.push("前と後ろの肩を縫う（伸びないように肩に伸び止めテープを入れるとよい）。");
+    if (hood) {
+      st.push("フード 2 枚を中表に重ね、後ろの丸みを縫う。");
+      st.push("フードの前の端を折り代の線で三つ折りにして縫う。");
+      st.push("フードを衿ぐりに中表に合わせ、前中心で左右の前の端を突き合わせて縫う（付け線の合印を" + (raglan ? "ラグラン線と肩のダーツ" : "肩") + "に合わせる）。");
+      st.push("縫い代を身頃側に倒し、表からステッチで押さえる（後ろは伸び止めテープで包んでもよい）。");
+    } else st.push("リブを中表に輪にして縫い、外表に二つ折りにする。リブの四つ割りの印を衿ぐりの前中心・後ろ中心・両肩に合わせ、リブを伸ばしながら衿ぐりに縫い付ける。");
+    if (!raglan) st.push("袖山の合印（前 1 本・後ろ 2 本、頂点は肩）を袖ぐりに合わせて袖を付ける（いせは入れない）。");
     st.push("脇と袖下を続けて縫う。");
     st.push("裾と袖口を折り代の線で折り、ツインニードルかカバーステッチ（なければ伸縮縫い）で押さえる。");
     return st;

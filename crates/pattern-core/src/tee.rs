@@ -36,6 +36,12 @@ pub struct TeeMeasurements {
     pub rib_ratio: f64,
     pub hem: f64,
     pub seam_allowance: f64,
+    /// ラグラン袖（0/1）。
+    pub raglan: f64,
+    /// フード（0/1）。付けるとリブは作らない。
+    pub hood: f64,
+    pub hood_height: f64,
+    pub hood_width: f64,
 }
 
 impl Default for TeeMeasurements {
@@ -58,6 +64,10 @@ impl Default for TeeMeasurements {
             rib_ratio: 0.85,
             hem: 25.0,
             seam_allowance: 10.0,
+            raglan: 0.0,
+            hood: 0.0,
+            hood_height: 350.0,
+            hood_width: 240.0,
         }
     }
 }
@@ -81,7 +91,7 @@ impl TeeMeasurements {
         ]
     }
     /// 形（欄の「形」）。
-    pub fn style_fields(&self) -> [(&'static str, f64, &'static str); 9] {
+    pub fn style_fields(&self) -> [(&'static str, f64, &'static str); 13] {
         [
             ("below_waist", self.below_waist, "ウエストから裾までの丈"),
             ("neck_drop", self.neck_drop, "前の衿ぐりを下げる量"),
@@ -95,10 +105,22 @@ impl TeeMeasurements {
             ("cuff_width", self.cuff_width, "袖口の一周"),
             ("rib_width", self.rib_width, "衿ぐりのリブの幅（仕上がり）"),
             ("rib_ratio", self.rib_ratio, "リブの長さ ÷ 衿ぐりの長さ"),
-            ("hem", self.hem, "裾・袖口の折り代"),
+            ("hem", self.hem, "裾・袖口・フードの前端の折り代"),
+            ("raglan", self.raglan, "ラグラン袖にする"),
+            ("hood", self.hood, "フードを付ける（リブの代わり）"),
+            (
+                "hood_height",
+                self.hood_height,
+                "フードの高さ（付け線から頭のてっぺん）",
+            ),
+            (
+                "hood_width",
+                self.hood_width,
+                "フードの奥行き（前の端から後ろ）",
+            ),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 17] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 21] {
         [
             ("bust", &mut self.bust),
             ("hip", &mut self.hip),
@@ -117,6 +139,10 @@ impl TeeMeasurements {
             ("rib_width", &mut self.rib_width),
             ("rib_ratio", &mut self.rib_ratio),
             ("hem", &mut self.hem),
+            ("raglan", &mut self.raglan),
+            ("hood", &mut self.hood),
+            ("hood_height", &mut self.hood_height),
+            ("hood_width", &mut self.hood_width),
         ]
     }
 }
@@ -331,7 +357,7 @@ fn half_lengths(h: &Half) -> (f64, f64) {
 
 /// 値を確かめる。
 pub fn validate_tee(m: &TeeMeasurements) -> Result<(), Fail> {
-    let ranges: [(&str, f64, f64, f64, &str); 17] = [
+    let ranges: [(&str, f64, f64, f64, &str); 21] = [
         ("bust", m.bust, 600.0, 1500.0, "バストは 60〜150 cm"),
         ("hip", m.hip, 600.0, 1600.0, "ヒップは 60〜160 cm"),
         (
@@ -426,6 +452,22 @@ pub fn validate_tee(m: &TeeMeasurements) -> Result<(), Fail> {
             m.seam_allowance,
             50.0,
             "裾・袖口の折り代は縫い代〜5 cm",
+        ),
+        ("raglan", m.raglan, 0.0, 1.0, "ラグラン袖は 0 か 1"),
+        ("hood", m.hood, 0.0, 1.0, "フードは 0 か 1"),
+        (
+            "hood_height",
+            m.hood_height,
+            280.0,
+            420.0,
+            "フードの高さは 28〜42 cm",
+        ),
+        (
+            "hood_width",
+            m.hood_width,
+            200.0,
+            300.0,
+            "フードの奥行きは 20〜30 cm",
         ),
     ];
     for (f, v, lo, hi, msg) in ranges {
@@ -544,7 +586,312 @@ fn solve_width(target: f64, f: impl Fn(f64) -> f64) -> f64 {
     0.5 * (lo + hi)
 }
 
-/// T シャツの型紙: 前身頃、後ろ身頃、袖、衿ぐりのリブ。
+/// 折れ線を始めから長さ `d` の所で 2 つに分ける（分け目の点は両方に入る）。
+fn split_at_len(pts: &[P], d: f64) -> (Vec<P>, Vec<P>) {
+    let mut acc = 0.0;
+    for (i, w) in pts.windows(2).enumerate() {
+        let l = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+        if acc + l >= d && l > 0.0 {
+            let t = (d - acc) / l;
+            let p = (
+                w[0].0 + t * (w[1].0 - w[0].0),
+                w[0].1 + t * (w[1].1 - w[0].1),
+            );
+            let mut a = pts[..=i].to_vec();
+            a.push(p);
+            let mut b = vec![p];
+            b.extend_from_slice(&pts[i + 1..]);
+            return (a, b);
+        }
+        acc += l;
+    }
+    (pts.to_vec(), vec![pts[pts.len() - 1]])
+}
+
+/// 折れ線を長さで `n` 等分した `n + 1` 点（部分の曲線のスプラインの点に使う）。
+fn resample(pts: &[P], n: usize) -> Vec<P> {
+    let len = geom::length(pts);
+    let mut v: Vec<P> = (0..n)
+        .map(|i| at_len(pts, len * i as f64 / n as f64).0)
+        .collect();
+    v.push(pts[pts.len() - 1]);
+    v
+}
+
+/// ラグラン線の点 N の、首の横から衿ぐりに沿った距離（衿ぐりの半分の 1/4、25〜45 mm）。
+fn raglan_neck(neck_half: f64) -> f64 {
+    (0.25 * neck_half).clamp(25.0, 45.0)
+}
+
+/// ラグランにしたときの身頃の右半分の線。
+struct RaglanHalf {
+    /// 袖ぐりの下の部分（脇 → A）。
+    arm_low: Vec<P>,
+    /// ラグラン線（A → N）。
+    rag: Vec<P>,
+    /// 身頃に残る衿ぐり（左右の N を結ぶ、中心を通る）。
+    neck_body: Vec<P>,
+    /// 袖へ移す衿ぐり（N → 首の横）。
+    neck_sleeve_pts: Vec<P>,
+    /// 袖へ移す衿ぐりの長さ。
+    sleeve_neck: f64,
+}
+
+fn raglan_half(h: &Half) -> RaglanHalf {
+    let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
+    let ah = geom::length(&arm);
+    let (lo, _) = split_at_len(&arm, NOTCH_AT * ah);
+    let a = lo[lo.len() - 1];
+    let (_, ta) = at_len(&arm, NOTCH_AT * ah);
+    let neck = geom::spline_points(
+        &[mir(h.snp), mir(h.neck_mid), h.center_top, h.neck_mid, h.snp],
+        geom::PER,
+    );
+    let right = &neck[2 * geom::PER..];
+    let nh = geom::length(right);
+    let dn = raglan_neck(nh);
+    let (nb, ns) = split_at_len(right, nh - dn);
+    let n = nb[nb.len() - 1];
+    // A では袖ぐりの向きのまま出て、N へ向かう
+    let p1 = (a.0 + 25.0 * ta.0, a.1 + 25.0 * ta.1);
+    let mid = (0.5 * (p1.0 + n.0), 0.5 * (p1.1 + n.1));
+    let nbr = resample(&nb, 3);
+    let mut neck_body: Vec<P> = nbr.iter().rev().map(|&p| mir(p)).collect();
+    neck_body.pop();
+    neck_body.extend(nbr);
+    RaglanHalf {
+        arm_low: resample(&lo, 3),
+        rag: vec![a, p1, mid, n],
+        neck_body,
+        neck_sleeve_pts: resample(&ns, 2),
+        sleeve_neck: dn,
+    }
+}
+
+fn mirv(v: &[P]) -> Vec<P> {
+    v.iter().map(|&p| mir(p)).collect()
+}
+
+fn revv(v: &[P]) -> Vec<P> {
+    v.iter().rev().cloned().collect()
+}
+
+/// ラグランの身頃の輪郭（時計回り、肩の部分を袖へ移したもの）。
+fn body_outline_raglan(h: &Half, rg: &RaglanHalf, role: Role, hx: f64, dx: f64) -> Vec<Path> {
+    let low = if hx > 0.0 {
+        let up = h.hip.unwrap_or(h.waist);
+        hem_corner(up, h.hem, hx)
+    } else {
+        h.hem
+    };
+    let mut out = Vec::new();
+    match h.hip {
+        Some(hp) => {
+            out.push(poly(role, &[mir(low), mir(hp)], dx));
+            out.push(spl(role, &[mir(hp), mir(h.waist), mir(h.armpit)], dx));
+        }
+        None => out.push(spl(role, &[mir(low), mir(h.waist), mir(h.armpit)], dx)),
+    }
+    out.push(spl(role, &mirv(&rg.arm_low), dx));
+    out.push(spl(role, &mirv(&rg.rag), dx));
+    out.push(spl(role, &rg.neck_body, dx));
+    out.push(spl(role, &revv(&rg.rag), dx));
+    out.push(spl(role, &revv(&rg.arm_low), dx));
+    match h.hip {
+        Some(hp) => {
+            out.push(spl(role, &[h.armpit, h.waist, hp], dx));
+            out.push(poly(role, &[hp, low], dx));
+        }
+        None => out.push(spl(role, &[h.armpit, h.waist, low], dx)),
+    }
+    out.push(poly(role, &[low, mir(low)], dx));
+    out
+}
+
+/// 回転と平行移動（`mirror` なら先に左右を返す）: `o` を `to` へ、`o → d` の向きを `to → td` の向きへ。
+fn rigid(o: P, d: P, to: P, td: P, mirror: bool) -> impl Fn(P) -> P {
+    let mf = move |p: P| if mirror { mir(p) } else { p };
+    let (o, d) = (mf(o), mf(d));
+    let ang = (td.1 - to.1).atan2(td.0 - to.0) - (d.1 - o.1).atan2(d.0 - o.0);
+    let (c, sn) = (ang.cos(), ang.sin());
+    move |p: P| {
+        let p = mf(p);
+        let (x, y) = (p.0 - o.0, p.1 - o.1);
+        (to.0 + c * x - sn * y, to.1 + sn * x + c * y)
+    }
+}
+
+/// ラグラン袖の、袖下から袖下までの線（袖口側の 3 本を除く）と、ラグラン線の合印の線。
+struct RaglanSleeve {
+    paths: Vec<(bool, Vec<P>)>,
+    /// (ラグラン線の点列, 2 本の合印か)
+    notches: Vec<(Vec<P>, bool)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sleeve_raglan(
+    hf: &Half,
+    hb: &Half,
+    rgf: &RaglanHalf,
+    rgb: &RaglanHalf,
+    cap: &[P; 7],
+    ahf: f64,
+    ahb: f64,
+    under_y: f64,
+) -> Result<RaglanSleeve, Fail> {
+    let capp = geom::spline_points(cap, geom::PER);
+    let top_i = 3 * geom::PER;
+    let top = cap[3];
+    let back_cap = &capp[..=top_i];
+    let front_cap: Vec<P> = capp[top_i..].iter().rev().cloned().collect();
+    let (bl, _) = split_at_len(back_cap, NOTCH_AT * ahb);
+    let (fl, _) = split_at_len(&front_cap, NOTCH_AT * ahf);
+    let (cbp, cfp) = (bl[bl.len() - 1], fl[fl.len() - 1]);
+    let ab = rgb.rag[0];
+    let af = rgf.rag[0];
+    let tb = rigid(hb.sp, ab, top, cbp, false);
+    let tf = rigid(hf.sp, af, top, cfp, true);
+    let ab2 = tb(ab);
+    let af2 = tf(af);
+    if ab2.1 < under_y + 5.0 || af2.1 < under_y + 5.0 {
+        return Err(fail(
+            "raglan",
+            "ラグラン線の下の端が袖下より下になります（袖ぐりを下げる量か袖丈を見直してください）",
+        ));
+    }
+    let gap = {
+        let (p, q) = (tb(hb.snp), tf(hf.snp));
+        (p.0 - q.0).hypot(p.1 - q.1)
+    };
+    if gap < 5.0 {
+        return Err(fail(
+            "raglan",
+            "肩のダーツが開かず、前と後ろの肩が重なります（肩幅かゆとりを見直してください）",
+        ));
+    }
+    let mut lb = resample(&bl, 3);
+    *lb.last_mut().unwrap() = ab2;
+    let mut lf = resample(&fl, 3);
+    *lf.last_mut().unwrap() = af2;
+    let mapv = |f: &dyn Fn(P) -> P, v: &[P]| -> Vec<P> { v.iter().map(|&p| f(p)).collect() };
+    let rag_b = mapv(&tb, &rgb.rag);
+    let rag_f = mapv(&tf, &rgf.rag);
+    let paths = vec![
+        (true, lb),
+        (true, rag_b.clone()),
+        (true, mapv(&tb, &rgb.neck_sleeve_pts)),
+        (false, vec![tb(hb.snp), top]),
+        (false, vec![top, tf(hf.snp)]),
+        (true, revv(&mapv(&tf, &rgf.neck_sleeve_pts))),
+        (true, revv(&rag_f)),
+        (true, revv(&lf)),
+    ];
+    let notches = vec![
+        (geom::spline_points(&rag_b, geom::PER), true),
+        (geom::spline_points(&rag_f, geom::PER), false),
+    ];
+    Ok(RaglanSleeve { paths, notches })
+}
+
+/// フードの付け線（前の端 → 後ろの端）の点。
+fn hood_base(b: f64) -> [P; 3] {
+    [(0.0, 0.0), (0.5 * b, -6.0), (b, 20.0)]
+}
+
+/// フードの前の端の上から後ろの付け線の端まで（頭のてっぺんを通る）。
+fn hood_back(m: &TeeMeasurements, b: f64) -> [P; 5] {
+    let (hh, w) = (m.hood_height, m.hood_width);
+    [
+        (0.0, hh),
+        (0.45 * w, hh + 5.0),
+        (0.9 * w, 0.8 * hh),
+        (w, 0.45 * hh),
+        (b, 20.0),
+    ]
+}
+
+/// フード（左右 2 枚）。付け線の長さは `base_len`（衿ぐりの半分）。`marks` は前の端からの合印の位置。
+fn hood_piece(
+    m: &TeeMeasurements,
+    base_len: f64,
+    marks: &[f64],
+    hx: f64,
+    ox: f64,
+    oy: f64,
+) -> Result<Piece, Fail> {
+    let (mut lo, mut hi) = (50.0, 600.0);
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi);
+        if spline_len(&hood_base(mid)) < base_len {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let b = 0.5 * (lo + hi);
+    if b > m.hood_width + 40.0 {
+        return Err(fail(
+            "hood_width",
+            format!(
+                "衿ぐりに比べてフードの奥行きが浅すぎます（奥行きを {:.1} cm 以上にするか、前の衿ぐりを下げる量を減らしてください）",
+                (b - 40.0) / 10.0
+            ),
+        ));
+    }
+    let o = |p: P| (p.0 + ox, p.1 + oy);
+    let ov = |v: &[P]| -> Vec<P> { v.iter().map(|&p| o(p)).collect() };
+    let base = hood_base(b);
+    let back = hood_back(m, b);
+    let hh = m.hood_height;
+    let outline = |role: Role, hx: f64| {
+        let mut v = Vec::new();
+        if hx > 0.0 {
+            // 前の端の折り代: 付け線と頭の線を前の端で折り返した向きに延ばす
+            let yb = base[1].1 * hx / base[1].0;
+            let yt = hh + (back[1].1 - hh) * hx / back[1].0;
+            v.push(poly(role, &ov(&[(-hx, yb), (-hx, yt), (0.0, hh)]), 0.0));
+        } else {
+            v.push(poly(role, &ov(&[(0.0, 0.0), (0.0, hh)]), 0.0));
+        }
+        v.push(spl(role, &ov(&back), 0.0));
+        v.push(spl(role, &ov(&revv(&base)), 0.0));
+        if hx > 0.0 {
+            let yb = base[1].1 * hx / base[1].0;
+            v.push(poly(role, &ov(&[(0.0, 0.0), (-hx, yb)]), 0.0));
+        }
+        v
+    };
+    let mut paths = outline(Role::Stitch, 0.0);
+    paths.extend(outline(Role::AllowanceBase, hx));
+    let w = m.hood_width;
+    paths.push(poly(
+        Role::Grain,
+        &ov(&[(0.35 * w, 0.2 * hh), (0.35 * w, 0.7 * hh)]),
+        0.0,
+    ));
+    let bp: Vec<P> = ov(&geom::spline_points(&base, geom::PER));
+    let inner = o((0.5 * b, 80.0));
+    for &d in marks {
+        paths.extend(notches_on(&bp, d, inner, false, 0.0));
+    }
+    // 前の端の折り山の印（上と下）
+    for y in [0.0, hh] {
+        paths.push(poly(Role::Notch, &ov(&[(0.0, y), (5.0, y)]), 0.0));
+    }
+    Ok(Piece {
+        name: "Hood".into(),
+        paths,
+        labels: vec![Label {
+            at: ptp(o((0.5 * w, 0.45 * hh)), 0.0),
+            text_en: "HOOD".into(),
+            text_ja: "フード（左右対称に 2 枚）".into(),
+            height: 8.0,
+        }],
+        outside: (ox + 0.5 * w, oy + hh + 200.0),
+    })
+}
+
+/// T シャツの型紙: 前身頃、後ろ身頃、袖、衿ぐりのリブ（フードのときはフード）。
 pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     validate_tee(m)?;
     let hf = half(m, true);
@@ -554,9 +901,22 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     let hx = m.hem - m.seam_allowance;
     let width = hf.hem.0.max(hf.armpit.0).max(hf.hip.map_or(0.0, |p| p.0));
     let mut pieces = Vec::new();
-    for (front, h, dx) in [(true, &hf, 0.0), (false, &hb, 2.0 * width + 100.0)] {
-        let mut paths = body_outline(h, Role::Stitch, 0.0, dx);
-        paths.extend(body_outline(h, Role::AllowanceBase, hx, dx));
+    let raglan = m.raglan >= 0.5;
+    let rgf = raglan_half(&hf);
+    let rgb = raglan_half(&hb);
+    for (front, h, rg, dx) in [
+        (true, &hf, &rgf, 0.0),
+        (false, &hb, &rgb, 2.0 * width + 100.0),
+    ] {
+        let mut paths = if raglan {
+            let mut v = body_outline_raglan(h, rg, Role::Stitch, 0.0, dx);
+            v.extend(body_outline_raglan(h, rg, Role::AllowanceBase, hx, dx));
+            v
+        } else {
+            let mut v = body_outline(h, Role::Stitch, 0.0, dx);
+            v.extend(body_outline(h, Role::AllowanceBase, hx, dx));
+            v
+        };
         // 地の目線（中心）
         paths.push(poly(
             Role::Grain,
@@ -577,13 +937,23 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
             &[h.center_top, (0.0, h.center_top.1 - 5.0)],
             dx,
         ));
-        // 袖ぐりの合印（前 1 本、後ろ 2 本）: 脇から袖ぐりの長さの NOTCH_AT
-        let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
-        let ah = geom::length(&arm);
         let inner = (0.0, h.armpit.1);
-        for s in [1.0, -1.0] {
-            let a: Vec<P> = arm.iter().map(|p| (s * p.0, p.1)).collect();
-            paths.extend(notches_on(&a, NOTCH_AT * ah, inner, !front, dx));
+        if raglan {
+            // ラグラン線の中点の合印（前 1 本、後ろ 2 本）
+            let rp = geom::spline_points(&rg.rag, geom::PER);
+            let rl = geom::length(&rp);
+            for s in [1.0, -1.0] {
+                let a: Vec<P> = rp.iter().map(|p| (s * p.0, p.1)).collect();
+                paths.extend(notches_on(&a, rl / 2.0, inner, !front, dx));
+            }
+        } else {
+            // 袖ぐりの合印（前 1 本、後ろ 2 本）: 脇から袖ぐりの長さの NOTCH_AT
+            let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
+            let ah = geom::length(&arm);
+            for s in [1.0, -1.0] {
+                let a: Vec<P> = arm.iter().map(|p| (s * p.0, p.1)).collect();
+                paths.extend(notches_on(&a, NOTCH_AT * ah, inner, !front, dx));
+            }
         }
         let (en, ja, name) = if front {
             ("FRONT", "前身頃", "FrontTee")
@@ -632,49 +1002,113 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
             ),
         ));
     }
-    let sx = pieces_right(width) + wb + 100.0;
+    // 袖山（袖下 → 頂点 → 袖下）の形を、袖の局所座標（袖口が y = 0）で作る
+    let top = cap[3];
+    let (bu0, fu0) = (cap[0], cap[6]);
+    let (bh0, fh0) = ((-half_cuff, 0.0), (half_cuff, 0.0));
+    // 曲線の種類つきの点列（true がスプライン）
+    let mut upper: Vec<(bool, Vec<P>)> = Vec::new();
+    let mut rag_notches: Vec<(Vec<P>, bool)> = Vec::new();
+    if raglan {
+        let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, l - ch)?;
+        upper.extend(sl.paths);
+        rag_notches = sl.notches;
+    } else {
+        upper.push((true, cap.to_vec()));
+    }
+    let mut minx = bh0.0.min(bu0.0);
+    let mut maxx = fh0.0.max(fu0.0);
+    for (_, v) in &upper {
+        for p in v {
+            minx = minx.min(p.0);
+            maxx = maxx.max(p.0);
+        }
+    }
+    let sx = pieces_right(width) + 100.0 - minx;
     let shift = -m.below_waist;
     let s = |p: P| (p.0, p.1 + shift);
-    let (bu, fu) = (s(cap[0]), s(cap[6]));
-    let (bh, fh) = (s((-half_cuff, 0.0)), s((half_cuff, 0.0)));
-    let capv: Vec<P> = cap.iter().map(|&p| s(p)).collect();
+    let (bu, fu) = (s(bu0), s(fu0));
+    let (bh, fh) = (s(bh0), s(fh0));
     let sleeve_outline = |role: Role, hx: f64| {
         let (bl, fl) = if hx > 0.0 {
             (hem_corner(bu, bh, hx), hem_corner(fu, fh, hx))
         } else {
             (bh, fh)
         };
-        let mut v = vec![
-            poly(role, &[bl, bu], sx),
-            spl(role, &capv, sx),
-            poly(role, &[fu, fl], sx),
-        ];
+        let mut v = vec![poly(role, &[bl, bu], sx)];
+        for (is_spl, pts) in &upper {
+            let q: Vec<P> = pts.iter().map(|&p| s(p)).collect();
+            v.push(if *is_spl {
+                spl(role, &q, sx)
+            } else {
+                poly(role, &q, sx)
+            });
+        }
+        v.push(poly(role, &[fu, fl], sx));
         v.push(poly(role, &[fl, bl], sx));
         v
     };
     let mut paths = sleeve_outline(Role::Stitch, 0.0);
     paths.extend(sleeve_outline(Role::AllowanceBase, hx));
     paths.push(poly(Role::Grain, &[s((0.0, 40.0)), s((0.0, l - ch))], sx));
-    // 袖山の頂点の合印と、袖下から測った袖ぐりの合印
-    let top = s(cap[3]);
-    paths.push(poly(Role::Notch, &[top, (top.0, top.1 - 5.0)], sx));
-    let capp = geom::spline_points(&capv, geom::PER);
-    let top_i = 3 * geom::PER;
     let inner = s((0.0, l - ch - 20.0));
-    paths.extend(notches_on(&capp[..=top_i], NOTCH_AT * ahb, inner, true, sx));
-    let front_half: Vec<P> = capp[top_i..].iter().rev().cloned().collect();
-    paths.extend(notches_on(&front_half, NOTCH_AT * ahf, inner, false, sx));
+    if raglan {
+        for (pts, double) in &rag_notches {
+            let q: Vec<P> = pts.iter().map(|&p| s(p)).collect();
+            let len = geom::length(&q);
+            paths.extend(notches_on(&q, len / 2.0, inner, *double, sx));
+        }
+    } else {
+        // 袖山の頂点の合印と、袖下から測った袖ぐりの合印
+        let t = s(top);
+        paths.push(poly(Role::Notch, &[t, (t.0, t.1 - 5.0)], sx));
+        let capv: Vec<P> = cap.iter().map(|&p| s(p)).collect();
+        let capp = geom::spline_points(&capv, geom::PER);
+        let top_i = 3 * geom::PER;
+        paths.extend(notches_on(&capp[..=top_i], NOTCH_AT * ahb, inner, true, sx));
+        let front_half: Vec<P> = capp[top_i..].iter().rev().cloned().collect();
+        paths.extend(notches_on(&front_half, NOTCH_AT * ahf, inner, false, sx));
+    }
     pieces.push(Piece {
         name: "TeeSleeve".into(),
         paths,
         labels: vec![Label {
             at: ptp(s((0.0, (l - ch) * 0.55)), sx),
             text_en: "SLEEVE".into(),
-            text_ja: "袖（右が前）".into(),
+            text_ja: if raglan {
+                "ラグラン袖（右が前）".into()
+            } else {
+                "袖（右が前）".into()
+            },
             height: 8.0,
         }],
         outside: (sx, l + shift + 200.0),
     });
+    let sleeve_right = sx + maxx;
+
+    if m.hood >= 0.5 {
+        // フードの付け線の合印: 前中心から、肩（ラグランなら前後のラグラン線と肩ダーツ）
+        let marks = if raglan {
+            vec![nf - rgf.sleeve_neck, nf, nf + rgb.sleeve_neck]
+        } else {
+            vec![nf]
+        };
+        let ox = sleeve_right + 100.0;
+        pieces.push(hood_piece(m, nf + nb, &marks, hx, ox, shift)?);
+        let nl = 2.0 * (nf + nb);
+        return Ok((
+            pieces,
+            TeeInfo {
+                armhole_front: ahf,
+                armhole_back: ahb,
+                cap_front: cf,
+                cap_back: cb,
+                cap_height: ch,
+                neckline: nl,
+                rib_length: 0.0,
+            },
+        ));
+    }
 
     // 衿ぐりのリブ
     let nl = 2.0 * (nf + nb);
