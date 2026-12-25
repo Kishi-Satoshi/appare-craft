@@ -2072,6 +2072,14 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     ],
                     "collar",
                 ));
+                f.extend(fields_json(
+                    &[(
+                        "shirt_yoke",
+                        0.0,
+                        "後ろヨークの深さ（後ろ中心の衿ぐりから、0 でなし）",
+                    )],
+                    "style",
+                ));
             }
             if id != "dress" {
                 f.extend(fields_json(
@@ -2310,8 +2318,9 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("hip_ease", (v[0] + ease - v[2]).max(60.0).round());
             // ボタンの数は表の中で同じにする（グレーディングで形の組み立てが変わらないように）
             put("buttons", if kid { 5.0 } else { 7.0 });
-            // 紳士・子どものシャツはダーツなしの箱型（仮の決め）
+            // 紳士・子どものシャツはダーツなしの箱型で、後ろヨークつき（仮の決め）
             put("dartless", 1.0);
+            put("shirt_yoke", if kid { 50.0 } else { 70.0 });
         }
         _ => {
             put("bust", v[0]);
@@ -3937,6 +3946,24 @@ fn draft(v: &Value) -> Res {
                 .filter(|p| ["Pocket", "BackPocket", "ChestPocket"].contains(&p.name.as_str()))
             {
                 round_bottom(p, ROUND_R);
+            }
+        }
+        // シャツの後ろヨーク: 袖・袖ぐりの合印・衿を合わせたあとで、後ろ身頃を上下に分ける（ヨークは上へずらす）
+        if id == "bodice_sleeve_shirt" {
+            let mut depth = 0.0;
+            read_into(values, [("shirt_yoke", &mut depth)]);
+            if depth != 0.0 {
+                let i = pieces
+                    .iter()
+                    .position(|p| p.name == "BackBodice")
+                    .ok_or_else(|| fail("shirt_yoke", "後ろ身頃がありません"))?;
+                let (yoke, low) = pattern_core::shirtyoke::split_shirt_yoke(
+                    &pieces[i],
+                    depth,
+                    2.0 * seam + 40.0,
+                )?;
+                pieces[i] = low;
+                pieces.insert(i + 1, yoke);
             }
         }
         // ペプラム（ワンピース以外の身頃）: 身頃の半身のウエストの長さから作り、すべてのパーツの下に置く

@@ -246,6 +246,11 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   await p.selectOption("#size", "L"); await p.waitForTimeout(500);
   check(await p.isChecked("#f-dartless") && (await darts()) === 0, "紳士のシャツはダーツなし");
   check(!(await st(() => __cad.specHtml())).includes("ダーツを縫う"), "ダーツなしの縫う順番");
+  {
+    const names = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
+    const sp = await st(() => __cad.specHtml());
+    check(names.includes("ShirtYoke") && sp.includes("表ヨークと裏ヨークで後ろ身頃を挟んで") && !sp.includes("NaN"), "紳士のシャツは後ろヨークつき", names);
+  }
   await p.selectOption("#size", "9"); await p.waitForTimeout(500);
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");
   await p.check("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await p.waitForTimeout(400);
