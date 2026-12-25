@@ -5946,3 +5946,59 @@ fn kids_aline_rows() {
     }
     assert!(last > 350.0);
 }
+
+/// ダーツの長さは腰丈の 0.75 倍まで（仮の決め B-25: 腰丈が短いとダーツも短く）。表も裏地も。
+#[test]
+fn darts_fit_short_hip_depth() {
+    let longest = |d: &Value| -> (usize, f64) {
+        let mut n = 0;
+        let mut worst: f64 = 0.0;
+        for p in d["pieces"].as_array().unwrap() {
+            for q in p["paths"].as_array().unwrap() {
+                let pts = q["pts"].as_array().unwrap();
+                if q["role"] == "Dart" && pts.len() == 3 {
+                    n += 1;
+                    let l = (pts[0][1].as_f64().unwrap() - pts[1][1].as_f64().unwrap()).abs();
+                    worst = worst.max(l);
+                }
+            }
+        }
+        (n, worst)
+    };
+    let m = call_json(json!({"op": "meta"}));
+    for id in ["aline", "pleat"] {
+        let g = m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap()
+            .clone();
+        for row in g["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["table"] == "k")
+        {
+            let mut v = row["values"].clone();
+            v["lining"] = json!(1);
+            let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+            assert_eq!(d["ok"], true, "{id} {}: {d}", row["name"]);
+            let hd = v["hip_depth"].as_f64().unwrap();
+            let (n, worst) = longest(&d);
+            assert!(n >= 4, "{id} {}", row["name"]);
+            assert!(worst <= 0.75 * hd, "{id} {} {worst} {hd}", row["name"]);
+        }
+    }
+    let d = call_json(
+        json!({"op": "draft", "garment": "tight", "values": {"hip_depth": 120.0, "lining": 1}}),
+    );
+    assert_eq!(d["ok"], true, "{d}");
+    let (n, worst) = longest(&d);
+    assert!(n >= 8 && worst <= 90.0, "{n} {worst}");
+    // 既定の腰丈（18 cm）ではいままで通り（後ろ 13 cm）
+    let (_, w0) = longest(&call_json(
+        json!({"op": "draft", "garment": "tight", "values": {}}),
+    ));
+    assert!((w0 - 130.0).abs() < 0.01, "{w0}");
+}

@@ -416,3 +416,43 @@ fn too_short_a_skirt_has_no_grain_line_and_is_refused() {
     };
     assert!(validate(&ok).is_ok());
 }
+
+#[test]
+fn darts_shorten_with_short_hip_depth() {
+    let tips = |m: &SkirtMeasurements, ps: &[Piece]| -> Vec<(String, f64, f64)> {
+        ps.iter()
+            .flat_map(|p| {
+                p.paths
+                    .iter()
+                    .filter(|q| q.role == Role::Dart)
+                    .map(move |q| {
+                        let c = crate::geom::control_points(q);
+                        (p.name.clone(), c[0].1 - c[1].1, c[1].1)
+                    })
+            })
+            .map(|(n, len, y)| (n, len, y - (m.length - m.hip_depth)))
+            .collect()
+    };
+    let adult = SkirtMeasurements::default();
+    let lens: Vec<f64> = tips(&adult, &tight_skirt(&adult).unwrap())
+        .iter()
+        .map(|t| (t.1 * 10.0).round() / 10.0)
+        .collect();
+    assert_eq!(lens, vec![80.0, 90.0, 115.0, 130.0]);
+    let kid = SkirtMeasurements {
+        waist: 480.0,
+        hip: 560.0,
+        hip_depth: 120.0,
+        length: 350.0,
+        ..Default::default()
+    };
+    let shell = tips(&kid, &tight_skirt(&kid).unwrap());
+    let lining = tips(&kid, &skirt_linings(&kid, None));
+    assert_eq!(shell.len(), 4);
+    for t in shell.iter().chain(lining.iter()) {
+        assert!(t.2 > 20.0, "{t:?}");
+    }
+    let sl: Vec<f64> = shell.iter().map(|t| t.1).collect();
+    let ll: Vec<f64> = lining.iter().map(|t| t.1).collect();
+    assert_eq!(sl, ll);
+}
