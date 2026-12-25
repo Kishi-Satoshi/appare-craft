@@ -2,7 +2,9 @@
 //!
 //! 前と後ろの 2 枚の長方形。半身の仕上がり幅 Wh = (ヒップ + ゆとり)/2 を N ひだに分け（見える幅 P = Wh/N）、
 //! 各ひだで 2d（d = ひだの奥行き）を折り込む。布の幅 = Wh + 2dN。
-//! ひだ k の置き線 L_k = P/2 + k(P + 2d)、ひだ山 F_k = L_k + 2d。表から見て、ひだ山を左の置き線へ重ねてたたむ。
+//! 脇の縫い目はひだの奥（折り込む布 2d の真ん中）に隠す: 布の左端から d でひだ山 F_0、
+//! 置き線 L_k = d + kP + (k − 1)·2d（k = 1..N、L_N は右端から d）、ひだ山 F_k = L_k + 2d（k = 1..N−1）。
+//! 表から見て、ひだ山を左の置き線へ重ねてたたむ（F_0 は隣のパーツの L_N へ、脇の縫い目をまたいで）。
 //! ウエストの余り e = (Wh − Ww)/N は、置き線をウエストで e だけ左へ寄せ、腰丈で元に戻して折り込む。
 //! y は上向き。裾が y = 0、ウエストが y = 丈。
 
@@ -152,8 +154,8 @@ pub fn validate_pleat(m: &PleatMeasurements) -> Result<(), (String, String)> {
             "ヒップ＋ゆとりがウエスト＋ゆとりより小さくなっています",
         ));
     }
-    // 最初の置き線（P/2）がウエストで布の端を越えないように
-    if e > m.pitch() / 2.0 - 5.0 {
+    // ウエストで寄せた置き線が左のひだ山を越えないように（e < P は Ww > 0 から常に成り立つが、念のため）
+    if e > m.pitch() - 10.0 {
         return Err(err(
             "pleats",
             "ウエストとヒップの差が大きく、ひだに折り込みきれません。ひだの数を増やしてください",
@@ -223,15 +225,15 @@ fn rect(role: Role, x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
     }
 }
 
-/// ひだの置き線と山の x（裾・腰丈より下で）。置き線、山 の順に k ごと。
-pub fn pleat_lines(m: &PleatMeasurements) -> Vec<(f64, f64)> {
-    let (p, d) = (m.pitch(), m.pleat_depth);
-    (0..m.pleats as usize)
-        .map(|k| {
-            let l = p / 2.0 + k as f64 * (p + 2.0 * d);
-            (l, l + 2.0 * d)
-        })
-        .collect()
+/// ひだ山と置き線の x（裾・腰丈より下で）。(ひだ山の一覧, 置き線の一覧)。
+pub fn pleat_lines(m: &PleatMeasurements) -> (Vec<f64>, Vec<f64>) {
+    let (p, d, n) = (m.pitch(), m.pleat_depth, m.pleats as usize);
+    let place: Vec<f64> = (1..=n)
+        .map(|k| d + k as f64 * p + (k - 1) as f64 * 2.0 * d)
+        .collect();
+    let mut folds = vec![d];
+    folds.extend(place[..n - 1].iter().map(|l| l + 2.0 * d));
+    (folds, place)
 }
 
 /// プリーツスカートの型紙: 前、後ろ、ウエストベルト。
@@ -247,20 +249,21 @@ pub fn pleat_skirt(m: &PleatMeasurements) -> Result<Vec<Piece>, (String, String)
             rect(Role::Stitch, dx, 0.0, dx + w, h),
             rect(Role::AllowanceBase, dx, -extra, dx + w, h),
         ];
-        for (l, f) in pleat_lines(m) {
+        let (folds, place) = pleat_lines(m);
+        for f in folds {
+            // ひだ山: まっすぐ
+            paths.push(line(Role::Dart, (dx + f, h), (dx + f, 0.0)));
+            paths.push(line(Role::Notch, (dx + f, h), (dx + f, h - 5.0)));
+            paths.push(line(Role::Notch, (dx + f, 0.0), (dx + f, 5.0)));
+        }
+        for l in place {
             // 置き線: ウエストで e 左、腰丈で元に戻る（斜め）、そこから裾までまっすぐ
             paths.push(line(Role::Dart, (dx + l - e, h), (dx + l, h - hd)));
             paths.push(line(Role::Dart, (dx + l, h - hd), (dx + l, 0.0)));
-            // ひだ山: まっすぐ
-            paths.push(line(Role::Dart, (dx + f, h), (dx + f, 0.0)));
-            for x in [l - e, f] {
-                paths.push(line(Role::Notch, (dx + x, h), (dx + x, h - 5.0)));
-            }
-            for x in [l, f] {
-                paths.push(line(Role::Notch, (dx + x, 0.0), (dx + x, 5.0)));
-            }
+            paths.push(line(Role::Notch, (dx + l - e, h), (dx + l - e, h - 5.0)));
+            paths.push(line(Role::Notch, (dx + l, 0.0), (dx + l, 5.0)));
         }
-        let gx = dx + m.pitch() / 4.0 + 10.0;
+        let gx = dx + m.pleat_depth + m.pitch() / 2.0;
         paths.push(line(Role::Grain, (gx, h * 0.2), (gx, h * 0.8)));
         let (side, ja, en) = if front {
             ("Front", "前スカート", "FRONT")
@@ -301,9 +304,14 @@ mod tests {
         // ウエストで折り込む量の合計 = 布の幅 − 仕上がりのウエスト
         let take = m.pleats * (2.0 * m.pleat_depth + m.waist_take());
         assert!((m.cloth_width() - take - m.half_waist()).abs() < 1e-9);
-        // 最後のひだ山から右端まで P/2
-        let (_, f) = *pleat_lines(&m).last().unwrap();
-        assert!((m.cloth_width() - f - m.pitch() / 2.0).abs() < 1e-9);
+        // 右端から d に最後の置き線（脇の縫い目はひだの奥の真ん中）
+        let (folds, place) = pleat_lines(&m);
+        assert_eq!((folds.len(), place.len()), (8, 8));
+        assert!((m.cloth_width() - place[7] - m.pleat_depth).abs() < 1e-9);
+        // ひだ山から次の置き線までが見える幅 P
+        for k in 0..8 {
+            assert!((place[k] - folds[k] - m.pitch()).abs() < 1e-9);
+        }
         assert_eq!(
             ps[0].paths.iter().filter(|p| p.role == Role::Dart).count(),
             24
@@ -322,12 +330,5 @@ mod tests {
         assert_eq!(bad(&|m| m.pleat_depth = 60.0), "pleat_depth");
         assert_eq!(bad(&|m| m.hip = 600.0), "hip");
         assert_eq!(bad(&|m| m.hip_depth = 550.0), "hip_depth");
-        assert_eq!(
-            bad(&|m| {
-                m.waist = 400.0;
-                m.pleats = 4.0
-            }),
-            "pleats"
-        );
     }
 }
