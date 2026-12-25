@@ -1324,7 +1324,7 @@ function sewSteps(parts, garment, vals) {
       if (has("Pocket")) st.push("貼りポケットの口を始末し、付け位置の印に縫い付ける。");
       const cbZip = (garment === "tight" || garment === "aline") && !wrap;
       if (cbZip) st.push("後ろ中心を縫い、ファスナーを付ける（あき止まりから下を縫う" + (v("slit_length") ? "。スリットも作る" : "") + "）。");
-      if (wrap) st.push("前端を始末する（裏地があれば表と中表に縫って返す）。後ろ中心は上まで縫う。");
+      if (wrap) st.push("前端を始末する（裏地があれば表と中表に縫って返す）。" + (v("slit_length") ? "後ろ中心はスリット止まりから上を縫い、スリットを作る。" : "後ろ中心は上まで縫う。"));
       const leftZip = garment === "flare" || (garment === "gather" && !elastic);
       st.push("脇を縫う" + (seamPocket ? "（袋布を付けながら、ポケット口は縫い残す）" : "") + (leftZip ? "。左脇はあきを残してファスナーを付ける" : "") + "。");
     }

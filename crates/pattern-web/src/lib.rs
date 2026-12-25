@@ -1551,7 +1551,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
     if id == "flare" || id == "pleat" || id == "gather" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "style"));
     }
-    if id == "tight" {
+    if id == "tight" || id == "aline" {
         f.extend(fields_json(
             &[(
                 "slit_length",
@@ -1902,7 +1902,7 @@ fn draft(v: &Value) -> Res {
                 }
             }
             let mut slit = 0.0;
-            if id == "tight" {
+            if id == "tight" || id == "aline" {
                 read_into(values, [("slit_length", &mut slit)]);
             }
             if slit != 0.0 {
@@ -1943,7 +1943,12 @@ fn draft(v: &Value) -> Res {
                             "前スカート裏地（左右 2 枚、前中心から {:.0} cm 重ねる）",
                             ov / 10.0
                         ),
-                        "後ろスカート裏地（後ろ中心は上まで縫う）".to_string(),
+                        if slit != 0.0 {
+                            "後ろスカート裏地（後ろ中心はスリットの上 1 cm から上を縫う）"
+                                .to_string()
+                        } else {
+                            "後ろスカート裏地（後ろ中心は上まで縫う）".to_string()
+                        },
                     ]) {
                         for lb in &mut l.labels {
                             lb.text_ja = ja.clone();
