@@ -176,6 +176,33 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await p.waitForTimeout(250); }
   check(await st(() => __cad.state.garment) === before && !(await p.textContent("#stylenow")), "元に戻すで完成形を選ぶ前に戻る");
 }
+// 出力するパーツを選ぶ
+{
+  await p.selectOption("#garment", "tight"); await p.waitForTimeout(300);
+  await p.keyboard.press("Escape"); await p.click("#cv", { position: { x: 5, y: 5 } }); await p.waitForTimeout(150);
+  await p.click('[data-tab="prop"]').catch(() => {}); await p.waitForTimeout(150);
+  const getDl = async (sel) => { const [d] = await Promise.all([p.waitForEvent("download", { timeout: 8000 }), p.click(sel)]); return { name: d.suggestedFilename(), t: (await import("node:fs")).readFileSync(await d.path(), "latin1") }; };
+  await p.selectOption("#paper", "a4");
+  const all = await getDl("#dxfsave"), cuts = (x) => (x.t.match(/CUT \d/g) || []).length;
+  const n = await st(() => __cad.state.geo.parts.length);
+  await p.uncheck('[data-out="Waistband"]'); await p.waitForTimeout(150);
+  check((await p.textContent("#pdf")).includes(`${n - 1}/${n}`), "外すと PDF のボタンに数が出る", await p.textContent("#pdf"));
+  const part = await getDl("#dxfsave");
+  check(cuts(part) === cuts(all) - 1 && part.name.endsWith("-part.dxf"), "外したパーツは DXF に出ない", `${cuts(all)} ${cuts(part)} ${part.name}`);
+  const svg = await getDl("#svgsave");
+  check(!svg.t.includes(await st(() => __cad.state.geo.parts.find((q) => q.name === "Waistband").ja)), "外したパーツは SVG に出ない");
+  check((await st(() => __cad.specHtml())).includes(await st(() => __cad.state.geo.parts.find((q) => q.name === "Waistband").ja)), "メモには全部出る");
+  await p.click('[data-outall="0"]'); await p.waitForTimeout(150);
+  await p.click("#pdf"); await p.waitForTimeout(200);
+  check((await p.textContent("#msg")).includes("出力するパーツがありません"), "全部外すと PDF を止める");
+  await p.click('[data-outall="1"]'); await p.waitForTimeout(150);
+  check(await p.textContent("#pdf") === "PDF（実寸）", "すべて出力で元に戻る");
+  await p.uncheck('[data-out="Waistband"]'); await p.waitForTimeout(100);
+  await p.click('[data-tab="pat"]'); await p.waitForTimeout(150);
+  await p.click('[data-style="7"]'); await p.waitForTimeout(400);
+  check(await p.textContent("#pdf") === "PDF（実寸）", "完成形を当てると出力の選択は戻る");
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+}
 // 印刷の紙
 {
   const media = async (v) => {
