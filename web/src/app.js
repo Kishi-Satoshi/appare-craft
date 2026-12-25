@@ -459,6 +459,7 @@ function draw() {
 
 // フレア袖・前あきの切り替え（0 ⇔ 0 以外）で線の点の数が変わるので、そのパーツの点の編集・足し消し・合印を捨てる
 // cut（mm）を渡すと、その値をまたいだときも（脇線の点の数が変わる）同じように捨てる
+const DARTLESS_PIECES = ["FrontBodice", "BackBodice", "FrontBodiceLining", "BackBodiceLining", "FrontFacingLong"];
 function shapeToggled(field, pieces, what, cut) {
   const prev = +((state.values[state.garment] || {})[field] || 0);
   const el = $("f-" + field);
@@ -803,7 +804,9 @@ function applySize(name, prev) {
   }
   for (const [k, v] of Object.entries(row.values)) {
     const f = G().fields.find((x) => x.name === k);
-    if (f && $("f-" + k)) $("f-" + k).value = v / per(f);
+    if (!f || !$("f-" + k)) continue;
+    if (f.unit === "flag") $("f-" + k).checked = v >= 0.5;
+    else $("f-" + k).value = v / per(f);
   }
 }
 function layersPane() {
@@ -1046,7 +1049,9 @@ function silhouette(id, v) {
     if (n("neck_square", 0) > 0) cd += n("neck_square", 0);
     const sx = sw / 2 - n("shoulder_narrow", 0);
     const below = tee ? n("below_waist", 220) : id === "dress" ? 0 : n("below_waist", 0);
-    const wx = tee ? Math.max(chest - 10, fw(hip + n("hip_ease", 20)) * 0.97) : fw(waist + n("waist_ease", 30));
+    // ダーツなしはダーツの分（胸囲とウエストの差の 2/3）がウエストに残る
+    const wE = waist + n("waist_ease", 30), wFin = id !== "dress" && n("dartless", 0) >= 0.5 ? wE + (2 / 3) * (bust + ease - wE) : wE;
+    const wx = tee ? Math.max(chest - 10, fw(hip + n("hip_ease", 20)) * 0.97) : fw(wFin);
     const pts = [[0, NY - cd]];
     if (n("neck_square", 0) > 0) pts.push([nwG, NY - cd]);
     else if (!(n("neck_v", 0) > 0)) pts.push([nwG * 0.55, NY - cd * 0.88], [nwG * 0.88, NY - cd * 0.5]); // 丸首は曲線に近づける
@@ -1686,7 +1691,7 @@ $("garment").addEventListener("change", () => {
   state.garment = $("garment").value; state.style = null; state.sel = null; state.measure = []; state.marker = null;
   patternPane(); redraft(); fit(); markPane();
 });
-$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); redraft(); });
+$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); if ($("f-dartless")) shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト"); redraft(); });
 $("fields").addEventListener("click", (e) => {
   const sm = e.target.closest("summary");
   if (sm) { const d = sm.parentElement; state.open = { ...state.open, [d.dataset.grp]: !d.open }; return; }
@@ -1712,6 +1717,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
   if (e.target.dataset.f === "neck_square") shapeToggled("neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり");
   if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontBodiceLining", "BackBodiceLining"], "身頃の裾", 200);
+  if (e.target.dataset.f === "dartless") shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
   redraft();
 });
@@ -1877,7 +1883,8 @@ function sewSteps(parts, garment, vals) {
   if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。");
   const bodLin = has("FrontBodiceLining");
   st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
-  const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop");
+  const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop"
+    && p.name !== "Cuff" && !(p.name === "Sleeve" && has("Cuff"))); // カフスつきの袖の印はタック（袖口の手順で書く）
   const lining = any((p) => p.name.endsWith("Lining"));
   const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
   if (garment === "tee") {

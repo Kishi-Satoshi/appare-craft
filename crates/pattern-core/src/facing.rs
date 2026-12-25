@@ -604,7 +604,12 @@ pub fn front_long_facing(
         .find(|p| p.role == Role::Dart)
         .map(geom::control_points)
         .and_then(|d| d.get(2).copied())
-        .unwrap_or(waist[waist.len() - 3]);
+        // ダーツなしの身頃: ダーツがあったときの口の内側の位置（前中心から 0.45 Q − 余り / 3）で同じ上限にする
+        .unwrap_or_else(|| {
+            let q = (m.bust + m.bust_ease) / 4.0;
+            let excess = q + 5.0 - (m.waist + m.waist_ease) / 4.0;
+            (0.45 * q - excess / 3.0, cb.1)
+        });
     // 丈を伸ばしたとき、身頃の縫い代の線は裾だけ下がっている。見返しの裾も同じだけ下げる
     let hem_extra = body
         .paths

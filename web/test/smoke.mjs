@@ -237,6 +237,23 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(await p.inputValue("#f-sleeve_length") === "20", "婦人に戻すと袖丈も既定に", await p.inputValue("#f-sleeve_length"));
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
 }
+// ダーツなし
+{
+  const darts = () => st(() => __cad.state.geo.parts.filter((q) => q.name === "FrontBodice" || q.name === "BackBodice").reduce((s, q) => s + q.darts.length, 0));
+  await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(500);
+  await p.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人のシャツはダーツあり");
+  await p.selectOption("#size", "L"); await p.waitForTimeout(500);
+  check(await p.isChecked("#f-dartless") && (await darts()) === 0, "紳士のシャツはダーツなし");
+  check(!(await st(() => __cad.specHtml())).includes("ダーツを縫う"), "ダーツなしの縫う順番");
+  await p.selectOption("#size", "9"); await p.waitForTimeout(500);
+  check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");
+  await p.check("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await p.waitForTimeout(400);
+  const w1 = await st(() => { const s = __cad.silhouette("bodice_sleeve_shirt", { ...__cad.state.values.bodice_sleeve_shirt }); return s.bounds; });
+  check((await darts()) === 0 && w1, "チェックでダーツが消える");
+  await p.uncheck("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await p.waitForTimeout(400);
+  await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
+}
 // 仕上がりのイメージ
 {
   const r = await st(() => {

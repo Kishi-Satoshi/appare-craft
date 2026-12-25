@@ -4638,3 +4638,89 @@ fn marker_with_pattern_repeat() {
     assert_eq!(m(json!([5.0, 0]))["field"], "repeat");
     assert_eq!(m(json!([0, 1100.0]))["field"], "repeat");
 }
+
+#[test]
+fn dartless_bodices() {
+    let darts = |d: &Value, n: &str| -> usize {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["name"] == n)
+            .flat_map(|p| p["paths"].as_array().unwrap().clone())
+            .filter(|q| q["role"] == "Dart")
+            .count()
+    };
+    let combos = [
+        json!({}),
+        json!({"below_waist": 250.0}),
+        json!({"front_extension": 20.0, "buttons": 5.0}),
+        json!({"front_extension": 20.0, "buttons": 5.0, "below_waist": 250.0}),
+        json!({"chest_pocket": 1}),
+        json!({"peplum": 150.0}),
+    ];
+    for id in [
+        "bodice",
+        "bodice_sleeve",
+        "bodice_sleeve_collar",
+        "bodice_sleeve_flat",
+        "bodice_sleeve_shirt",
+    ] {
+        for c in &combos {
+            let mut v = c.clone();
+            v["dartless"] = json!(1);
+            let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+            assert!(d.get("field").is_none(), "{id} {c} {d}");
+            assert_eq!(
+                darts(&d, "FrontBodice") + darts(&d, "BackBodice"),
+                0,
+                "{id} {c}"
+            );
+            // ダーツなしでも、ありでも、ペプラムの付け寸法は身頃のウエストの長さに合う
+            if c.get("peplum").is_some() {
+                let mut w = c.clone();
+                w["dartless"] = json!(0);
+                let with = call_json(json!({"op": "draft", "garment": id, "values": w}));
+                let (f0, f1) = (
+                    with["fit"]["peplum_front_waist"].as_f64().unwrap(),
+                    d["fit"]["peplum_front_waist"].as_f64().unwrap(),
+                );
+                // 前のダーツの分（余りの 2/3）だけ長い
+                let m = pattern_core::bodice::BodiceMeasurements::default();
+                let ex = (m.bust + m.bust_ease) / 4.0 + 5.0 - (m.waist + m.waist_ease) / 4.0;
+                assert!(
+                    (f1 - f0 - 2.0 * ex / 3.0).abs() < 1.0,
+                    "{id} {f0} {f1} {ex}"
+                );
+            }
+        }
+        // 袖なしの身頃原型は総裏も
+        if id == "bodice" {
+            let d = call_json(
+                json!({"op": "draft", "garment": id, "values": {"dartless": 1, "bodice_lining": 1}}),
+            );
+            assert!(d.get("field").is_none(), "{d}");
+            assert_eq!(darts(&d, "FrontBodiceLining"), 0);
+        }
+    }
+    // ワンピースは読まない（ダーツあり）、キーのない古い値もダーツあり
+    let d = call_json(json!({"op": "draft", "garment": "dress", "values": {"dartless": 1}}));
+    assert!(darts(&d, "FrontBodice") > 0);
+    let d = call_json(json!({"op": "draft", "garment": "bodice", "values": {}}));
+    assert!(darts(&d, "FrontBodice") > 0);
+    // 紳士・子どものシャツの行はダーツなし
+    let meta = call_json(json!({"op": "meta"}));
+    let g = meta["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "bodice_sleeve_shirt")
+        .unwrap();
+    for r in g["sizes"].as_array().unwrap() {
+        assert_eq!(
+            r["values"]["dartless"].as_f64().unwrap_or(0.0) >= 0.5,
+            r["table"] != "w",
+            "{r}"
+        );
+    }
+}

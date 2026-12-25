@@ -551,3 +551,36 @@ fn square_neck_is_a_three_point_polyline() {
         "neck_square"
     );
 }
+
+#[test]
+fn dartless_keeps_the_dart_excess_in_the_waist() {
+    for below in [0.0, 250.0] {
+        let m = BodiceMeasurements {
+            below_waist: below,
+            ..BodiceMeasurements::default()
+        };
+        let d = BodiceMeasurements {
+            dartless: 1.0,
+            ..m.clone()
+        };
+        let (a, b) = (bodice_block(&m).unwrap(), bodice_block(&d).unwrap());
+        for (pa, pb) in a.iter().zip(&b) {
+            assert!(pa.paths.iter().any(|p| p.role == Role::Dart));
+            assert!(!pb.paths.iter().any(|p| p.role == Role::Dart));
+            // 脇のウエストの点は同じ（脇のしぼりはそのまま）
+            let side = |p: &Piece| xy(&pts(stitch(p)[4])[1]);
+            assert_eq!(side(pa), side(pb));
+        }
+    }
+    // ダーツの幅の注意はダーツなしでは出ない
+    let wide = BodiceMeasurements {
+        waist: 400.0,
+        ..BodiceMeasurements::default()
+    };
+    assert!(warnings_bodice(&wide).iter().any(|w| w.0 == "waist"));
+    let wide = BodiceMeasurements {
+        dartless: 1.0,
+        ..wide
+    };
+    assert!(!warnings_bodice(&wide).iter().any(|w| w.0 == "waist"));
+}

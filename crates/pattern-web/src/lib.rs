@@ -1768,7 +1768,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
-                | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" => "flag",
+                | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1912,6 +1912,14 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "dress" {
+                f.extend(fields_json(
+                    &[(
+                        "dartless",
+                        0.0,
+                        "ダーツなし（ウエストのダーツを取らない箱型）",
+                    )],
+                    "style",
+                ));
                 f.extend(fields_json(
                     &[
                         ("below_waist", 0.0, "ウエストから下の丈（0 でウエスト丈）"),
@@ -2218,6 +2226,8 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("hip_ease", (v[0] + ease - v[2]).max(60.0).round());
             // ボタンの数は表の中で同じにする（グレーディングで形の組み立てが変わらないように）
             put("buttons", if kid { 5.0 } else { 7.0 });
+            // 紳士・子どものシャツはダーツなしの箱型（仮の決め）
+            put("dartless", 1.0);
         }
         _ => {
             put("bust", v[0]);
@@ -3176,11 +3186,12 @@ fn draft(v: &Value) -> Res {
                     ],
                 );
             }
-            // 丈を伸ばすのはワンピース以外（ワンピースはウエストでスカートとはぐ）
+            // 丈を伸ばすのとダーツなしはワンピース以外（ワンピースはウエストでスカートとはぐ）
             if id != "dress" {
                 read_into(
                     values,
                     [
+                        ("dartless", &mut m.dartless),
                         ("below_waist", &mut m.below_waist),
                         ("hip", &mut m.hip),
                         ("hip_ease", &mut m.hip_ease),
