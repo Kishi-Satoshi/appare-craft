@@ -763,6 +763,8 @@ function propPane() {
   } else {
     h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
     h += cutList(g.parts);
+    const sw = sewSteps(g.parts, state.garment, state.values[state.garment] || {});
+    h += `<details id="sewsteps" class="sew"${state.sewOpen ? " open" : ""}><summary>縫う順番（あらまし）</summary><ol>${sw.map((t) => `<li>${esc(t)}</li>`).join("")}</ol><p class="hint">一般的な順番の目安で、仮の決めです。作り方メモにも入ります。</p></details>`;
   }
   const c = checks();
   if (c.length) {
@@ -772,6 +774,7 @@ function propPane() {
   }
   if (state.grade && state.grades) h += `<button class="tb" id="nestpdf" style="border-color:var(--line);margin-top:8px">ネスト図（全サイズ）を PDF で保存</button>`;
   el.innerHTML = h;
+  if ($("sewsteps")) $("sewsteps").addEventListener("toggle", (e) => { state.sewOpen = e.target.open; });
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   if ($("seamv")) $("seamv").addEventListener("change", () => {
     const v = parseFloat($("seamv").value);
@@ -1240,7 +1243,7 @@ function sewSteps(parts, garment, vals) {
   const has = (n) => parts.some((p) => p.name === n), pre = (n) => parts.some((p) => p.name.startsWith(n));
   const any = (f) => parts.some(f), on = (k) => (vals[k] || 0) >= 0.5, v = (k) => vals[k] || 0;
   const st = [];
-  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「接着芯」の枚数）。");
+  if (any((p) => p.fusn)) st.push("接着接着芯を貼る（裁断の一覧の「芯」の枚数）。");
   st.push("縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining"));
   const lining = any((p) => p.name.endsWith("Lining"));

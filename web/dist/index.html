@@ -65,6 +65,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
  .tb span{display:none}
 }
 .res{font:600 28px/1.1 "Noto Sans JP",sans-serif}
+details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;font-size:13px}details.sew ol{padding-left:20px;font-size:13px;margin:6px 0}
 #mk,.mkpic{width:100%;height:auto;border:1px solid var(--line);background:var(--canvas);border-radius:4px}
 #loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
 .stale{opacity:.5}
@@ -179,6 +180,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   <h3>書き出しと用尺</h3>
   <ul>
     <li>PDF（実寸）: A4 に分けて印刷します。10 cm の確認用の四角を定規で測ってから使ってください。裁つ枚数も書きます。</li>
+    <li>縫う順番: プロパティタブで何も選んでいないとき、裁断の一覧の下の「縫う順番（あらまし）」を開くと見られます。</li>
     <li>メモ: 採寸・設定、裁断の一覧、縫う順番のあらまし、用尺の目安（生地幅 110 / 150 cm）、縫い合わせのチェック、注意、型紙の縮小図を日本語で 1 枚の HTML に保存します。ブラウザで開いて印刷できます。</li>
     <li>SVG・DXF: ほかのソフトで使うための書き出し。「保存」「開く」で作業ファイル（.json）を出し入れします。</li>
     <li>「用尺」タブ: 生地幅を入れると、並べ方と必要な長さを計算します。</li>
@@ -958,6 +960,8 @@ function propPane() {
   } else {
     h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
     h += cutList(g.parts);
+    const sw = sewSteps(g.parts, state.garment, state.values[state.garment] || {});
+    h += `<details id="sewsteps" class="sew"${state.sewOpen ? " open" : ""}><summary>縫う順番（あらまし）</summary><ol>${sw.map((t) => `<li>${esc(t)}</li>`).join("")}</ol><p class="hint">一般的な順番の目安で、仮の決めです。作り方メモにも入ります。</p></details>`;
   }
   const c = checks();
   if (c.length) {
@@ -967,6 +971,7 @@ function propPane() {
   }
   if (state.grade && state.grades) h += `<button class="tb" id="nestpdf" style="border-color:var(--line);margin-top:8px">ネスト図（全サイズ）を PDF で保存</button>`;
   el.innerHTML = h;
+  if ($("sewsteps")) $("sewsteps").addEventListener("toggle", (e) => { state.sewOpen = e.target.open; });
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   if ($("seamv")) $("seamv").addEventListener("change", () => {
     const v = parseFloat($("seamv").value);
@@ -1435,7 +1440,7 @@ function sewSteps(parts, garment, vals) {
   const has = (n) => parts.some((p) => p.name === n), pre = (n) => parts.some((p) => p.name.startsWith(n));
   const any = (f) => parts.some(f), on = (k) => (vals[k] || 0) >= 0.5, v = (k) => vals[k] || 0;
   const st = [];
-  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「接着芯」の枚数）。");
+  if (any((p) => p.fusn)) st.push("接着接着芯を貼る（裁断の一覧の「芯」の枚数）。");
   st.push("縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining"));
   const lining = any((p) => p.name.endsWith("Lining"));

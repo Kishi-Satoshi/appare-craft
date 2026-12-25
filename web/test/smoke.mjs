@@ -359,6 +359,11 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check((await p.evaluate(() => __cad.specHtml())).includes("接着芯の用尺"), "メモに接着芯の用尺");
   check((await p.evaluate(() => __cad.specHtml())).includes("・芯 1 枚"), "型紙の絵に芯の枚数");
   { const m = await p.evaluate(() => __cad.specHtml()); check(m.includes("縫う順番") && m.includes("ファスナー") && m.includes("裏地を同じように縫い"), "縫う順番（タイト + 裏地）"); }
+  await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
+  check(await p.$$eval("#sewsteps li", (l) => l.length) >= 3 && !(await p.$eval("#sewsteps", (d) => d.open)), "プロパティの縫う順番（閉じている）");
+  await p.click("#sewsteps summary"); await p.waitForTimeout(200);
+  await p.click("[data-tab=pat]"); await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
+  check(await p.$eval("#sewsteps", (d) => d.open), "縫う順番は開いたまま");
   check((await p.evaluate(() => __cad.specHtml())).includes("裏地の用尺"), "メモに裏地の用尺");
   await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
 }
