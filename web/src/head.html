@@ -32,7 +32,7 @@ body{margin:0;background:var(--chrome);color:var(--ink);font:14px/1.45 "Noto San
 #tools button:hover:not([aria-pressed=true]){border-color:var(--line)}
 #tools svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #wrap{grid-area:canvas;position:relative;background:var(--canvas);overflow:hidden;touch-action:none}
-#cv{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}button,select{touch-action:manipulation}@media(pointer:coarse){.tb{height:44px;min-width:44px}#tools button{width:44px;height:44px}}
 #zoom{position:absolute;right:10px;bottom:10px;display:flex;gap:4px;background:var(--chrome2);border:1px solid var(--line);border-radius:6px;padding:3px}
 #panel{grid-area:panel;background:var(--chrome2);border-left:1px solid var(--line);overflow:auto;display:flex;flex-direction:column}
 .tabs{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--chrome2);z-index:1}
