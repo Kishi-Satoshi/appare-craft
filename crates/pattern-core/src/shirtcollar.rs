@@ -22,6 +22,8 @@ pub struct ShirtCollarOptions {
     pub collar_width: f64,
     pub point_length: f64,
     pub collar_drop: f64,
+    /// ボタンダウン（衿先にボタンホール、0.5 以上で付ける）。
+    pub button_down: f64,
 }
 
 impl Default for ShirtCollarOptions {
@@ -31,6 +33,7 @@ impl Default for ShirtCollarOptions {
             collar_width: 45.0,
             point_length: 70.0,
             collar_drop: 25.0,
+            button_down: 0.0,
         }
     }
 }
@@ -217,14 +220,15 @@ pub fn shirt_collar(
         let t = (s * tcf.0, tcf.1);
         sp.push(path(Role::Notch, up(t, (-nn.0, -nn.1))));
     }
-    // ボタン穴（右の前中心、高さの中ほど、前中心の 2 mm 先から内へ 12 mm）
+    // ボタン穴（左の前中心 = 着る人の左、表前立ての側。高さの中ほど、前中心の 2 mm 先から内へ 12 mm）。
+    // 台衿は外側を上にした形で、+x の端が着る人の右
     let bh = (cf.0 + 0.5 * h * n.0, cf.1 + 0.5 * h * n.1);
     sp.push(path(
         Role::Notch,
         poly(
             &[
-                (bh.0 + 2.0 * dir.0, bh.1 + 2.0 * dir.1),
-                (bh.0 - 10.0 * dir.0, bh.1 - 10.0 * dir.1),
+                mir((bh.0 + 2.0 * dir.0, bh.1 + 2.0 * dir.1)),
+                mir((bh.0 - 10.0 * dir.0, bh.1 - 10.0 * dir.1)),
             ],
             &mv,
         ),
@@ -232,6 +236,15 @@ pub fn shirt_collar(
     sp.push(path(
         Role::Grain,
         poly(&[(0.0, 0.25 * h), (0.0, 0.75 * h)], &mv),
+    ));
+    // ボタン付けの印（右の前中心、十字 6 mm）
+    sp.push(path(
+        Role::Notch,
+        poly(&[(bh.0 - 3.0, bh.1), (bh.0 + 3.0, bh.1)], &mv),
+    ));
+    sp.push(path(
+        Role::Notch,
+        poly(&[(bh.0, bh.1 - 3.0), (bh.0, bh.1 + 3.0)], &mv),
     ));
     let stand = Piece {
         name: "CollarStand".into(),
@@ -283,6 +296,25 @@ pub fn shirt_collar(
         Role::Grain,
         poly(&[(0.0, 0.25 * hc), (0.0, 0.75 * hc)], &mv2),
     ));
+    // ボタンダウン: 衿先の二等分線の上、衿先から 10〜20 mm にボタンホール（衿先を向く）
+    if o.button_down >= 0.5 {
+        let os = geom::spline_points(&outer, 40);
+        let k = os.len();
+        for (tip, inner, next) in [(p_pt, ccf, os[k - 2]), (mir(p_pt), mir(ccf), os[1])] {
+            let (u, v) = (unit(tip, inner), unit(tip, next));
+            let b = unit((0.0, 0.0), (u.0 + v.0, u.1 + v.1));
+            fp.push(path(
+                Role::Notch,
+                poly(
+                    &[
+                        (tip.0 + 10.0 * b.0, tip.1 + 10.0 * b.1),
+                        (tip.0 + 20.0 * b.0, tip.1 + 20.0 * b.1),
+                    ],
+                    &mv2,
+                ),
+            ));
+        }
+    }
     let fall = Piece {
         name: "ShirtCollar".into(),
         paths: fp,

@@ -260,6 +260,7 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     check(hemK === "spline" && sp.includes("細い三つ折り"), "紳士のシャツの裾はカーブ", hemK);
     const plk = await st(() => __cad.state.geo.parts.filter((q) => q.name === "FrontPlacket" || q.name === "FrontFacingRight").map((q) => q.name + q.cutn[0]).join(","));
     check(plk === "FrontFacingRight1,FrontPlacket1" && sp.includes("表前立て") && !sp.includes("ダーツを縫う"), "紳士のシャツの表前立て", plk);
+    check(sp.includes("右端の十字の印にボタン"), "台衿のボタン付けの印");
   }
   await p.selectOption("#size", "9"); await p.waitForTimeout(500);
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");

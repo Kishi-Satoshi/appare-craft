@@ -18,6 +18,7 @@ fn stand_and_collar_lengths_match() {
                     collar_width: w,
                     point_length: pl,
                     collar_drop: d,
+                    button_down: 0.0,
                 };
                 let v = shirt_collar(&o, bn, fnk, ext, 0.0, 0.0)
                     .unwrap_or_else(|e| panic!("{bn} {ext} {h}: {e:?}"));

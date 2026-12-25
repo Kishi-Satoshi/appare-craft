@@ -2056,6 +2056,8 @@ function sewSteps(parts, garment, vals) {
     const sleeve = has("Sleeve"), all = has("FrontAllFacing"), arm = has("FrontArmFacing");
     if (all) st.push("一枚見返しを身頃と中表に合わせて衿ぐり・袖ぐりを縫い、肩から表に返す（脇を縫う前に）。");
     if (has("ShirtCollar")) st.push("上衿を作り、台衿に挟んで縫い、衿ぐりに付ける（後ろ見返しはなし）。");
+    if (has("CollarStand")) st.push("台衿の左端（着る人の左）の印にボタンホールを作り、右端の十字の印にボタンを付ける。");
+    if (has("ShirtCollar") && on("button_down")) st.push("ボタンダウン: 上衿の衿先の印にボタンホールを作る。シャツを着せて（またはボディに着せて）前を留め、衿先を自然に落とした位置で穴の下に身頃の印を付け、小さいボタンを付ける。");
     else if (has("Collar") || has("FlatCollar")) st.push("衿を作り、見返しと一緒に衿ぐりに付ける。");
     else if (has("FrontFacing") || longFacing()) st.push("見返しで衿ぐりを始末する。");
     if (v("neck_v") && (has("FrontFacing") || longFacing() || all)) st.push("V ネックの底は、衿ぐりを縫った後に縫い代へ底のきわまで切り込みを入れてから表に返す。");

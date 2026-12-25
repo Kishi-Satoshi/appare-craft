@@ -1853,7 +1853,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
-                | "sleeve_placket" | "back_fold" | "front_placket" => "flag",
+                | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -2070,6 +2070,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ("shirt_collar_width", s.collar_width, "上衿の幅"),
                         ("point_length", s.point_length, "衿先の長さ"),
                         ("collar_drop", s.collar_drop, "上衿の反り"),
+                        (
+                            "button_down",
+                            0.0,
+                            "ボタンダウン（衿先をボタンで身頃に留める）",
+                        ),
                     ],
                     "collar",
                 ));
@@ -3675,6 +3680,7 @@ fn draft(v: &Value) -> Res {
                         ("shirt_collar_width", &mut o.collar_width),
                         ("point_length", &mut o.point_length),
                         ("collar_drop", &mut o.collar_drop),
+                        ("button_down", &mut o.button_down),
                     ],
                 );
                 let bn = geom::stitch_spline_lengths(&back, 3);
