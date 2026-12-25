@@ -4619,3 +4619,22 @@ fn shapes_keep_their_structure_across_sizes() {
         }
     }
 }
+
+#[test]
+fn marker_with_pattern_repeat() {
+    let d = call_json(json!({"op": "draft", "garment": "tight", "values": {}}));
+    let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+    let m = |rep: Value| {
+        call_json(
+            json!({"op": "marker", "fabric_width": 1100.0, "parts": r["parts"], "repeat": rep}),
+        )
+    };
+    let plain = m(json!([0, 0]));
+    assert_eq!(plain["ok"], true);
+    assert!(plain["plain_meters"].is_null());
+    let matched = m(json!([100.0, 80.0]));
+    assert_eq!(matched["ok"], true, "{matched}");
+    assert!(matched["meters"].as_f64().unwrap() >= matched["plain_meters"].as_f64().unwrap());
+    assert_eq!(m(json!([5.0, 0]))["field"], "repeat");
+    assert_eq!(m(json!([0, 1100.0]))["field"], "repeat");
+}

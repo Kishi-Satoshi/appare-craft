@@ -73,11 +73,13 @@
       <h2>一枚裁ちの配置と用尺</h2>
       <label class="row"><span>生地幅</span><select id="fw"><option value="90">90 cm</option><option value="110" selected>110 cm</option><option value="120">120 cm</option><option value="140">140 cm</option><option value="150">150 cm</option></select></label>
       <label class="chk"><input type="checkbox" id="oneway">一方向の柄（パーツを 180° 回さない）</label>
+      <label class="row"><span>柄の繰り返し・長さ方向（cm、0 でなし）</span><input id="rpa" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="0"></label>
+      <label class="row"><span>柄の繰り返し・幅方向（cm、0 でなし）</span><input id="rpc" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="0"></label>
       <label class="row"><span>裏地の生地幅</span><select id="lfw"><option value="90">90 cm</option><option value="110" selected>110 cm</option><option value="120">120 cm</option><option value="150">150 cm</option></select></label>
       <label class="row"><span>接着芯の幅</span><select id="ifw"><option value="90" selected>90 cm</option><option value="100">100 cm</option><option value="112">112 cm</option></select></label>
       <button class="tb primary" id="mkrun" style="justify-content:center">用尺を計算</button>
       <div id="mkres"></div>
-      <p class="hint">左右対称のパーツは 2 枚（2 枚目は裏返し）、ベルトは 1 枚、衿は 2 枚として並べます。耳を片側 1 cm ずつ除いた幅に置き、10 cm 単位で切り上げます。裏地のパーツがあれば、裏地だけを裏地の生地幅に向き自由で並べた用尺と配置図（PDF でも保存できます）も出します。接着芯を貼るパーツ（見返し・ベルト・表衿・カフスなど）があれば、芯の用尺も出します。保存した型紙の枚数の行にも芯の枚数（FUSE）を書きます。</p>
+      <p class="hint">左右対称のパーツは 2 枚（2 枚目は裏返し）、ベルトは 1 枚、衿は 2 枚として並べます。耳を片側 1 cm ずつ除いた幅に置き、10 cm 単位で切り上げます。柄の繰り返しを入れると、チェックやボーダーの柄が前後の脇の同じ高さで合い、前中心・後ろ中心が縦の柄の線に乗るように置きます（袖・衿など別に製図したパーツは合わせません。上下・左右が対称の柄を前提に、2 枚目の裏返しや 180° の回転もします。一方向の柄はチェックを入れてください）。裏地のパーツがあれば、裏地だけを裏地の生地幅に向き自由で並べた用尺と配置図（PDF でも保存できます）も出します。接着芯を貼るパーツ（見返し・ベルト・表衿・カフスなど）があれば、芯の用尺も出します。保存した型紙の枚数の行にも芯の枚数（FUSE）を書きます。</p>
     </section>
   </aside>
   <div id="status"><span>X <b id="sx">—</b></span><span>Y <b id="sy">—</b></span><span>表示 <b id="sz">100%</b></span><span>ツール <b id="st">選択</b></span><span id="msg" role="status" aria-live="polite">点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。</span></div>
@@ -126,6 +128,7 @@
     <li>使わない欄: ほかの欄の値で使われなくなる欄は薄く表示して入力できなくし、下に理由を書きます（値は残ります）。</li>
     <li>身頃・袖・衿: 袖なしの袖ぐり調整、見返し、袖なしの裏地、V ネック、衿ぐりを広げる、後ろ V ネック、スクエアネック、腰丈（ウエストより下へ伸ばす）、ペプラム、袖口ゴム、ノースリーブのワンピース、パフスリーブ、パンツの裾ゴム、後ろあき、胸ポケットとフラップ、前あきとボタン、長袖・七分袖・半袖、袖口の広がり、カフス、スタンドカラー・フラットカラー・シャツカラー。袖ぐりと袖山の合印はそろえてあります。</li>
     <li>ワンピース: 身頃＋袖＋ギャザースカート、裾の広がり、貼りポケット（前スカートに左右 2 個）、脇ポケット（縫い目）、スカートの裏地、共布ベルト。</li>
+    <li>柄合わせ: 用尺タブで柄の繰り返し（cm）を入れると、チェックやボーダーが脇で合うように並べます。</li>
     <li>ショートパンツ・キュロット: パンツの丈を短く、裾幅を広くして作ります（完成形「ショートパンツ」「キュロット」）。</li>
     <li>パンツ（ストレート・ワイド）: タック、前あき、ベルト通し、後ろヨーク、後ろポケットとフラップ、斜めの口と縫い目の脇ポケット、ダブル裾、裾スリット、ゴム入りウエスト、膝裏。</li>
   </ul>
