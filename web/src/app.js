@@ -252,6 +252,7 @@ function redraft() {
   state.gradeCache = {};
   state.marker && (state.marker.stale = true);
   rebuild();
+  outBadge();
   if (grew) fit(); // 段数などでパーツの数が変わったら全体を見せる
   return true;
 }
@@ -390,6 +391,8 @@ function draw() {
   }
   for (const r of state.geo.parts) {
     const sel = state.sel && state.sel.piece === r.name && state.sel.kind === "piece";
+    const off = skipped(r.name);
+    if (off) s += `<g opacity="0.35">`;
     s += `<path data-piece="${esc(r.name)}" d="${dpath(r.stitch, true)}" fill="${sel ? "var(--sel)" : "transparent"}" fill-opacity="${sel ? 0.12 : 0}" stroke="none"/>`;
     if (L.cut && r.cut.length) s += `<path d="${dpath(r.cut, true)}" fill="none" stroke="var(--cut)" stroke-width="1" pointer-events="none"/>`;
     if (L.stitch) s += `<path d="${dpath(r.stitch, true)}" fill="none" stroke="${sel ? "var(--sel)" : "var(--stitch)"}" stroke-width="${sel ? 2.2 : 1.6}" pointer-events="none"/>`;
@@ -411,6 +414,7 @@ function draw() {
       const fs = Math.max(10, Math.min(22, 18 * state.view.s));
       s += `<text x="${lx}" y="${ly}" font-size="${fs.toFixed(1)}" font-weight="600" text-anchor="middle" fill="var(--stitch)" stroke="var(--canvas)" stroke-width="4" paint-order="stroke" pointer-events="none">${esc(lb.ja)}${r.edited ? " *" : ""}</text>`;
     }
+    if (off) s += `</g>`;
   }
   if (state.sel && state.sel.kind === "line") for (const [grp, col] of [["a", "var(--sel)"], ["b", "var(--lineb)"]]) {
     for (const ref of state.sel[grp]) { const sg = segOf(ref); if (sg) s += `<path d="${dpath(sg.pts)}" fill="none" stroke="${col}" stroke-width="5" stroke-opacity="0.75" stroke-linecap="round" pointer-events="none"/>`; }
@@ -565,6 +569,7 @@ function stylePreset(i) {
   state.values = { ...state.values, [id]: { ...keep, ...values } };
   for (const k of Object.keys(state.edits)) if (k.startsWith(id + "|")) delete state.edits[k];
   state.pops = { ...state.pops, [id]: [] }; state.notches = { ...state.notches, [id]: [] }; state.seams = { ...state.seams, [id]: {} };
+  if ((state.skip[id] || []).length) { state.skip = { ...state.skip, [id]: [] }; try { localStorage.setItem(SKIP_STORE, JSON.stringify(state.skip)); } catch (e) { /* 残せなくても使える */ } }
   state.garment = id; state.style = name; state.sel = null; state.measure = []; state.marker = null;
   $("garment").value = id;
   patternPane();
@@ -943,14 +948,14 @@ function cutText(c) {
 // 名前の末尾の（…）は枚数の書き添えなので、一覧では外す
 const bareJa = (s) => s.replace(/（[^（）]*）$/, "");
 function cutList(parts) {
-  let h = `<h2>裁断の一覧</h2><table id="cutlist" class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">パーツ</th><th style="text-align:right">枚数</th><th style="text-align:right">芯</th></tr>`;
+  let h = `<h2>裁断の一覧</h2><table id="cutlist" class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">パーツ</th><th style="text-align:right">枚数</th><th style="text-align:right">芯</th><th style="text-align:center">出力</th></tr>`;
   let total = 0, ftotal = 0;
   for (const r of parts) {
     total += (r.cutn || [1])[0];
     ftotal += r.fusn ? r.fusn[0] : 0;
-    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td><td style="text-align:right">${r.fusn ? `${r.fusn[0]} 枚` : ""}</td></tr>`;
+    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td><td style="text-align:right">${r.fusn ? `${r.fusn[0]} 枚` : ""}</td><td style="text-align:center"><input type="checkbox" data-out="${esc(r.name)}" aria-label="${esc(bareJa(r.ja))}を出力する" ${skipped(r.name) ? "" : "checked"}></td></tr>`;
   }
-  h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td><td style="text-align:right"><b>${ftotal ? `${ftotal} 枚` : ""}</b></td></tr></table>`;
+  h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td><td style="text-align:right"><b>${ftotal ? `${ftotal} 枚` : ""}</b></td><td></td></tr></table><div class="outbtns"><button type="button" class="tb" data-outall="1">すべて出力</button><button type="button" class="tb" data-outall="0">出力しない</button><span class="hint">チェックを外したパーツは PDF・DXF・SVG に出しません（用尺とメモは全部）。</span></div>`;
   return h + `<p class="hint">「芯」は接着芯を貼る枚数です（見返し・ベルト・表衿・カフス全体・フラップの表側など、仮の決め）。用尺の計算と同じ枚数です。左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
 }
 // 保存用の地の目線の矢印（mm の座標、PDF と同じ形）
@@ -976,6 +981,7 @@ function propPane() {
     if (darts) h += `<dt>ダーツ分の合計</dt><dd>${cm1(darts)} cm</dd>`;
     h += `<dt>裁つ枚数</dt><dd>${cutText(r.cutn)}</dd>`;
     h += `<dt>編集点</dt><dd>${r.handles.length}</dd></dl>`;
+    h += `<label class="chk"><input type="checkbox" data-out="${esc(r.name)}" ${skipped(r.name) ? "" : "checked"}>このパーツを PDF・DXF・SVG に出力する</label>`;
     if (state.grade && state.grades) {
       h += `<h2>サイズ展開</h2><table class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">号</th><th>幅</th><th>高さ</th><th>外周</th></tr>`;
       let prev = null;
@@ -1086,6 +1092,25 @@ function propPane() {
   if ($("px")) { $("px").addEventListener("change", setPt); $("py").addEventListener("change", setPt); }
   if ($("hreset")) $("hreset").addEventListener("click", () => { const hd = get(sel.piece).handles[sel.hi]; snapshot(); moveHandle(hd, hd.orig); rebuild(); });
 }
+// ---- 出力するパーツ（外したパーツは PDF・DXF・SVG に出さない。用尺・メモ・ネスト図は全部）。このブラウザに残し、作業ファイルには入れない ----
+const SKIP_STORE = "appare-craft-web/skip/v1";
+state.skip = (() => { try { const d = JSON.parse(localStorage.getItem(SKIP_STORE) || "{}"); const o = {}; for (const [k, v] of Object.entries(d && typeof d === "object" ? d : {})) if (Array.isArray(v)) o[k] = [...new Set(v.filter((x) => typeof x === "string" && x.length <= 60))].slice(0, 60); return o; } catch (e) { return {}; } })();
+const skipped = (name) => (state.skip[state.garment] || []).includes(name);
+function outCount() { const ps = state.geo ? state.geo.parts : []; return { n: ps.length, m: ps.filter((p) => !skipped(p.name)).length }; }
+function setSkip(names, off) {
+  const cur = new Set(state.skip[state.garment] || []);
+  for (const n of names) if (off) cur.add(n); else cur.delete(n);
+  state.skip = { ...state.skip, [state.garment]: [...cur] };
+  try { localStorage.setItem(SKIP_STORE, JSON.stringify(state.skip)); } catch (e) { /* 残せなくても使える */ }
+  outBadge(); draw();
+}
+function outBadge() {
+  const { n, m } = outCount(), tag = m < n ? `（${m}/${n}）` : "";
+  $("pdf").textContent = "PDF（実寸）" + tag; $("dxfsave").textContent = "DXF" + tag; $("svgsave").textContent = "SVG" + tag;
+}
+const exportParts = () => partsForOps().filter((p) => !skipped(p.name));
+// 外したパーツがあるときはファイル名に -part、メッセージに「n パーツのうち m」
+function exportTag() { const { n, m } = outCount(); return m < n ? { suffix: "-part", note: `（${n} パーツのうち ${m} を出力）`, en: ` (${m} of ${n} pieces)` } : { suffix: "", note: "", en: "" }; }
 const partsForOps = () => state.geo.parts.map(({ name, stitch, cut, darts, grain, notch, labels, userNotch }) => ({ name, stitch, cut, darts, grain, notch: [...notch, ...(userNotch || []).map((u) => u.line)], labels }));
 function markPane() {
   const m = state.marker, el = $("mkres");
@@ -1584,22 +1609,27 @@ $("pdf").addEventListener("click", () => {
   const ed = state.geo.parts.some((r) => r.edited);
   const g = G();
   const note = `SAMPLE - provisional formulas, not checked by a pattern maker. ${g.id} size ${$("size").value}${ed ? " (edited)" : ""}`;
-  const r = call({ op: "pdf", parts: partsForOps(), note, counts: true, ...paperOpts() });
+  const parts = exportParts(), tg = exportTag();
+  if (!parts.length) { msg("出力するパーツがありません（プロパティの裁断の一覧で「出力」にチェックを入れてください）。", true); return; }
+  const r = call({ op: "pdf", parts, note: note + tg.en, counts: true, ...paperOpts() });
   if (!r.ok) { msg(r.reason, true); return; }
-  save(baseName() + paperSuffix() + ".pdf", fromB64(r.pdf), pdfDone(r, "PDF"));
+  save(baseName() + tg.suffix + paperSuffix() + ".pdf", fromB64(r.pdf), pdfDone(r, "PDF") + tg.note);
 });
 $("dxfsave").addEventListener("click", () => {
   if (!state.geo) return;
-  const r = call({ op: "dxf", parts: partsForOps(), counts: true });
+  const parts = exportParts(), tg = exportTag();
+  if (!parts.length) { msg("出力するパーツがありません（プロパティの裁断の一覧で「出力」にチェックを入れてください）。", true); return; }
+  const r = call({ op: "dxf", parts, counts: true });
   if (!r.ok) { msg(r.reason, true); return; }
-  save(baseName() + ".dxf", r.dxf, "DXF");
+  save(baseName() + tg.suffix + ".dxf", r.dxf, "DXF" + tg.note);
 });
 // 型紙の絵（SVG）: mm の座標で y を反転。保存用は mm の大きさ、メモ用は viewBox だけ
 function patternSvg(mm) {
-  const b = bboxOf(state.geo.parts.flatMap((r) => r.cut.length ? r.cut : r.stitch)), pad = 20;
+  const parts = mm ? state.geo.parts.filter((r) => !skipped(r.name)) : state.geo.parts;
+  const b = bboxOf(parts.flatMap((r) => r.cut.length ? r.cut : r.stitch)), pad = 20;
   const D = (pts, c) => pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(2) + " " + (-p[1]).toFixed(2)).join("") + (c ? "Z" : "");
   let s = "";
-  for (const r of state.geo.parts) {
+  for (const r of parts) {
     if (r.cut.length) s += `<path d="${D(r.cut, true)}" fill="none" stroke="#c1121f" stroke-width="0.5"/>`;
     s += `<path d="${D(r.stitch, true)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
     for (const p of r.darts.concat(r.grain)) s += `<path d="${D(p)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
@@ -1612,9 +1642,16 @@ function patternSvg(mm) {
   const size = mm ? ` width="${w.toFixed(1)}mm" height="${h.toFixed(1)}mm"` : ` style="width:100%;height:auto"`;
   return `<svg xmlns="${NS}"${size} viewBox="${(b.x0 - pad).toFixed(1)} ${(-b.y1 - pad).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">${s}</svg>`;
 }
+$("tab-prop").addEventListener("change", (e) => { const n = e.target.dataset && e.target.dataset.out; if (n) setSkip([n], !e.target.checked); });
+$("tab-prop").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-outall]"); if (!b || !state.geo) return;
+  setSkip(state.geo.parts.map((p) => p.name), b.dataset.outall === "0"); propPane();
+});
 $("svgsave").addEventListener("click", () => {
   if (!state.geo) return;
-  save(baseName() + ".svg", patternSvg(true), "SVG");
+  const tg = exportTag();
+  if (!outCount().m) { msg("出力するパーツがありません（プロパティの裁断の一覧で「出力」にチェックを入れてください）。", true); return; }
+  save(baseName() + tg.suffix + ".svg", patternSvg(true), "SVG" + tg.note);
 });
 // 縫う順番のあらまし（一般的な順番の目安、仮の決め）。パーツの名前と値から並べる
 function sewSteps(parts, garment, vals) {
