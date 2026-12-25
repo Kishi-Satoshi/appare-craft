@@ -62,11 +62,16 @@ label.off{opacity:.55}
 #msg{margin-left:auto;overflow:hidden;text-overflow:ellipsis}
 #msg.err{color:var(--cut)}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
-@media(max-width:1500px){#top .tb{padding:0 8px}#undo span,#redo span,#fit span{display:none}}@media(max-width:760px){
+@media(max-width:1500px){#top .tb{padding:0 8px}#undo span,#redo span,#fit span{display:none}}#top{position:relative}#more{display:contents}#morebtn{display:none}@media(max-width:760px){
  body{overflow:auto}
  #app{height:auto;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto 62vh auto 28px;grid-template-areas:"top top" "tools canvas" "panel panel" "status status"}
  #panel{border-left:0;border-top:1px solid var(--line)}
  .tb span{display:none}
+ #morebtn{display:inline-flex}#morebtn.on{box-shadow:inset 0 -3px 0 var(--sel,#1f6feb)}
+ #more{display:none}
+ #top.open #more{display:grid;grid-template-columns:1fr 1fr;gap:4px;position:absolute;top:100%;right:8px;z-index:20;padding:8px;background:var(--chrome);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.18);min-width:220px}
+ #more .sep{display:none}
+ #top .sep{display:none}
 }
 .res{font:600 28px/1.1 "Noto Sans JP",sans-serif}
 details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;font-size:13px}details.sew ol{padding-left:20px;font-size:13px;margin:6px 0}
@@ -95,23 +100,28 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
 <div id="app">
   <div id="top">
     <h1>型紙CAD</h1><span class="badge" title="製図の式・係数・サイズ表は仮の値で、パタンナーの確認を受けていません">試作・仮の式</span>
-    <button class="tb" id="new" title="新しい型紙（元に戻すで戻せます）">新規</button>
-    <button class="tb" id="open" title="保存した作業ファイル（.json）を開く">開く</button>
-    <button class="tb" id="save" title="作業をファイル（.json）に保存">保存</button>
-    <button class="tb" id="share" title="共有コード（文字列）で型紙を渡す・開く">共有</button>
-    <input type="file" id="file" accept=".json,application/json" hidden>
-    <div class="sep"></div>
     <button class="tb" id="undo" aria-label="元に戻す" title="元に戻す (Ctrl+Z)">↶<span>元に戻す</span></button>
     <button class="tb" id="redo" aria-label="やり直す" title="やり直す (Ctrl+Shift+Z)">↷<span>やり直す</span></button>
-    <button class="tb" id="reset" title="点の手直しをすべて取り消す（元に戻すで戻せます）">リセット</button>
-    <div class="sep"></div>
     <button class="tb" id="fit" aria-label="全体表示" title="全体表示 (F)">⤢<span>全体表示</span></button>
-    <button class="tb" id="grade" aria-pressed="false" title="5〜15 号を重ねて表示 (G)">グレーディング</button>
-    <button class="tb" id="help" title="使い方 (?)">使い方</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
     <div class="sep"></div>
-    <button class="tb" id="svgsave">SVG</button>
-    <button class="tb" id="specsave" title="作り方メモ（HTML）を保存">メモ</button>
-    <button class="tb" id="dxfsave">DXF</button>
+    <button class="tb" id="morebtn" aria-expanded="false" aria-controls="more" title="ほかのボタン">☰ メニュー</button>
+    <div id="more">
+      <button class="tb" id="new" title="新しい型紙（元に戻すで戻せます）">新規</button>
+      <button class="tb" id="open" title="保存した作業ファイル（.json）を開く">開く</button>
+      <button class="tb" id="save" title="作業をファイル（.json）に保存">保存</button>
+      <button class="tb" id="share" title="共有コード（文字列）で型紙を渡す・開く">共有</button>
+      <div class="sep"></div>
+      <button class="tb" id="reset" title="点の手直しをすべて取り消す（元に戻すで戻せます）">リセット</button>
+      <div class="sep"></div>
+      <button class="tb" id="grade" aria-pressed="false" title="5〜15 号を重ねて表示 (G)">グレーディング</button>
+      <button class="tb" id="help" title="使い方 (?)">使い方</button>
+      <div class="sep"></div>
+      <button class="tb" id="svgsave">SVG</button>
+      <button class="tb" id="specsave" title="作り方メモ（HTML）を保存">メモ</button>
+      <button class="tb" id="dxfsave">DXF</button>
+    </div>
+    <div class="sep"></div>
     <select id="paper" class="paper" aria-label="印刷の紙" title="実寸 PDF の紙（のりしろ付きは隣のページと 1 cm 重ねて分ける。大判 1 枚はコピー店・プロッター向け）"><option value="a4">A4</option><option value="a4o">A4 のりしろ</option><option value="a3">A3</option><option value="a3o">A3 のりしろ</option><option value="single">大判 1 枚</option></select>
     <label class="pdfja" title="PDF のパーツ名・裁断の枚数・注記を日本語に（文字は画像で入ります）"><input type="checkbox" id="pdfja" checked>日本語</label>
     <button class="tb primary" id="pdf">PDF（実寸）</button>
@@ -2144,6 +2154,7 @@ function nestPdf() {
 function setGrade(on) {
   state.grade = on;
   $("grade").setAttribute("aria-pressed", String(on));
+  $("morebtn").classList.toggle("on", on);
   computeGrades(); draw(); propPane(); autosave();
 }
 $("grade").addEventListener("click", () => setGrade(!state.grade));
@@ -2235,6 +2246,14 @@ async function shareOpen(text) {
   const doc = await shareDecode(text);
   snapshot(); applyDoc(doc); fit();
 }
+// ---- 狭い画面のメニュー（ふだん使わないボタンをしまう） ----
+const moreOpen = () => $("top").classList.contains("open");
+function setMore(on) { $("top").classList.toggle("open", on); $("morebtn").setAttribute("aria-expanded", String(on)); }
+$("morebtn").addEventListener("click", () => setMore(!moreOpen()));
+// 中のボタンを押したら閉じる（先に閉じてメニューのボタンにフォーカスを戻す。ダイアログはこのボタンに戻る）
+$("more").addEventListener("click", (e) => { if (e.target.closest("button") && moreOpen()) { setMore(false); $("morebtn").focus(); } }, true);
+document.addEventListener("pointerdown", (e) => { if (moreOpen() && !e.target.closest("#more,#morebtn")) setMore(false); }, true);
+window.addEventListener("keydown", (e) => { if (e.key === "Escape" && moreOpen()) { setMore(false); $("morebtn").focus(); e.stopPropagation(); e.preventDefault(); } }, true);
 const shareDlg = $("sharedlg");
 $("share").addEventListener("click", async () => {
   $("sharecode").value = "作っています…"; $("sharein").value = ""; $("shareerr").textContent = ""; $("sharelen").textContent = "";
