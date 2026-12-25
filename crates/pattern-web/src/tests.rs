@@ -1580,3 +1580,19 @@ fn dress_bodice_waist_notches() {
     let extra = count(&d, "FrontBodice") - count(&plain, "FrontBodice");
     assert!(extra <= 1);
 }
+
+#[test]
+fn exports_write_cut_counts() {
+    assert_eq!(cut_line_en("FrontPants"), "CUT 2 (1 PAIR)");
+    assert_eq!(cut_line_en("PocketBag"), "CUT 4 (2 PAIRS)");
+    assert_eq!(cut_line_en("Collar"), "CUT 2");
+    assert_eq!(cut_line_en("Waistband"), "CUT 1");
+    let d = call_json(json!({"op": "draft", "garment": "pants", "values": {}}));
+    let r = call_json(json!({"op": "render", "seam": 10.0, "pieces": d["pieces"]}));
+    let on = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+    let off = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+    assert!(on["dxf"].as_str().unwrap().contains("CUT 2 (1 PAIR)"));
+    assert!(!off["dxf"].as_str().unwrap().contains("CUT 2"));
+    let pdf = call_json(json!({"op": "pdf", "parts": r["parts"], "counts": true}));
+    assert!(pdf["pdf"].as_str().is_some());
+}

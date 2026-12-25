@@ -1757,8 +1757,32 @@ fn b64(data: &[u8]) -> String {
     s
 }
 
+/// 裁つ枚数の英語の行（PDF・DXF 用、ASCII のみ）。
+fn cut_line_en(name: &str) -> String {
+    match marker::cut_counts(name) {
+        (n, true) if n >= 2 && n % 2 == 0 => {
+            let pairs = n / 2;
+            format!("CUT {n} ({pairs} PAIR{})", if pairs > 1 { "S" } else { "" })
+        }
+        (n, _) => format!("CUT {n}"),
+    }
+}
+
+/// `counts` のとき、各パーツの最初のラベルの 12 mm 下に裁つ枚数の行を足す（ラベルのないパーツは足さない）。
+fn with_counts(parts: &mut [Part], v: &Value) {
+    if !v["counts"].as_bool().unwrap_or(false) {
+        return;
+    }
+    for p in parts {
+        if let Some(&((x, y), _)) = p.labels.first() {
+            p.labels.insert(1, ((x, y - 12.0), cut_line_en(&p.name)));
+        }
+    }
+}
+
 fn pdf(v: &Value) -> Res {
-    let parts = parts_of(v);
+    let mut parts = parts_of(v);
+    with_counts(&mut parts, v);
     let mut paths = Vec::new();
     let mut texts = Vec::new();
     for p in &parts {
@@ -1775,7 +1799,8 @@ fn pdf(v: &Value) -> Res {
 }
 
 fn dxf(v: &Value) -> Res {
-    let parts = parts_of(v);
+    let mut parts = parts_of(v);
+    with_counts(&mut parts, v);
     let mut ents = Vec::new();
     let mut texts = Vec::new();
     let mut lines = |pts: &[P], layer: Layer| {
