@@ -3754,3 +3754,85 @@ fn hem_elastic() {
         "{r}"
     );
 }
+
+#[test]
+fn puff_sleeve() {
+    let d = |v: Value| call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": v}));
+    let (a, b) = (d(json!({})), d(json!({"puff_sleeve": 1})));
+    assert_eq!(b["ok"], true, "{b}");
+    let sleeve = |r: &Value| -> Value {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Sleeve")
+            .unwrap()
+            .clone()
+    };
+    let st = |p: &Value| -> Vec<Vec<(f64, f64)>> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+                    .collect()
+            })
+            .collect()
+    };
+    let (sa, sb) = (st(&sleeve(&a)), st(&sleeve(&b)));
+    assert_eq!(sa.len(), sb.len());
+    let cap = |s: &Vec<Vec<(f64, f64)>>| s.iter().find(|v| v.len() == 7).unwrap().clone();
+    let (ca, cb) = (cap(&sa), cap(&sb));
+    assert!(
+        (ca[3].0 - cb[3].0).abs() < 1e-9 && (cb[3].1 - ca[3].1 - 25.0).abs() < 1e-6,
+        "{ca:?} {cb:?}"
+    );
+    assert!((cb[6].0 - cb[0].0 - (ca[6].0 - ca[0].0) - 60.0).abs() < 1e-6);
+    assert!((cb[0].1 - ca[0].1).abs() < 1e-9);
+    // 身頃の合印は同じ
+    let notch = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()["paths"]
+            .to_string()
+    };
+    assert_eq!(notch(&a, "FrontBodice"), notch(&b, "FrontBodice"));
+    assert!(
+        b["fit"]["cap_ease_actual"].as_f64().unwrap()
+            > a["fit"]["cap_ease_actual"].as_f64().unwrap() + 30.0,
+        "{}",
+        b["fit"]
+    );
+    let r = render_of(&b);
+    assert_eq!(r["ok"], true);
+    assert_eq!(
+        d(json!({"puff_sleeve": 1, "cuff_height": 50.0}))["field"],
+        "puff_sleeve"
+    );
+    assert_eq!(
+        d(json!({"puff_sleeve": 1, "sleeve_flare": 40.0}))["field"],
+        "puff_sleeve"
+    );
+    assert_eq!(
+        d(json!({"puff_sleeve": 1, "sleeve_elastic": 1}))["ok"],
+        true
+    );
+    for g in [
+        "bodice_sleeve_collar",
+        "bodice_sleeve_flat",
+        "bodice_sleeve_shirt",
+        "dress",
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": g, "values": {"puff_sleeve": 1}}));
+        assert_eq!(r["ok"], true, "{g} {r}");
+    }
+}

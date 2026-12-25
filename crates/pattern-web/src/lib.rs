@@ -638,6 +638,57 @@ fn even_belt_loops(
     Ok(())
 }
 
+/// パフスリーブ: 片側の切り開き量と袖山を上げる量（mm、仮の決め）。
+const PUFF: (f64, f64) = (30.0, 25.0);
+
+/// パフスリーブ: 製図した袖（身頃の袖ぐりの合印を付けた後）を平行に切り開く。袖の中心（袖山の 4 点目の x）より前（左）の点は
+/// PUFF.0 だけ左へ、後ろ（右）の点は右へ、中心の上の点は動かさない。袖幅の線より上の点は高さに比例して上げ、袖山の頂点で PUFF.1。
+/// 線・点の数と順番は変えない（画面の点の手直しは番号で写すため）。
+fn puff_sleeve(p: &mut Piece) -> Result<(), (String, String)> {
+    let cap = p
+        .paths
+        .iter()
+        .find(|q| {
+            q.role == Role::Stitch && matches!(&q.curve, Curve::Spline { pts } if pts.len() == 7)
+        })
+        .map(geom::control_points)
+        .ok_or_else(|| fail("puff_sleeve", "袖山の線が見つかりません"))?;
+    let x0 = cap[3].0;
+    let base = cap[0].1.min(cap[6].1);
+    let top = cap.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+    if top - base < 1.0 {
+        return Err(fail("puff_sleeve", "袖山の高さがありません"));
+    }
+    let map = |x: f64, y: f64| -> (f64, f64) {
+        let dx = if (x - x0).abs() < 1e-6 {
+            0.0
+        } else if x < x0 {
+            -PUFF.0
+        } else {
+            PUFF.0
+        };
+        let t = ((y - base) / (top - base)).clamp(0.0, 1.0);
+        (x + dx, y + PUFF.1 * t)
+    };
+    let mv = |q: &mut Pt| {
+        let (x, y) = map(q.x.value, q.y.value);
+        *q = Pt {
+            x: Expr::mm(x),
+            y: Expr::mm(y),
+        };
+    };
+    for path in p.paths.iter_mut() {
+        match &mut path.curve {
+            Curve::Polyline { pts, .. } | Curve::Spline { pts } => pts.iter_mut().for_each(mv),
+        }
+    }
+    for l in p.labels.iter_mut() {
+        mv(&mut l.at);
+    }
+    p.outside = map(p.outside.0, p.outside.1);
+    Ok(())
+}
+
 /// 袖口ゴム・裾ゴムのゴム通しに要る折り代（mm、1 cm のゴムを三つ折りで通す）。
 const SLEEVE_ELASTIC_HEM: f64 = 25.0;
 
@@ -1702,9 +1753,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
-                | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic" => {
-                    "flag"
-                }
+                | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
+                | "puff_sleeve" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1849,6 +1899,7 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ("sleeve_flare", 0.0, "袖口の広がり（片側、0 で細くする）"),
                         ("cuff_height", 0.0, "カフスの高さ（0 でカフスなし）"),
                         ("sleeve_elastic", 0.0, "袖口にゴムを入れる"),
+                        ("puff_sleeve", 0.0, "パフスリーブ（袖山と袖口にギャザー）"),
                     ],
                     "sleeve",
                 ));
@@ -2911,14 +2962,22 @@ fn draft(v: &Value) -> Res {
                 read_into(values, o.fields_mut());
                 let mut flare = 0.0;
                 read_into(values, [("sleeve_flare", &mut flare)]);
-                let (mut elastic, mut cuff0) = (0.0, 0.0);
+                let (mut elastic, mut cuff0, mut puff) = (0.0, 0.0, 0.0);
                 read_into(
                     values,
                     [
                         ("sleeve_elastic", &mut elastic),
                         ("cuff_height", &mut cuff0),
+                        ("puff_sleeve", &mut puff),
                     ],
                 );
+                let puff = puff >= 0.5;
+                if puff && (flare != 0.0 || cuff0 != 0.0) {
+                    return Err(fail(
+                        "puff_sleeve",
+                        "パフスリーブはフレア袖・カフスと同時に使えません",
+                    ));
+                }
                 if elastic >= 0.5 {
                     if flare != 0.0 || cuff0 != 0.0 {
                         return Err(fail(
@@ -2932,7 +2991,7 @@ fn draft(v: &Value) -> Res {
                             "袖口にゴムを入れるときの袖口の折り代は 2.5 cm 以上にしてください（三つ折りのゴム通し）",
                         ));
                     }
-                    if o.cuff_width < 240.0 {
+                    if o.cuff_width + if puff { 2.0 * PUFF.0 } else { 0.0 } < 240.0 {
                         w.push(fail(
                             "cuff_width",
                             "袖口幅が 24 cm より狭いと、ゴムで絞るゆとりがほとんどありません",
@@ -3027,6 +3086,15 @@ fn draft(v: &Value) -> Res {
                     });
                 }
                 armhole_notches(&mut pieces);
+                if puff {
+                    let sl = pieces
+                        .iter_mut()
+                        .find(|p| p.name == "Sleeve")
+                        .ok_or_else(|| fail("puff_sleeve", "袖がありません"))?;
+                    puff_sleeve(sl)?;
+                    fitv["cap_ease_actual"] = json!(spline_len(sl, 7)? - armhole);
+                    fitv["puff"] = json!(true);
+                }
             }
             if id == "bodice_sleeve_collar" {
                 let mut o = CollarOptions::default();

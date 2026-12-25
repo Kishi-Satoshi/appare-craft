@@ -143,6 +143,8 @@ const UNUSED = [
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
+  ["cuff_height", (v) => v !== 0, ["puff_sleeve"], "カフスを付けるとパフスリーブは使いません"],
+  ["sleeve_flare", (v) => v !== 0, ["puff_sleeve"], "フレア袖にはパフスリーブを使いません"],
   ["sleeve_flare", (v) => v !== 0, ["sleeve_elastic"], "フレア袖には袖口ゴムを使いません"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
@@ -224,7 +226,8 @@ function redraft() {
   state.draftOk = true;
   $("perr").textContent = d.warnings.map((w) => w.reason).join("／");
   const fi = [];
-  if (d.fit.cap_ease_actual != null) fi.push(`袖山は袖ぐりより ${cm1(d.fit.cap_ease_actual)} cm 長く合わせました（いせ分）。`);
+  state.puff = !!d.fit.puff;
+  if (d.fit.cap_ease_actual != null) fi.push(d.fit.puff ? `パフスリーブの袖山は袖ぐりより ${cm1(d.fit.cap_ease_actual)} cm 長くなりました（ギャザー分）。` : `袖山は袖ぐりより ${cm1(d.fit.cap_ease_actual)} cm 長く合わせました（いせ分）。`);
   if (d.fit.collar_residual != null) fi.push(`衿の付け線は衿ぐりに合わせました（差 ${cm1(d.fit.collar_residual)} cm）。`);
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
@@ -732,7 +735,7 @@ function checks() {
   }
   if (fb && bb && sl) {
     const arm = curve(fb, 4) + curve(bb, 4), cap = curve(sl, 7);
-    out.push(["袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm`]);
+    out.push([state.puff ? "袖山 − 袖ぐり（ギャザー分）" : "袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm`]);
   }
   return out;
 }
@@ -1239,6 +1242,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "slit_length") shapeToggled("slit_length", ["BackSkirt"], "後ろ中心");
   if (e.target.dataset.f === "yoke_depth") shapeToggled("yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり");
   if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "puff_sleeve") shapeToggled("puff_sleeve", ["Sleeve"], "袖");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
   redraft();
 });
@@ -1383,11 +1387,13 @@ function sewSteps(parts, garment, vals) {
     if (has("ShirtCollar")) st.push("上衿を作り、台衿に挟んで縫い、衿ぐりに付ける（後ろ見返しはなし）。");
     else if (has("Collar") || has("FlatCollar")) st.push("衿を作り、見返しと一緒に衿ぐりに付ける。");
     else if (has("FrontFacing") || has("FrontFacingLong")) st.push("見返しで衿ぐりを始末する。");
-    if (sleeve) st.push("袖山にいせを入れて、袖を袖ぐりに付ける。");
+    const puff = on("puff_sleeve") && !v("sleeve_flare") && !v("cuff_height");
+    if (sleeve) st.push(puff ? "袖山の合印の間に粗ミシンを 2 本かけてギャザーを寄せ、袖ぐりに合わせて付ける。" : "袖山にいせを入れて、袖を袖ぐりに付ける。");
     if (has("Cuff")) st.push("袖口のあきとタックを作る（袖下を縫う前に）。");
     st.push(sleeve ? "脇と袖下を続けて縫う。" : "脇を縫う。");
     if (arm) st.push("袖ぐりの見返しで袖ぐりを始末する（脇を縫った後に）。");
     if (has("Cuff")) st.push("カフスを作って袖口に付ける。");
+    else if (sleeve && puff && !on("sleeve_elastic")) st.push("袖口にもギャザーを寄せ、バイアス布で始末する（袖口の折り代は裁ち落とす）。");
     else if (sleeve && on("sleeve_elastic") && !v("sleeve_flare")) st.push("袖口を三つ折りにしてゴム通しを縫い（袖下に 2 cm の通し口を残す）、ゴムを通す。ゴムの長さは腕のその位置のまわり + 2 cm が目安。");
     else if (sleeve) st.push("袖口を始末する。");
     if (garment === "dress") {
