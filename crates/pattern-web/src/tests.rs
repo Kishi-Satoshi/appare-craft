@@ -5854,3 +5854,46 @@ fn tee_tank() {
         assert!(ah(&b) > ah(&a), "{}", row["name"]);
     }
 }
+
+#[test]
+fn tee_kangaroo() {
+    let m = call_json(json!({"op": "meta"}));
+    let tee = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "tee")
+        .unwrap()
+        .clone();
+    for row in tee["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"hood": 1}),
+            json!({"tank": 1}),
+            json!({"raglan": 1, "hood": 1}),
+        ] {
+            let mut v = row["values"].clone();
+            v["kangaroo"] = json!(1);
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let r = call_json(json!({"op": "draft", "garment": "tee", "values": v}));
+            assert_eq!(r["ok"], true, "{} {extra} {r}", row["name"]);
+            let rd = render_of(&r);
+            let parts = rd["parts"].as_array().unwrap();
+            assert!(
+                parts.iter().any(|p| p["name"] == "KangarooPocket"),
+                "{}",
+                row["name"]
+            );
+        }
+    }
+    // 裾の折り代を 5 cm にしても描ける（ポケットは折り代のステッチより上）
+    let r =
+        call_json(json!({"op": "draft", "garment": "tee", "values": {"kangaroo": 1, "hem": 50.0}}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        pattern_core::marker::cut_counts("KangarooPocket"),
+        (1, false)
+    );
+}

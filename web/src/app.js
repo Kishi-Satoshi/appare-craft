@@ -1197,6 +1197,7 @@ function silhouette(id, v, h) {
       notes.push("ボウタイ");
     }
     if (n("flat_collar_width", 0) > 0 && id === "bodice_sleeve_flat") { const w = n("flat_collar_width", 60); garm.push(D(mir([[0, NY - cd], [nwG + w * 0.9, NY - w * 0.3], [nwG + w * 0.6, NY + 5]]))); }
+    if (tee && on("kangaroo")) { const pw = fw(hip || bust) * 0.6, ph = Math.min(220, 0.3 * (NY - hemY)), yb = hemY + 30, ins = pw * 0.36; line.push(D([[-pw, yb + ph * 0.25], [-pw, yb], [pw, yb], [pw, yb + ph * 0.25], [pw - ins, yb + ph], [-pw + ins, yb + ph]])); }
     if (tee && n("hood", 0) >= 0.5) { const r = hrx * 1.26, ry = n("hood_height", 350) * 0.5; line.push(`M${-nwG} ${(-NY).toFixed(1)}C${-r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${-r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} 0 ${(-NY - ry * 1.45).toFixed(1)}C${r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} ${r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${nwG} ${(-NY).toFixed(1)}`); }
     if (id === "dress") skirt(n("skirt_length", 600), (waist + n("waist_ease", 30)) * n("skirt_gather", 1.8) + 4 * n("skirt_flare", 0), null, 1);
     // 共布ベルト（ワンピース）: ウエストに幅 4 cm の帯、前の結び目と垂れ 2 本
@@ -2061,6 +2062,7 @@ function sewSteps(parts, garment, vals) {
     // ニット: 縫い代の始末はロックミシン（4 本糸）で縫い合わせと同時にするのが一般的
     st.splice(st.length - 1, 1, "ニット用の針（ボールポイント）と糸を使い、縫い合わせはロックミシン（4 本糸）か伸縮縫い（細かいジグザグ）にする。");
     const raglan = has("TeeSleeve") && on("raglan"), hood = has("Hood");
+    if (has("KangarooPocket")) st.push("前のポケットの斜めの口は裏に伸び止めテープを貼り、縫い代を 1 回折ってステッチ（ニットはほつれないので三つ折りにしなくてよい）。ほかの辺の縫い代を裏へ折り、前身頃の印に合わせて置き、口を残して上と両脇の縦の辺と下を縫い付ける。口の両端は返し縫いでしっかり留める。");
     if (raglan) {
       st.push("袖の肩のダーツを縫う（首の横から袖山の頂点へ）。");
       st.push("身頃と袖をラグラン線で縫い合わせる（合印は前 1 本・後ろ 2 本、袖の右が前）。");
