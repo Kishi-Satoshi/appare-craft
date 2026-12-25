@@ -2119,14 +2119,14 @@ const KIDS_SIZES: [(&str, [f64; 13]); 6] = [
     (
         "100",
         [
-            520.0, 480.0, 560.0, 260.0, 240.0, 270.0, 120.0, 180.0, 560.0, 280.0, 120.0, 150.0,
+            520.0, 480.0, 560.0, 260.0, 250.0, 270.0, 120.0, 180.0, 560.0, 280.0, 120.0, 150.0,
             220.0,
         ],
     ),
     (
         "110",
         [
-            560.0, 500.0, 600.0, 280.0, 260.0, 280.0, 130.0, 194.0, 630.0, 300.0, 130.0, 160.0,
+            560.0, 500.0, 600.0, 280.0, 265.0, 280.0, 130.0, 194.0, 630.0, 300.0, 130.0, 160.0,
             230.0,
         ],
     ),
@@ -2175,6 +2175,50 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("length", v[8]);
             put("hem_width", v[9]);
         }
+        "bodice_sleeve_shirt" => {
+            put("bust", v[0]);
+            put("waist", v[1]);
+            put("hip", v[2]);
+            put("shoulder_width", v[3]);
+            put("back_length", v[4]);
+            put("neck", v[5]);
+            let kid = v.len() > 10;
+            // 長袖の袖丈（袖山の頂点から）と袖口（仮の値）: 紳士は胸囲、子どもは背丈から
+            let (sl, cuff) = if kid {
+                (1.6 * v[4] - 70.0, 0.2 * v[0] + 60.0)
+            } else {
+                (590.0 + (v[0] - 860.0) / 4.0, 240.0 + (v[0] - 860.0) / 8.0)
+            };
+            put("sleeve_length", sl.round());
+            put("cuff_width", cuff.round());
+            if kid {
+                // 子どもの衿は小さめ（大人の既定 3・4.5・7 cm では大きすぎる）
+                put("stand_height", 25.0);
+                put("shirt_collar_width", 35.0);
+                put("point_length", 50.0);
+            } else {
+                // 紳士の長袖はカフスつき（袖口の一周が手首に近いので、閉じた袖口では手が通りにくい）
+                put("cuff_height", 60.0);
+            }
+            // ゆったりめのゆとり（子どもは肩幅との釣り合いで多め）。ウエストのゆとりは、ウエスト（ゆとり込み）が
+            // 胸囲（ゆとり込み）の 1/4 − 14 mm になるだけ足して、ダーツと脇のしぼりを小さくする（検査の下限 −11 mm に 3 mm の余裕。仮の決め）
+            let ease = if kid { 130.0 } else { 100.0 };
+            put("bust_ease", ease);
+            put("waist_ease", (v[0] + ease - 56.0 - v[1]).round());
+            // シャツの丈: ウエストから下へ（紳士 30 cm、子どもは背丈の 0.6 倍で 17 cm まで。裾の折り代を足して腰の高さを越えると形の組み立てが変わるので）
+            put(
+                "below_waist",
+                if kid {
+                    (0.6 * v[4]).min(170.0).round()
+                } else {
+                    300.0
+                },
+            );
+            // 腰囲のゆとり: 脇が裾へ向かって内側へ入らないよう、胸囲（ゆとり込み）以上に
+            put("hip_ease", (v[0] + ease - v[2]).max(60.0).round());
+            // ボタンの数は表の中で同じにする（グレーディングで形の組み立てが変わらないように）
+            put("buttons", if kid { 5.0 } else { 7.0 });
+        }
         _ => {
             put("bust", v[0]);
             put("hip", v[2]);
@@ -2211,7 +2255,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             json!({"name": n, "table": "w", "label": format!("{n} 号"), "values": values})
         })
         .collect();
-    if matches!(id, "tee" | "pants") {
+    if matches!(id, "tee" | "pants" | "bodice_sleeve_shirt") {
         for (n, v) in MEN_SIZES.iter() {
             rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
         }

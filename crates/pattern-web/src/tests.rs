@@ -39,7 +39,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
     assert_eq!(g.len(), 13);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
-        let n = if x["id"] == "tee" || x["id"] == "pants" {
+        let n = if ["tee", "pants", "bodice_sleeve_shirt"].contains(&x["id"].as_str().unwrap()) {
             17
         } else {
             6

@@ -480,7 +480,7 @@ fn long_bodice_extends_below_the_waist() {
         (
             BodiceMeasurements {
                 below_waist: 200.0,
-                hip: 500.0,
+                hip: 480.0,
                 hip_ease: 0.0,
                 ..BodiceMeasurements::default()
             },
