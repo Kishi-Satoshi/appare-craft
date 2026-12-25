@@ -6066,3 +6066,76 @@ fn kids_bodice_collar_rows() {
         }
     }
 }
+
+/// 胸ポケットは胸囲が 77 cm より小さいと比例して小さく（仮の決め B-26）、子どもの号の身頃にも収まる。
+#[test]
+fn chest_pocket_scales_for_kids() {
+    let size = |d: &Value| -> f64 {
+        let p = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "ChestPocket")
+            .unwrap()
+            .clone();
+        let r = render_of(&json!({"seam": d["seam"], "pieces": [p]}));
+        let st = &r["parts"][0]["stitch"];
+        let xs: Vec<f64> = st
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| q[0].as_f64().unwrap())
+            .collect();
+        xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    let adult = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"chest_pocket": 1}}),
+    );
+    assert!((size(&adult) - 100.0).abs() < 0.5, "{}", size(&adult));
+    let m = call_json(json!({"op": "meta"}));
+    for id in [
+        "bodice_sleeve_shirt",
+        "bodice_sleeve",
+        "bodice_sleeve_flat",
+        "bodice_sleeve_collar",
+        "bodice",
+        "dress",
+    ] {
+        let g = m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap()
+            .clone();
+        for row in g["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["table"] != "m")
+        {
+            for flap in [0, 1] {
+                let mut v = row["values"].clone();
+                v["chest_pocket"] = json!(1);
+                v["chest_flap"] = json!(flap);
+                let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+                assert_eq!(d["ok"], true, "{id} {} {d}", row["name"]);
+                let w = d["warnings"].as_array().map(|w| w.len()).unwrap_or(0);
+                assert_eq!(w, 0, "{id} {} flap {flap}: {}", row["name"], d["warnings"]);
+                let s = size(&d);
+                // 胸囲で比例（5 mm 単位）、前身頃に入らなければさらに 5 mm 単位で狭く（5 cm まで）。婦人の号は 10 cm のまま
+                let want = (100.0 * (v["bust"].as_f64().unwrap_or(830.0) / 770.0).min(1.0) / 5.0)
+                    .round()
+                    * 5.0;
+                assert!(
+                    s <= want + 0.5 && s >= 49.5,
+                    "{id} {} {s} {want}",
+                    row["name"]
+                );
+                if row["table"] == "w" {
+                    assert!((s - 100.0).abs() < 0.5, "{id} {} {s}", row["name"]);
+                }
+            }
+        }
+    }
+}

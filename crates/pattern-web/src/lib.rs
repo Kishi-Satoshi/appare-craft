@@ -94,6 +94,11 @@ const BODICE_ITEMS: [&str; 6] = [
 ];
 /// 胸ポケットの幅と深さ（mm、仮の決め）。
 const CHEST_POCKET: (f64, f64) = (100.0, 100.0);
+
+/// 胸ポケットの倍率（仮の決め B-26）: 胸囲 770 mm（婦人 5 号）以上は 1、小さいと比例して小さく、大きさが 5 mm 単位になるよう丸める。
+fn chest_pocket_scale(bust: f64) -> f64 {
+    ((CHEST_POCKET.0 * (bust / 770.0).min(1.0) / 5.0).round() * 5.0) / CHEST_POCKET.0
+}
 const POCKET_ITEMS: [&str; 6] = ["tight", "aline", "gather", "pants", "dress", "flare"];
 /// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
 const POCKET_DEPTH: f64 = 150.0;
@@ -477,6 +482,7 @@ fn knee_lining(pieces: &[Piece], y_cut: f64, seam: f64) -> Result<Piece, (String
 /// 口の中央はダーツの中心（0.45 × Q）か、袖ぐりから 15 mm 内に収まる所まで前中心へ寄せる。収まらなければ印を付けず警告。
 /// 印は前身頃の線の最後に足す（裏地が表の線の番号で編集を写すため）。ポケットは 1 枚で全パーツの下に置く。
 fn add_chest_pocket(
+    id: &str,
     values: &Value,
     seam: f64,
     pieces: &mut Vec<Piece>,
@@ -494,18 +500,20 @@ fn add_chest_pocket(
     if on < 0.5 {
         return Ok(());
     }
-    let (w, h) = CHEST_POCKET;
     let mut m = BodiceMeasurements::default();
     read_into(values, m.fields_mut());
+    // 胸囲が婦人 5 号（77 cm）より小さい（子どもの号など）と、大きさと位置を胸囲に比例して小さく（5 mm 単位、仮の決め B-26）
+    let k = chest_pocket_scale(m.bust);
+    let mut w = CHEST_POCKET.0 * k;
     let q = (m.bust + m.bust_ease) / 4.0;
     let yc = m.back_length - m.bust / 4.0;
-    let (yt, yb) = (yc + 80.0, yc - 20.0);
-    // フラップがあるときは付け線（口から 15 mm 上）の 5 mm 上まで見て、幅も片側 3 mm 足す
-    let (top, half) = if flap {
-        (yt + FLAP_ABOVE + 5.0, w / 2.0 + 3.0)
-    } else {
-        (yt, w / 2.0)
-    };
+    let (yt, yb) = (yc + 80.0 * k, yc - 20.0 * k);
+    // 前端の持ち出し（前あき）の分は前中心の側をさらに空ける
+    let mut ext = ext_default(id);
+    read_into(values, [("front_extension", &mut ext)]);
+    let ext = if ext.is_finite() { ext.max(0.0) } else { 0.0 };
+    // フラップがあるときは付け線（口から 15 mm 上）の 5 mm 上まで見る
+    let top = if flap { yt + FLAP_ABOVE * k + 5.0 } else { yt };
     let front = pieces
         .iter_mut()
         .find(|p| p.name == "FrontBodice")
@@ -519,9 +527,16 @@ fn add_chest_pocket(
         .filter(|q2| q2.0 > 0.3 * q && q2.1 >= yb - 5.0 && q2.1 <= top + 5.0)
         .map(|q2| q2.0)
         .fold(f64::MAX, f64::min);
-    let cx = (0.45 * q).min(right - 15.0 - half);
-    // 前中心の側はポケットの端で 15 mm（フラップはその 3 mm 外まで）
-    if right == f64::MAX || cx - w / 2.0 < 15.0 {
+    // 袖ぐり・前中心（と持ち出し）からの空きも同じ倍率（大人 15 mm）。幅が足りなければ 5 mm 単位で狭くする（5 cm まで）
+    let gap = 15.0 * k;
+    let room = right - ext - 2.0 * gap - if flap { 6.0 } else { 0.0 };
+    w = w.min((room / 5.0).floor() * 5.0);
+    let h = w;
+    let kf = w / CHEST_POCKET.0;
+    let half = if flap { w / 2.0 + 3.0 } else { w / 2.0 };
+    let cx = (0.45 * q).min(right - gap - half);
+    // 前中心の側はポケット（フラップはその 3 mm 外）の端で 持ち出し + 空き
+    if right == f64::MAX || w < 50.0 || cx - half < ext + gap {
         warns.push(fail(
             "chest_pocket",
             "胸ポケットが前身頃に収まらないので、付け位置の印を付けていません",
@@ -530,7 +545,7 @@ fn add_chest_pocket(
         front.paths.extend(placement_marks(cx - w / 2.0, yt, w, h));
         if flap {
             // フラップの付け線: 両端（ポケットの 3 mm 外）と中央に短い印（ポケットの印の後に足す）
-            let fy = yt + FLAP_ABOVE;
+            let fy = yt + FLAP_ABOVE * kf;
             for fx in [cx - half, cx, cx + half] {
                 front.paths.push(Path {
                     role: Role::Notch,
@@ -573,7 +588,7 @@ fn add_chest_pocket(
             .iter()
             .map(|q2| q2.1)
             .fold(f64::MAX, f64::min);
-        let mut fp = flap_piece(w + 6.0, r + 100.0 + seam, y0);
+        let mut fp = flap_piece_scaled(w + 6.0, r + 100.0 + seam, y0, kf);
         fp.name = "ChestFlap".into();
         for l in &mut fp.labels {
             l.text_en = "CHEST FLAP".into();
@@ -983,17 +998,23 @@ const FLAP_POINT: f64 = 15.0;
 
 /// 後ろポケットのフラップの布（出来上がり線）。左下の角の高さ y0、左端 x0、幅 `w`。上の辺が付け線。
 fn flap_piece(w: f64, x0: f64, y0: f64) -> Piece {
+    flap_piece_scaled(w, x0, y0, 1.0)
+}
+
+/// フラップの高さと山の深さを k 倍（小さい胸ポケット用、仮の決め B-26）。
+fn flap_piece_scaled(w: f64, x0: f64, y0: f64, k: f64) -> Piece {
+    let (flap_h, flap_point) = (FLAP_H * k, FLAP_POINT * k);
     let m = |x: f64, y: f64| Pt {
         x: Expr::mm(x),
         y: Expr::mm(y),
     };
     let outline = || {
         vec![
-            m(x0, y0 + FLAP_H),
-            m(x0, y0 + FLAP_POINT),
+            m(x0, y0 + flap_h),
+            m(x0, y0 + flap_point),
             m(x0 + w / 2.0, y0),
-            m(x0 + w, y0 + FLAP_POINT),
-            m(x0 + w, y0 + FLAP_H),
+            m(x0 + w, y0 + flap_point),
+            m(x0 + w, y0 + flap_h),
         ]
     };
     let poly = |role: Role, pts: Vec<Pt>, closed: bool| Path {
@@ -1009,21 +1030,21 @@ fn flap_piece(w: f64, x0: f64, y0: f64) -> Piece {
                 Role::Grain,
                 vec![
                     m(x0 + w * 0.25, y0 + 20.0),
-                    m(x0 + w * 0.25, y0 + FLAP_H - 8.0),
+                    m(x0 + w * 0.25, y0 + flap_h - 8.0),
                 ],
                 false,
             ),
             poly(
                 Role::Notch,
                 vec![
-                    m(x0 + w / 2.0, y0 + FLAP_H),
-                    m(x0 + w / 2.0, y0 + FLAP_H - 5.0),
+                    m(x0 + w / 2.0, y0 + flap_h),
+                    m(x0 + w / 2.0, y0 + flap_h - 5.0),
                 ],
                 false,
             ),
         ],
         labels: vec![Label {
-            at: m(x0 + w * 0.6, y0 + FLAP_H * 0.55),
+            at: m(x0 + w * 0.6, y0 + flap_h * 0.55),
             text_en: "FLAP".into(),
             text_ja: "フラップ（上が付け側）".into(),
             height: 4.0,
@@ -2070,7 +2091,11 @@ fn garment_fields(id: &str) -> Vec<Value> {
     if BODICE_ITEMS.contains(&id) {
         f.extend(fields_json(
             &[
-                ("chest_pocket", 0.0, "胸ポケット（左胸、10 × 10 cm）"),
+                (
+                    "chest_pocket",
+                    0.0,
+                    "胸ポケット（左胸、10 × 10 cm。胸囲 77 cm 未満は小さく）",
+                ),
                 ("chest_flap", 0.0, "胸ポケットのフラップ"),
             ],
             "pocket",
@@ -4286,7 +4311,7 @@ fn draft(v: &Value) -> Res {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
         }
         if BODICE_ITEMS.contains(&id) {
-            add_chest_pocket(values, seam, &mut pieces, &mut warns)?;
+            add_chest_pocket(id, values, seam, &mut pieces, &mut warns)?;
         }
         if id == "bodice" || id == "bodice_sleeve" {
             add_back_opening(id, values, &mut pieces)?;
