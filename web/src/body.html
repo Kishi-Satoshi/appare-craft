@@ -48,6 +48,10 @@
       <label class="row" style="grid-template-columns:minmax(0,1fr)"><select id="garment" aria-label="アイテム"></select></label>
       <p class="hint" id="stylenow" aria-live="polite"></p>
       <label class="row"><span>号数</span><select id="size"></select></label>
+      <div class="prof" role="group" aria-label="採寸プロフィール">
+        <div class="profrow"><select id="prof" aria-label="保存した採寸"></select><button type="button" class="tb" id="profapply">当てる</button><button type="button" class="tb" id="profdel">消す</button></div>
+        <div class="profrow"><input id="profname" maxlength="20" placeholder="名前（例: 自分、母）" aria-label="採寸の名前" autocomplete="off"><button type="button" class="tb" id="profsave">採寸を保存</button></div>
+      </div>
       <div class="fsearch"><input id="fsearch" type="search" placeholder="欄を探す（例: ポケット、袖丈）" aria-label="欄を探す" autocomplete="off"><button type="button" class="tb" id="fopen" aria-pressed="false">すべて開く</button></div>
       <p class="hint" id="fsres" aria-live="polite"></p>
       <div id="fields"></div>
@@ -92,6 +96,7 @@
     <li>線をクリックすると長さを表示します。Shift で足し算、Alt で比べる組に入れます。線を選ぶと、その辺だけの縫い代を変えられます。</li>
     <li>Ctrl+Z で元に戻す、Ctrl+Shift+Z か Ctrl+Y でやり直す。「編集をリセット」で点の手直しを全部取り消します。形が変わる項目を変えると、その部分の手直しは消えます。</li>
     <li>設定パネル: グループの見出しを押すと開け閉めします（既定から変えた欄があると「・n つ変更」）。「欄を探す」で欄の名前を絞り込み、「すべて開く」で全部を開け閉めします。「新規」で最初からやり直せます（元に戻すで戻せます）。</li>
+    <li>採寸プロフィール: 号数の下で、採寸に名前を付けて「採寸を保存」し、選んで「当てる」と全アイテムの採寸の欄に入ります。家族の分などを分けて残せます（このブラウザの中だけ）。</li>
     <li>G: グレーディング（5・7・9・11・13・15 号を重ねて表示）。「レイヤー」タブで線の種類ごとに表示を切り替えられます。</li>
   </ul>
   <h3>アイテムごとにできること</h3>

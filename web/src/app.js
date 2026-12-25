@@ -214,9 +214,9 @@ function readValues() {
   for (const f of G().fields) if (!un[f.name] && !Number.isFinite(vals[f.name])) bad = bad || f.name;
   return { vals, send: toSend(vals), bad };
 }
-function toSend(vals) {
+function toSend(vals, g = G()) {
   const un = unusedOf(vals), send = { ...vals };
-  for (const f of G().fields) if (un[f.name]) send[f.name] = f.default;
+  for (const f of g.fields) if (un[f.name]) send[f.name] = f.default;
   return send;
 }
 function redraft() {
@@ -574,6 +574,91 @@ function stylePreset(i) {
   }
   fit(); markPane();
   msg(`${name}にしました（${note}）。寸法はこのアイテムの号数か採寸の欄で直してください。${hadEdits ? "このアイテムの点の編集は取り消しました。" : ""}元に戻すで戻せます。`);
+}
+
+// ---- 採寸プロフィール（人ごとの体の寸法。このブラウザに残し、作業ファイルには入れない） ----
+const PROFILE_KEYS = ["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "hip_depth", "crotch_depth"];
+const PROFILE_STORE = "appare-craft-web/profiles/v1", PROFILE_MAX = 20;
+// プリーツの hip_depth は「縫い止まりの深さ」で体の寸法ではないので、プロフィールでは書かない
+const profileKeysOf = (g) => PROFILE_KEYS.filter((k) => g.fields.some((f) => f.name === k) && !(g.id === "pleat" && k === "hip_depth"));
+const profName = (s) => String(s || "").normalize("NFKC").trim().slice(0, 20);
+function loadProfiles() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(PROFILE_STORE) || "null"); } catch (e) { d = null; }
+  const list = d && d.v === 1 && Array.isArray(d.list) ? d.list : [];
+  const out = [];
+  for (const p of list) {
+    const name = p && profName(p.name);
+    if (!name || out.some((q) => q.name === name) || !p.values || typeof p.values !== "object") continue;
+    const values = {};
+    for (const k of PROFILE_KEYS) if (Number.isFinite(p.values[k]) && p.values[k] >= 1 && p.values[k] <= 3000) values[k] = p.values[k];
+    if (Object.keys(values).length) out.push({ name, values });
+    if (out.length >= PROFILE_MAX) break;
+  }
+  return out;
+}
+function storeProfiles(list) {
+  try { localStorage.setItem(PROFILE_STORE, JSON.stringify({ v: 1, list })); return true; } catch (e) { msg("採寸を保存できませんでした（このブラウザでは残せません）。", true); return false; }
+}
+function profilePane(sel) {
+  const list = loadProfiles();
+  $("prof").innerHTML = `<option value="">— 採寸を選ぶ —</option>` + list.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join("");
+  const i = list.findIndex((p) => p.name === sel);
+  $("prof").value = i >= 0 ? String(i) : "";
+}
+function profileSave() {
+  if (!state.draftOk) { msg("製図できる値になってから保存してください。", true); return; }
+  const list = loadProfiles(), cur = list[+$("prof").value];
+  const name = profName($("profname").value) || (cur && cur.name);
+  if (!name) { msg("採寸を保存する名前を入れてください（例: 自分）。", true); $("profname").focus(); return; }
+  const vals = state.values[state.garment] || {}, add = {};
+  for (const k of profileKeysOf(G())) if (Number.isFinite(vals[k])) add[k] = vals[k];
+  const old = list.find((p) => p.name === name);
+  if (!old && list.length >= PROFILE_MAX) { msg(`採寸は ${PROFILE_MAX} 人分までです。使わないものを消してください。`, true); return; }
+  if (old) old.values = { ...old.values, ...add }; else list.push({ name, values: add });
+  if (!storeProfiles(list)) return;
+  $("profname").value = "";
+  profilePane(name);
+  msg(`採寸「${name}」を${old ? "更新" : "保存"}しました（${Object.keys(add).length} 項目。このブラウザに残ります）。`);
+}
+function profileApply() {
+  const p = loadProfiles()[+$("prof").value];
+  if ($("prof").value === "" || !p) { msg("当てる採寸を選んでください。", true); return; }
+  snapshot();
+  const skipped = [];
+  for (const g of state.meta.garments) {
+    const keys = profileKeysOf(g).filter((k) => k in p.values);
+    if (!keys.length) continue;
+    const base = {};
+    for (const f of g.fields) base[f.name] = f.default;
+    const next = { ...base, ...(state.values[g.id] || {}) };
+    for (const k of keys) next[k] = p.values[k];
+    if (g.id !== state.garment) {
+      const d = call({ op: "draft", garment: g.id, values: toSend(next, g) });
+      if (!d.ok) { skipped.push(g.ja || g.id); continue; }
+    }
+    state.values = { ...state.values, [g.id]: next };
+    state.size = { ...state.size, [g.id]: "custom" };
+  }
+  patternPane();
+  if (!redraft()) {
+    const reason = $("perr").textContent;
+    applyDoc(JSON.parse(state.undo.pop()));
+    profilePane(p.name);
+    msg(`採寸「${p.name}」は今のアイテムに当てられませんでした（${reason}）。`, true);
+    return;
+  }
+  markPane();
+  const lack = profileKeysOf(G()).filter((k) => !(k in p.values)).map((k) => (G().fields.find((f) => f.name === k) || {}).ja || k);
+  msg(`採寸「${p.name}」を当てました。${lack.length ? `この採寸にない項目（${lack.join("、")}）は今の値のままです。` : ""}${skipped.length ? `${skipped.join("、")}は製図できない値になるので当てませんでした。` : ""}元に戻すで戻せます。`);
+}
+function profileDelete() {
+  const list = loadProfiles(), i = +$("prof").value;
+  if ($("prof").value === "" || !list[i]) { msg("消す採寸を選んでください。", true); return; }
+  const [p] = list.splice(i, 1);
+  if (!storeProfiles(list)) return;
+  profilePane();
+  msg(`採寸「${p.name}」を消しました（元に戻すでは戻りません）。`);
 }
 
 // ---- 採寸のしかた（欄の名前 → 測り方。length はアイテムで分ける） ----
@@ -1667,6 +1752,11 @@ $("fopen").addEventListener("click", () => {
   panelState();
 });
 $("styles").innerHTML = STYLE_GROUPS.map(([label, re]) => `<span class="sg">${esc(label)}</span>` + STYLE_PRESETS.map((p, i) => re.test(p[1]) ? `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>` : "").join("")).join("");
+$("profapply").addEventListener("click", profileApply);
+$("profsave").addEventListener("click", profileSave);
+$("profdel").addEventListener("click", profileDelete);
+$("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
+profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE }; // 動作確認用
+window.__cad = { state, toScreen, specHtml, call, STYLE_PRESETS, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE }; // 動作確認用
 }

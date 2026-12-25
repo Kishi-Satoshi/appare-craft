@@ -176,6 +176,43 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await p.waitForTimeout(250); }
   check(await st(() => __cad.state.garment) === before && !(await p.textContent("#stylenow")), "元に戻すで完成形を選ぶ前に戻る");
 }
+// 採寸プロフィール
+{
+  const saved = await st(() => JSON.stringify(__cad.docOf()));
+  await p.evaluate(() => localStorage.setItem(__cad.PROFILE_STORE, "{broken"));
+  await p.reload(); await p.waitForTimeout(1500);
+  check(await p.evaluate(() => document.querySelectorAll("#prof option").length) === 1, "壊れた採寸の保存は無視する");
+  await p.selectOption("#garment", "tight"); await p.waitForTimeout(250);
+  await p.fill("#f-waist", "70"); await p.press("#f-waist", "Tab");
+  await p.fill("#f-hip", "96"); await p.press("#f-hip", "Tab"); await p.waitForTimeout(300);
+  await p.click("#profsave"); await p.waitForTimeout(150);
+  check((await p.textContent("#msg")).includes("名前を入れて"), "名前なしでは採寸を保存しない");
+  await p.fill("#profname", "テスト"); await p.click("#profsave"); await p.waitForTimeout(200);
+  check(await p.evaluate(() => [...document.querySelectorAll("#prof option")].some((o) => o.textContent === "テスト" && o.selected)), "採寸を保存すると一覧に出る");
+  await p.fill("#f-waist", "60"); await p.press("#f-waist", "Tab"); await p.waitForTimeout(250);
+  await p.click("#profapply"); await p.waitForTimeout(400);
+  check(await p.inputValue("#f-waist") === "70" && await p.inputValue("#size") === "custom", "採寸を当てる", await p.inputValue("#f-waist"));
+  await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
+  check(await p.inputValue("#f-waist") === "70" && await p.inputValue("#f-hip") === "96" && await p.inputValue("#size") === "custom", "ほかのアイテムにも採寸が入る");
+  await p.selectOption("#garment", "bodice"); await p.waitForTimeout(300);
+  await p.fill("#f-bust", "88"); await p.press("#f-bust", "Tab"); await p.waitForTimeout(300);
+  await p.click("#profsave"); await p.waitForTimeout(200);
+  check(await p.evaluate((k) => { const d = JSON.parse(localStorage.getItem(k)); const v = d.list[0].values; return v.bust === 880 && v.waist === 700 && v.hip === 960; }, await p.evaluate(() => __cad.PROFILE_STORE)), "同じ名前で保存すると項目を足す");
+  await p.reload(); await p.waitForTimeout(1500);
+  check(await p.evaluate(() => [...document.querySelectorAll("#prof option")].some((o) => o.textContent === "テスト")), "採寸は読み込み直しても残る");
+  check(!(await st(() => JSON.stringify(__cad.docOf()))).includes("テスト"), "作業ファイルに採寸の一覧は入らない");
+  // 製図できない採寸は当てずに元に戻す
+  await p.evaluate((k) => localStorage.setItem(k, JSON.stringify({ v: 1, list: [{ name: "テスト", values: { bust: 880 } }, { name: "むり", values: { waist: 2900, bust: 100 } }] })), await p.evaluate(() => __cad.PROFILE_STORE));
+  await p.reload(); await p.waitForTimeout(1500);
+  await p.selectOption("#garment", "bodice"); await p.waitForTimeout(300);
+  const bw = await p.inputValue("#f-waist");
+  await p.selectOption("#prof", "1"); await p.click("#profapply"); await p.waitForTimeout(400);
+  check((await p.textContent("#msg")).includes("当てられませんでした") && await p.inputValue("#f-waist") === bw, "製図できない採寸は元に戻す");
+  await p.selectOption("#prof", "1"); await p.click("#profdel"); await p.waitForTimeout(200);
+  check(await p.evaluate(() => document.querySelectorAll("#prof option").length) === 2, "採寸を消す");
+  await p.evaluate((d) => { localStorage.removeItem(__cad.PROFILE_STORE); __cad.applyDoc(JSON.parse(d)); }, saved); await p.waitForTimeout(400);
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+}
 // 袖なしの脇を上げる
 await p.keyboard.press("v");
 await p.selectOption("#garment", "bodice"); await p.waitForTimeout(200);
