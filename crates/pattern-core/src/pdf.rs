@@ -358,12 +358,25 @@ pub fn tiled_pdf_lettered(
     }
 
     let foot = |s: &mut String| lt.foot(s);
+    let boxes = lt.boxes();
     let mut first = page_map(paths, (x0, y0), cols, rows, &tiles, paper);
     foot(&mut first);
     let mut contents = vec![first];
     for &(c, r) in &tiles {
         let (tx, ty) = tile(c, r);
-        let mut s = tile_page(paths, (tx, ty), paper, &format!("{}-{}", c + 1, r + 1));
+        // 四角はタイルの間隔の内側（十字から 6 mm 離す。のりしろの線にも掛からない）
+        let spot = square_spot(
+            paths,
+            &boxes,
+            (tx + 3.0, ty + 3.0, tx + pw - 3.0, ty + ph - 3.0),
+        );
+        let mut s = tile_page(
+            paths,
+            (tx, ty),
+            paper,
+            &format!("{}-{}", c + 1, r + 1),
+            spot,
+        );
         if o > 0.0 {
             glue_lines(&mut s, paper, c, r, &tiles);
         }
@@ -395,8 +408,19 @@ pub fn single_pdf_lettered(
     lt: &Lettering,
 ) -> Result<(Vec<u8>, (f64, f64)), String> {
     let (x0, y0, x1, y1) = bounds(paths);
-    let w = (x1 - x0 + 2.0 * MARGIN).max(Paper::A4.w).ceil();
+    let mut w = (x1 - x0 + 2.0 * MARGIN).max(Paper::A4.w).ceil();
     let h = (y1 - y0 + 2.0 * MARGIN).max(Paper::A4.h).ceil();
+    // 四角は型紙の空いた角に。無ければ紙を右に広げて、型紙の右に置く
+    let boxes = lt.boxes();
+    let spot = square_spot(
+        paths,
+        &boxes,
+        (x0, y0, x0 + w - 2.0 * MARGIN, y0 + h - 2.0 * MARGIN),
+    )
+    .unwrap_or_else(|| {
+        w = w.max(x1 - x0 + SQ + 2.0 * SQ_PAD + 2.0 * MARGIN).ceil();
+        (x1 + SQ_PAD, y0 + SQ_PAD)
+    });
     if w > SINGLE_MAX || h > SINGLE_MAX {
         return Err(format!(
             "紙が {:.0} × {:.0} cm になり、PDF の上限（{:.0} cm）を越えます",
@@ -406,7 +430,7 @@ pub fn single_pdf_lettered(
         ));
     }
     let paper = Paper { w, h, overlap: 0.0 };
-    let mut s = tile_page(paths, (x0, y0), paper, "1-1");
+    let mut s = tile_page(paths, (x0, y0), paper, "1-1", Some(spot));
     put_texts(
         &mut s,
         lt,
@@ -568,7 +592,93 @@ pub(crate) fn stroke(
 }
 
 /// 型紙の 1 ページ。原点 (tx, ty) の範囲を、余白の内側に 1:1 で描く。
-fn tile_page(paths: &[Vec<(f64, f64)>], (tx, ty): (f64, f64), paper: Paper, name: &str) -> String {
+/// 試し刷りの四角の 1 辺と、まわりに空ける幅（mm）。
+const SQ: f64 = 100.0;
+const SQ_PAD: f64 = 3.0;
+
+impl Lettering {
+    /// 文字の占める矩形（型紙の座標、mm）。
+    fn boxes(&self) -> Vec<(f64, f64, f64, f64)> {
+        self.texts
+            .iter()
+            .map(|t| {
+                let (x, y) = t.at;
+                if let Some((_, m)) = self.img(t.img) {
+                    (
+                        x - m.w / 2.0,
+                        y - m.descent,
+                        x + m.w / 2.0,
+                        y - m.descent + m.h,
+                    )
+                } else {
+                    let w = pdf_text(&t.text).len() as f64 * 14.0 * 0.55 / PT;
+                    (x - w / 2.0, y - 1.5, x + w / 2.0, y + 14.0 / PT)
+                }
+            })
+            .collect()
+    }
+}
+
+/// 点がパーツの中らしいか: 上下左右の 4 方向へ伸ばした線が、どれも型紙の線に当たる（閉じていない線でも使える控えめな判定）。
+fn enclosed(paths: &[Vec<(f64, f64)>], (x, y): (f64, f64)) -> bool {
+    let far = 1e7;
+    [
+        (x - far, y, x, y),
+        (x, y, x + far, y),
+        (x, y - far, x, y),
+        (x, y, x, y + far),
+    ]
+    .iter()
+    .all(|&(xa, ya, xb, yb)| paths.iter().any(|p| touches(p, xa, ya, xb, yb)))
+}
+
+/// 試し刷りの四角を置ける左下の点（型紙の座標、mm）。範囲 `(xa, ya, xb, yb)` の 4 つの角を左下・右下・左上・右上の順に試し、
+/// 線にも文字にも掛からず、パーツの中でもない最初の所。どこも駄目なら None。
+fn square_spot(
+    paths: &[Vec<(f64, f64)>],
+    boxes: &[(f64, f64, f64, f64)],
+    (xa, ya, xb, yb): (f64, f64, f64, f64),
+) -> Option<(f64, f64)> {
+    let need = SQ + 2.0 * SQ_PAD;
+    if xb - xa < need || yb - ya < need {
+        return None;
+    }
+    let (l, r, b, t) = (xa + SQ_PAD, xb - SQ_PAD - SQ, ya + SQ_PAD, yb - SQ_PAD - SQ);
+    [(l, b), (r, b), (l, t), (r, t)]
+        .into_iter()
+        .find(|&(x, y)| {
+            let (bx0, by0, bx1, by1) = (x - SQ_PAD, y - SQ_PAD, x + SQ + SQ_PAD, y + SQ + SQ_PAD);
+            !paths.iter().any(|p| touches(p, bx0, by0, bx1, by1))
+                && !boxes
+                    .iter()
+                    .any(|&(a, c, e, f)| a < bx1 && e > bx0 && c < by1 && f > by0)
+                && ![
+                    (bx0, by0),
+                    (bx1, by0),
+                    (bx0, by1),
+                    (bx1, by1),
+                    (x + SQ / 2.0, y + SQ / 2.0),
+                ]
+                .iter()
+                .any(|&q| enclosed(paths, q))
+        })
+}
+
+/// 100 mm の確認用正方形を左下 (x, y)（pt）に。
+fn draw_square(s: &mut String, x: f64, y: f64) {
+    let side = SQ * PT;
+    let _ = writeln!(s, "0.5 w {x:.2} {y:.2} {side:.2} {side:.2} re S");
+    label(s, x + 3.0 * PT, y + 3.0 * PT, 9.0, "100 mm");
+}
+
+/// ページの型紙の線・十字・番号。`square` は試し刷りの四角の左下（型紙の座標、mm）。
+fn tile_page(
+    paths: &[Vec<(f64, f64)>],
+    (tx, ty): (f64, f64),
+    paper: Paper,
+    name: &str,
+    square: Option<(f64, f64)>,
+) -> String {
     let mut s = String::new();
     let (aw, ah) = paper.area();
     let (pw, ph) = paper.pitch();
@@ -593,10 +703,10 @@ fn tile_page(paths: &[Vec<(f64, f64)>], (tx, ty): (f64, f64), paper: Paper, name
         let _ = writeln!(s, "{:.2} {y:.2} m {:.2} {y:.2} l S", x - arm, x + arm);
         let _ = writeln!(s, "{x:.2} {:.2} m {x:.2} {:.2} l S", y - arm, y + arm);
     }
-    // 100 mm の確認用正方形
-    let (sx, sy, side) = (m + 5.0 * PT, m + 5.0 * PT, 100.0 * PT);
-    let _ = writeln!(s, "0.5 w {sx:.2} {sy:.2} {side:.2} {side:.2} re S");
-    label(&mut s, sx + 3.0 * PT, sy + 3.0 * PT, 9.0, "100 mm");
+    // 100 mm の確認用正方形（型紙の線に掛からない所があるときだけ）
+    if let Some((x, y)) = square {
+        draw_square(&mut s, (x - tx + MARGIN) * PT, (y - ty + MARGIN) * PT);
+    }
     // ページ番号と注意書き
     let top = (paper.h - 7.0) * PT;
     label(&mut s, m, top, 9.0, "Print at 100% / Actual size");
@@ -617,8 +727,17 @@ fn page_map(
     let (aw, ah) = paper.area();
     let (pw, ph) = paper.pitch();
     let (gw, gh) = ((cols - 1) as f64 * pw + aw, (rows - 1) as f64 * ph + ah);
-    let k = ((aw - 10.0) / gw).min((ah - 36.0) / gh);
-    let (ox, oy) = (MARGIN + 5.0, MARGIN + 5.0);
+    // 下に試し刷りの四角（実寸）を置く帯を空ける
+    let k = ((aw - 10.0) / gw).min((ah - 36.0 - SQ - 10.0) / gh);
+    let (ox, oy) = (MARGIN + 5.0, MARGIN + 5.0 + SQ + 10.0);
+    draw_square(&mut s, (MARGIN + 5.0) * PT, (MARGIN + 5.0) * PT);
+    label(
+        &mut s,
+        (MARGIN + 5.0 + SQ + 5.0) * PT,
+        (MARGIN + 8.0) * PT,
+        9.0,
+        "<- Test square (actual size): measure 100 mm before printing the rest.",
+    );
     let f = |(x, y): (f64, f64)| ((ox + (x - x0) * k) * PT, (oy + (y - y0) * k) * PT);
     s.push_str("0.3 w\n");
     stroke(&mut s, paths, f);

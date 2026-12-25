@@ -286,7 +286,8 @@ fn a3_pages_are_a3_and_fewer() {
     );
     // 範囲 277 × 400 mm: 262.5 → 1 列、660 → 2 行
     assert_eq!((t.cols, t.rows), (1, 2));
-    assert!(streams(&pdf)[1].contains(&format!("{PT_100} {PT_100} re")));
+    // 四角はページ配置図に必ず
+    assert!(streams(&pdf)[0].contains(&format!("{PT_100} {PT_100} re")));
 }
 
 #[test]
@@ -340,12 +341,18 @@ fn overlap_strip_alone_does_not_make_a_page() {
 fn single_page_fits_the_pattern() {
     let r = [rect(-10.0, -40.0, 600.0, 900.0)];
     let (pdf, (w, h)) = single_pdf(&r, &[], "note").unwrap();
-    assert_eq!((w, h), (620.0, 920.0));
+    // 型紙の中に四角を置ける角がないので、紙を右に 106 mm 広げて型紙の右に置く
+    assert_eq!((w, h), (726.0, 920.0));
+    assert!(streams(&pdf)[0].contains(&format!(
+        "{:.2} {:.2} {PT_100} {PT_100} re",
+        (600.0 + 3.0 + 10.0) * PT,
+        (3.0 + 10.0) * PT
+    )));
     let s = text(&pdf);
     assert_eq!(s.matches("/Type /Page ").count(), 1);
     assert!(s.contains(&format!(
         "/MediaBox [0 0 {:.2} {:.2}]",
-        620.0 * PT,
+        726.0 * PT,
         920.0 * PT
     )));
     let page = &streams(&pdf)[0];
@@ -468,4 +475,67 @@ fn img_valid_checks_size() {
         .valid()
     );
     assert!(!Img { w: f64::NAN, ..ok }.valid());
+}
+
+/// 四角（"… re S" の 100 mm の行）の位置（pt）。
+fn squares(page: &str) -> Vec<(f64, f64)> {
+    page.lines()
+        .filter(|l| l.ends_with(" re S") && l.contains(&format!("{PT_100} {PT_100} re")))
+        .map(|l| {
+            let n: Vec<f64> = l
+                .split_whitespace()
+                .filter_map(|w| w.parse().ok())
+                .collect();
+            (n[1], n[2])
+        })
+        .collect()
+}
+
+#[test]
+fn test_square_avoids_pattern_lines() {
+    // 大きな L 字と小さな四角: 四角はどれも線に掛からず、パーツ（L 字）の中にもない
+    let l = vec![
+        (0.0, 0.0),
+        (500.0, 0.0),
+        (500.0, 120.0),
+        (120.0, 120.0),
+        (120.0, 600.0),
+        (0.0, 600.0),
+        (0.0, 0.0),
+    ];
+    let small = rect(300.0, 400.0, 60.0, 40.0);
+    let paths = [l.clone(), small.clone()];
+    let (pdf, t) = tiled_pdf_paper(&paths, &[((60.0, 300.0), "FRONT".into())], "", Paper::A4);
+    let pages = streams(&pdf);
+    assert_eq!(squares(&pages[0]).len(), 1, "page map always has one");
+    let (pw, ph) = Paper::A4.pitch();
+    let mut placed = 0;
+    for (i, page) in pages.iter().enumerate().skip(1) {
+        let (c, r) = ((i - 1) % t.cols, (i - 1) / t.cols);
+        for (x, y) in squares(page) {
+            placed += 1;
+            let (gx, gy) = (
+                x / PT - MARGIN + c as f64 * pw,
+                y / PT - MARGIN + r as f64 * ph,
+            );
+            assert!(
+                !paths
+                    .iter()
+                    .any(|p| touches(p, gx, gy, gx + 100.0, gy + 100.0)),
+                "page {i}: {gx} {gy}"
+            );
+            assert!(
+                !enclosed(&paths, (gx + 50.0, gy + 50.0)),
+                "inside a piece on page {i}"
+            );
+        }
+    }
+    assert!(placed >= 1);
+    // 線で埋まったページには描かない
+    let full: Vec<Vec<(f64, f64)>> = (0..=110)
+        .map(|k| vec![(0.0, k as f64 * 5.0), (380.0, k as f64 * 5.0)])
+        .collect();
+    let (pdf, _) = tiled_pdf(&full);
+    assert!(streams(&pdf).iter().skip(1).all(|p| squares(p).is_empty()));
+    assert_eq!(squares(&streams(&pdf)[0]).len(), 1);
 }
