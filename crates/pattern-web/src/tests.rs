@@ -125,6 +125,39 @@ fn pdf_has_pages() {
 }
 
 #[test]
+fn pdf_paper_options() {
+    let r = render_of(&draft_ok("pants"));
+    let n = |paper: &str, overlap: f64| {
+        let p = call_json(
+            json!({"op": "pdf", "parts": r["parts"], "paper": paper, "overlap": overlap}),
+        );
+        assert_eq!(p["ok"], true, "{p}");
+        p
+    };
+    let a4 = n("a4", 0.0)["pages"].as_u64().unwrap();
+    let a4o = n("a4", 10.0)["pages"].as_u64().unwrap();
+    let a3 = n("a3", 0.0)["pages"].as_u64().unwrap();
+    assert!(a4o >= a4 && a3 < a4, "{a4} {a4o} {a3}");
+    let s = n("single", 0.0);
+    assert_eq!(s["pages"], 1);
+    assert!(
+        s["width"].as_f64().unwrap() >= 210.0 && s["height"].as_f64().unwrap() > 950.0,
+        "{s}"
+    );
+    for bad in [
+        json!({"paper": "b5"}),
+        json!({"overlap": 25.0}),
+        json!({"overlap": -1.0}),
+    ] {
+        let mut q = json!({"op": "pdf", "parts": r["parts"]});
+        for (k, v) in bad.as_object().unwrap() {
+            q[k] = v.clone();
+        }
+        assert_eq!(call_json(q)["ok"], false);
+    }
+}
+
+#[test]
 fn marker_lays_out() {
     for id in ALL {
         let r = render_of(&draft_ok(id));

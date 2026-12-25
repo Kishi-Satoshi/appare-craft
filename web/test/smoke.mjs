@@ -176,6 +176,23 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await p.waitForTimeout(250); }
   check(await st(() => __cad.state.garment) === before && !(await p.textContent("#stylenow")), "元に戻すで完成形を選ぶ前に戻る");
 }
+// 印刷の紙
+{
+  const media = async (v) => {
+    await p.selectOption("#paper", v);
+    const [d] = await Promise.all([p.waitForEvent("download", { timeout: 8000 }), p.click("#pdf")]);
+    const f = await d.path(); const t = (await import("node:fs")).readFileSync(f, "latin1");
+    return { name: d.suggestedFilename(), box: (t.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/) || []).slice(1).map(Number), pages: (t.match(/\/Type \/Page /g) || []).length, glue: t.includes("glue"), m: await p.textContent("#msg") };
+  };
+  const a4 = await media("a4"), a3 = await media("a3"), a4o = await media("a4o"), big = await media("single");
+  check(Math.round(a4.box[0]) === 595 && Math.round(a3.box[0]) === 842 && a3.pages < a4.pages, "A3 の PDF", `${a4.pages} ${a3.pages} ${a3.box}`);
+  check(a4o.glue && a4o.pages >= a4.pages && a4o.name.endsWith("-a4-glue.pdf"), "のりしろ付きの PDF", `${a4o.pages} ${a4o.name}`);
+  check(big.pages === 1 && big.box[1] > 842 && big.name.endsWith("-large.pdf") && big.m.includes("大判 1 枚"), "大判 1 枚の PDF", `${big.pages} ${big.box} ${big.m}`);
+  await p.reload(); await p.waitForTimeout(1500);
+  check(await p.inputValue("#paper") === "single", "紙の選択は残る");
+  await p.selectOption("#paper", "a4");
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+}
 // 採寸プロフィール
 {
   const saved = await st(() => JSON.stringify(__cad.docOf()));

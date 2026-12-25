@@ -1,4 +1,4 @@
-//! A4 分割の実寸 PDF と、その元になる DXF の読み取り。
+//! A4・A3 分割（のりしろ付きも）と大判 1 枚の実寸 PDF と、その元になる DXF の読み取り。
 //!
 //! 線はすべて `sketch.export_dxf` の既定の出力（`LINE` と `ARC`）から読む。ラベルも字形の輪郭線として
 //! 来るので、PDF にそのまま載る。PDF 自身が書く注記だけが標準フォント Helvetica の英数字。
@@ -8,13 +8,8 @@ use std::fmt::Write as _;
 
 /// 1 mm を pt に。
 const PT: f64 = 72.0 / 25.4;
-/// A4 縦（mm）。
-const PAGE_W: f64 = 210.0;
-const PAGE_H: f64 = 297.0;
-/// 余白（mm）と、1 ページに載る範囲。
+/// 余白（mm）。
 const MARGIN: f64 = 10.0;
-const AREA_W: f64 = PAGE_W - 2.0 * MARGIN;
-const AREA_H: f64 = PAGE_H - 2.0 * MARGIN;
 
 /// 分割の結果。`pages` はページ配置図を含む全ページ数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +161,44 @@ fn join(pieces: Vec<Vec<(f64, f64)>>) -> Vec<DxfPath> {
     out
 }
 
+/// 紙の大きさ（mm）と、隣のページと重ねる幅（のりしろ、mm）。余白は `MARGIN`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paper {
+    pub w: f64,
+    pub h: f64,
+    pub overlap: f64,
+}
+
+impl Paper {
+    /// A4 縦、のりしろなし。
+    pub const A4: Paper = Paper {
+        w: 210.0,
+        h: 297.0,
+        overlap: 0.0,
+    };
+    /// A3 縦、のりしろなし。
+    pub const A3: Paper = Paper {
+        w: 297.0,
+        h: 420.0,
+        overlap: 0.0,
+    };
+    /// 余白の内側（線を描く範囲）の幅と高さ。
+    fn area(&self) -> (f64, f64) {
+        (self.w - 2.0 * MARGIN, self.h - 2.0 * MARGIN)
+    }
+    /// タイルの間隔（範囲 − のりしろ）。
+    fn pitch(&self) -> (f64, f64) {
+        let (aw, ah) = self.area();
+        (aw - self.overlap, ah - self.overlap)
+    }
+    fn media(&self) -> String {
+        format!("{:.2} {:.2}", self.w * PT, self.h * PT)
+    }
+}
+
+/// 大判 1 枚の紙の上限（mm）。PDF のページは 200 インチまで。
+pub const SINGLE_MAX: f64 = 5000.0;
+
 /// 折れ線（mm）を A4 縦に分割した実寸の PDF。1 ページ目はページ配置図。
 pub fn tiled_pdf(paths: &[Vec<(f64, f64)>]) -> (Vec<u8>, Tiling) {
     tiled_pdf_with(paths, &[], "")
@@ -177,26 +210,48 @@ pub fn tiled_pdf_with(
     texts: &[((f64, f64), String)],
     note: &str,
 ) -> (Vec<u8>, Tiling) {
-    let all = paths.iter().flatten();
+    tiled_pdf_paper(paths, texts, note, Paper::A4)
+}
+
+fn bounds(paths: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for &(x, y) in all {
+    for &(x, y) in paths.iter().flatten() {
         (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
     }
     if x0 > x1 {
-        (x0, y0, x1, y1) = (0.0, 0.0, 0.0, 0.0);
+        (0.0, 0.0, 0.0, 0.0)
+    } else {
+        (x0, y0, x1, y1)
     }
-    let cols = (((x1 - x0) / AREA_W).ceil() as usize).max(1);
-    let rows = (((y1 - y0) / AREA_H).ceil() as usize).max(1);
-    let tile = |c: usize, r: usize| (x0 + c as f64 * AREA_W, y0 + r as f64 * AREA_H);
+}
+
+/// 紙 `paper` に分割した実寸の PDF。のりしろがあると、隣のページと `overlap` だけ重ねて分ける。
+pub fn tiled_pdf_paper(
+    paths: &[Vec<(f64, f64)>],
+    texts: &[((f64, f64), String)],
+    note: &str,
+    paper: Paper,
+) -> (Vec<u8>, Tiling) {
+    let (x0, y0, x1, y1) = bounds(paths);
+    let (aw, ah) = paper.area();
+    let (pw, ph) = paper.pitch();
+    let o = paper.overlap;
+    let cols = ((((x1 - x0) - o) / pw).ceil() as usize).max(1);
+    let rows = ((((y1 - y0) - o) / ph).ceil() as usize).max(1);
+    let tile = |c: usize, r: usize| (x0 + c as f64 * pw, y0 + r as f64 * ph);
+    // そのタイルが受け持つ範囲（重なりは前のタイルのもの。最後の列・行は範囲いっぱい）
+    let owned = |c: usize, r: usize| {
+        let (tx, ty) = tile(c, r);
+        let w = if c + 1 == cols { aw } else { pw };
+        let h = if r + 1 == rows { ah } else { ph };
+        (tx, ty, tx + w, ty + h)
+    };
 
     let mut tiles = Vec::new();
     for r in 0..rows {
         for c in 0..cols {
-            let (tx, ty) = tile(c, r);
-            let hit = paths
-                .iter()
-                .any(|p| touches(p, tx, ty, tx + AREA_W, ty + AREA_H));
-            if hit || paths.is_empty() {
+            let (xa, ya, xb, yb) = owned(c, r);
+            if paths.is_empty() || paths.iter().any(|p| touches(p, xa, ya, xb, yb)) {
                 tiles.push((c, r));
             }
         }
@@ -207,30 +262,111 @@ pub fn tiled_pdf_with(
             label(s, MARGIN * PT, 4.0 * PT, 8.0, &pdf_text(note));
         }
     };
-    let mut first = page_map(paths, (x0, y0), cols, rows, &tiles);
+    let mut first = page_map(paths, (x0, y0), cols, rows, &tiles, paper);
     foot(&mut first);
     let mut contents = vec![first];
     for &(c, r) in &tiles {
         let (tx, ty) = tile(c, r);
-        let mut s = tile_page(paths, (tx, ty), c, r);
-        for ((x, y), t) in texts {
-            if *x >= tx && *x < tx + AREA_W && *y >= ty && *y < ty + AREA_H {
-                let t = pdf_text(t);
-                let w = t.len() as f64 * 14.0 * 0.55;
-                label(
-                    &mut s,
-                    (x - tx + MARGIN) * PT - w / 2.0,
-                    (y - ty + MARGIN) * PT,
-                    14.0,
-                    &t,
-                );
-            }
+        let mut s = tile_page(paths, (tx, ty), paper, &format!("{}-{}", c + 1, r + 1));
+        if o > 0.0 {
+            glue_lines(&mut s, paper, c, r, &tiles);
         }
+        let (xa, ya, xb, yb) = owned(c, r);
+        put_texts(&mut s, texts, (tx, ty), (xa, ya, xb, yb));
         foot(&mut s);
         contents.push(s);
     }
     let pages = contents.len();
-    (write_pdf(&contents), Tiling { pages, cols, rows })
+    (
+        write_pdf_sized(&contents, &paper.media()),
+        Tiling { pages, cols, rows },
+    )
+}
+
+/// 大判 1 枚の実寸 PDF（コピー店・プロッター向け）。紙は型紙全体 + 余白（A4 より小さくはしない）。
+/// 戻り値は PDF と紙の幅・高さ（mm）。紙が `SINGLE_MAX` を越えるときは Err。
+pub fn single_pdf(
+    paths: &[Vec<(f64, f64)>],
+    texts: &[((f64, f64), String)],
+    note: &str,
+) -> Result<(Vec<u8>, (f64, f64)), String> {
+    let (x0, y0, x1, y1) = bounds(paths);
+    let w = (x1 - x0 + 2.0 * MARGIN).max(Paper::A4.w).ceil();
+    let h = (y1 - y0 + 2.0 * MARGIN).max(Paper::A4.h).ceil();
+    if w > SINGLE_MAX || h > SINGLE_MAX {
+        return Err(format!(
+            "紙が {:.0} × {:.0} cm になり、PDF の上限（{:.0} cm）を越えます",
+            w / 10.0,
+            h / 10.0,
+            SINGLE_MAX / 10.0
+        ));
+    }
+    let paper = Paper { w, h, overlap: 0.0 };
+    let mut s = tile_page(paths, (x0, y0), paper, "1-1");
+    put_texts(
+        &mut s,
+        texts,
+        (x0, y0),
+        (f64::MIN, f64::MIN, f64::MAX, f64::MAX),
+    );
+    if !note.is_empty() {
+        label(&mut s, MARGIN * PT, 4.0 * PT, 8.0, &pdf_text(note));
+    }
+    Ok((write_pdf_sized(&[s], &paper.media()), (w, h)))
+}
+
+/// 受け持つ範囲にある文字を、そのページに 1 回だけ置く。
+fn put_texts(
+    s: &mut String,
+    texts: &[((f64, f64), String)],
+    (tx, ty): (f64, f64),
+    (xa, ya, xb, yb): (f64, f64, f64, f64),
+) {
+    for ((x, y), t) in texts {
+        if *x >= xa && *x < xb && *y >= ya && *y < yb {
+            let t = pdf_text(t);
+            let w = t.len() as f64 * 14.0 * 0.55;
+            label(
+                s,
+                (x - tx + MARGIN) * PT - w / 2.0,
+                (y - ty + MARGIN) * PT,
+                14.0,
+                &t,
+            );
+        }
+    }
+}
+
+/// のりしろの線: 右隣と上隣のページがあるとき、そのページの描く範囲の端が来る所（範囲の端から
+/// `overlap` 内側）に破線と「glue c-r」。隣のページの左と下の余白を切り落とし、端をこの線に合わせて貼る。
+fn glue_lines(s: &mut String, paper: Paper, c: usize, r: usize, tiles: &[(usize, usize)]) {
+    let (aw, ah) = paper.area();
+    let (pw, ph) = paper.pitch();
+    let m = MARGIN * PT;
+    s.push_str("q 0.4 w [3 2] 0 d\n");
+    if tiles.contains(&(c + 1, r)) {
+        let x = (MARGIN + pw) * PT;
+        let _ = writeln!(s, "{x:.2} {m:.2} m {x:.2} {:.2} l S", m + ah * PT);
+        label(
+            s,
+            x + 2.0,
+            m + ah * PT / 2.0,
+            7.0,
+            &format!("glue {}-{}", c + 2, r + 1),
+        );
+    }
+    if tiles.contains(&(c, r + 1)) {
+        let y = (MARGIN + ph) * PT;
+        let _ = writeln!(s, "{m:.2} {y:.2} m {:.2} {y:.2} l S", m + aw * PT);
+        label(
+            s,
+            m + aw * PT / 2.0,
+            y + 2.0,
+            7.0,
+            &format!("glue {}-{}", c + 1, r + 2),
+        );
+    }
+    s.push_str("Q\n");
 }
 
 /// 線分のどれかが矩形に掛かるか（Liang–Barsky の切り取り）。
@@ -315,25 +451,28 @@ pub(crate) fn stroke(
 }
 
 /// 型紙の 1 ページ。原点 (tx, ty) の範囲を、余白の内側に 1:1 で描く。
-fn tile_page(paths: &[Vec<(f64, f64)>], (tx, ty): (f64, f64), c: usize, r: usize) -> String {
+fn tile_page(paths: &[Vec<(f64, f64)>], (tx, ty): (f64, f64), paper: Paper, name: &str) -> String {
     let mut s = String::new();
-    let (m, w, h) = (MARGIN * PT, AREA_W * PT, AREA_H * PT);
+    let (aw, ah) = paper.area();
+    let (pw, ph) = paper.pitch();
+    let (m, w, h) = (MARGIN * PT, aw * PT, ah * PT);
     // 型紙の線（余白の内側だけ）
     let _ = writeln!(s, "q {m:.2} {m:.2} {w:.2} {h:.2} re W n 0.6 w");
     // このページに掛かる線だけを描く（全ページに全部の線を書くと PDF が何倍にもなる）
     let here: Vec<Vec<(f64, f64)>> = paths
         .iter()
-        .filter(|p| touches(p, tx, ty, tx + AREA_W, ty + AREA_H))
+        .filter(|p| touches(p, tx, ty, tx + aw, ty + ah))
         .cloned()
         .collect();
     stroke(&mut s, &here, |(x, y)| {
         ((x - tx + MARGIN) * PT, (y - ty + MARGIN) * PT)
     });
     s.push_str("Q\n");
-    // 四隅の貼り合わせ用十字マーク（長さ 10 mm）
+    // 貼り合わせ用十字マーク（長さ 10 mm）。タイルの間隔の四隅なので、のりしろがあっても隣のページの十字と重なる
     let arm = 5.0 * PT;
     s.push_str("0.3 w\n");
-    for (x, y) in [(m, m), (m + w, m), (m, m + h), (m + w, m + h)] {
+    let (cw, ch) = (pw * PT, ph * PT);
+    for (x, y) in [(m, m), (m + cw, m), (m, m + ch), (m + cw, m + ch)] {
         let _ = writeln!(s, "{:.2} {y:.2} m {:.2} {y:.2} l S", x - arm, x + arm);
         let _ = writeln!(s, "{x:.2} {:.2} m {x:.2} {:.2} l S", y - arm, y + arm);
     }
@@ -342,20 +481,9 @@ fn tile_page(paths: &[Vec<(f64, f64)>], (tx, ty): (f64, f64), c: usize, r: usize
     let _ = writeln!(s, "0.5 w {sx:.2} {sy:.2} {side:.2} {side:.2} re S");
     label(&mut s, sx + 3.0 * PT, sy + 3.0 * PT, 9.0, "100 mm");
     // ページ番号と注意書き
-    label(
-        &mut s,
-        m,
-        (PAGE_H - 7.0) * PT,
-        9.0,
-        "Print at 100% / Actual size",
-    );
-    label(
-        &mut s,
-        (PAGE_W - MARGIN - 15.0) * PT,
-        (PAGE_H - 7.0) * PT,
-        12.0,
-        &format!("{}-{}", c + 1, r + 1),
-    );
+    let top = (paper.h - 7.0) * PT;
+    label(&mut s, m, top, 9.0, "Print at 100% / Actual size");
+    label(&mut s, (paper.w - MARGIN - 15.0) * PT, top, 12.0, name);
     s
 }
 
@@ -366,22 +494,25 @@ fn page_map(
     cols: usize,
     rows: usize,
     tiles: &[(usize, usize)],
+    paper: Paper,
 ) -> String {
     let mut s = String::new();
-    let (gw, gh) = (cols as f64 * AREA_W, rows as f64 * AREA_H);
-    let k = ((AREA_W - 10.0) / gw).min((AREA_H - 30.0) / gh);
+    let (aw, ah) = paper.area();
+    let (pw, ph) = paper.pitch();
+    let (gw, gh) = ((cols - 1) as f64 * pw + aw, (rows - 1) as f64 * ph + ah);
+    let k = ((aw - 10.0) / gw).min((ah - 36.0) / gh);
     let (ox, oy) = (MARGIN + 5.0, MARGIN + 5.0);
     let f = |(x, y): (f64, f64)| ((ox + (x - x0) * k) * PT, (oy + (y - y0) * k) * PT);
     s.push_str("0.3 w\n");
     stroke(&mut s, paths, f);
     s.push_str("0.8 w\n");
     for &(c, r) in tiles {
-        let (a, b) = f((x0 + c as f64 * AREA_W, y0 + r as f64 * AREA_H));
+        let (a, b) = f((x0 + c as f64 * pw, y0 + r as f64 * ph));
         let _ = writeln!(
             s,
             "{a:.2} {b:.2} {:.2} {:.2} re S",
-            AREA_W * k * PT,
-            AREA_H * k * PT
+            aw * k * PT,
+            ah * k * PT
         );
         label(
             &mut s,
@@ -391,23 +522,30 @@ fn page_map(
             &format!("{}-{}", c + 1, r + 1),
         );
     }
-    label(&mut s, MARGIN * PT, (PAGE_H - 12.0) * PT, 14.0, "Page map");
+    label(&mut s, MARGIN * PT, (paper.h - 12.0) * PT, 14.0, "Page map");
     let n = tiles.len();
     label(
         &mut s,
         MARGIN * PT,
-        (PAGE_H - 18.0) * PT,
+        (paper.h - 18.0) * PT,
         9.0,
         &format!(
             "{n} pages after this one. Print at 100% / Actual size, then tape them by column-row."
         ),
     );
+    if paper.overlap > 0.0 {
+        label(
+            &mut s,
+            MARGIN * PT,
+            (paper.h - 23.0) * PT,
+            9.0,
+            &format!(
+                "Overlap {:.0} mm: trim the left and bottom margins, lay the edge on the dashed glue line.",
+                paper.overlap
+            ),
+        );
+    }
     s
-}
-
-/// ページの内容を並べた PDF 1.4（A4 縦）。
-fn write_pdf(contents: &[String]) -> Vec<u8> {
-    write_pdf_sized(contents, "595.28 841.89")
 }
 
 /// ページの内容を並べた PDF 1.4。`media` は MediaBox の幅と高さ（pt）。

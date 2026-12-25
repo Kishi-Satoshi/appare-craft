@@ -1477,14 +1477,28 @@ async function save(filename, data, what) {
     if (e && e.code === "declined") msg("保存を取りやめました。"); else msg(`保存できませんでした（${(e && (e.code || e.message)) || "不明なエラー"}）。`, true);
   }
 }
+// 印刷の紙（このブラウザに残す。作業ファイルには入れない）
+const PAPERS = { a4: ["a4", 0, ""], a4o: ["a4", 10, "-a4-glue"], a3: ["a3", 0, "-a3"], a3o: ["a3", 10, "-a3-glue"], single: ["single", 0, "-large"] };
+const PAPER_STORE = "appare-craft-web/paper/v1";
+function paperOpts() { const [paper, overlap] = PAPERS[$("paper").value] || PAPERS.a4; return { paper, overlap }; }
+const paperSuffix = () => (PAPERS[$("paper").value] || PAPERS.a4)[2];
+function pdfDone(r, what) {
+  if (r.width) {
+    const big = Math.min(r.width, r.height) > 914 ? "幅 91.4 cm のロールにも入らないので、コピー店に相談してください。" : Math.min(r.width, r.height) <= 610 ? "幅 61 cm のロールに入ります。" : "幅 91.4 cm のロールに入ります。";
+    return `${what}（大判 1 枚、${(r.width / 10).toFixed(1)} × ${(r.height / 10).toFixed(1)} cm。${big}）`;
+  }
+  return `${what}（${r.pages} ページ）`;
+}
+try { const v = localStorage.getItem(PAPER_STORE); if (v && PAPERS[v]) $("paper").value = v; } catch (e) { /* 読めなければ A4 */ }
+$("paper").addEventListener("change", () => { try { localStorage.setItem(PAPER_STORE, $("paper").value); } catch (e) { /* 残せなくても使える */ } });
 $("pdf").addEventListener("click", () => {
   if (!state.geo) return;
   const ed = state.geo.parts.some((r) => r.edited);
   const g = G();
   const note = `SAMPLE - provisional formulas, not checked by a pattern maker. ${g.id} size ${$("size").value}${ed ? " (edited)" : ""}`;
-  const r = call({ op: "pdf", parts: partsForOps(), note, counts: true });
+  const r = call({ op: "pdf", parts: partsForOps(), note, counts: true, ...paperOpts() });
   if (!r.ok) { msg(r.reason, true); return; }
-  save(baseName() + ".pdf", fromB64(r.pdf), `PDF（${r.pages} ページ）`);
+  save(baseName() + paperSuffix() + ".pdf", fromB64(r.pdf), pdfDone(r, "PDF"));
 });
 $("dxfsave").addEventListener("click", () => {
   if (!state.geo) return;
@@ -1698,9 +1712,9 @@ function nestPdf() {
         labels: [{ at: [lb.at[0] + dx, lb.at[1] + dy - 14 * gi], en: `${lb.en} ${gs.size}` }] });
     }
   });
-  const r = call({ op: "pdf", parts, note: `SAMPLE - provisional grading (size-table items only). ${state.garment} sizes ${state.grades.map((g) => g.size).join("/")}` });
+  const r = call({ op: "pdf", parts, note: `SAMPLE - provisional grading (size-table items only). ${state.garment} sizes ${state.grades.map((g) => g.size).join("/")}`, ...paperOpts() });
   if (!r.ok) { msg(r.reason, true); return; }
-  save(`${state.garment}-nest.pdf`, fromB64(r.pdf), `ネスト図の PDF（${r.pages} ページ）`);
+  save(`${state.garment}-nest${paperSuffix()}.pdf`, fromB64(r.pdf), pdfDone(r, "ネスト図の PDF"));
 }
 function setGrade(on) {
   state.grade = on;
