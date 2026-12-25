@@ -2397,3 +2397,83 @@ fn web_sizes_draft_everywhere() {
         assert_eq!((row.1, row.2, row.3), (*w, *h, b));
     }
 }
+
+#[test]
+fn aline_wrap_skirt() {
+    let piece = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let xs = |p: &Value, role: &str| -> Vec<f64> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == role)
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v[0].as_f64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let r = call_json(
+        json!({"op": "draft", "garment": "aline", "values": {"wrap_overlap": 150.0, "pocket_width": 120.0}}),
+    );
+    assert!(r["error"].is_null(), "{}", r["error"]);
+    let f = piece(&r, "FrontSkirt").unwrap();
+    let min = xs(&f, "Stitch").into_iter().fold(f64::MAX, f64::min);
+    assert!((min + 150.0).abs() < 1e-6);
+    // ポケットの印は前中心より内側
+    let marks_min = f["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["role"] == "Notch")
+        .flat_map(|q| {
+            q["pts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v[0].as_f64().unwrap())
+                .collect::<Vec<_>>()
+        })
+        .fold(f64::MAX, f64::min);
+    assert!(marks_min >= -0.01, "{marks_min}");
+    let (wf, wb) = (
+        r["fit"]["waist_seam_front"].as_f64().unwrap(),
+        r["fit"]["waist_seam_back"].as_f64().unwrap(),
+    );
+    let belt = piece(&r, "Waistband").unwrap();
+    let bx = xs(&belt, "Stitch");
+    let len =
+        bx.iter().cloned().fold(f64::MIN, f64::max) - bx.iter().cloned().fold(f64::MAX, f64::min);
+    assert!((len - (2.0 * (wf + wb) + 300.0)).abs() < 0.01, "{len}");
+    assert!(piece(&r, "Tie").is_some());
+    // 後ろ中心のあき止まりの合印がない（ファスナーなし）
+    let base = call_json(json!({"op": "draft", "garment": "aline", "values": {}}));
+    let notches = |r: &Value| {
+        piece(r, "BackSkirt").unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    assert_eq!(notches(&r), notches(&base) - 1);
+    for v in [
+        json!({"wrap_overlap": 50.0}),
+        json!({"wrap_overlap": 150.0, "yoke_depth": 60.0}),
+        json!({"wrap_overlap": 150.0, "lining": 1.0}),
+    ] {
+        let e = call_json(json!({"op": "draft", "garment": "aline", "values": v}));
+        assert_eq!(e["field"], "wrap_overlap", "{v}");
+    }
+}

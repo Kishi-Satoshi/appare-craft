@@ -127,6 +127,7 @@ fn pocket_spots(
     centers: &[f64],
     crotch: bool,
     (chord_drop, drop): (f64, f64),
+    wrap: bool,
 ) -> Option<Vec<P>> {
     let poly = geom::contour(front, Role::Stitch, geom::PER);
     let top = poly.iter().map(|q| q.1).fold(f64::MIN, f64::max);
@@ -143,6 +144,8 @@ fn pocket_spots(
         .map_or(f64::MIN, |q| q.1);
     // 弦はウエスト（ヨークがあればヨーク線）から drop 下の高さで取る
     let (l, r) = chord(&poly, top - chord_drop)?;
+    // 巻きスカートの重なりは前中心（x = 0）より外なので、付け位置の幅は前中心から測る
+    let l = if wrap { l.max(0.0) } else { l };
     let mut out = Vec::new();
     for &f in centers {
         let cx = l + f * (r - l);
@@ -210,7 +213,11 @@ fn add_pockets(
             read_into(values, [("yoke_depth", &mut yd)]);
         }
         let drop = (120.0 - yd).max(30.0);
-        match pocket_spots(front, w, h, centers, id == "pants", (drop, drop)) {
+        let mut ov = 0.0;
+        if id == "aline" {
+            read_into(values, [("wrap_overlap", &mut ov)]);
+        }
+        match pocket_spots(front, w, h, centers, id == "pants", (drop, drop), ov != 0.0) {
             Some(spots) => {
                 for (x, y) in spots {
                     front.paths.extend(placement_marks(x, y, w, h));
@@ -292,6 +299,119 @@ fn flare_pocket_marks(
             });
         }
     }
+}
+
+/// 巻きスカートの重なりの範囲（mm）。
+const WRAP_MIN: f64 = 100.0;
+const WRAP_MAX: f64 = 200.0;
+
+/// A ラインを巻きスカートにする: 前の前中心を外へ `ov` だけまっすぐ出し（左右 2 枚）、ベルトを前の端から端まで
+/// （2 ×（前 + 後ろ）+ 2·ov）に作り直し、ひも 2 本を足す。`f`・`b` は半身のウエストの縫い目。
+fn wrap_skirt(
+    values: &Value,
+    ps: &mut Vec<Piece>,
+    ov: f64,
+    f: f64,
+    b: f64,
+    belt_h: f64,
+) -> Result<(), (String, String)> {
+    let max = WRAP_MAX.min((f / 10.0).floor() * 10.0);
+    if !ov.is_finite() || ov < WRAP_MIN || ov > max {
+        return Err(fail(
+            "wrap_overlap",
+            format!(
+                "前の重なりは 0（なし）か {:.0}〜{:.0} cm（前のウエストの幅まで）にしてください",
+                WRAP_MIN / 10.0,
+                max / 10.0
+            ),
+        ));
+    }
+    for (k, ja) in [
+        ("yoke_depth", "ヨーク"),
+        ("lining", "裏地"),
+        ("seam_pocket", "脇ポケット（縫い目）"),
+    ] {
+        let mut v = 0.0;
+        read_into(values, [(k, &mut v)]);
+        if v != 0.0 {
+            return Err(fail(
+                "wrap_overlap",
+                format!("巻きスカートと{ja}は今は一緒に使えません"),
+            ));
+        }
+    }
+    let pt = |x: f64, y: f64| Pt {
+        x: Expr::mm(x),
+        y: Expr::mm(y),
+    };
+    let notch = |a: (f64, f64), b: (f64, f64)| Path {
+        role: Role::Notch,
+        curve: Curve::Polyline {
+            pts: vec![pt(a.0, a.1), pt(b.0, b.1)],
+            closed: false,
+        },
+    };
+    let front = ps
+        .iter_mut()
+        .find(|p| p.name == "FrontSkirt")
+        .ok_or_else(|| fail("", "前スカートがありません"))?;
+    // 前中心の線（出来上がり線・縫い代の元線とも最後の線、x = 0 の縦線）を、重なりの分だけ外へ出した 3 辺に置き換える
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let Some(q) = front.paths.iter_mut().filter(|q| q.role == role).last() else {
+            continue;
+        };
+        let c = geom::control_points(q);
+        let (top, hem) = (c[0].1.max(c[c.len() - 1].1), c[0].1.min(c[c.len() - 1].1));
+        q.curve = Curve::Polyline {
+            pts: vec![pt(0.0, top), pt(-ov, top), pt(-ov, hem), pt(0.0, hem)],
+            closed: false,
+        };
+        if role == Role::Stitch {
+            // 前中心の合印（ウエストと裾）
+            front.paths.push(notch((0.0, top - 0.1), (0.0, top - 5.1)));
+            front.paths.push(notch((0.0, hem + 0.1), (0.0, hem + 5.1)));
+        }
+    }
+    for l in &mut front.labels {
+        l.text_ja = format!(
+            "前スカート（左右 2 枚、前中心から {:.0} cm 重ねる）",
+            ov / 10.0
+        );
+    }
+    // ベルト: 左端から ov で前中心、前、脇、後ろ中心、脇、前中心、右端まで ov
+    let Some(i) = ps.iter().position(|p| p.name == "Waistband") else {
+        return Ok(());
+    };
+    let y0 = geom::contour(&ps[i], Role::Stitch, geom::PER)
+        .iter()
+        .map(|q| q.1)
+        .fold(f64::MAX, f64::min);
+    let l = 2.0 * (f + b) + 2.0 * ov;
+    let mut belt = waistband_piece(Expr::mm(l), Expr::mm(belt_h), Expr::mm(y0));
+    for x in [
+        ov,
+        ov + f,
+        ov + f + b,
+        ov + f + 2.0 * b,
+        ov + 2.0 * f + 2.0 * b,
+    ] {
+        belt.paths.push(notch((x, y0 + 0.1), (x, y0 + 5.1)));
+    }
+    ps[i] = belt;
+    // ひも: 下になる前の端から後ろを回って結べる長さ（60 cm 以上）。出来上がり幅 2 cm（布は 4 cm で二つ折り）
+    let tl = (f - ov + 2.0 * b + 450.0).max(600.0);
+    let mut tie = waistband_piece(
+        Expr::mm(tl),
+        Expr::mm(40.0),
+        Expr::mm(y0 - 2.0 * belt_h - 60.0),
+    );
+    tie.name = "Tie".into();
+    for lb in &mut tie.labels {
+        lb.text_en = "TIE".into();
+        lb.text_ja = "ひも（2 本）".into();
+    }
+    ps.push(tie);
+    Ok(())
 }
 
 /// パンツの前あき（ポケットの付け位置を決めた後に足す。印の点線がダーツと見なされないように）。
@@ -445,7 +565,7 @@ fn add_back_pocket(
             (true, false) => (80.0, 35.0),
             _ => (80.0, 80.0),
         };
-        match pocket_spots(&probe, w, h, &[0.5], true, drop) {
+        match pocket_spots(&probe, w, h, &[0.5], true, drop, false) {
             Some(spots) => {
                 for (x, y) in spots {
                     back.paths.extend(placement_marks(x, y, w, h));
@@ -1206,7 +1326,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&skirt.fields(), "body"));
             if id == "aline" {
                 f.extend(fields_json(
-                    &[("flare", ALineOptions::default().flare, "裾の広がり")],
+                    &[
+                        ("flare", ALineOptions::default().flare, "裾の広がり"),
+                        ("wrap_overlap", 0.0, "巻きスカートの前の重なり（0 でなし）"),
+                    ],
                     "style",
                 ));
             }
@@ -1457,9 +1580,18 @@ fn draft(v: &Value) -> Res {
             if let Some(i) = ps.iter().position(|p| p.name == "Waistband") {
                 ps[i] = rebuild_waistband(&ps[i], b, f, 30.0, 2.0 * m.belt_width, false);
             }
-            // ファスナーのあき止まり: 後ろ中心で腰の線から 20 mm 上
+            // 巻きスカート（A ラインだけ）
+            let mut ov = 0.0;
+            if id == "aline" {
+                read_into(values, [("wrap_overlap", &mut ov)]);
+            }
             let hip_y = m.length - m.hip_depth;
-            zip_stop(&mut ps[1], hip_y + 20.0);
+            if ov != 0.0 {
+                wrap_skirt(values, &mut ps, ov, f, b, 2.0 * m.belt_width)?;
+            } else {
+                // ファスナーのあき止まり: 後ろ中心で腰の線から 20 mm 上
+                zip_stop(&mut ps[1], hip_y + 20.0);
+            }
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             let seam_pocket = sp >= 0.5;
