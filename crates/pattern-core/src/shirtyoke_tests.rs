@@ -96,3 +96,51 @@ fn back_pleat_extends_the_centre_back() {
         assert!(add_back_pleat(&mut l0.clone(), 50.0).is_err());
     }
 }
+
+#[test]
+fn fit_spline_follows_a_cut_armhole() {
+    let c = [
+        (179.5, 343.7),
+        (160.0, 258.1),
+        (214.3, 184.5),
+        (237.5, 172.5),
+    ];
+    let s = geom::spline_points(&c, geom::PER);
+    let k = s.len() / 8;
+    let f = super::fit_spline(&s[k..], 4);
+    let dev = |f: &[P]| {
+        geom::spline_points(f, geom::PER)
+            .iter()
+            .map(|&q| geom::nearest_on(&s, q).0)
+            .fold(0.0, f64::max)
+    };
+    assert_eq!(f.len(), 4);
+    assert_eq!(f[3], c[3]);
+    assert!(dev(&f) < 0.3, "{}", dev(&f));
+    assert!(dev(&crate::yoke::resample(&s[k..], 4)) > dev(&f));
+}
+
+#[test]
+fn clip_square_by_line() {
+    let sq = [
+        poly(Role::Stitch, &[(0.0, 0.0), (0.0, 100.0)]),
+        poly(Role::Stitch, &[(0.0, 100.0), (100.0, 100.0)]),
+        poly(Role::Stitch, &[(100.0, 100.0), (100.0, 0.0)]),
+        poly(Role::Stitch, &[(100.0, 0.0), (0.0, 0.0)]),
+    ];
+    let l = CutLine {
+        o: (0.0, 100.0),
+        u: (1.0, 0.0),
+        n: (0.0, -1.0),
+    };
+    let (kept, pe, pi, strip) = clip_by_line(&sq, &l, 30.0, true).unwrap().unwrap();
+    assert_eq!(kept.len(), 4);
+    assert_eq!((pe, pi), ((0.0, 70.0), (100.0, 70.0)));
+    assert_eq!(
+        strip,
+        vec![(0.0, 70.0), (0.0, 100.0), (100.0, 100.0), (100.0, 70.0)]
+    );
+    // 横切らなければ None、パーツの外なら Err
+    assert!(clip_by_line(&sq, &l, -10.0, true).unwrap().is_none());
+    assert!(clip_by_line(&sq, &l, 200.0, true).is_err());
+}

@@ -5091,3 +5091,146 @@ fn shirt_back_on_fold() {
     // PDF の枚数の行
     assert_eq!(cut_line_en_fold("BackBodice", true), "CUT 1 ON FOLD");
 }
+
+#[test]
+fn shirt_front_yoke() {
+    let m = call_json(json!({"op": "meta"}));
+    let gm = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "bodice_sleeve_shirt")
+        .unwrap()
+        .clone();
+    let stitch = |d: &Value, n: &str| -> Vec<Vec<(f64, f64)>> {
+        let p = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+                    .collect()
+            })
+            .collect()
+    };
+    let len = |v: &Vec<(f64, f64)>| {
+        let s = if v.len() > 2 {
+            pattern_core::geom::spline_points(v, pattern_core::geom::PER)
+        } else {
+            v.clone()
+        };
+        pattern_core::geom::length(&s)
+    };
+    let ang = |a: (f64, f64), b: (f64, f64)| {
+        let d = (a.0 * b.0 + a.1 * b.1) / (a.0.hypot(a.1) * b.0.hypot(b.1));
+        d.clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    let mut worst = 0.0f64;
+    for row in gm["sizes"].as_array().unwrap() {
+        let mut vals = row["values"].clone();
+        for d in [15.0, 25.0, 40.0] {
+            vals["shirt_yoke"] = json!(
+                vals["shirt_yoke"]
+                    .as_f64()
+                    .filter(|&v| v > 0.0)
+                    .unwrap_or(60.0)
+            );
+            vals["front_yoke"] = json!(0.0);
+            let a =
+                call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": vals}));
+            vals["front_yoke"] = json!(d);
+            let b =
+                call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": vals}));
+            assert!(b.get("field").is_none(), "{} {d}: {b}", row["name"]);
+            let (fa, ya) = (stitch(&a, "FrontBodice"), stitch(&a, "ShirtYoke"));
+            let (fb, yb) = (stitch(&b, "FrontBodice"), stitch(&b, "ShirtYoke"));
+            assert_eq!(fb.len(), 6);
+            assert_eq!(yb.len(), 7);
+            assert_eq!((fb[1].len(), fb[3].len()), (3, 4));
+            // 輪郭がつながっている
+            for (i, w) in yb.iter().enumerate() {
+                let nx = &yb[(i + 1) % yb.len()];
+                let (p, q) = (*w.last().unwrap(), nx[0]);
+                assert!(
+                    (p.0 - q.0).hypot(p.1 - q.1) < 1e-6,
+                    "{} {d} yoke {i}",
+                    row["name"]
+                );
+            }
+            // 衿ぐり・袖ぐりの合計は同じ（0.5 mm 以内）
+            let neck_a = len(&fa[1]) + len(&ya[1]);
+            let neck_b = len(&fb[1]) + len(&yb[1]) + len(&yb[2]);
+            assert!(
+                (neck_a - neck_b).abs() < 0.5,
+                "{} {d} neck {neck_a} {neck_b}",
+                row["name"]
+            );
+            let arm_a = len(&fa[3]) + len(&ya[3]);
+            let arm_b = len(&fb[3]) + len(&yb[4]) + len(&yb[5]);
+            assert!(
+                (arm_a - arm_b).abs() < 0.5,
+                "{} {d} arm {arm_a} {arm_b}",
+                row["name"]
+            );
+            // 前ヨーク線: ヨーク側は前身頃側より 0〜4 mm 長い（後ろの肩のいせ分が移る）
+            let ease = len(&yb[3]) - len(&fb[2]);
+            assert!(
+                (-0.01..4.0).contains(&ease),
+                "{} {d} ease {ease}",
+                row["name"]
+            );
+            // 引き直した袖ぐりは、もとの袖ぐりから 0.3 mm 以内
+            let orig = pattern_core::geom::spline_points(&fa[3], pattern_core::geom::PER);
+            for q in pattern_core::geom::spline_points(&fb[3], pattern_core::geom::PER) {
+                let e = pattern_core::geom::nearest_on(&orig, q).0;
+                assert!(e < 0.3, "{} {d} arm dev {e}", row["name"]);
+            }
+            let orig = pattern_core::geom::spline_points(&fa[1], pattern_core::geom::PER);
+            for q in pattern_core::geom::spline_points(&fb[1], pattern_core::geom::PER) {
+                let e = pattern_core::geom::nearest_on(&orig, q).0;
+                assert!(e < 0.3, "{} {d} neck dev {e}", row["name"]);
+            }
+            // 袖の柄合わせは変わらない
+            for k in 0..2 {
+                let (x, y) = (
+                    a["fit"]["match"]["Sleeve"][k].as_f64().unwrap(),
+                    b["fit"]["match"]["Sleeve"][k].as_f64().unwrap(),
+                );
+                assert!((x - y).abs() < 0.2, "{} {d} match {x} {y}", row["name"]);
+            }
+            // SNP・SP のつながりの角度（前の衿ぐりの帯 ↔ 後ろの衿ぐり、前の袖ぐりの帯 ↔ 後ろの袖ぐり）
+            let tan_end = |v: &Vec<(f64, f64)>| {
+                let s = pattern_core::geom::spline_points(v, pattern_core::geom::PER);
+                let n = s.len();
+                (s[n - 1].0 - s[n - 2].0, s[n - 1].1 - s[n - 2].1)
+            };
+            let tan_start = |v: &Vec<(f64, f64)>| {
+                let s = pattern_core::geom::spline_points(v, pattern_core::geom::PER);
+                (s[1].0 - s[0].0, s[1].1 - s[0].1)
+            };
+            worst = worst.max(ang(tan_end(&yb[1]), tan_start(&yb[2])));
+            worst = worst.max(ang(tan_end(&yb[4]), tan_start(&yb[5])));
+        }
+    }
+    eprintln!("worst kink at SNP/SP: {worst:.1} deg");
+    // ヨークなしでは使えない、範囲外もエラー
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"front_yoke": 25.0}}),
+    );
+    assert_eq!(e["field"], "front_yoke");
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"shirt_yoke": 70.0, "front_yoke": 50.0}}),
+    );
+    assert_eq!(e["field"], "front_yoke");
+}

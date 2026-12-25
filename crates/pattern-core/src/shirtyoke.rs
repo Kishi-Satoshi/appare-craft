@@ -302,3 +302,472 @@ pub fn add_back_pleat_fold(low: &mut Piece, p: f64, fold: bool) -> Result<(), Fa
 #[cfg(test)]
 #[path = "shirtyoke_tests.rs"]
 mod tests;
+
+/// 前ヨーク分（肩線から前身頃の内側へ、mm）の範囲。
+pub const FRONT_YOKE_RANGE: (f64, f64) = (15.0, 40.0);
+
+fn ffail<T>(r: &str) -> Result<T, Fail> {
+    Err(("front_yoke".to_string(), r.to_string()))
+}
+
+fn dot(a: P, b: P) -> f64 {
+    a.0 * b.0 + a.1 * b.1
+}
+
+fn sub(a: P, b: P) -> P {
+    (a.0 - b.0, a.1 - b.1)
+}
+
+/// 直線: 原点 `o`、向き `u`（単位）、身頃の内側への法線 `n`（単位）。
+#[derive(Clone, Copy, Debug)]
+pub struct CutLine {
+    pub o: P,
+    pub u: P,
+    pub n: P,
+}
+
+impl CutLine {
+    fn t(&self, p: P) -> f64 {
+        dot(sub(p, self.o), self.n)
+    }
+}
+
+fn samples(p: &Path) -> Vec<P> {
+    let cp = geom::control_points(p);
+    match p.curve {
+        Curve::Spline { .. } => geom::spline_points(&cp, geom::PER),
+        _ => cp,
+    }
+}
+
+/// 切った部分を、もとの線と同じ種類・同じ点の数で引き直す（折れ線は頂点 + 交点のまま）。
+fn refit(orig: &Path, pts: &[P], precise: bool) -> Path {
+    let n = geom::control_points(orig).len();
+    match orig.curve {
+        Curve::Spline { .. } if precise => spl(orig.role, &fit_spline(pts, n)),
+        Curve::Spline { .. } => spl(orig.role, &resample(pts, n)),
+        _ => poly(orig.role, pts),
+    }
+}
+
+/// 点から折れ線上のいちばん近い点。
+fn nearest_pt(pts: &[P], q: P) -> P {
+    let mut best = (f64::MAX, pts[0]);
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let l2 = vx * vx + vy * vy;
+        if l2 < 1e-18 {
+            continue;
+        }
+        let t = (((q.0 - a.0) * vx + (q.1 - a.1) * vy) / l2).clamp(0.0, 1.0);
+        let c = (a.0 + t * vx, a.1 + t * vy);
+        let dd = (c.0 - q.0).hypot(c.1 - q.1);
+        if dd < best.0 {
+            best = (dd, c);
+        }
+    }
+    best.1
+}
+
+/// 折れ線 `target` に、両端を固定した n 点のスプラインを当てはめる（内側の点を最小二乗で動かす、
+/// 初めは弧長で等分した点）。
+#[allow(clippy::needless_range_loop)]
+pub fn fit_spline(target: &[P], n: usize) -> Vec<P> {
+    let mut c = resample(target, n);
+    if n < 3 {
+        return c;
+    }
+    let resid = |c: &[P]| -> Vec<f64> {
+        let mut r = Vec::new();
+        for q in geom::spline_points(c, 8) {
+            let t = nearest_pt(target, q);
+            r.push(q.0 - t.0);
+            r.push(q.1 - t.1);
+        }
+        // 弧長も合わせる
+        r.push((geom::length(&geom::spline_points(c, 8)) - geom::length(target)) * 0.5);
+        r
+    };
+    let m = 2 * (n - 2);
+    for _ in 0..15 {
+        let r0 = resid(&c);
+        let h = 1e-4;
+        let mut jac: Vec<Vec<f64>> = Vec::with_capacity(m);
+        for k in 0..m {
+            let mut cc = c.clone();
+            let (i, xy) = (1 + k / 2, k % 2);
+            if xy == 0 {
+                cc[i].0 += h;
+            } else {
+                cc[i].1 += h;
+            }
+            let r1 = resid(&cc);
+            jac.push(r1.iter().zip(&r0).map(|(a, b)| (a - b) / h).collect());
+        }
+        // 正規方程式 (JᵀJ + λI) δ = −Jᵀr
+        let mut a = vec![vec![0.0; m]; m];
+        let mut g = vec![0.0; m];
+        for i in 0..m {
+            for j in 0..m {
+                a[i][j] = jac[i].iter().zip(&jac[j]).map(|(x, y)| x * y).sum();
+            }
+            a[i][i] += 1e-6;
+            g[i] = -jac[i].iter().zip(&r0).map(|(x, y)| x * y).sum::<f64>();
+        }
+        // ガウスの消去法
+        for col in 0..m {
+            let piv = (col..m)
+                .max_by(|&x, &y| a[x][col].abs().total_cmp(&a[y][col].abs()))
+                .unwrap();
+            a.swap(col, piv);
+            g.swap(col, piv);
+            if a[col][col].abs() < 1e-12 {
+                return c;
+            }
+            for row in col + 1..m {
+                let f = a[row][col] / a[col][col];
+                for k in col..m {
+                    a[row][k] -= f * a[col][k];
+                }
+                g[row] -= f * g[col];
+            }
+        }
+        let mut dlt = vec![0.0; m];
+        for i in (0..m).rev() {
+            let s: f64 = (i + 1..m).map(|k| a[i][k] * dlt[k]).sum();
+            dlt[i] = (g[i] - s) / a[i][i];
+        }
+        let e0: f64 = r0.iter().map(|x| x * x).sum();
+        let mut step = 1.0;
+        let mut moved = false;
+        for _ in 0..12 {
+            let mut cc = c.clone();
+            for k in 0..m {
+                let i = 1 + k / 2;
+                if k % 2 == 0 {
+                    cc[i].0 += step * dlt[k];
+                } else {
+                    cc[i].1 += step * dlt[k];
+                }
+            }
+            let e1: f64 = resid(&cc).iter().map(|x| x * x).sum();
+            if e1 < e0 {
+                c = cc;
+                moved = e1 < e0 * 0.999;
+                break;
+            }
+            step *= 0.5;
+        }
+        if !moved {
+            break;
+        }
+    }
+    c
+}
+
+/// 閉じた線の並び `paths`（1 つの役割、順番どおり）を、直線から内側へ `d` の平行線で切る。
+/// 残す側は t ≥ d。横切りがなければ `None`、ちょうど 2 か所（出る・入る）なら
+/// (残す線, 出る点, 入る点, 帯の折れ線 = 出る点 → … → 入る点) を返す。
+#[allow(clippy::type_complexity)]
+pub fn clip_by_line(
+    paths: &[Path],
+    l: &CutLine,
+    d: f64,
+    precise: bool,
+) -> Result<Option<(Vec<Path>, P, P, Vec<P>)>, Fail> {
+    let s: Vec<Vec<P>> = paths.iter().map(samples).collect();
+    let inside = |p: P| l.t(p) >= d;
+    // 交点を探す: (線の番号, 区間の番号, 交点)
+    let mut cross: Vec<(usize, usize, P, bool)> = Vec::new();
+    for (i, v) in s.iter().enumerate() {
+        for k in 1..v.len() {
+            let (a, b) = (v[k - 1], v[k]);
+            if inside(a) != inside(b) {
+                let (ta, tb) = (l.t(a) - d, l.t(b) - d);
+                let w = ta / (ta - tb);
+                cross.push((
+                    i,
+                    k,
+                    (a.0 + w * (b.0 - a.0), a.1 + w * (b.1 - a.1)),
+                    inside(a),
+                ));
+            }
+        }
+    }
+    if cross.is_empty() {
+        return if s.iter().flatten().all(|&p| inside(p)) {
+            Ok(None)
+        } else {
+            ffail("前ヨーク線がパーツの中に収まりません")
+        };
+    }
+    if cross.len() != 2 || !cross[0].3 || cross[1].3 || cross[0].0 >= cross[1].0 {
+        return ffail("前ヨーク線が衿ぐりと袖ぐり（見返しの端）をちょうど 1 回ずつ横切りません");
+    }
+    let (ie, ke, pe, _) = cross[0];
+    let (ii, ki, pi, _) = cross[1];
+    let mut kept = Vec::new();
+    let mut strip = Vec::new();
+    for (i, p) in paths.iter().enumerate() {
+        if i < ie || i > ii {
+            kept.push(p.clone());
+        } else if i == ie {
+            let mut head = s[i][..ke].to_vec();
+            head.push(pe);
+            kept.push(refit(p, &head, precise));
+            kept.push(poly(p.role, &[pe, pi]));
+            strip.push(pe);
+            strip.extend_from_slice(&s[i][ke..]);
+        } else if i == ii {
+            strip.extend_from_slice(&s[i][..ki]);
+            strip.push(pi);
+            let mut tail = vec![pi];
+            tail.extend_from_slice(&s[i][ki..]);
+            kept.push(refit(p, &tail, precise));
+        } else {
+            // 帯の中の線（肩線など）: 端は前の線の終わりと同じなので 2 点目から
+            strip.extend_from_slice(&s[i][1..]);
+        }
+    }
+    strip.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-9);
+    Ok(Some((kept, pe, pi, strip)))
+}
+
+/// 帯を後ろヨークへ移す写像: 前の肩線（SNP → SP）を後ろヨークの肩線へ重ね、肩線で折り返す向き
+/// （帯はヨークの外側）。肩線の向きにだけ k 倍（前後の肩線の長さの差を吸収）。
+struct Map {
+    f: CutLine,
+    o: P,
+    u: P,
+    m: P,
+    k: f64,
+}
+
+impl Map {
+    fn at(&self, p: P) -> P {
+        let r = sub(p, self.f.o);
+        let (s, t) = (dot(r, self.f.u), dot(r, self.f.n));
+        (
+            self.o.0 + s * self.k * self.u.0 + t * self.m.0,
+            self.o.1 + s * self.k * self.u.1 + t * self.m.1,
+        )
+    }
+}
+
+fn unit(a: P) -> P {
+    let l = a.0.hypot(a.1);
+    (a.0 / l, a.1 / l)
+}
+
+/// 肩線（仕上がり線 2）とパーツの内側の点から直線を作る。
+fn shoulder_line(st: &[Vec<P>], inner: P) -> Option<(CutLine, f64)> {
+    let sh = st.get(2)?;
+    let (a, b) = (*sh.first()?, *sh.last()?);
+    let u = unit(sub(b, a));
+    let mut n = (-u.1, u.0);
+    if dot(sub(inner, a), n) < 0.0 {
+        n = (-n.0, -n.1);
+    }
+    Some((CutLine { o: a, u, n }, (b.0 - a.0).hypot(b.1 - a.1)))
+}
+
+fn stitch_cp(p: &Piece) -> Vec<Vec<P>> {
+    p.paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch)
+        .map(geom::control_points)
+        .collect()
+}
+
+/// 前ヨーク: 前身頃の肩から `d` の帯を切ってヨーク（`split_shirt_yoke` の結果）へつなぐ。
+/// 見返し（`facings`）も同じ線で切り、上は捨てる。
+pub fn add_front_yoke(
+    front: &mut Piece,
+    yoke: &mut Piece,
+    facings: &mut [&mut Piece],
+    d: f64,
+) -> Result<(), Fail> {
+    if !d.is_finite() || d < FRONT_YOKE_RANGE.0 || d > FRONT_YOKE_RANGE.1 {
+        return ffail(&format!(
+            "前ヨーク分は {}〜{} mm にしてください",
+            FRONT_YOKE_RANGE.0, FRONT_YOKE_RANGE.1
+        ));
+    }
+    let fst = stitch_cp(front);
+    let yst = stitch_cp(yoke);
+    if fst.len() != 6 || yst.len() != 5 {
+        return ffail("前身頃かヨークの線の数が違います（前ヨークは一度だけ付けられます）");
+    }
+    let neck_ok = front
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch)
+        .nth(1)
+        .is_some_and(|q| matches!(q.curve, Curve::Spline { .. }) && fst[1].len() == 3);
+    if !neck_ok {
+        return ffail("前ヨークは丸い衿ぐりの身頃だけに付けられます");
+    }
+    // 前の内側 = 裾の点、ヨークの内側 = ヨーク線の点
+    let (fl, flen) = shoulder_line(&fst, fst[5][0]).unwrap();
+    let (yl, ylen) = shoulder_line(&yst, yst[4][0]).unwrap();
+    let map = Map {
+        f: fl,
+        o: yl.o,
+        u: yl.u,
+        m: (-yl.n.0, -yl.n.1),
+        k: ylen / flen,
+    };
+    let arm_before = geom::spline_points(&fst[3], geom::PER);
+    let mut new_front: Vec<Path> = Vec::new();
+    let mut new_yoke: Vec<Path> = Vec::new();
+    let mut seam = None;
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let fp: Vec<Path> = front
+            .paths
+            .iter()
+            .filter(|p| p.role == role)
+            .cloned()
+            .collect();
+        let yp: Vec<Path> = yoke
+            .paths
+            .iter()
+            .filter(|p| p.role == role)
+            .cloned()
+            .collect();
+        let Some((kept, pe, pi, strip)) = clip_by_line(&fp, &fl, d, true)? else {
+            return ffail("前ヨーク線が前身頃を横切りません");
+        };
+        if kept.len() != 6 {
+            return ffail("前ヨーク線が衿ぐりと袖ぐりを横切りません");
+        }
+        new_front.extend(kept);
+        if role == Role::Stitch {
+            seam = Some((pe, pi));
+        }
+        // 帯: 出る点（衿ぐり）→ SNP → SP → 入る点（袖ぐり）。SNP・SP で 3 つに分ける
+        let near = |q: P, r: P| (q.0 - r.0).hypot(q.1 - r.1) < 1e-6;
+        let snp_ab = geom::control_points(&fp[2])[0];
+        let sp_ab = *geom::control_points(&fp[2]).last().unwrap();
+        let ia = strip.iter().position(|&q| near(q, snp_ab));
+        let ib = strip.iter().position(|&q| near(q, sp_ab));
+        let (Some(ia), Some(ib)) = (ia, ib) else {
+            return ffail("前ヨークの帯に肩線がありません");
+        };
+        let neck: Vec<P> = strip[..=ia].iter().rev().map(|&q| map.at(q)).collect();
+        let arm: Vec<P> = strip[ib..].iter().rev().map(|&q| map.at(q)).collect();
+        // ヨーク: 0 後ろ中心, 1 後ろ衿ぐり, 2 前の衿ぐり, 3 前ヨーク線, 4 前の袖ぐり, 5 後ろの袖ぐり, 6 ヨーク線
+        new_yoke.push(yp[0].clone());
+        new_yoke.push(yp[1].clone());
+        new_yoke.push(spl(role, &resample(&neck, 3)));
+        new_yoke.push(poly(role, &[map.at(pe), map.at(pi)]));
+        new_yoke.push(spl(role, &resample(&arm, 3)));
+        new_yoke.push(yp[3].clone());
+        new_yoke.push(yp[4].clone());
+    }
+    let (pe, pi) = seam.unwrap();
+    let in_strip = |p: &Path| {
+        geom::control_points(p)
+            .first()
+            .is_some_and(|&q| fl.t(q) < d)
+    };
+    // 袖ぐり・衿ぐりの合印は、引き直した線の上へ移す
+    let arm_after = geom::spline_points(&geom::control_points(&new_front[3]), geom::PER);
+    for p in front
+        .paths
+        .iter()
+        .filter(|p| !matches!(p.role, Role::Stitch | Role::AllowanceBase))
+    {
+        if in_strip(p) {
+            let v: Vec<P> = geom::control_points(p)
+                .into_iter()
+                .map(|q| map.at(q))
+                .collect();
+            new_yoke.push(if matches!(p.curve, Curve::Spline { .. }) {
+                spl(p.role, &v)
+            } else {
+                poly(p.role, &v)
+            });
+            continue;
+        }
+        let v = geom::control_points(p);
+        if p.role == Role::Notch && !v.is_empty() && geom::nearest_on(&arm_before, v[0]).0 < 0.5 {
+            let q = nearest_pt(&arm_after, v[0]);
+            let (dx, dy) = (q.0 - v[0].0, q.1 - v[0].1);
+            new_front.push(poly(
+                Role::Notch,
+                &v.iter().map(|r| (r.0 + dx, r.1 + dy)).collect::<Vec<_>>(),
+            ));
+        } else {
+            new_front.push(p.clone());
+        }
+    }
+    for p in yoke
+        .paths
+        .iter()
+        .filter(|p| !matches!(p.role, Role::Stitch | Role::AllowanceBase))
+    {
+        new_yoke.push(p.clone());
+    }
+    // 合印: 前ヨーク線の中ほど（前身頃・ヨーク）、ヨークのもとの SNP（台衿の肩の合印）と SP（袖山の頂点）
+    let mid = ((pe.0 + pi.0) / 2.0, (pe.1 + pi.1) / 2.0);
+    new_front.push(poly(
+        Role::Notch,
+        &[mid, (mid.0 + 5.0 * fl.n.0, mid.1 + 5.0 * fl.n.1)],
+    ));
+    let ym = map.at(mid);
+    new_yoke.push(poly(
+        Role::Notch,
+        &[ym, (ym.0 - 5.0 * map.m.0, ym.1 - 5.0 * map.m.1)],
+    ));
+    let ysp = (yl.o.0 + yl.u.0 * ylen, yl.o.1 + yl.u.1 * ylen);
+    new_yoke.push(poly(
+        Role::Notch,
+        &[yl.o, (yl.o.0 + 5.0 * yl.u.0, yl.o.1 + 5.0 * yl.u.1)],
+    ));
+    new_yoke.push(poly(
+        Role::Notch,
+        &[ysp, (ysp.0 - 5.0 * yl.u.0, ysp.1 - 5.0 * yl.u.1)],
+    ));
+    front.paths = new_front;
+    yoke.paths = new_yoke;
+    // 見返し: 同じ向きの線（見返し自身の肩線の始まりから）で切り、上は捨てる
+    for f in facings.iter_mut() {
+        let st = stitch_cp(f);
+        let Some(sh) = st.get(2) else { continue };
+        let line = CutLine {
+            o: sh[0],
+            u: fl.u,
+            n: fl.n,
+        };
+        let mut out = Vec::new();
+        let mut cut = false;
+        for role in [Role::Stitch, Role::AllowanceBase] {
+            let fp: Vec<Path> = f.paths.iter().filter(|p| p.role == role).cloned().collect();
+            match clip_by_line(&fp, &line, d, false)? {
+                Some((kept, _, _, _)) => {
+                    out.extend(kept);
+                    cut = true;
+                }
+                None => out.extend(fp),
+            }
+        }
+        if !cut {
+            continue;
+        }
+        for p in f
+            .paths
+            .iter()
+            .filter(|p| !matches!(p.role, Role::Stitch | Role::AllowanceBase))
+        {
+            let inside = geom::control_points(p)
+                .first()
+                .is_some_and(|&q| line.t(q) >= d);
+            if inside {
+                out.push(p.clone());
+            }
+        }
+        f.paths = out;
+    }
+    Ok(())
+}

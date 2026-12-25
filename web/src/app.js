@@ -153,6 +153,7 @@ const UNUSED = [
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
+  ["shirt_yoke", (v) => v === 0, ["back_pleat", "back_fold", "front_yoke"], "後ろヨークがないときは使いません（ヨークに付く形です）"],
   ["cuff_height", (v) => v === 0, ["sleeve_placket"], "剣ボロはカフスのあきの始末なので、カフスがないときは使いません"],
   ["cuff_height", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "カフスを付けるとパフスリーブは使いません"],
   ["sleeve_flare", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "フレア袖にはパフスリーブを使いません"],
@@ -463,6 +464,7 @@ function draw() {
 
 // フレア袖・前あきの切り替え（0 ⇔ 0 以外）で線の点の数が変わるので、そのパーツの点の編集・足し消し・合印を捨てる
 // cut（mm）を渡すと、その値をまたいだときも（脇線の点の数が変わる）同じように捨てる
+const FRONT_YOKE_PIECES = ["FrontBodice", "ShirtYoke", "FrontFacingLong", "FrontFacing"];
 const DARTLESS_PIECES = ["FrontBodice", "BackBodice", "FrontBodiceLining", "BackBodiceLining", "FrontFacingLong"];
 function shapeToggled(field, pieces, what, cut) {
   const prev = +((state.values[state.garment] || {})[field] || 0);
@@ -943,11 +945,13 @@ function checks() {
   // 身頃: 袖ぐり（製図直後 4 点の曲線）の次が脇線、前が肩線
   const around = (p, d) => { const ci = p.curves.findIndex((c, k) => c.kind === "spline" && (p.n0s ? p.n0s[k] : c.n) === 4); return ci < 0 || !p.curves[ci + d] ? undefined : p.curves[ci + d].len; };
   // シャツの後ろヨーク: 後ろの衿ぐり・肩はヨーク（線 1・2）、袖ぐりはヨーク（線 3）と下の後ろ身頃（線 2）の和、脇は下の線 3
+  // 前ヨーク（ヨークの線が 7 本）: 0 後ろ中心, 1 後ろ衿ぐり, 2 前の衿ぐり, 3 前ヨーク線, 4 前の袖ぐり, 5 後ろの袖ぐり, 6 ヨーク線。前身頃の線 2 が前ヨーク線
   const yk = by("ShirtYoke"), ykLen = (p, i) => (p && p.curves[i] ? p.curves[i].len : undefined);
+  const fy = !!(yk && yk.curves.length === 7);
   if (fb && bb) {
-    const fsd = around(fb, 1), bsd = yk ? ykLen(bb, 3) : around(bb, 1), fsh = around(fb, -1), bsh = yk ? ykLen(yk, 2) : around(bb, -1);
+    const fsd = around(fb, 1), bsd = yk ? ykLen(bb, 3) : around(bb, 1), fsh = around(fb, -1), bsh = yk ? ykLen(yk, fy ? 3 : 2) : around(bb, -1);
     if (fsd != null && bsd != null) out.push(["前後の脇線の差（身頃）", fsd - bsd, 3, "前の脇線 − 後ろの脇線"]);
-    if (fsh != null && bsh != null) out.push(["肩線のいせ分", bsh - fsh, null, "後ろの肩線 − 前の肩線（目安 0〜0.5 cm）"]);
+    if (fsh != null && bsh != null) out.push(fy ? ["前ヨーク線のいせ分", bsh - fsh, null, "ヨーク − 前身頃（後ろの肩のいせ分が移ったもの、目安 0〜0.4 cm）"] : ["肩線のいせ分", bsh - fsh, null, "後ろの肩線 − 前の肩線（目安 0〜0.5 cm）"]);
   }
   // パンツ: 脇線は製図直後 5 点の曲線（後ろヨークがあればヨークの脇を足す）、股下は最後の線
   const fp = by("FrontPants"), bp = by("BackPants");
@@ -968,7 +972,7 @@ function checks() {
   }
   // 衿付け: 襟ぐり = 首の曲線（袖ぐりの 2 つ前の線）の前後の和の 2 倍
   const neckOf = (p) => around(p, -2);
-  const nf = fb && neckOf(fb), nb = yk ? ykLen(yk, 1) : bb && neckOf(bb);
+  const nf = fb && neckOf(fb), nb = yk ? ykLen(yk, 1) + (fy ? ykLen(yk, 2) : 0) : bb && neckOf(bb);
   if (nf != null && nb != null) {
     const neck = 2 * (nf + nb), fc = by("FlatCollar"), cs = by("CollarStand"), sc = by("ShirtCollar");
     const fl = fc && nth(fc, 9, 0);
@@ -978,7 +982,7 @@ function checks() {
     if (sb != null && st != null) out.push(["上衿と台衿の差", sb - st, 3, "上衿の付け線 − 台衿の上辺"]);
   }
   if (fb && bb && sl) {
-    const arm = curve(fb, 4) + (yk ? ykLen(yk, 3) + ykLen(bb, 2) : curve(bb, 4)), cap = curve(sl, 7);
+    const arm = curve(fb, 4) + (yk ? (fy ? ykLen(yk, 4) + ykLen(yk, 5) : ykLen(yk, 3)) + ykLen(bb, 2) : curve(bb, 4)), cap = curve(sl, 7);
     out.push([state.puff ? "袖山 − 袖ぐり（ギャザー分）" : "袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm`]);
   }
   return out;
@@ -1117,6 +1121,8 @@ function silhouette(id, v) {
     // 衿・フード
     const stand = n("collar_height", 0) || n("stand_height", 0);
     if (stand > 0) garm.push(D([[-nwG, NY], [-nwG + 6, NY + stand], [nwG - 6, NY + stand], [nwG, NY], [0, NY - cd]]));
+    // 前ヨーク線（肩線に平行に前へずらした縫い目）
+    if (id === "bodice_sleeve_shirt" && n("shirt_yoke", 0) > 0 && n("front_yoke", 0) > 0) { const f = n("front_yoke", 0); for (const s of [1, -1]) line.push(D([[s * nwG, NY - f * 1.1], [s * sx, SY - f]], false)); }
     if (n("shirt_collar_width", 0) > 0 && id === "bodice_sleeve_shirt") for (const s of [1, -1]) garm.push(D([[s * 2, NY - cd + 10], [s * (nwG + 5), NY + stand], [s * (nwG + 25), NY - n("point_length", 70) * 0.6]]));
     if (n("flat_collar_width", 0) > 0 && id === "bodice_sleeve_flat") { const w = n("flat_collar_width", 60); garm.push(D(mir([[0, NY - cd], [nwG + w * 0.9, NY - w * 0.3], [nwG + w * 0.6, NY + 5]]))); }
     if (tee && n("hood", 0) >= 0.5) { const r = 95 * sc, ry = n("hood_height", 350) * 0.5; line.push(`M${-nwG} ${(-NY).toFixed(1)}C${-r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${-r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} 0 ${(-NY - ry * 1.45).toFixed(1)}C${r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} ${r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${nwG} ${(-NY).toFixed(1)}`); }
@@ -1749,7 +1755,7 @@ $("garment").addEventListener("change", () => {
   state.garment = $("garment").value; state.style = null; state.sel = null; state.measure = []; state.marker = null;
   patternPane(); redraft(); fit(); markPane();
 });
-$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); if ($("f-dartless")) shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト"); if ($("f-shirt_yoke")) shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃"); redraft(); });
+$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); if ($("f-dartless")) shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト"); if ($("f-shirt_yoke")) shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃"); if ($("f-front_yoke")) shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩"); redraft(); });
 $("fields").addEventListener("click", (e) => {
   const sm = e.target.closest("summary");
   if (sm) { const d = sm.parentElement; state.open = { ...state.open, [d.dataset.grp]: !d.open }; return; }
@@ -1775,6 +1781,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
   if (e.target.dataset.f === "neck_square") shapeToggled("neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり");
   if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontBodiceLining", "BackBodiceLining"], "身頃の裾", 200);
+  if (e.target.dataset.f === "front_yoke") shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩");
   if (e.target.dataset.f === "back_fold") shapeToggled("back_fold", ["BackBodice", "ShirtYoke"], "後ろ中心");
   if (e.target.dataset.f === "back_pleat") shapeToggled("back_pleat", ["BackBodice"], "後ろ中心");
   if (e.target.dataset.f === "shirt_yoke") shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃");
@@ -2032,7 +2039,9 @@ function sewSteps(parts, garment, vals) {
         ? "左右の後ろ身頃の後ろ中心（ひだ分を出した端）を縫い、ヨーク線の合印で折って左右から突き合わせ（インバーテッドプリーツ）、ヨーク線で仮どめする。表ヨーク・裏ヨークもそれぞれ後ろ中心を縫う。"
         : "左右の後ろ身頃の後ろ中心を縫い、表ヨーク・裏ヨークもそれぞれ後ろ中心を縫う。");
       st.push("表ヨークと裏ヨークで後ろ身頃を挟んでヨーク線を縫い、表に返して押さえる（合印を合わせる）。");
-      st.push("前身頃の肩を表ヨークの肩に縫い、裏ヨークの肩の縫い代を折ってまつる（またはくるんで縫う）。");
+      st.push(v("front_yoke") > 0
+        ? "前身頃の前ヨーク線（肩より前へずらした縫い目）を表ヨークに縫い（中ほどの合印を合わせる）、裏ヨークの縫い代を折ってまつる（またはくるんで縫う）。ヨークの衿ぐりと袖ぐりの合印が、もとの肩の位置（台衿・袖山の頂点と合わせる）。"
+        : "前身頃の肩を表ヨークの肩に縫い、裏ヨークの肩の縫い代を折ってまつる（またはくるんで縫う）。");
     } else st.push("肩を縫う。");
     const sleeve = has("Sleeve"), all = has("FrontAllFacing"), arm = has("FrontArmFacing");
     if (all) st.push("一枚見返しを身頃と中表に合わせて衿ぐり・袖ぐりを縫い、肩から表に返す（脇を縫う前に）。");
