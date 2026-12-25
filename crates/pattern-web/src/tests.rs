@@ -1557,3 +1557,26 @@ fn flare_and_gather_belt_notches() {
         call_json(json!({"op": "draft", "garment": "gather", "values": {"elastic_waist": 1.0}}));
     assert_eq!(notches(&e, "Waistband"), 0);
 }
+
+#[test]
+fn dress_bodice_waist_notches() {
+    let count = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let plain = call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": {}}));
+    let d = call_json(json!({"op": "draft", "garment": "dress", "values": {}}));
+    assert!(d.get("field").is_none(), "{d}");
+    assert_eq!(count(&d, "BackBodice"), count(&plain, "BackBodice") + 3);
+    let extra = count(&d, "FrontBodice") - count(&plain, "FrontBodice");
+    assert!(extra <= 1);
+}

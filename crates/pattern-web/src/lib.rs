@@ -361,6 +361,95 @@ fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
     Ok((one("FrontBodice")?, one("BackBodice")?))
 }
 
+/// ウエストのダーツ（口が y 20 mm 以下の 3 点のダーツ）の 2 本の足の点。
+fn waist_darts(p: &Piece) -> Vec<(geom::P, geom::P)> {
+    p.paths
+        .iter()
+        .filter(|q| q.role == Role::Dart)
+        .map(geom::control_points)
+        .filter(|d| d.len() == 3 && d[0].1 < 20.0 && d[2].1 < 20.0)
+        .map(|d| (d[0], d[2]))
+        .collect()
+}
+
+/// 身頃のウエスト（最後の出来上がり線）の縫い目の長さの割合 `fr` の位置に、内側（y が大きい側）へ 5 mm の合印。
+/// 縫い目はダーツの口を飛ばして測る。ダーツの足から 3 mm 以内の合印は足の点と重なるので付けない。
+fn waist_notches(p: &mut Piece, fr: &[f64]) {
+    let Some(w) = p.paths.iter().rfind(|q| q.role == Role::Stitch) else {
+        return;
+    };
+    let pts = geom::sample(w, geom::PER);
+    let mut cum = vec![0.0];
+    for s in pts.windows(2) {
+        cum.push(cum.last().unwrap() + (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1));
+    }
+    // 点 q の線の上の位置（いちばん近い点への射影の弧長）
+    let arc_of = |q: geom::P| -> f64 {
+        let mut best = (f64::MAX, 0.0);
+        for (i, s) in pts.windows(2).enumerate() {
+            let (dx, dy) = (s[1].0 - s[0].0, s[1].1 - s[0].1);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 0.0 {
+                (((q.0 - s[0].0) * dx + (q.1 - s[0].1) * dy) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (x, y) = (s[0].0 + t * dx, s[0].1 + t * dy);
+            let d = (x - q.0).hypot(y - q.1);
+            if d < best.0 {
+                best = (d, cum[i] + t * l2.sqrt());
+            }
+        }
+        best.1
+    };
+    let mut gaps: Vec<(f64, f64)> = waist_darts(p)
+        .into_iter()
+        .map(|(a, b)| {
+            let (u, v) = (arc_of(a), arc_of(b));
+            (u.min(v), u.max(v))
+        })
+        .collect();
+    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let total = cum.last().copied().unwrap_or(0.0);
+    let seam = total - gaps.iter().map(|g| g.1 - g.0).sum::<f64>();
+    let mut new = Vec::new();
+    for &f in fr {
+        let mut t = f * seam;
+        for g in &gaps {
+            if t > g.0 {
+                t += g.1 - g.0;
+            }
+        }
+        if gaps
+            .iter()
+            .any(|g| (t - g.0).abs() < 3.0 || (t - g.1).abs() < 3.0)
+        {
+            continue;
+        }
+        let i = cum.partition_point(|&c| c < t).clamp(1, pts.len() - 1);
+        let (a, b) = (pts[i - 1], pts[i]);
+        let l = cum[i] - cum[i - 1];
+        let k = if l > 0.0 { (t - cum[i - 1]) / l } else { 0.0 };
+        let q = (a.0 + k * (b.0 - a.0), a.1 + k * (b.1 - a.1));
+        let (mut nx, mut ny) = (-(b.1 - a.1) / l.max(1e-9), (b.0 - a.0) / l.max(1e-9));
+        if ny < 0.0 {
+            (nx, ny) = (-nx, -ny);
+        }
+        let s = |d: f64| Pt {
+            x: Expr::mm(q.0 + d * nx),
+            y: Expr::mm(q.1 + d * ny),
+        };
+        new.push(Path {
+            role: Role::Notch,
+            curve: Curve::Polyline {
+                pts: vec![s(0.1), s(5.1)],
+                closed: false,
+            },
+        });
+    }
+    p.paths.extend(new);
+}
+
 /// ゴム入りウエストか（チェックボックス）。
 fn elastic_on(values: &Value) -> bool {
     let mut e = 0.0;
@@ -1234,6 +1323,15 @@ fn draft(v: &Value) -> Res {
                 ],
             );
             let (fh, bh) = waist_seams(&pieces)?;
+            // 身頃のウエストに、スカートの上端の合印に合う合印（前は 1/2、後ろは 1/4・1/2・3/4）
+            for (name, fr) in [
+                ("FrontBodice", &[0.5][..]),
+                ("BackBodice", &[0.25, 0.5, 0.75][..]),
+            ] {
+                if let Some(p) = pieces.iter_mut().find(|p| p.name == name) {
+                    waist_notches(p, fr);
+                }
+            }
             fitv["waist_seam_front"] = json!(fh);
             fitv["waist_seam_back"] = json!(bh);
             let low = pieces
