@@ -241,7 +241,7 @@ function gradeShift(part) {
   const a = bboxOf(cur.stitch), b = bboxOf(part.stitch);
   return [a.x0 - b.x0, a.y0 - b.y0];
 }
-const GCOL = { 7: "var(--g7)", 9: "var(--g9)", 11: "var(--g11)" };
+const GCOL = { 5: "var(--g5)", 7: "var(--g7)", 9: "var(--g9)", 11: "var(--g11)", 13: "var(--g13)", 15: "var(--g15)" };
 function legend() {
   const el = $("glegend");
   if (!state.grade || !state.grades) { el.hidden = true; return; }
@@ -383,9 +383,9 @@ function sleevePreset(kind) {
   const probe = call({ op: "draft", garment: g.id, values: { ...vals, sleeve_length: fL.default, cuff_width: fC.default } });
   if (!probe.ok || probe.fit.sleeve_cap_height == null) { msg(probe.ok ? "袖山の高さが求まりませんでした。" : probe.reason, true); return; }
   const ch = probe.fit.sleeve_cap_height, cmax = probe.fit.sleeve_cuff_max;
-  // カフスがあるときは袖丈にカフスの高さを足す（半袖でも袖下を 10 cm 残す）
+  // カフスがあるときは袖丈にカフスの高さを足す（半袖でも袖下を 11 cm 残す。15 号へグレーディングしても袖山 + 8 cm を下回らない）
   const fK = fl("cuff_height"), cuffH = fK ? (parseFloat($("f-cuff_height").value) || 0) * per(fK) : 0;
-  const len = kind === "long" ? fL.default : kind === "three" ? ch + 0.62 * (fL.default - ch) : ch + 100 + cuffH;
+  const len = kind === "long" ? fL.default : kind === "three" ? ch + 0.62 * (fL.default - ch) : ch + 110 + cuffH;
   // 袖口幅: 袖幅（袖下の上端）から長袖の袖口までをまっすぐ結んだ線の、その袖丈での幅。12 cm 以上、上限 − 3 cm 以下
   // （上限は小さいほうの半幅の 2 倍。− 3 cm は小さい号でも製図できるように）
   let cuff = kind === "long" ? fC.default : cmax - (cmax - fC.default) * (len - ch) / (fL.default - ch);

@@ -327,6 +327,14 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check((await p.textContent("#howhint")).includes("おしり"), "欄を選ぶと測り方が出る");
   check((await p.textContent("#howlist")).includes("首の付け根"), "使い方の採寸のしかた");
 }
+{
+  await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
+  check(await p.$$eval("#size option", (o) => o.map((x) => x.value).join(",")) === "5,7,9,11,13,15,custom", "号数 5〜15");
+  await p.selectOption("#size", "5"); await p.dispatchEvent("#size", "change"); await p.waitForTimeout(500);
+  { const e5 = (await p.textContent("#perr")).trim(); check(await p.inputValue("#f-shoulder_width") === "37" && e5 === "", "5 号の身頃 " + e5 + " " + await p.inputValue("#f-shoulder_width")); }
+  await p.selectOption("#size", "9"); await p.dispatchEvent("#size", "change"); await p.waitForTimeout(500);
+  check(await p.inputValue("#f-shoulder_width") === "38", "9 号に戻すと肩幅も戻る");
+}
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 6), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);

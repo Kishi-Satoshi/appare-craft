@@ -38,7 +38,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
     assert_eq!(g.len(), 12);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
-        assert_eq!(x["sizes"].as_array().unwrap().len(), 3);
+        assert_eq!(x["sizes"].as_array().unwrap().len(), 6);
     }
 }
 
@@ -2369,4 +2369,31 @@ fn pleat_zip_and_seam_pocket() {
             .iter()
             .any(|p| p["name"] == "SeamPocketBagOne")
     );
+}
+
+#[test]
+fn web_sizes_draft_everywhere() {
+    let m = call_json(json!({"op": "meta"}));
+    for g in m["garments"].as_array().unwrap() {
+        let rows = g["sizes"].as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        for row in rows {
+            let r = call_json(json!({"op": "draft", "garment": g["id"], "values": row["values"]}));
+            assert!(
+                r["error"].is_null(),
+                "{} {}: {}",
+                g["id"],
+                row["name"],
+                r["error"]
+            );
+        }
+    }
+    // 7・9・11 号は pattern-core の表と同じ
+    for ((n, w, h), (_, b)) in pattern_core::sizes::SIZES
+        .iter()
+        .zip(pattern_core::sizes::BUST_SIZES)
+    {
+        let row = WEB_SIZES.iter().find(|r| r.0 == *n).unwrap();
+        assert_eq!((row.1, row.2, row.3), (*w, *h, b));
+    }
 }
