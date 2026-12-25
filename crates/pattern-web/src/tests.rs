@@ -3725,3 +3725,32 @@ fn sleeve_elastic() {
         );
     }
 }
+
+#[test]
+fn hem_elastic() {
+    let d = |v: Value| call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+    let r = d(json!({"hem_elastic": 1}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(d(json!({"hem_elastic": 1, "elastic_waist": 1}))["ok"], true);
+    assert_eq!(
+        d(json!({"hem_elastic": 1, "turn_up": 40.0}))["field"],
+        "hem_elastic"
+    );
+    assert_eq!(
+        d(json!({"hem_elastic": 1, "hem_slit": 80.0}))["field"],
+        "hem_elastic"
+    );
+    assert_eq!(
+        d(json!({"hem_elastic": 1, "hem_allowance": 20.0}))["field"],
+        "hem_allowance"
+    );
+    let r = d(json!({"hem_elastic": 1, "hem_width": 300.0}));
+    assert!(
+        r["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["field"] == "hem_width"),
+        "{r}"
+    );
+}

@@ -638,7 +638,7 @@ fn even_belt_loops(
     Ok(())
 }
 
-/// 袖口ゴムのゴム通しに要る袖口の折り代（mm、1 cm のゴムを三つ折りで通す）。
+/// 袖口ゴム・裾ゴムのゴム通しに要る折り代（mm、1 cm のゴムを三つ折りで通す）。
 const SLEEVE_ELASTIC_HEM: f64 = 25.0;
 
 /// 後ろあき（キーホール）の長さ（mm、衿ぐりの後ろ中心から）。
@@ -1702,7 +1702,9 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
-                | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" => "flag",
+                | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic" => {
+                    "flag"
+                }
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1771,6 +1773,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("turn_up", 0.0, "ダブル裾の幅（0 でなし）"),
                 ("knee_lining", 0.0, "膝裏を付ける"),
                 ("hem_slit", 0.0, "裾スリットの長さ（脇、0 でなし）"),
+                ("hem_elastic", 0.0, "裾にゴムを入れる"),
             ],
             "style",
         ));
@@ -2585,7 +2588,7 @@ fn draft(v: &Value) -> Res {
         "pants" => {
             let mut m = PantsMeasurements::default();
             read_into(values, m.fields_mut());
-            let (mut ps, w) = if elastic_on(values) {
+            let (mut ps, mut w) = if elastic_on(values) {
                 let mut ps = pants_elastic(&m)?;
                 if let Some(b) = ps.iter_mut().find(|p| p.name == "Waistband") {
                     elastic_belt(b, m.waist);
@@ -2595,6 +2598,36 @@ fn draft(v: &Value) -> Res {
                 validate_pants(&m)?;
                 (pants(&m)?, warnings_pants(&m))
             };
+            // 裾ゴム: 型紙の形は同じ（裾の折り代をゴム通しにする）。同時に使えない欄 → 折り代 → 裾幅の順に確かめる
+            let (mut he, mut tu0, mut hs0) = (0.0, 0.0, 0.0);
+            read_into(
+                values,
+                [
+                    ("hem_elastic", &mut he),
+                    ("turn_up", &mut tu0),
+                    ("hem_slit", &mut hs0),
+                ],
+            );
+            if he >= 0.5 {
+                if tu0 != 0.0 || hs0 != 0.0 {
+                    return Err(fail(
+                        "hem_elastic",
+                        "裾ゴムはダブル裾・裾スリットと同時に使えません",
+                    ));
+                }
+                if m.hem_allowance < SLEEVE_ELASTIC_HEM {
+                    return Err(fail(
+                        "hem_allowance",
+                        "裾にゴムを入れるときの裾の折り代は 2.5 cm 以上にしてください（三つ折りのゴム通し）",
+                    ));
+                }
+                if m.hem_width < 320.0 {
+                    w.push(fail(
+                        "hem_width",
+                        "裾幅が 32 cm より狭いと、かかとが通りにくくなります",
+                    ));
+                }
+            }
             // ダブル裾: 裾の折り代を 2T + 30 mm に伸ばし、下に置いたベルトを同じだけ下げる（折り線は最後に足す）
             let mut tu = 0.0;
             read_into(values, [("turn_up", &mut tu)]);
