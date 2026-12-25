@@ -602,6 +602,36 @@ fn seam_pocket_marks(p: &mut Piece) -> bool {
     true
 }
 
+/// 長方形の段（ギャザースカートの 1 段目）の両端（脇の縫い目）に、上端から口の両端の合印を付ける。
+fn rect_pocket_marks(p: &mut Piece) {
+    let c = geom::contour(p, Role::Stitch, geom::PER);
+    let (x0, x1) = c
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.0), a.1.max(q.0)));
+    let top = c.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+    for (x, d) in [(x0, 1.0), (x1, -1.0)] {
+        for s in [SEAM_POCKET.0, SEAM_POCKET.1] {
+            let y = top - s;
+            p.paths.push(Path {
+                role: Role::Notch,
+                curve: Curve::Polyline {
+                    pts: vec![
+                        Pt {
+                            x: Expr::mm(x + 0.1 * d),
+                            y: Expr::mm(y),
+                        },
+                        Pt {
+                            x: Expr::mm(x + 5.1 * d),
+                            y: Expr::mm(y),
+                        },
+                    ],
+                    closed: false,
+                },
+            });
+        }
+    }
+}
+
 /// 脇の縫い目ポケットの袋布（左上が口の 20 mm 上、縫い目側の辺は x = x0 のまっすぐな線）。
 fn seam_pocket_bag(x0: f64, y0: f64) -> Piece {
     let m = |x: f64, y: f64| Pt {
@@ -927,12 +957,14 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "yoke",
         ));
     }
-    if id == "tight" || id == "aline" {
-        f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
+    if id == "tight" || id == "aline" || id == "gather" {
         f.extend(fields_json(
             &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
             "pocket",
         ));
+    }
+    if id == "tight" || id == "aline" {
+        f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
     }
     if id == "tight" {
         f.extend(fields_json(
@@ -1346,6 +1378,27 @@ fn draft(v: &Value) -> Res {
                         "gather",
                         "ゴム通しのベルトが 108 cm（110 cm 幅の布の使える幅）より長くなります。ベルトを 2 枚に分けて裁ってください",
                     ));
+                }
+            }
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                if !elastic_on(values) {
+                    return Err(fail(
+                        "seam_pocket",
+                        "ギャザースカートの脇ポケットは、ゴム入りウエストのときだけ使えます（ゴムなしは左脇があきのため）",
+                    ));
+                }
+                if m.tier_height() < SEAM_POCKET.1 + 40.0 {
+                    return Err(fail(
+                        "seam_pocket",
+                        "1 段目が短いので脇ポケットを付けられません（22 cm 以上必要です。段を減らすか丈を長くしてください）",
+                    ));
+                }
+                for name in ["FrontTier1", "BackTier1"] {
+                    if let Some(p) = ps.iter_mut().find(|p| p.name == name) {
+                        rect_pocket_marks(p);
+                    }
                 }
             }
             (ps, w)
@@ -1865,7 +1918,7 @@ fn draft(v: &Value) -> Res {
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
         }
-        if id == "tight" || id == "aline" {
+        if id == "tight" || id == "aline" || id == "gather" {
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
