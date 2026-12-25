@@ -54,7 +54,7 @@ pub struct Layout {
 /// スケッチ名ごとの枚数と、2 枚目を反転するか。半身のパーツと袖は左右 2 枚、衿は表と裏の 2 枚、ベルトは 1 枚。
 pub fn cut_counts(sketch: &str) -> (u32, bool) {
     match sketch {
-        "FrontFacingRight" | "FrontPlacket" => (1, false),
+        "FrontFacingRight" | "FrontPlacket" | "KangarooPocket" => (1, false),
         "BowTie" | "ArmholeRib" => (2, false),
         "FrontSkirt" | "BackSkirt" | "FrontBodice" | "BackBodice" | "FrontPants" | "BackPants"
         | "Sleeve" | "FrontFacing" | "BackFacing" | "FrontArmFacing" | "BackArmFacing"

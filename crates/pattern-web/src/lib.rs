@@ -1222,6 +1222,112 @@ fn tee_match(pieces: &[Piece]) -> Vec<(&'static str, (f64, f64))> {
     out
 }
 
+/// T シャツの前のポケット（カンガルーポケット、仮の決め B-24）: 前身頃の中央、裾の縫い目線から 3 cm 上（裾の折り代 + 1 cm 以上）に下辺。
+/// 幅 = 前身頃の裾幅の 0.6 倍、深さ = 前身頃の丈（裾からいちばん高い点）の 0.3 倍（22 cm まで）。両脇の下 1/4 は縦、
+/// その上は幅の 0.18 倍だけ内へ斜めに上がる口（手を入れる所）。1 枚裁ち。前身頃に角の付け位置の印。
+fn add_kangaroo(pieces: &mut Vec<Piece>, seam: f64, hem: f64) -> Result<(), (String, String)> {
+    let front = pieces
+        .iter_mut()
+        .find(|p| p.name == "FrontTee")
+        .ok_or_else(|| fail("kangaroo", "前身頃が見つかりません"))?;
+    let st = geom::contour(front, Role::Stitch, geom::PER);
+    let (x0, x1, y0, y1) = st
+        .iter()
+        .fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |a, q| {
+            (a.0.min(q.0), a.1.max(q.0), a.2.min(q.1), a.3.max(q.1))
+        });
+    let cx = (x0 + x1) / 2.0;
+    // 裾の幅: 裾の線（いちばん下）の高さの点の左右の端
+    let xs: Vec<f64> = st.iter().filter(|q| q.1 < y0 + 1.0).map(|q| q.0).collect();
+    let hem_w =
+        xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
+    let w = (0.6 * hem_w).round();
+    let h = (0.3 * (y1 - y0)).min(220.0).round();
+    let (side, inset) = (0.25 * h, (0.18 * w).round());
+    // 裾の折り代のステッチより 1 cm 上（既定の折り代 2.5 cm では 3 cm 上）
+    let yb = y0 + (hem + 10.0).max(30.0);
+    let mk = |pts: &[(f64, f64)]| Path {
+        role: Role::Notch,
+        curve: Curve::Polyline {
+            pts: pts.iter().map(|&(x, y)| pt_mm(x, y)).collect(),
+            closed: false,
+        },
+    };
+    let l = 8.0;
+    let (xl, xr, yt) = (cx - w / 2.0, cx + w / 2.0, yb + h);
+    front.paths.extend([
+        mk(&[
+            (xl + 3.0 + l, yb + 3.0),
+            (xl + 3.0, yb + 3.0),
+            (xl + 3.0, yb + 3.0 + l),
+        ]),
+        mk(&[
+            (xr - 3.0 - l, yb + 3.0),
+            (xr - 3.0, yb + 3.0),
+            (xr - 3.0, yb + 3.0 + l),
+        ]),
+        mk(&[
+            (xl + inset + 3.0 + l, yt - 3.0),
+            (xl + inset + 3.0, yt - 3.0),
+        ]),
+        mk(&[
+            (xr - inset - 3.0 - l, yt - 3.0),
+            (xr - inset - 3.0, yt - 3.0),
+        ]),
+    ]);
+    // ポケットのパーツ（ほかのパーツの下に置く）
+    let low = pieces
+        .iter()
+        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+        .fold(f64::MAX, |a, q| a.min(q.1));
+    let (px, py) = (x0, low - 2.0 * seam - 40.0 - h);
+    let out = [
+        (px, py),
+        (px + w, py),
+        (px + w, py + side),
+        (px + w - inset, py + h),
+        (px + inset, py + h),
+        (px, py + side),
+        (px, py),
+    ];
+    let poly = |role: Role| Path {
+        role,
+        curve: Curve::Polyline {
+            pts: out.iter().map(|&(x, y)| pt_mm(x, y)).collect(),
+            closed: false,
+        },
+    };
+    let grain = Path {
+        role: Role::Grain,
+        curve: Curve::Polyline {
+            pts: vec![
+                pt_mm(px + w / 2.0, py + 0.2 * h),
+                pt_mm(px + w / 2.0, py + 0.8 * h),
+            ],
+            closed: false,
+        },
+    };
+    pieces.push(Piece {
+        name: "KangarooPocket".into(),
+        paths: vec![poly(Role::Stitch), poly(Role::AllowanceBase), grain],
+        labels: vec![Label {
+            at: pt_mm(px + w / 2.0, py + 0.5 * h),
+            text_en: "KANGAROO POCKET".into(),
+            text_ja: "前のポケット（口は折ってステッチ）".into(),
+            height: 6.0,
+        }],
+        outside: (px + w / 2.0, py - 100.0),
+    });
+    Ok(())
+}
+
+fn pt_mm(x: f64, y: f64) -> Pt {
+    Pt {
+        x: Expr::mm(x),
+        y: Expr::mm(y),
+    }
+}
+
 fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
     let one = |name: &str| -> Result<f64, (String, String)> {
         let p = pieces
@@ -1857,9 +1963,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
-                | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank" => {
-                    "flag"
-                }
+                | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
+                | "kangaroo" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -2000,7 +2105,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
             f.extend(fields_json(
-                &[("tank", 0.0, "袖なし（タンクトップ、袖ぐりはリブで始末）")],
+                &[
+                    ("tank", 0.0, "袖なし（タンクトップ、袖ぐりはリブで始末）"),
+                    ("kangaroo", 0.0, "前のポケット（カンガルーポケット）"),
+                ],
                 "style",
             ));
         }
@@ -4007,6 +4115,11 @@ fn draft(v: &Value) -> Res {
                     &[0.5],
                 ));
                 fitv["armhole_rib"] = json!(rl);
+            }
+            let mut kangaroo = 0.0;
+            read_into(values, [("kangaroo", &mut kangaroo)]);
+            if kangaroo >= 0.5 {
+                add_kangaroo(&mut ps, m.seam_allowance, m.hem)?;
             }
             fitv["armhole_front"] = json!(info.armhole_front);
             fitv["armhole_back"] = json!(info.armhole_back);

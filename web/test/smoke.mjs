@@ -303,6 +303,7 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     out.sleeveless = __cad.silhouette("dress", { ...d, dress_sleeveless: 1 }).garm.length === __cad.silhouette("dress", d).garm.length - 2;
     out.hood = __cad.silhouette("tee", { ...dv("tee"), hood: 1 }).line.length === __cad.silhouette("tee", dv("tee")).line.length + 1;
     out.legs = __cad.silhouette("pants", dv("pants")).garm.length === 2;
+    out.kangaroo = __cad.silhouette("tee", { ...dv("tee"), kangaroo: 1 }).line.length === __cad.silhouette("tee", dv("tee")).line.length + 1;
     out.tank = __cad.silhouette("tee", { ...dv("tee"), tank: 1 }).garm.length === __cad.silhouette("tee", dv("tee")).garm.length - 2;
     { const r = __cad.call({ op: "draft", garment: "tee", values: { ...dv("tee"), tank: 1 } }); out.tankParts = r.ok === true; }
     // 子どもの体つき: 身長 100 cm で全体の高さ ≒ 身長、頭は 5〜6 頭身
