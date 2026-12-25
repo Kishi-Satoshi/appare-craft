@@ -41,7 +41,16 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if ["tee", "pants", "bodice_sleeve_shirt"].contains(&x["id"].as_str().unwrap()) {
             17
-        } else if ["dress", "gather", "flare", "pleat"].contains(&x["id"].as_str().unwrap()) {
+        } else if [
+            "dress",
+            "gather",
+            "flare",
+            "pleat",
+            "bodice_sleeve",
+            "bodice_sleeve_flat",
+        ]
+        .contains(&x["id"].as_str().unwrap())
+        {
             12
         } else {
             6
