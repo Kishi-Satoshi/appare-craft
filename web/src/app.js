@@ -28,7 +28,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cm1 = (mm) => (mm / 10).toFixed(1);
 const NS = "http://www.w3.org/2000/svg";
-const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なし）", opening: "前あき", facing: "見返し", pocket: "ポケット", yoke: "ヨーク", waist: "ウエスト", back: "後ろ中心", skirt: "スカート" };
+const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なしのとき）", opening: "前あき", facing: "見返し", pocket: "ポケット", yoke: "ヨーク", waist: "ウエスト", back: "後ろ中心", skirt: "スカート" };
 const LAYERS = [
   ["stitch", "仕上がり線", "var(--stitch)", true], ["cut", "裁断線（縫い代）", "var(--cut)", true],
   ["dart", "ダーツ", "var(--blue)", true], ["grain", "地の目線", "var(--blue)", true],
@@ -134,6 +134,8 @@ function edited(piece) {
 
 // ---- ほかの欄の値で使われなくなる欄: [元の欄, 条件, 使わない欄, 理由] ----
 const UNUSED = [
+  ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve"], "袖なしなので袖は作りません"],
+  ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
   ["bodice_lining", (v) => v >= 0.5, ["facing_width", "facing_combined"], "身頃に裏地を付けたので見返しは作りません"],
   ["facing_width", (v) => v === 0, ["facing_combined"], "見返し幅が 0 なので見返しを作りません"],
   ["turn_up", (v) => v !== 0, ["hem_allowance"], "ダブル裾の幅から折り代を決めます"],
@@ -452,6 +454,7 @@ function sleevePreset(kind) {
   const g = G(), fl = (n) => g.fields.find((f) => f.name === n);
   const fL = fl("sleeve_length"), fC = fl("cuff_width");
   if (!fL || !fC) return;
+  if ($("f-dress_sleeveless") && $("f-dress_sleeveless").checked) return; // 袖なしのワンピースには袖丈の型はない
   // 袖山の高さと袖口幅の上限は、今の身頃の寸法と既定の袖丈・袖口幅で製図して取る（入力中の袖丈が不正でも求まる）
   const { send: vals } = readValues();
   const probe = call({ op: "draft", garment: g.id, values: { ...vals, sleeve_length: fL.default, cuff_width: fC.default } });
@@ -1242,6 +1245,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "slit_length") shapeToggled("slit_length", ["BackSkirt"], "後ろ中心");
   if (e.target.dataset.f === "yoke_depth") shapeToggled("yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり");
   if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "dress_sleeveless") shapeToggled("dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃");
   if (e.target.dataset.f === "puff_sleeve") shapeToggled("puff_sleeve", ["Sleeve"], "袖");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
   redraft();

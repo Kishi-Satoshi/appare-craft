@@ -204,6 +204,10 @@ check(await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketBag")) 
 await p.uncheck("#f-side_pocket"); await p.waitForTimeout(250);
 await p.selectOption("#garment", "dress"); await p.waitForTimeout(300);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "DressBackSkirt")) && (await p.textContent("#perr")) === "", "ワンピース");
+await p.check("#f-dress_sleeveless"); await p.dispatchEvent("#f-dress_sleeveless", "change"); await p.waitForTimeout(500);
+check((await p.textContent("#perr")).trim() === "" && await st(() => !__cad.state.geo.parts.some((q) => q.name === "Sleeve") && __cad.state.geo.parts.some((q) => q.name === "FrontArmFacing")) && await p.evaluate(() => document.getElementById("f-sleeve_length").readOnly), "ノースリーブのワンピース");
+await p.uncheck("#f-dress_sleeveless"); await p.dispatchEvent("#f-dress_sleeveless", "change"); await p.waitForTimeout(400);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Sleeve")), "ワンピースの袖に戻す");
 await p.fill("#f-skirt_flare", "15"); await p.press("#f-skirt_flare", "Tab"); await p.waitForTimeout(250);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.find((q) => q.name === "DressBackSkirt").curves.length === 4), "裾広がりのスカート");
 await p.selectOption("#garment", "pants"); await p.waitForTimeout(200);

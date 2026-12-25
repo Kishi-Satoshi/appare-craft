@@ -3836,3 +3836,45 @@ fn puff_sleeve() {
         assert_eq!(r["ok"], true, "{g} {r}");
     }
 }
+
+#[test]
+fn dress_sleeveless() {
+    let d = |v: Value| call_json(json!({"op": "draft", "garment": "dress", "values": v}));
+    let names = |r: &Value| -> Vec<String> {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let a = d(json!({}));
+    let b = d(json!({"dress_sleeveless": 1}));
+    assert_eq!(b["ok"], true, "{b}");
+    let (na, nb) = (names(&a), names(&b));
+    assert!(
+        na.contains(&"Sleeve".to_string()) && !nb.contains(&"Sleeve".to_string()),
+        "{nb:?}"
+    );
+    assert!(
+        nb.contains(&"FrontArmFacing".to_string()) && nb.contains(&"BackArmFacing".to_string()),
+        "{nb:?}"
+    );
+    assert!(nb.iter().any(|n| n == "DressFrontSkirt"));
+    assert!(b["fit"].get("sleeve_cap_height").is_none());
+    let c = d(json!({"dress_sleeveless": 1, "armhole_raise": 15.0, "shoulder_narrow": 20.0}));
+    assert_eq!(c["ok"], true, "{c}");
+    assert_ne!(
+        c["pieces"][0]["paths"].to_string(),
+        b["pieces"][0]["paths"].to_string()
+    );
+    // 袖つきのときは脇の高さを変えない（読まない）
+    let e = d(json!({"armhole_raise": 15.0}));
+    assert_eq!(
+        e["pieces"][0]["paths"].to_string(),
+        a["pieces"][0]["paths"].to_string()
+    );
+    assert_eq!(render_of(&b)["ok"], true);
+    let f = d(json!({"dress_sleeveless": 1, "facing_width": 0.0}));
+    assert!(!names(&f).iter().any(|n| n.contains("Facing")));
+}
