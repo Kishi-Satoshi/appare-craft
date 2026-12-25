@@ -146,13 +146,14 @@ pub fn validate(m: &SkirtMeasurements) -> Result<(), (String, String)> {
     Ok(())
 }
 
-/// 製図はできるが一般的な範囲を外れる値（R3）。範囲は 7 号の 0.7 倍から 11 号の 1.5 倍、丈は 300〜1000 mm。
+/// 製図はできるが一般的な範囲を外れる値（R3）。範囲は 7 号の 0.7 倍から 11 号の 1.5 倍（ヒップの下限は子どもの表も入る 0.6 倍）、丈は 300〜1000 mm。
 pub fn warnings(m: &SkirtMeasurements) -> Vec<(String, String)> {
     let (_, w7, h7) = SIZES[0];
     let (_, w11, h11) = SIZES[2];
     let checks = [
         ("waist", m.waist, "ウエスト", 0.7 * w7, 1.5 * w11),
-        ("hip", m.hip, "ヒップ", 0.7 * h7, 1.5 * h11),
+        // 子どもの表（ヒップ 56 cm から）も入るように下限を下げる（パンツと同じ）
+        ("hip", m.hip, "ヒップ", 0.6 * h7, 1.5 * h11),
         ("length", m.length, "スカート丈", 300.0, 1000.0),
     ];
     checks

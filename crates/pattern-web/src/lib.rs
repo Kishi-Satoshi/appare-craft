@@ -2557,6 +2557,15 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
                 put("pleat_depth", 20.0);
             }
         }
+        // 子どもの A ラインスカート（仮の決め S-14）: 丈はパンツ丈の半分（最小 35 cm、小さい号はひざ下になる）、
+        // 裾の広がりは大人の 40 mm より控えめの 30 mm
+        "aline" => {
+            put("waist", v[1]);
+            put("hip", v[2]);
+            put("hip_depth", v[6]);
+            put("length", (0.5 * v[8]).round().max(350.0));
+            put("flare", 30.0);
+        }
         "dress" => {
             // 子どものワンピース: 胸・ウエスト・肩・背丈・首は表から。ウエストのゆとりは、シャツと同じ式で
             // ダーツと脇のしぼりを小さく（子どもは胸とウエストの差が小さい）。胸のゆとりは肩幅との釣り合いで 13 cm（シャツと同じ）。スカート丈はひざ丈の目安でパンツ丈（ウエストから足首）の 0.55 倍、
@@ -2624,7 +2633,7 @@ fn size_rows(id: &str) -> Vec<Value> {
     // 子どものワンピースとスカート（紳士の表はなし）
     if matches!(
         id,
-        "dress" | "gather" | "flare" | "pleat" | "bodice_sleeve" | "bodice_sleeve_flat"
+        "dress" | "gather" | "flare" | "pleat" | "aline" | "bodice_sleeve" | "bodice_sleeve_flat"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
