@@ -380,6 +380,10 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
 }
 {
+  await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
+  await p.check("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => { const ps = __cad.state.geo.parts, l = ps.find((q) => q.name === "FrontBodiceLining"); return !!l && l.handles.length === 0 && !ps.some((q) => q.name.includes("Facing")); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を中表"), "身頃の裏地");
+  await p.uncheck("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(300);
   await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(500);
   await p.check("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "FrontKneeLining")) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("膝裏"), "パンツの膝裏");

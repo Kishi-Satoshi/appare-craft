@@ -305,8 +305,6 @@ fn flare_pocket_marks(
 const WRAP_MIN: f64 = 100.0;
 const WRAP_MAX: f64 = 200.0;
 
-/// A ラインを巻きスカートにする: 前の前中心を外へ `ov` だけまっすぐ出し（左右 2 枚）、ベルトを前の端から端まで
-/// （2 ×（前 + 後ろ）+ 2·ov）に作り直し、ひも 2 本を足す。`f`・`b` は半身のウエストの縫い目。
 /// パンツの膝裏: 前パンツの出来上がり線のうち y ≥ `y_cut` の部分（脇・股下は切り詰め、下は横 1 本）。
 /// 切れない線（ウエスト・前中心・股ぐり）はそのまま写し、切る線は点列を細かくとって曲線で通す。
 fn knee_lining(pieces: &[Piece], y_cut: f64, seam: f64) -> Result<Piece, (String, String)> {
@@ -456,6 +454,59 @@ fn knee_lining(pieces: &[Piece], y_cut: f64, seam: f64) -> Result<Piece, (String
     Ok(lin)
 }
 
+/// 袖なし身頃の総裏: 前・後ろ身頃をそのまま写して名前とラベルだけ変え、裁ち線の上端を `top_to` に下げて並べる。
+/// 画面の編集は表の名前で裏地にも当てるので、線の順番は表と同じに保つ。
+fn bodice_linings(
+    pieces: &[Piece],
+    top_to: f64,
+    seam: f64,
+) -> Result<Vec<Piece>, (String, String)> {
+    let mut lin = Vec::new();
+    for (src, name, en, ja) in [
+        (
+            "FrontBodice",
+            "FrontBodiceLining",
+            "FRONT LINING",
+            "前身頃 裏地（左右 2 枚）",
+        ),
+        (
+            "BackBodice",
+            "BackBodiceLining",
+            "BACK LINING",
+            "後ろ身頃 裏地（左右 2 枚）",
+        ),
+    ] {
+        let mut p = pieces
+            .iter()
+            .find(|q| q.name == src)
+            .cloned()
+            .ok_or_else(|| fail("", "身頃がありません"))?;
+        p.name = name.into();
+        p.labels = p
+            .labels
+            .first()
+            .cloned()
+            .map(|l| Label {
+                text_en: en.into(),
+                text_ja: ja.into(),
+                ..l
+            })
+            .into_iter()
+            .collect();
+        lin.push(p);
+    }
+    let top = lin
+        .iter()
+        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+        .map(|q| q.1)
+        .fold(f64::MIN, f64::max);
+    let dy = top_to - (top + seam);
+    for p in &mut lin {
+        shift_y(p, dy);
+    }
+    Ok(lin)
+}
+
 /// 巻きスカートの前（表・裏地）: 前中心の線を重なり `ov` の分だけ外へ出し、前中心のウエストと裾に合印を付ける。
 fn wrap_front(front: &mut Piece, ov: f64) {
     let pt = |x: f64, y: f64| Pt {
@@ -488,6 +539,8 @@ fn wrap_front(front: &mut Piece, ov: f64) {
     }
 }
 
+/// A ラインを巻きスカートにする: 前の前中心を外へ `ov` だけまっすぐ出し（左右 2 枚）、ベルトを前の端から端まで
+/// （2 ×（前 + 後ろ）+ 2·ov）に作り直し、ひも 2 本を足す。`f`・`b` は半身のウエストの縫い目。
 fn wrap_skirt(
     ps: &mut Vec<Piece>,
     ov: f64,
@@ -1401,7 +1454,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
-                | "knee_lining" => "flag",
+                | "knee_lining" | "bodice_lining" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1581,7 +1634,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             ));
             if id == "bodice" {
                 f.extend(fields_json(
-                    &[("facing_combined", 0.0, "衿ぐりと袖ぐりの見返しを一枚にする")],
+                    &[
+                        ("facing_combined", 0.0, "衿ぐりと袖ぐりの見返しを一枚にする"),
+                        ("bodice_lining", 0.0, "身頃に裏地を付ける（見返しの代わり）"),
+                    ],
                     "facing",
                 ));
             }
@@ -2590,19 +2646,40 @@ fn draft(v: &Value) -> Res {
                 .map(|q| q.1)
                 .fold(0.0, f64::min);
             let back_dx = back.outside.0 + 100.0;
+            // 袖なしの総裏: 表と同じ形の裏地を作り、見返しは作らない（衿ぐり・袖ぐりは表と裏を中表に縫って返す）
+            let mut bl = 0.0;
+            if id == "bodice" {
+                read_into(values, [("bodice_lining", &mut bl)]);
+            }
+            let lined = bl >= 0.5;
+            if lined && ext > 0.0 {
+                return Err(fail(
+                    "bodice_lining",
+                    "身頃の裏地と前あきは同時に使えません（前あきには見返しが要ります）",
+                ));
+            }
+            if lined {
+                let lin = bodice_linings(&pieces, low - seam - 150.0, seam)?;
+                pieces.extend(lin);
+            }
             // 袖なしで一枚見返しにするときは、衿ぐり・袖ぐりの見返しの代わりに作る（0.5 以上を「する」とみなす）
             let mut comb = 0.0;
             if id == "bodice" {
                 read_into(values, [("facing_combined", &mut comb)]);
             }
             let combined = comb >= 0.5;
+            if lined {
+                // 見返しの欄は使わない（下の見返しの分岐を通らないように幅を 0 にする）
+                fw = 0.0;
+            }
             if combined && ext > 0.0 && fw > 0.0 {
                 return Err(fail(
                     "facing_combined",
                     "一枚見返しと前あきは同時に使えません（どちらかをやめてください）",
                 ));
             }
-            if combined {
+            if lined {
+            } else if combined {
                 pieces.extend(all_in_one_facings(
                     &m,
                     fw,

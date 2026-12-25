@@ -49,7 +49,11 @@ const unitStep = (f) => ({ deg: 1, count: 1, pieces: 1, folds: 1 })[f.unit] || 0
 
 // ---- 編集点: 製図直後の点から決める ----
 const key = (x, y) => x.toFixed(3) + "," + y.toFixed(3);
+// 表と同じ形の裏地: 編集（点の移動・足した点・消した点・辺の縫い代）は表の名前で当て、裏地には編集点を出さない
+const MIRROR = { FrontBodiceLining: "FrontBodice", BackBodiceLining: "BackBodice" };
+const srcName = (n) => MIRROR[n] || n;
 function handlesOf(piece) {
+  if (MIRROR[piece.name]) return [];
   const groups = new Map(), owner = new Map();
   piece.paths.forEach((p, i) => {
     if (p.role !== "Stitch" && p.role !== "Dart") return;
@@ -91,10 +95,10 @@ function applyOps(pieces, garment) {
   const out = pieces.map((pc) => ({ ...pc, paths: pc.paths.map((p) => ({ ...p, n0: p.n0 || p.pts.length, pts: p.pts.map((q) => q.slice()) })) }));
   let ok = true;
   for (const op of state.pops[garment] || []) {
-    const pc = out.find((x) => x.name === op.piece);
-    const good = pc && op.paths.every((e) => pc.paths[e.i] && pc.paths[e.i].kind === "spline" && pc.paths[e.i].pts.length === e.n);
+    const pcs = out.filter((x) => srcName(x.name) === op.piece);
+    const good = pcs.length && pcs.every((pc) => op.paths.every((e) => pc.paths[e.i] && pc.paths[e.i].kind === "spline" && pc.paths[e.i].pts.length === e.n));
     if (!good) { ok = false; continue; }
-    for (const e of op.paths) {
+    for (const pc of pcs) for (const e of op.paths) {
       const path = pc.paths[e.i];
       if (op.op === "ins") {
         const s = call({ op: "sample", pts: path.pts, per: PER });
@@ -122,7 +126,7 @@ function edited(piece) {
   const paths = piece.paths.map((p) => ({ ...p, pts: p.pts.map((q) => q.slice()) }));
   let any = false;
   paths.forEach((p, i) => p.pts.forEach((q, j) => {
-    const d = state.edits[ekey(piece.name, i, j)];
+    const d = state.edits[ekey(srcName(piece.name), i, j)];
     if (d) { q[0] += d[0]; q[1] += d[1]; any = true; }
   }));
   return { ...piece, paths, edited: any };
@@ -511,6 +515,7 @@ function seamEdges(garment) {
     const [piece, ci, si] = k.split("|");
     (out[piece] = out[piece] || []).push([+ci, +si, mm]);
   }
+  for (const [lin, src] of Object.entries(MIRROR)) if (out[src]) out[lin] = out[src];
   return out;
 }
 const seamKey = (r) => `${r.piece}|${r.ci}|${r.si}`;
@@ -551,7 +556,7 @@ function insidePoly(poly, q) {
 function userNotchesOf(part, list) {
   const out = [];
   (list || []).forEach((n, idx) => {
-    if (n.piece !== part.name) return;
+    if (n.piece !== srcName(part.name)) return;
     const c = part.curves && part.curves[n.ci], sg = c && c.segs && c.segs[n.si];
     if (!sg) return;
     const { len } = arcInfo(sg.pts);
@@ -1243,8 +1248,9 @@ function sewSteps(parts, garment, vals) {
   const has = (n) => parts.some((p) => p.name === n), pre = (n) => parts.some((p) => p.name.startsWith(n));
   const any = (f) => parts.some(f), on = (k) => (vals[k] || 0) >= 0.5, v = (k) => vals[k] || 0;
   const st = [];
-  if (any((p) => p.fusn)) st.push("接着接着芯を貼る（裁断の一覧の「芯」の枚数）。");
-  st.push("縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
+  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。");
+  const bodLin = has("FrontBodiceLining");
+  st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining"));
   const lining = any((p) => p.name.endsWith("Lining"));
   const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
@@ -1288,6 +1294,15 @@ function sewSteps(parts, garment, vals) {
     st.push(v("turn_up") ? "裾を始末し、折り線でダブルに折り上げる。" : "裾を始末する。");
   } else {
     // 身頃・ワンピース
+    if (bodLin) {
+      st.push("表と裏地それぞれ、ダーツと肩を縫う。");
+      st.push("表と裏地を中表に合わせて衿ぐり・袖ぐりを縫い（後ろ中心はあけておく）、カーブの縫い代に切り込みを入れ、肩から後ろ中心へ引き出して表に返す。");
+      st.push("表と裏地の脇を続けて縫う。");
+      st.push("後ろ中心を縫い、あき（ファスナーなど）を作る。");
+      st.push("裾は表と裏地を中表に縫って返すか、それぞれ始末する。");
+      st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
+      return st;
+    }
     if (darts) st.push("ダーツを縫う。");
     st.push("肩を縫う。");
     const sleeve = has("Sleeve"), all = has("FrontAllFacing"), arm = has("FrontArmFacing");

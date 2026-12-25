@@ -3018,3 +3018,73 @@ fn pants_knee_lining() {
         (2, true)
     );
 }
+
+#[test]
+fn bodice_lining() {
+    let stitch = |p: &Value| -> Vec<Vec<f64>> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| vec![t[0].as_f64().unwrap(), t[1].as_f64().unwrap()])
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    for extra in [
+        json!({}),
+        json!({"armhole_raise": 15.0, "shoulder_narrow": 20.0}),
+        json!({"facing_combined": 1}),
+    ] {
+        let mut v = json!({"bodice_lining": 1});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let r = call_json(json!({"op": "draft", "garment": "bodice", "values": v}));
+        assert_eq!(r["ok"], true, "{extra} {r}");
+        let ps = r["pieces"].as_array().unwrap();
+        assert!(
+            !ps.iter()
+                .any(|p| p["name"].as_str().unwrap().contains("Facing")),
+            "{extra}"
+        );
+        for (s, l) in [
+            ("FrontBodice", "FrontBodiceLining"),
+            ("BackBodice", "BackBodiceLining"),
+        ] {
+            let a = ps.iter().find(|p| p["name"] == s).unwrap();
+            let b = ps.iter().find(|p| p["name"] == l).expect(l);
+            assert_eq!(
+                a["paths"].as_array().unwrap().len(),
+                b["paths"].as_array().unwrap().len()
+            );
+            let (sa, sb) = (stitch(a), stitch(b));
+            let dy = sb[0][1] - sa[0][1];
+            assert!(dy < -100.0, "{dy}");
+            for (p, q) in sa.iter().zip(&sb) {
+                assert!((p[0] - q[0]).abs() < 1e-6 && (p[1] + dy - q[1]).abs() < 1e-6);
+            }
+        }
+        let rd = render_of(&r);
+        let mk = call_json(
+            json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "lining": true}),
+        );
+        assert_eq!(mk["ok"], true, "{mk}");
+        assert_eq!(mk["placed"].as_array().unwrap().len(), 4);
+    }
+    let r = call_json(
+        json!({"op": "draft", "garment": "bodice", "values": {"bodice_lining": 1, "front_extension": 15.0}}),
+    );
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["field"], "bodice_lining");
+    assert_eq!(
+        pattern_core::marker::cut_counts("BackBodiceLining"),
+        (2, true)
+    );
+}

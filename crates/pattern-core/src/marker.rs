@@ -56,7 +56,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         | "Sleeve" | "FrontFacing" | "BackFacing" | "FrontArmFacing" | "BackArmFacing"
         | "FrontAllFacing" | "BackAllFacing" | "FrontFacingLong" | "FrontYoke" | "BackYoke"
         | "SidePocketFacing" | "DressBackSkirt" | "DressBackLining" | "FrontKneeLining"
-        | "FrontLining" | "BackLining" | "SeamPocketBagOne" => (2, true),
+        | "FrontLining" | "BackLining" | "FrontBodiceLining" | "BackBodiceLining"
+        | "SeamPocketBagOne" => (2, true),
         "PocketBag" | "SeamPocketBag" => (4, true),
         "PocketFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
