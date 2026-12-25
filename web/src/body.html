@@ -55,9 +55,10 @@
       <h2>一枚裁ちの配置と用尺</h2>
       <label class="row"><span>生地幅</span><select id="fw"><option value="90">90 cm</option><option value="110" selected>110 cm</option><option value="120">120 cm</option><option value="140">140 cm</option><option value="150">150 cm</option></select></label>
       <label class="chk"><input type="checkbox" id="oneway">一方向の柄（パーツを 180° 回さない）</label>
+      <label class="row"><span>裏地の生地幅</span><select id="lfw"><option value="90">90 cm</option><option value="110" selected>110 cm</option><option value="120">120 cm</option><option value="150">150 cm</option></select></label>
       <button class="tb primary" id="mkrun" style="justify-content:center">用尺を計算</button>
       <div id="mkres"></div>
-      <p class="hint">左右対称のパーツは 2 枚（2 枚目は裏返し）、ベルトは 1 枚、衿は 2 枚として並べます。耳を片側 1 cm ずつ除いた幅に置き、10 cm 単位で切り上げます。</p>
+      <p class="hint">左右対称のパーツは 2 枚（2 枚目は裏返し）、ベルトは 1 枚、衿は 2 枚として並べます。耳を片側 1 cm ずつ除いた幅に置き、10 cm 単位で切り上げます。裏地のパーツがあれば、裏地だけを裏地の生地幅に向き自由で並べた用尺も出します。</p>
     </section>
   </aside>
   <div id="status"><span>X <b id="sx">—</b></span><span>Y <b id="sy">—</b></span><span>表示 <b id="sz">100%</b></span><span>ツール <b id="st">選択</b></span><span id="msg">点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。</span></div>

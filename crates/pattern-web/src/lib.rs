@@ -3154,10 +3154,11 @@ fn marker_op(v: &Value) -> Res {
         return Err(fail("fabric_width", "生地幅は 600〜2000 mm にしてください"));
     }
     let one_way = v["one_way"].as_bool().unwrap_or(false);
+    // lining: true は裏地の用尺（名前が Lining で終わるパーツだけ）。false は表地（裏地は別の生地なので外す）
+    let lining = v["lining"].as_bool().unwrap_or(false);
     let mut pieces = Vec::new();
     for p in parts_of(v) {
-        // 裏地は別の生地なので、表地の用尺には入れない
-        if p.cut.len() < 3 || p.name.ends_with("Lining") {
+        if p.cut.len() < 3 || p.name.ends_with("Lining") != lining {
             continue;
         }
         let grain = p
@@ -3180,7 +3181,14 @@ fn marker_op(v: &Value) -> Res {
         });
     }
     if pieces.is_empty() {
-        return Err(fail("", "並べるパーツがありません"));
+        return Err(fail(
+            "",
+            if lining {
+                "裏地のパーツがありません"
+            } else {
+                "並べるパーツがありません"
+            },
+        ));
     }
     let usable = marker::usable_width(width);
     let l = marker::layout(&pieces, usable, one_way).map_err(|e| fail("fabric_width", e))?;
@@ -3195,7 +3203,7 @@ fn marker_op(v: &Value) -> Res {
         "efficiency": l.efficiency,
         "usable": usable,
         "placed": placed,
-        "pdf": b64(&marker::marker_pdf(&l, width)),
+        "pdf": if lining { Value::Null } else { json!(b64(&marker::marker_pdf(&l, width))) },
     }))
 }
 

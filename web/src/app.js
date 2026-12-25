@@ -823,12 +823,25 @@ function markPane() {
     el.innerHTML = `<p class="warn">${esc(t)}</p>`; return;
   }
   const len = m.length, uw = m.usable;
-  const sc = 280 / Math.max(len, 1);
-  const svg = m.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
-  el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div><dl class="kv"><dt>並べた長さ</dt><dd>${cm1(len)} cm</dd><dt>生地の使用率</dt><dd>${(m.efficiency * 100).toFixed(0)}%</dd><dt>パーツの枚数</dt><dd>${m.placed.length}</dd></dl>` +
-    `<svg id="mk" viewBox="-2 -2 ${(len * sc + 4).toFixed(0)} ${(uw * sc + 4).toFixed(0)}"><rect x="0" y="0" width="${(len * sc).toFixed(1)}" height="${(uw * sc).toFixed(1)}" fill="none" stroke="var(--mute)" stroke-dasharray="3 2"/>${svg}</svg>` +
+  const pic = (r, id) => {
+    const sc = 280 / Math.max(r.length, 1), uw = r.usable;
+    const svg = r.placed.map((p) => `<path d="${p.outline.map((q, i) => (i ? "L" : "M") + (q[0] * sc).toFixed(1) + " " + ((uw - q[1]) * sc).toFixed(1)).join("")}Z" fill="var(--sel)" fill-opacity=".18" stroke="var(--sel)" stroke-width=".8"/>`).join("");
+    return `<svg id="${id}" class="mkpic" viewBox="-2 -2 ${(r.length * sc + 4).toFixed(0)} ${(uw * sc + 4).toFixed(0)}"><rect x="0" y="0" width="${(r.length * sc).toFixed(1)}" height="${(uw * sc).toFixed(1)}" fill="none" stroke="var(--mute)" stroke-dasharray="3 2"/>${svg}</svg>`;
+  };
+  const kv = (r) => `<dl class="kv"><dt>並べた長さ</dt><dd>${cm1(r.length)} cm</dd><dt>生地の使用率</dt><dd>${(r.efficiency * 100).toFixed(0)}%</dd><dt>パーツの枚数</dt><dd>${r.placed.length}</dd></dl>`;
+  let lh = "";
+  if (m.lining) {
+    const L = m.lining;
+    lh = `<h2>裏地の用尺（生地幅 ${esc(L.width)} cm）</h2>`;
+    if (L.error) {
+      let t = L.error;
+      for (const p of (state.geo ? state.geo.parts : [])) t = t.split(p.name).join(p.ja);
+      lh += `<p class="warn">${esc(t)}。裏地の生地幅を広くしてください。</p>`;
+    } else lh += `<div class="res">${L.meters.toFixed(1)} m</div>` + kv(L) + pic(L, "mklin");
+  }
+  el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + kv(m) + pic(m, "mk") +
     (m.stale ? `<p class="warn">型紙が変わりました。もう一度計算してください。</p>` : "") +
-    `<button class="tb" id="mkpdf" style="border-color:var(--line)">マーキング図を PDF で保存</button></div>`;
+    `<button class="tb" id="mkpdf" style="border-color:var(--line)">マーキング図を PDF で保存</button>` + lh + `</div>`;
   $("mkpdf").addEventListener("click", () => save(`marker-${state.garment}-${$("fw").value}cm.pdf`, fromB64(m.pdf), "マーキング図の PDF"));
 }
 
@@ -1146,6 +1159,11 @@ $("mkrun").addEventListener("click", () => {
   if (!state.geo) return;
   const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked });
   state.marker = r.ok ? r : { error: r.reason };
+  if (state.marker.error == null && state.geo.parts.some((p) => p.name.endsWith("Lining"))) {
+    // 裏地は別の生地: 裏地のパーツだけを、裏地の生地幅に向き自由で並べる
+    const lw = $("lfw").value, L = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat(lw) * 10, one_way: false, lining: true });
+    state.marker.lining = L.ok ? { ...L, width: lw } : { error: L.reason, width: lw };
+  }
   markPane();
 });
 
@@ -1231,7 +1249,16 @@ function specHtml() {
     const cell = (one) => { const r = call({ op: "marker", parts: partsForOps(), fabric_width: fw * 10, one_way: one }); return r.ok ? `${r.meters.toFixed(1)} m` : "入りません"; };
     h += `<tr><td>${fw} cm</td><td class="n">${cell(false)}</td><td class="n">${cell(true)}</td></tr>`;
   }
-  h += `</table><p class="note">1 枚ずつ並べたときの長さです。縮み・柄合わせ・接着芯・裏地は入っていません。少し多めに買ってください。</p>`;
+  const hasLining = parts.some((r) => r.name.endsWith("Lining"));
+  h += `</table><p class="note">1 枚ずつ並べたときの長さです。縮み・柄合わせ・接着芯${hasLining ? "" : "・裏地"}は入っていません${hasLining ? "（裏地は下の表）" : ""}。少し多めに買ってください。</p>`;
+  if (hasLining) {
+    h += `<h2>裏地の用尺</h2><table><tr><th>生地幅</th><th class="n">向き自由</th></tr>`;
+    for (const fw of [90, 120]) {
+      const r = call({ op: "marker", parts: partsForOps(), fabric_width: fw * 10, one_way: false, lining: true });
+      h += `<tr><td>${fw} cm</td><td class="n">${r.ok ? `${r.meters.toFixed(1)} m` : "入りません"}</td></tr>`;
+    }
+    h += `</table>`;
+  }
   const c = checks();
   if (c.length) {
     h += `<h2>縫い合わせのチェック</h2><table>`;
