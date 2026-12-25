@@ -1225,7 +1225,7 @@ function patternSvg(mm) {
     for (const g of r.grain) for (const h of grainHeads(g)) s += `<path d="${D(h)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
     for (const p of r.notch) s += `<path d="${D(p)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
     for (const l of r.labels) s += `<text x="${l.at[0].toFixed(1)}" y="${(-l.at[1]).toFixed(1)}" font-size="16" text-anchor="middle">${esc(l.ja)}</text>`;
-    if (r.labels[0]) s += `<text x="${r.labels[0].at[0].toFixed(1)}" y="${(-r.labels[0].at[1] + 18).toFixed(1)}" font-size="12" text-anchor="middle">${esc(cutText(r.cutn))}</text>`;
+    if (r.labels[0]) s += `<text x="${r.labels[0].at[0].toFixed(1)}" y="${(-r.labels[0].at[1] + 18).toFixed(1)}" font-size="12" text-anchor="middle">${esc(cutText(r.cutn) + (r.fusn ? `・芯 ${r.fusn[0]} 枚` : ""))}</text>`;
   }
   const w = b.x1 - b.x0 + 2 * pad, h = b.y1 - b.y0 + 2 * pad;
   const size = mm ? ` width="${w.toFixed(1)}mm" height="${h.toFixed(1)}mm"` : ` style="width:100%;height:auto"`;
