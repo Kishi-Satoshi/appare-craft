@@ -170,6 +170,16 @@ await showPat();
     check(/ふつう/.test(t0) && !/きつめ/.test(t0) && /きつめ/.test(t1) && /窮屈/.test(t1), "ゆとりの目安", t1.slice(0, 120));
     await p.fill("#f-hip_ease", "4"); await p.dispatchEvent("#f-hip_ease", "change"); await p.waitForTimeout(300);
   }
+  // サイズ展開の仕上がり寸法（V-08）: 号の数だけ行、タイトのヒップのゆとりはどの号も +4.0、袖つきでも表が出る
+  {
+    await p.click("#grade"); await p.waitForTimeout(1200);
+    const g = await p.evaluate(() => { const t = document.getElementById("fingrade"); return t ? { rows: t.rows.length - 1, n: __cad.state.grades.length, cells: [...t.rows].slice(1).map((r) => r.cells[1].textContent) } : null; });
+    await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(1200);
+    const sl = await p.evaluate(() => { const t = document.getElementById("fingrade"); return t ? t.rows[0].textContent : ""; });
+    await p.selectOption("#garment", "tight"); await p.waitForTimeout(300);
+    await p.click("#grade"); await p.waitForTimeout(300);
+    check(g && g.rows === g.n && g.n >= 3 && g.cells.every((c) => /（\+4\.0）/.test(c)) && /袖幅/.test(sl), "サイズ展開の仕上がり寸法", JSON.stringify([g, sl]));
+  }
 }
 
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
