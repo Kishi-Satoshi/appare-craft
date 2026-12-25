@@ -3410,3 +3410,45 @@ fn dress_sash() {
     }
     assert_eq!(pattern_core::marker::cut_counts("Sash"), (2, false));
 }
+
+#[test]
+fn pants_hem_slit() {
+    let notches = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    for extra in [
+        json!({}),
+        json!({"hem": 600.0}),
+        json!({"back_yoke": 80.0, "side_pocket": 1}),
+        json!({"elastic_waist": 1}),
+        json!({"seam_pocket": 1, "front_tuck": 25.0}),
+    ] {
+        let base = call_json(json!({"op": "draft", "garment": "pants", "values": extra.clone()}));
+        assert_eq!(base["ok"], true, "{extra} {base}");
+        let mut v = extra.clone();
+        v["hem_slit"] = json!(80.0);
+        let r = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert_eq!(r["ok"], true, "{extra} {r}");
+        for n in ["FrontPants", "BackPants"] {
+            assert_eq!(notches(&r, n), notches(&base, n) + 1, "{extra} {n}");
+        }
+    }
+    for (v, f) in [
+        (json!({"hem_slit": 80.0, "turn_up": 40.0}), "hem_slit"),
+        (json!({"hem_slit": 30.0}), "hem_slit"),
+        (json!({"hem_slit": 400.0}), "hem_slit"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert_eq!(r["field"], f, "{v}");
+    }
+}

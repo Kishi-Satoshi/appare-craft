@@ -417,6 +417,9 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.uncheck("#f-bodice_lining");
   check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return !e.readOnly && !document.getElementById("un-facing_width"); }), "使わない欄を戻す"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(300);
   await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(500);
+  await p.fill("#f-hem_slit", "8"); await p.dispatchEvent("#f-hem_slit", "input"); await p.waitForTimeout(500);
+  check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("スリット止まり"), "パンツの裾スリット");
+  await p.fill("#f-hem_slit", "0"); await p.dispatchEvent("#f-hem_slit", "input"); await p.waitForTimeout(300);
   await p.check("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "FrontKneeLining")) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("膝裏"), "パンツの膝裏");
   await p.uncheck("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(300);
