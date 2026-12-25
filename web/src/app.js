@@ -617,6 +617,24 @@ function checks() {
     const last = (p) => p.curves[p.curves.length - 1].len;
     out.push(["前後の股下線の差", last(fp) - last(bp), null, "前 − 後ろ（後ろの股の点を下げてあるため 1.2 cm ほどまで違い、いせ込みます）"]);
   }
+  // 製図直後の点の数が n の曲線のうち k 本目（0 から）
+  const nth = (p, n, k) => { const ix = p.curves.map((c, i) => (c.kind === "spline" && (p.n0s ? p.n0s[i] : c.n) === n ? i : -1)).filter((i) => i >= 0); return ix[k] == null ? undefined : p.curves[ix[k]].len; };
+  if (sl) {
+    // 袖下は袖山（7 点の曲線）の前と後の直線。製図の式で袖幅の左右が少し違うので赤にはしない
+    const ci = sl.curves.findIndex((c, k) => c.kind === "spline" && (sl.n0s ? sl.n0s[k] : c.n) === 7);
+    if (ci > 0 && sl.curves[ci + 1]) out.push(["袖下の左右の差", sl.curves[ci - 1].len - sl.curves[ci + 1].len, null, "前の袖下 − 後ろの袖下（製図で 0.1〜0.7 cm ほど違うことがあり、いせ込みます）"]);
+  }
+  // 衿付け: 襟ぐり = 首の曲線（袖ぐりの 2 つ前の線）の前後の和の 2 倍
+  const neckOf = (p) => around(p, -2);
+  const nf = fb && neckOf(fb), nb = bb && neckOf(bb);
+  if (nf != null && nb != null) {
+    const neck = 2 * (nf + nb), fc = by("FlatCollar"), cs = by("CollarStand"), sc = by("ShirtCollar");
+    const fl = fc && nth(fc, 9, 0);
+    if (fl != null) out.push(["衿付けの差（フラットカラー）", fl - neck, 3, `衿の付け線 − 襟ぐり（${cm1(neck)} cm）`]);
+    const sn = cs && nth(cs, 5, 0), st = cs && nth(cs, 5, 2), sb = sc && nth(sc, 5, 0);
+    if (sn != null) out.push(["衿付けの差（台衿）", sn - neck, 3, `台衿の付け線 − 襟ぐり（${cm1(neck)} cm）`]);
+    if (sb != null && st != null) out.push(["上衿と台衿の差", sb - st, 3, "上衿の付け線 − 台衿の上辺"]);
+  }
   if (fb && bb && sl) {
     const arm = curve(fb, 4) + curve(bb, 4), cap = curve(sl, 7);
     out.push(["袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm`]);
@@ -725,7 +743,7 @@ function propPane() {
   if (c.length) {
     h += `<h2>縫い合わせのチェック</h2><dl class="kv">`;
     for (const [n, v, lim, note, unit] of c) h += `<dt>${esc(n)}<br><small>${esc(note)}</small></dt><dd style="color:${lim != null && Math.abs(v) > lim ? "var(--cut)" : "inherit"}">${unit === "ratio" ? v.toFixed(2) + " 倍" : (v >= 0 ? "+" : "") + cm1(v) + " cm"}</dd>`;
-    h += `</dl><p class="hint">点を動かすと長さが変わります。脇線の差が目安（スカート・身頃 0.3 cm、パンツ 0.6 cm）を超えると赤で表示します。</p>`;
+    h += `</dl><p class="hint">点を動かすと長さが変わります。脇線・衿付けの差が目安（スカート・身頃・衿 0.3 cm、パンツ 0.6 cm）を超えると赤で表示します。</p>`;
   }
   if (state.grade && state.grades) h += `<button class="tb" id="nestpdf" style="border-color:var(--line);margin-top:8px">ネスト図（全サイズ）を PDF で保存</button>`;
   el.innerHTML = h;
