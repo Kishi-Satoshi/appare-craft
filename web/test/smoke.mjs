@@ -252,6 +252,14 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   const w1 = await st(() => { const s = __cad.silhouette("bodice_sleeve_shirt", { ...__cad.state.values.bodice_sleeve_shirt }); return s.bounds; });
   check((await darts()) === 0 && w1, "チェックでダーツが消える");
   await p.uncheck("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await p.waitForTimeout(400);
+  // 袖の柄合わせ
+  await p.click("[data-tab=mark]"); await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); await p.waitForTimeout(800);
+  const r = await st(() => __cad.state.marker);
+  const sl = (r.placed || []).filter((q) => q.name === "Sleeve");
+  const on = (v, k) => Math.abs(Math.round(v / k) * k - v) < 1e-6;
+  check(sl.length === 2 && sl.every((q) => q.anchor && on(q.anchor[0], 80) && on(q.anchor[1], 60)), "袖も柄の格子に乗る", JSON.stringify(sl.map((q) => q.anchor)));
+  check(atob(r.pdf).includes("Pattern repeat 80 x 60 mm"), "用尺の PDF に柄の格子");
+  await p.fill("#rpa", "0"); await p.fill("#rpc", "0"); await p.click("[data-tab=pat]");
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
 }
 // 仕上がりのイメージ

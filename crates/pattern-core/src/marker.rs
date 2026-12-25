@@ -39,6 +39,8 @@ pub struct Placed {
     pub mirrored: bool,
     /// 180° 回したか。
     pub rotated: bool,
+    /// 柄合わせのとき、柄の基準点の生地の上の位置（使える幅の端が y = 0）。
+    pub anchor: Option<P>,
 }
 
 /// 並べた結果。`length` は x の最大（mm）、`efficiency` は パーツの面積 / (使える幅 × 長さ)。
@@ -303,7 +305,8 @@ fn place_matched(
     let h = pts.iter().map(|p| p.1).fold(0.0, f64::max);
     // 幅方向のずらしの候補
     let dys: Vec<f64> = if rc > 0.0 {
-        let k0 = (an.1 / rc - 1e-9).ceil().max(0.0) as i64;
+        // 基準点がパーツの外（下）にあるときは k が負でもずらしは 0 以上になる
+        let k0 = (an.1 / rc - 1e-9).ceil() as i64;
         (k0..)
             .map(|k| k as f64 * rc - an.1)
             .take_while(|dy| dy + h <= usable + 1e-9)
@@ -389,6 +392,7 @@ fn layout_in_order(
         total_area += a;
         if matching {
             let mut best: Option<Matched> = None;
+            let mut best_an = (0.0, 0.0);
             for rotated in [false, true] {
                 if rotated && one_way {
                     continue;
@@ -414,6 +418,7 @@ fn layout_in_order(
                 ) && best.as_ref().is_none_or(|b| c.0 < b.0)
                 {
                     best = Some(c);
+                    best_an = an2;
                 }
             }
             let ((_, col, row, rotated), dx, dy, shape_pts, shape) = best.ok_or_else(|| {
@@ -425,6 +430,7 @@ fn layout_in_order(
                 outline: shape_pts.iter().map(|&(x, y)| (x + dx, y + dy)).collect(),
                 mirrored,
                 rotated,
+                anchor: Some((best_an.0 + dx, best_an.1 + dy)),
             });
             continue;
         }
@@ -462,6 +468,7 @@ fn layout_in_order(
             outline: shape_pts.iter().map(|&(x, y)| (x + dx, y + dy)).collect(),
             mirrored,
             rotated,
+            anchor: None,
         });
     }
     let length = placed
@@ -566,6 +573,17 @@ pub fn marker_pdf(l: &Layout, fabric_width: f64) -> Vec<u8> {
 
 /// `marker_pdf` の見出しの語（"Marker" / "Lining marker"、英字だけ）を変えられる版。
 pub fn marker_pdf_titled(l: &Layout, fabric_width: f64, heading: &str) -> Vec<u8> {
+    marker_pdf_repeat(l, fabric_width, heading, (0.0, 0.0))
+}
+
+/// 柄の繰り返し `repeat`（長さ方向, 幅方向、mm、0 でなし）の格子も描く版。格子は柄合わせの基準と同じ原点
+/// （長さ方向は生地の端、幅方向は使える幅の端 = 耳の線）から、細い灰色の線で。
+pub fn marker_pdf_repeat(
+    l: &Layout,
+    fabric_width: f64,
+    heading: &str,
+    repeat: (f64, f64),
+) -> Vec<u8> {
     const PT: f64 = 72.0 / 25.4;
     let (page_w, page_h) = (297.0, 210.0);
     let (area_w, area_h) = (page_w - 20.0, page_h - 50.0);
@@ -602,7 +620,33 @@ pub fn marker_pdf_titled(l: &Layout, fabric_width: f64, heading: &str) -> Vec<u8
         ],
         f,
     );
-    s.push_str("[] 0 d 0.4 w\n");
+    s.push_str("[] 0 d\n");
+    // 柄の格子（紙の上で 2 mm より詰まるときは間引く）
+    let (ra, rc) = repeat;
+    if ra > 0.0 || rc > 0.0 {
+        let step = |r: f64| r * (2.0 * scale / r).ceil().max(1.0);
+        let mut lines = Vec::new();
+        if ra > 0.0 {
+            let st = step(ra);
+            let mut x = 0.0;
+            while x <= len + 1e-9 {
+                lines.push(vec![(x, SELVEDGE), (x, fabric_width - SELVEDGE)]);
+                x += st;
+            }
+        }
+        if rc > 0.0 {
+            let st = step(rc);
+            let mut y = SELVEDGE;
+            while y <= fabric_width - SELVEDGE + 1e-9 {
+                lines.push(vec![(0.0, y), (len, y)]);
+                y += st;
+            }
+        }
+        s.push_str("0.75 G 0.2 w\n");
+        stroke(&mut s, &lines, f);
+        s.push_str("0 G\n");
+    }
+    s.push_str("0.4 w\n");
     let shifted: Vec<Vec<P>> = l
         .placed
         .iter()
@@ -638,9 +682,17 @@ pub fn marker_pdf_titled(l: &Layout, fabric_width: f64, heading: &str) -> Vec<u8
         (l.efficiency * 100.0).round()
     );
     label(&mut s, 10.0 * PT, (page_h - 12.0) * PT, 10.0, &text);
-    let note = format!(
+    let mut note = format!(
         "Scale 1:{scale}. Not for cutting. One layer, face up. (R) = mirrored copy. Grain runs left-right."
     );
+    if ra > 0.0 || rc > 0.0 {
+        let _ = write!(
+            note,
+            " Pattern repeat {} x {} mm (grey grid).",
+            ra.round(),
+            rc.round()
+        );
+    }
     label(&mut s, 10.0 * PT, (page_h - 19.0) * PT, 8.0, &note);
     write_pdf_sized(&[s], "841.89 595.28")
 }

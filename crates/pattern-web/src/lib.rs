@@ -1138,6 +1138,38 @@ fn add_back_pocket(
 }
 
 /// 前後身頃の半身のウエストの縫い目の長さ（出来上がり線のウエストの長さ − ダーツの口の幅）。
+/// 袖の柄の基準点（袖の座標）: x = 袖山の頂点、y = 袖下の高さ − 前身頃の脇の上の高さ。
+/// 前身頃の仕上がり線 3 本目（0 始まり、袖ぐり）の終わりが 4 本目（脇）の始まりと同じで、袖に 7 点の
+/// 仕上がり線のスプライン（袖山）があるときだけ（仮の決め: 袖下で合わせる）。
+fn sleeve_match(pieces: &[Piece]) -> Option<(f64, f64)> {
+    let stitch = |name: &str| -> Option<Vec<Vec<geom::P>>> {
+        let p = pieces.iter().find(|p| p.name == name)?;
+        Some(
+            p.paths
+                .iter()
+                .filter(|q| q.role == Role::Stitch)
+                .map(geom::control_points)
+                .collect(),
+        )
+    };
+    let body = stitch("FrontBodice")?;
+    let (arm, side) = (body.get(3)?, body.get(4)?);
+    let (a, b) = (*arm.last()?, *side.first()?);
+    if (a.0 - b.0).hypot(a.1 - b.1) > 1e-6 {
+        return None;
+    }
+    let cap = pieces
+        .iter()
+        .find(|p| p.name == "Sleeve")?
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch && matches!(q.curve, Curve::Spline { .. }))
+        .map(geom::control_points)
+        .find(|c| c.len() == 7)?;
+    let m = (cap[3].0, cap[0].1.min(cap[6].1) - a.1);
+    (m.0.is_finite() && m.1.is_finite()).then_some(m)
+}
+
 fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
     let one = |name: &str| -> Result<f64, (String, String)> {
         let p = pieces
@@ -3896,6 +3928,10 @@ fn draft(v: &Value) -> Res {
         }
         (pieces, warns)
     };
+    // 柄合わせの袖の基準点（袖下を身頃の脇の上と同じ横の柄に、袖山の頂点を縦の柄に）
+    if let Some(m) = sleeve_match(&pieces) {
+        fitv["match"] = json!({"Sleeve": [m.0, m.1]});
+    }
     Ok(json!({
         "pieces": pieces.iter().map(piece_json).collect::<Vec<_>>(),
         "warnings": warn_json(warns),
@@ -4585,8 +4621,13 @@ fn marker_op(v: &Value) -> Res {
         };
         // 柄の基準点: 仕上がり線の左端（前中心・後ろ中心）の x と y = 0（同じアイテムの縫い合わせるパーツは
         // 同じ高さの座標を持つので、脇の同じ高さに同じ横の柄が来る。仮の決め）
+        // 袖などは draft の fit.match で渡された基準点（袖下を身頃の脇の上に）
         let left = p.stitch.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
-        anchors.push((if left.is_finite() { left } else { 0.0 }, 0.0));
+        let given = v["match"][p.name.as_str()]
+            .as_array()
+            .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)))
+            .filter(|a| a.0.is_finite() && a.1.is_finite());
+        anchors.push(given.unwrap_or((if left.is_finite() { left } else { 0.0 }, 0.0)));
         pieces.push(MarkerPiece {
             name: p.name,
             outline: p.cut,
@@ -4629,7 +4670,7 @@ fn marker_op(v: &Value) -> Res {
     let placed: Vec<Value> = l
         .placed
         .iter()
-        .map(|p| json!({"name": p.name, "outline": pts_json(&p.outline), "mirrored": p.mirrored, "rotated": p.rotated}))
+        .map(|p| json!({"name": p.name, "outline": pts_json(&p.outline), "mirrored": p.mirrored, "rotated": p.rotated, "anchor": p.anchor.map(|a| [a.0, a.1])}))
         .collect();
     Ok(json!({
         "length": l.length,
@@ -4638,13 +4679,13 @@ fn marker_op(v: &Value) -> Res {
         "plain_meters": plain,
         "usable": usable,
         "placed": placed,
-        "pdf": b64(&marker::marker_pdf_titled(&l, width, if fusible {
+        "pdf": b64(&marker::marker_pdf_repeat(&l, width, if fusible {
                 "Fusible marker"
             } else if lining {
                 "Lining marker"
             } else {
                 "Marker"
-            })),
+            }, repeat)),
     }))
 }
 

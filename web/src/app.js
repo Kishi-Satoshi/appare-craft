@@ -1724,7 +1724,7 @@ $("fields").addEventListener("input", (e) => {
 $("mkrun").addEventListener("click", () => {
   if (!state.geo) return;
   const rp = [parseFloat($("rpa").value) || 0, parseFloat($("rpc").value) || 0].map((v) => Math.round(v * 100) / 10);
-  const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked, repeat: rp });
+  const r = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat($("fw").value) * 10, one_way: $("oneway").checked, repeat: rp, match: (state.draft && state.draft.fit && state.draft.fit.match) || {} });
   state.marker = r.ok ? { ...r, repeat: rp } : { error: r.reason };
   if (state.marker.error == null && state.geo.parts.some((p) => p.name.endsWith("Lining"))) {
     // 裏地は別の生地: 裏地のパーツだけを、裏地の生地幅に向き自由で並べる
