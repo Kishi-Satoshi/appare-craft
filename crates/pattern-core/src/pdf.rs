@@ -245,6 +245,31 @@ pub struct Lettering {
     pub note: String,
     pub note_img: Option<usize>,
     pub imgs: Vec<Img>,
+    /// 決まり文句（キーは `ui_texts_ja` のもの）→ 絵の番号。無いものは英字。
+    pub ui: HashMap<String, usize>,
+}
+
+/// 決まり文句の日本語（キー, 文）。`overlap` が 0 ならのりしろの説明は入れない。ページ数は入れない。
+pub fn ui_texts_ja(overlap: f64) -> Vec<(&'static str, String)> {
+    let mut v = vec![
+        ("page_map", "ページ配置図".to_string()),
+        (
+            "map_help",
+            "実際のサイズ（100%）で印刷し、各ページ右上の「列-行」の番号のとおりに並べて、十字を重ねて貼ります。".into(),
+        ),
+        ("print_100", "実際のサイズ（100%）で印刷".into()),
+        (
+            "square_help",
+            "↓ 試し刷りの四角（実寸）: 先にこのページだけ印刷して 100 mm を測ります。".into(),
+        ),
+    ];
+    if overlap > 0.0 {
+        v.push((
+            "overlap_help",
+            format!("のりしろ {overlap:.0} mm: 次のページの左と下の余白を切り、端を破線（glue）に合わせて貼ります。"),
+        ));
+    }
+    v
 }
 
 impl Lettering {
@@ -261,6 +286,24 @@ impl Lettering {
             note: note.into(),
             note_img: None,
             imgs: Vec::new(),
+            ui: HashMap::new(),
+        }
+    }
+    /// 決まり文句を書く。絵があれば `ja_at`（pt、左下の基準線）に絵、無ければ (x, y) に英字。
+    fn ui_label(
+        &self,
+        s: &mut String,
+        key: &str,
+        (x, y): (f64, f64),
+        size: f64,
+        en: &str,
+        ja_at: Option<(f64, f64)>,
+    ) {
+        if let Some((i, m)) = self.img(self.ui.get(key).copied()) {
+            let (jx, jy) = ja_at.unwrap_or((x, y));
+            place_img(s, i, m, jx, jy - m.descent * PT);
+        } else {
+            label(s, x, y, size, en);
         }
     }
     /// 番号が範囲の外か、中身の合わない絵は使わない（英字に戻す）。
@@ -359,7 +402,7 @@ pub fn tiled_pdf_lettered(
 
     let foot = |s: &mut String| lt.foot(s);
     let boxes = lt.boxes();
-    let mut first = page_map(paths, (x0, y0), cols, rows, &tiles, paper);
+    let mut first = page_map(paths, (x0, y0), cols, rows, &tiles, paper, lt);
     foot(&mut first);
     let mut contents = vec![first];
     for &(c, r) in &tiles {
@@ -376,6 +419,7 @@ pub fn tiled_pdf_lettered(
             paper,
             &format!("{}-{}", c + 1, r + 1),
             spot,
+            lt,
         );
         if o > 0.0 {
             glue_lines(&mut s, paper, c, r, &tiles);
@@ -430,7 +474,7 @@ pub fn single_pdf_lettered(
         ));
     }
     let paper = Paper { w, h, overlap: 0.0 };
-    let mut s = tile_page(paths, (x0, y0), paper, "1-1", Some(spot));
+    let mut s = tile_page(paths, (x0, y0), paper, "1-1", Some(spot), lt);
     put_texts(
         &mut s,
         lt,
@@ -678,6 +722,7 @@ fn tile_page(
     paper: Paper,
     name: &str,
     square: Option<(f64, f64)>,
+    lt: &Lettering,
 ) -> String {
     let mut s = String::new();
     let (aw, ah) = paper.area();
@@ -709,7 +754,14 @@ fn tile_page(
     }
     // ページ番号と注意書き
     let top = (paper.h - 7.0) * PT;
-    label(&mut s, m, top, 9.0, "Print at 100% / Actual size");
+    lt.ui_label(
+        &mut s,
+        "print_100",
+        (m, top),
+        9.0,
+        "Print at 100% / Actual size",
+        Some((m, (paper.h - 8.0) * PT)),
+    );
     label(&mut s, (paper.w - MARGIN - 15.0) * PT, top, 12.0, name);
     s
 }
@@ -722,6 +774,7 @@ fn page_map(
     rows: usize,
     tiles: &[(usize, usize)],
     paper: Paper,
+    lt: &Lettering,
 ) -> String {
     let mut s = String::new();
     let (aw, ah) = paper.area();
@@ -731,12 +784,13 @@ fn page_map(
     let k = ((aw - 10.0) / gw).min((ah - 36.0 - SQ - 10.0) / gh);
     let (ox, oy) = (MARGIN + 5.0, MARGIN + 5.0 + SQ + 10.0);
     draw_square(&mut s, (MARGIN + 5.0) * PT, (MARGIN + 5.0) * PT);
-    label(
+    lt.ui_label(
         &mut s,
-        (MARGIN + 5.0 + SQ + 5.0) * PT,
-        (MARGIN + 8.0) * PT,
+        "square_help",
+        ((MARGIN + 5.0 + SQ + 5.0) * PT, (MARGIN + 8.0) * PT),
         9.0,
         "<- Test square (actual size): measure 100 mm before printing the rest.",
+        Some(((MARGIN + 5.0) * PT, (MARGIN + 5.0 + SQ + 3.5) * PT)),
     );
     let f = |(x, y): (f64, f64)| ((ox + (x - x0) * k) * PT, (oy + (y - y0) * k) * PT);
     s.push_str("0.3 w\n");
@@ -758,27 +812,36 @@ fn page_map(
             &format!("{}-{}", c + 1, r + 1),
         );
     }
-    label(&mut s, MARGIN * PT, (paper.h - 12.0) * PT, 14.0, "Page map");
-    let n = tiles.len();
-    label(
+    lt.ui_label(
         &mut s,
-        MARGIN * PT,
-        (paper.h - 18.0) * PT,
+        "page_map",
+        (MARGIN * PT, (paper.h - 12.0) * PT),
+        14.0,
+        "Page map",
+        None,
+    );
+    let n = tiles.len();
+    lt.ui_label(
+        &mut s,
+        "map_help",
+        (MARGIN * PT, (paper.h - 18.0) * PT),
         9.0,
         &format!(
             "{n} pages after this one. Print at 100% / Actual size, then tape them by column-row."
         ),
+        None,
     );
     if paper.overlap > 0.0 {
-        label(
+        lt.ui_label(
             &mut s,
-            MARGIN * PT,
-            (paper.h - 23.0) * PT,
+            "overlap_help",
+            (MARGIN * PT, (paper.h - 23.0) * PT),
             9.0,
             &format!(
                 "Overlap {:.0} mm: trim the left and bottom margins, lay the edge on the dashed glue line.",
                 paper.overlap
             ),
+            None,
         );
     }
     s

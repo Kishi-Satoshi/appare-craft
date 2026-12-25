@@ -245,6 +245,10 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     const ja = await pdfOf();
     (await import("node:fs")).writeFileSync("/tmp/ja.pdf", ja, "latin1");
     check(await p.isChecked("#pdfja") && (ja.match(/\/ImageMask true/g) || []).length >= 3 && !/\(SAMPLE/.test(ja), "PDF の文字が日本語（画像）", (ja.match(/\/ImageMask true/g) || []).length);
+    await p.selectOption("#paper", "a4o");
+    const jt = await pdfOf();
+    check(!/Page map|Print at 100%|Overlap 10 mm|Test square/.test(jt), "PDF の決まり文句も日本語");
+    await p.selectOption("#paper", "single");
     await p.uncheck("#pdfja");
     const en = await pdfOf();
     check(!en.includes("/ImageMask") && /\(SAMPLE/.test(en), "日本語を外すと英字の PDF");

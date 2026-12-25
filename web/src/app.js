@@ -1649,11 +1649,15 @@ function withJa(q, noteJa) {
   if (!$("pdfja").checked) return "";
   if (!jaFont()) return "（このブラウザに日本語のフォントが見つからないので、PDF の文字は英字にしました）";
   q.note_ja = noteJa;
-  const l = call({ op: "pdf_texts", parts: q.parts, counts: !!q.counts, note_ja: noteJa });
+  const l = call({ op: "pdf_texts", parts: q.parts, counts: !!q.counts, note_ja: noteJa, overlap: q.overlap || 0 });
   if (!l.ok) return "";
   const images = {};
   for (const s of l.texts) { const im = jaImage(s, s === noteJa ? JA_NOTE_H : JA_H); if (im) images[s] = im; }
   q.images = images;
+  // 決まり文句（ページ配置図の見出しは大きめ、ほかは小さめ）
+  const ui = {};
+  for (const [k, s] of Object.entries(l.ui || {})) { const im = jaImage(s, k === "page_map" ? 4.5 : k === "print_100" ? 2.8 : 3); if (im) ui[k] = im; }
+  q.ui_images = ui;
   return "";
 }
 const sizeJa = () => { const o = $("size").selectedOptions[0]; return o ? o.textContent : ""; };

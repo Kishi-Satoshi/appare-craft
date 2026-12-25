@@ -144,6 +144,10 @@ fn pdf_japanese_texts_and_images() {
     );
     assert_eq!(texts.last().unwrap(), "見本 9号");
     assert!(texts.iter().all(|s| !s.is_ascii()));
+    assert!(l["ui"]["map_help"].as_str().unwrap().contains("100%"));
+    assert!(l["ui"].get("overlap_help").is_none());
+    let lo = call_json(json!({"op": "pdf_texts", "parts": r["parts"], "overlap": 10.0}));
+    assert!(lo["ui"]["overlap_help"].as_str().unwrap().contains("10 mm"));
     let mut images = serde_json::Map::new();
     for s in &texts {
         images.insert(
