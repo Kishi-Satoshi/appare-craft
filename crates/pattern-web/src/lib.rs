@@ -262,7 +262,7 @@ fn add_fly(values: &Value, pieces: &mut Vec<Piece>) -> Result<(), (String, Strin
     };
     let r = pieces
         .iter()
-        .filter(|p| p.name != "Pocket" && p.name != "BackPocket")
+        .filter(|p| p.name != "Pocket" && p.name != "BackPocket" && p.name != "PocketFlap")
         .map(|p| edge(p, true))
         .fold(f64::MIN, f64::max);
     let dx = r + 100.0 - edge(&facing, false);
@@ -275,6 +275,61 @@ fn add_fly(values: &Value, pieces: &mut Vec<Piece>) -> Result<(), (String, Strin
 
 /// 後ろポケットの大きさ（mm、仮）。
 const BACK_POCKET: (f64, f64) = (130.0, 140.0);
+/// フラップ: 付け線はポケットの口から 15 mm 上、高さ 55 mm、下の山の深さ 15 mm。
+const FLAP_ABOVE: f64 = 15.0;
+const FLAP_H: f64 = 55.0;
+const FLAP_POINT: f64 = 15.0;
+
+/// 後ろポケットのフラップの布（出来上がり線）。左下の角の高さ y0、左端 x0、幅 `w`。上の辺が付け線。
+fn flap_piece(w: f64, x0: f64, y0: f64) -> Piece {
+    let m = |x: f64, y: f64| Pt {
+        x: Expr::mm(x),
+        y: Expr::mm(y),
+    };
+    let outline = || {
+        vec![
+            m(x0, y0 + FLAP_H),
+            m(x0, y0 + FLAP_POINT),
+            m(x0 + w / 2.0, y0),
+            m(x0 + w, y0 + FLAP_POINT),
+            m(x0 + w, y0 + FLAP_H),
+        ]
+    };
+    let poly = |role: Role, pts: Vec<Pt>, closed: bool| Path {
+        role,
+        curve: Curve::Polyline { pts, closed },
+    };
+    Piece {
+        name: "PocketFlap".into(),
+        paths: vec![
+            poly(Role::Stitch, outline(), true),
+            poly(Role::AllowanceBase, outline(), true),
+            poly(
+                Role::Grain,
+                vec![
+                    m(x0 + w * 0.25, y0 + 20.0),
+                    m(x0 + w * 0.25, y0 + FLAP_H - 8.0),
+                ],
+                false,
+            ),
+            poly(
+                Role::Notch,
+                vec![
+                    m(x0 + w / 2.0, y0 + FLAP_H),
+                    m(x0 + w / 2.0, y0 + FLAP_H - 5.0),
+                ],
+                false,
+            ),
+        ],
+        labels: vec![Label {
+            at: m(x0 + w * 0.6, y0 + FLAP_H * 0.55),
+            text_en: "FLAP".into(),
+            text_ja: "フラップ（上が付け側）".into(),
+            height: 4.0,
+        }],
+        outside: (x0 - 100.0, y0 - 100.0),
+    }
+}
 
 /// パンツの後ろポケット: 後ろパンツのウエストから 80 mm 下（ダーツの先にかかってもよい）に付け位置の印と、
 /// ポケットのパーツ（前のポケットの右、同じ高さ）。
@@ -284,8 +339,18 @@ fn add_back_pocket(
     pieces: &mut Vec<Piece>,
     warns: &mut Vec<(String, String)>,
 ) -> Result<(), (String, String)> {
-    let mut on = 0.0;
-    read_into(values, [("back_pocket", &mut on)]);
+    let (mut on, mut flap) = (0.0, 0.0);
+    read_into(
+        values,
+        [("back_pocket", &mut on), ("pocket_flap", &mut flap)],
+    );
+    let flap = flap >= 0.5;
+    if flap && on < 0.5 {
+        return Err(fail(
+            "pocket_flap",
+            "フラップは後ろポケットと一緒に使ってください",
+        ));
+    }
     if on < 0.5 {
         return Ok(());
     }
@@ -314,11 +379,38 @@ fn add_back_pocket(
         probe.paths.retain(|p| p.role != Role::Dart);
         // 後ろヨークがあれば、口はヨーク線から 35 mm 下（弦はヨークなしと同じ高さで取り、ポケットの中心をそろえる）
         let yoke = pieces_has_yoke;
-        let drop = if yoke { (80.0, 35.0) } else { (80.0, 80.0) };
+        // フラップとヨークを一緒に使うときは、フラップの付け線がヨークの縫い代にかからないよう口を下げる
+        let drop = match (yoke, flap) {
+            (true, true) => (80.0, 55.0),
+            (true, false) => (80.0, 35.0),
+            _ => (80.0, 80.0),
+        };
         match pocket_spots(&probe, w, h, &[0.5], true, drop) {
             Some(spots) => {
                 for (x, y) in spots {
                     back.paths.extend(placement_marks(x, y, w, h));
+                    if flap {
+                        // フラップの付け線の位置: 口から 15 mm 上、両端（ポケットの 3 mm 外）と中央に短い印
+                        let fy = y + FLAP_ABOVE;
+                        for fx in [x - 3.0, x + w / 2.0, x + w + 3.0] {
+                            back.paths.push(Path {
+                                role: Role::Notch,
+                                curve: Curve::Polyline {
+                                    pts: vec![
+                                        Pt {
+                                            x: Expr::mm(fx),
+                                            y: Expr::mm(fy),
+                                        },
+                                        Pt {
+                                            x: Expr::mm(fx),
+                                            y: Expr::mm(fy - 6.0),
+                                        },
+                                    ],
+                                    closed: false,
+                                },
+                            });
+                        }
+                    }
                 }
             }
             None => warns.push(fail(
@@ -332,6 +424,13 @@ fn add_back_pocket(
     for l in &mut bp.labels {
         l.text_ja = "後ろポケット".into();
         l.text_en = "BACK POCKET".into();
+    }
+    if flap {
+        let r = geom::contour(&bp, Role::AllowanceBase, geom::PER)
+            .iter()
+            .map(|q| q.0)
+            .fold(f64::MIN, f64::max);
+        pieces.push(flap_piece(w + 6.0, r + 100.0 + seam, y0));
     }
     pieces.push(bp);
     Ok(())
@@ -690,7 +789,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "tiers" => "count",
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
-                | "front_fly" | "belt_loops" => "flag",
+                | "front_fly" | "belt_loops" | "pocket_flap" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -729,6 +828,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("front_fly", 0.0, "前あき（ファスナー）"),
                 ("belt_loops", 0.0, "ベルト通し（5 本）"),
                 ("back_yoke", 0.0, "後ろヨークの深さ（後ろ中心、0 でなし）"),
+                ("pocket_flap", 0.0, "後ろポケットのフラップ"),
                 ("turn_up", 0.0, "ダブル裾の幅（0 でなし）"),
             ],
             "style",
