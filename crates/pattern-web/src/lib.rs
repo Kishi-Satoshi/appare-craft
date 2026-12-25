@@ -75,6 +75,17 @@ pub fn handle(req: &str) -> String {
 }
 
 /// パッチポケットを付けられるアイテム。
+/// 身頃のあるアイテム（胸ポケットを付けられる）。
+const BODICE_ITEMS: [&str; 6] = [
+    "bodice",
+    "bodice_sleeve",
+    "bodice_sleeve_collar",
+    "bodice_sleeve_flat",
+    "bodice_sleeve_shirt",
+    "dress",
+];
+/// 胸ポケットの幅と深さ（mm、仮の決め）。
+const CHEST_POCKET: (f64, f64) = (100.0, 100.0);
 const POCKET_ITEMS: [&str; 6] = ["tight", "aline", "gather", "pants", "dress", "flare"];
 /// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
 const POCKET_DEPTH: f64 = 150.0;
@@ -452,6 +463,64 @@ fn knee_lining(pieces: &[Piece], y_cut: f64, seam: f64) -> Result<Piece, (String
         .fold(f64::MAX, f64::min);
     shift_x(&mut lin, right + 2.0 * seam + 150.0 - left);
     Ok(lin)
+}
+
+/// 胸ポケット: 前身頃の胸の線 yc（背丈 − 胸囲/4）から口を 80 mm 上、底を 20 mm 上（ダーツ先 yc − 30 より上）に置き、
+/// 口の中央はダーツの中心（0.45 × Q）か、袖ぐりから 15 mm 内に収まる所まで前中心へ寄せる。収まらなければ印を付けず警告。
+/// 印は前身頃の線の最後に足す（裏地が表の線の番号で編集を写すため）。ポケットは 1 枚で全パーツの下に置く。
+fn add_chest_pocket(
+    values: &Value,
+    seam: f64,
+    pieces: &mut Vec<Piece>,
+    warns: &mut Vec<(String, String)>,
+) -> Result<(), (String, String)> {
+    let mut on = 0.0;
+    read_into(values, [("chest_pocket", &mut on)]);
+    if on < 0.5 {
+        return Ok(());
+    }
+    let (w, h) = CHEST_POCKET;
+    let mut m = BodiceMeasurements::default();
+    read_into(values, m.fields_mut());
+    let q = (m.bust + m.bust_ease) / 4.0;
+    let yc = m.back_length - m.bust / 4.0;
+    let (yt, yb) = (yc + 80.0, yc - 20.0);
+    let front = pieces
+        .iter_mut()
+        .find(|p| p.name == "FrontBodice")
+        .ok_or_else(|| fail("", "前身頃がありません"))?;
+    // 袖ぐり・脇の側（前中心から 0.3·Q より外）で、ポケットの高さの範囲の出来上がり線のいちばん内側
+    let right = front
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Stitch)
+        .flat_map(|p| geom::sample(p, geom::PER))
+        .filter(|q2| q2.0 > 0.3 * q && q2.1 >= yb - 5.0 && q2.1 <= yt + 5.0)
+        .map(|q2| q2.0)
+        .fold(f64::MAX, f64::min);
+    let cx = (0.45 * q).min(right - 15.0 - w / 2.0);
+    if right == f64::MAX || cx - w / 2.0 < 15.0 {
+        warns.push(fail(
+            "chest_pocket",
+            "胸ポケットが前身頃に収まらないので、付け位置の印を付けていません",
+        ));
+    } else {
+        front.paths.extend(placement_marks(cx - w / 2.0, yt, w, h));
+    }
+    let low = pieces
+        .iter()
+        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+        .map(|q2| q2.1)
+        .fold(0.0, f64::min);
+    let fold = (pattern_core::pocket::TOP_FOLD - seam).max(0.0);
+    let mut pc = pocket_piece(w, h, seam, 0.0, low - seam - 150.0 - h - fold - seam);
+    pc.name = "ChestPocket".into();
+    for l in &mut pc.labels {
+        l.text_en = "CHEST POCKET".into();
+        l.text_ja = "胸ポケット（1 枚、印は左前だけ使う）".into();
+    }
+    pieces.push(pc);
+    Ok(())
 }
 
 /// 袖なし身頃の総裏: 前・後ろ身頃をそのまま写して名前とラベルだけ変え、裁ち線の上端を `top_to` に下げて並べる。
@@ -1454,7 +1523,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
-                | "knee_lining" | "bodice_lining" => "flag",
+                | "knee_lining" | "bodice_lining" | "chest_pocket" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1526,6 +1595,12 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("pocket_width", 0.0, "ポケット幅（0 で作らない）"),
                 ("pocket_depth", POCKET_DEPTH, "ポケット深さ"),
             ],
+            "pocket",
+        ));
+    }
+    if BODICE_ITEMS.contains(&id) {
+        f.extend(fields_json(
+            &[("chest_pocket", 0.0, "胸ポケット（左胸、10 × 10 cm）")],
             "pocket",
         ));
     }
@@ -2824,6 +2899,9 @@ fn draft(v: &Value) -> Res {
         }
         if POCKET_ITEMS.contains(&id) {
             add_pockets(id, values, seam, &mut pieces, &mut warns)?;
+        }
+        if BODICE_ITEMS.contains(&id) {
+            add_chest_pocket(values, seam, &mut pieces, &mut warns)?;
         }
         if id == "pants" {
             add_back_pocket(values, seam, &mut pieces, &mut warns)?;

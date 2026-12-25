@@ -3088,3 +3088,93 @@ fn bodice_lining() {
         (2, true)
     );
 }
+
+fn size_values(g: &str, size: &str) -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    let gm = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == g)
+        .unwrap();
+    let row = gm["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == size)
+        .unwrap();
+    row["values"].clone()
+}
+
+#[test]
+fn chest_pocket() {
+    let marks = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    for g in [
+        "bodice",
+        "bodice_sleeve",
+        "bodice_sleeve_collar",
+        "bodice_sleeve_flat",
+        "bodice_sleeve_shirt",
+        "dress",
+    ] {
+        for size in ["5", "9", "15"] {
+            for extra in [
+                json!({}),
+                json!({"shoulder_narrow": 30.0, "armhole_raise": 20.0}),
+                json!({"bodice_lining": 1}),
+                json!({"front_extension": 20.0}),
+            ] {
+                if g != "bodice"
+                    && extra
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .any(|k| k != "front_extension")
+                {
+                    continue;
+                }
+                if g == "dress" && !extra.as_object().unwrap().is_empty() {
+                    continue;
+                }
+                let mut v = size_values(g, size);
+                for (k, x) in extra.as_object().unwrap() {
+                    v[k] = x.clone();
+                }
+                let base = call_json(json!({"op": "draft", "garment": g, "values": v.clone()}));
+                v["chest_pocket"] = json!(1);
+                let r = call_json(json!({"op": "draft", "garment": g, "values": v}));
+                assert_eq!(r["ok"], true, "{g} {size} {extra} {r}");
+                assert!(
+                    r["warnings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|w| w["field"] != "chest_pocket"),
+                    "{g} {size} {extra} {}",
+                    r["warnings"]
+                );
+                let ps = r["pieces"].as_array().unwrap();
+                assert_eq!(ps.iter().filter(|p| p["name"] == "ChestPocket").count(), 1);
+                let f = |d: &Value| {
+                    marks(
+                        d["pieces"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|p| p["name"] == "FrontBodice")
+                            .unwrap(),
+                    )
+                };
+                assert_eq!(f(&r), f(&base) + 3, "{g} {size}");
+                assert_eq!(base["pieces"].as_array().unwrap().len() + 1, ps.len());
+            }
+        }
+    }
+}
