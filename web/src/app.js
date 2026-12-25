@@ -1073,7 +1073,8 @@ function grainHeads(g) {
 // ---- 仕上がりのイメージ（正面の模式図、欄の値から作る目安。仮の決め） ----
 // 座標は mm、ウエストが y = 0、上が +y。右半分の点を作って左右に写す。
 // h（mm）は子どもの号の身長: 子どもの体つき（頭が大きく脚が短い）で描く。なしは大人の比率
-function silhouette(id, v, h) {
+function silhouette(id, v, h, back) {
+  const B = !!back; // 後ろ姿（仮の決め V-05）
   const n = (k, d) => (Number.isFinite(v[k]) ? v[k] : d);
   const kid = Number.isFinite(h) && h > 0, kk = kid ? Math.min(1, Math.max(0, (h - 1000) / 600)) : 1;
   const bl = n("back_length", kid ? 0.24 * h : 380), sc = bl / 380;
@@ -1115,16 +1116,17 @@ function silhouette(id, v, h) {
   const PK = 0.73;
   // 下の部分（スカート・パンツ）のパッチポケット: 口はウエストから top 下、中心は輪郭の x × k。
   // 前中心・脇から 10 mm、下は bottom より上に収まらなければ描かない
-  const lowerPockets = (edge, top, k, bottom) => {
-    if (!pos("pocket_width")) return;
-    const y = -top, xe = xAt(edge, y), w = Math.min(n("pocket_width", 0) * PK, xe - 20), h = Math.min(n("pocket_depth", 140) * PK, y - bottom);
-    if (w < 40 || h < 40) return;
+  const lowerPockets = (edge, top, k, bottom, pw = n("pocket_width", 0), ph = n("pocket_depth", 140), label = "パッチポケット") => {
+    if (!(pw > 0)) return null;
+    const y = -top, xe = xAt(edge, y), w = Math.min(pw * PK, xe - 20), h = Math.min(ph * PK, y - bottom);
+    if (w < 40 || h < 40) return null;
     const x0 = Math.min(Math.max(10, xe * k - w / 2), xe - 10 - w);
     for (const s of [1, -1]) line.push(s > 0 ? pocketD(x0, y, w, h) : pocketD(-x0 - w, y, w, h));
-    notes.push("パッチポケット");
+    notes.push(label);
+    return [x0, y, w];
   };
   // ベルト通し: ベルトの上端から幅 + 10 mm 下までの縦線（ゴム入り・巻きでは付けない）
-  const loops = (x, bw) => { if (!on("belt_loops") || on("elastic_waist") || pos("wrap_overlap")) return; for (const s of [1, -1]) line.push(D([[s * x, 3], [s * x, -bw - 10]], false)); notes.push("ベルト通し"); };
+  const loops = (xs, bw) => { if (!on("belt_loops") || on("elastic_waist") || pos("wrap_overlap")) return; for (const x of xs) line.push(D([[x, 3], [x, -bw - 10]], false)); notes.push("ベルト通し"); };
   // 人台
   const crotch = -n("crotch_depth", 260 * sc);
   body.push(D(mir([[nw - 8, NY], [sw / 2, SY], [fw(bust) * 0.95, AY], [fw(bust), AY - 40 * sc], [fw(waist), 0], [fw(hip), -hd], [fw(hip) * 0.92, crotch], [fw(hip) * 0.55, -0.55 * WH], [fw(hip) * 0.42, -WH], [12 * sc, -WH], [16 * sc, -0.55 * WH], [10 * sc, crotch - 20 * sc]])));
@@ -1156,14 +1158,17 @@ function silhouette(id, v, h) {
     let cd = neck / 5 + 20 + n("neck_drop", 0);
     if (n("neck_v", 0) > 0) cd = Math.max(cd, n("neck_v", 0));
     if (n("neck_square", 0) > 0) cd += n("neck_square", 0);
+    // 後ろの衿ぐりは浅い（後ろ V はその深さ）
+    if (B) cd = Math.max(20, n("neck_v_back", 0));
+    const vee = B ? n("neck_v_back", 0) > 0 : n("neck_v", 0) > 0;
     const sx = sw / 2 - n("shoulder_narrow", 0);
     const below = tee ? n("below_waist", 220) : id === "dress" ? 0 : n("below_waist", 0);
     // ダーツなしはダーツの分（胸囲とウエストの差の 2/3）がウエストに残る
     const wE = waist + n("waist_ease", 30), wFin = id !== "dress" && n("dartless", 0) >= 0.5 ? wE + (2 / 3) * (bust + ease - wE) : wE;
     const wx = tee ? Math.max(chest - 10, fw(hip + n("hip_ease", 20)) * 0.97) : fw(wFin);
     const pts = [[0, NY - cd]];
-    if (n("neck_square", 0) > 0) pts.push([nwG, NY - cd]);
-    else if (!(n("neck_v", 0) > 0)) pts.push([nwG * 0.55, NY - cd * 0.88], [nwG * 0.88, NY - cd * 0.5]); // 丸首は曲線に近づける
+    if (!B && n("neck_square", 0) > 0) pts.push([nwG, NY - cd]);
+    else if (!vee) pts.push([nwG * 0.55, NY - cd * 0.88], [nwG * 0.88, NY - cd * 0.5]); // 丸首は曲線に近づける
     pts.push([nwG, NY], [sx, SY], [chest + 5, AY], [wx, 0]);
     if (below > 0) {
       const hx = fw(hip + n("hip_ease", 60));
@@ -1177,9 +1182,9 @@ function silhouette(id, v, h) {
     }
     pts.push([0, pts[pts.length - 1][1]]);
     garm.push(D(mir(pts.slice(0, -1))));
-    if (n("front_extension", 0) > 0) for (let k = 0; k < n("buttons", 5); k++) { const y = NY - cd - 25 - k * ((NY - cd - 25 - hemY - 40) / Math.max(1, n("buttons", 5) - 1)); line.push(`M-4 ${(-y).toFixed(1)}h8`); }
+    if (!B && n("front_extension", 0) > 0) for (let k = 0; k < n("buttons", 5); k++) { const y = NY - cd - 25 - k * ((NY - cd - 25 - hemY - 40) / Math.max(1, n("buttons", 5) - 1)); line.push(`M-4 ${(-y).toFixed(1)}h8`); }
     // 胸ポケット: 着る人の左胸（図の右）。口は背丈 − 胸囲/4 + 80、前中心（口が衿ぐりより上なら衿ぐり）と脇の間に収まらなければ描かない
-    if (on("chest_pocket") && !tee) {
+    if (!B && on("chest_pocket") && !tee) {
       const w = 100 * PK, y = bl - bust / 4 + 80, side = pts.slice(pts.findIndex((q) => q[1] === AY), -1), xs = Math.min(xAt(side, y), xAt(side, y - w)) - 10;
       const x0 = Math.min(0.45 * chest - w / 2, xs - w);
       if (x0 >= (y < NY - cd - 10 ? 8 : nwG + 5) && y - w > hemY + 20) {
@@ -1215,10 +1220,10 @@ function silhouette(id, v, h) {
     const stand = n("collar_height", 0) || n("stand_height", 0);
     if (stand > 0) garm.push(D([[-nwG, NY], [-nwG + 6, NY + stand], [nwG - 6, NY + stand], [nwG, NY], [0, NY - cd]]));
     // 前ヨーク線（肩線に平行に前へずらした縫い目）
-    if (id === "bodice_sleeve_shirt" && n("shirt_yoke", 0) > 0 && n("front_yoke", 0) > 0) { const f = n("front_yoke", 0); for (const s of [1, -1]) line.push(D([[s * nwG, NY - f * 1.1], [s * sx, SY - f]], false)); }
-    if (n("shirt_collar_width", 0) > 0 && id === "bodice_sleeve_shirt") for (const s of [1, -1]) garm.push(D([[s * 2, NY - cd + 10], [s * (nwG + 5), NY + stand], [s * (nwG + 25), NY - n("point_length", 70) * 0.6]]));
+    if (!B && id === "bodice_sleeve_shirt" && n("shirt_yoke", 0) > 0 && n("front_yoke", 0) > 0) { const f = n("front_yoke", 0); for (const s of [1, -1]) line.push(D([[s * nwG, NY - f * 1.1], [s * sx, SY - f]], false)); }
+    if (!B && n("shirt_collar_width", 0) > 0 && id === "bodice_sleeve_shirt") for (const s of [1, -1]) garm.push(D([[s * 2, NY - cd + 10], [s * (nwG + 5), NY + stand], [s * (nwG + 25), NY - n("point_length", 70) * 0.6]]));
     // ボウタイ: 前中心の衿ぐりにリボン（輪 2 つと垂れ 2 本）
-    if (n("bow_tie", 0) > 0 && (id === "bodice" || id === "bodice_sleeve" || id === "dress")) {
+    if (!B && n("bow_tie", 0) > 0 && (id === "bodice" || id === "bodice_sleeve" || id === "dress")) {
       const y = NY - cd, w = n("bow_width", 30);
       const q = Math.min(1, sc);
       garm.push(D([[0, y], [-60 * q, y + w], [-60 * q, y - w]]), D([[0, y], [60 * q, y + w], [60 * q, y - w]]));
@@ -1226,17 +1231,32 @@ function silhouette(id, v, h) {
       notes.push("ボウタイ");
     }
     if (n("flat_collar_width", 0) > 0 && id === "bodice_sleeve_flat") { const w = n("flat_collar_width", 60); garm.push(D(mir([[0, NY - cd], [nwG + w * 0.9, NY - w * 0.3], [nwG + w * 0.6, NY + 5]]))); }
-    if (tee && on("kangaroo")) { const pw = fw(hip || bust) * 0.6, ph = Math.min(220, 0.3 * (NY - hemY)), yb = hemY + 30, ins = pw * 0.36; line.push(D([[-pw, yb + ph * 0.25], [-pw, yb], [pw, yb], [pw, yb + ph * 0.25], [pw - ins, yb + ph], [-pw + ins, yb + ph]])); }
-    if (tee && n("hood", 0) >= 0.5) { const r = hrx * 1.26, ry = n("hood_height", 350) * 0.5; line.push(`M${-nwG} ${(-NY).toFixed(1)}C${-r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${-r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} 0 ${(-NY - ry * 1.45).toFixed(1)}C${r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} ${r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${nwG} ${(-NY).toFixed(1)}`); }
-    if (id === "dress") { skirt(n("skirt_length", 600), (waist + n("waist_ease", 30)) * n("skirt_gather", 1.8) + 4 * n("skirt_flare", 0), null, 1); lowerPockets(skirt.edge, 120, 0.5, hemY + 30); }
+    if (!B && tee && on("kangaroo")) { const pw = fw(hip || bust) * 0.6, ph = Math.min(220, 0.3 * (NY - hemY)), yb = hemY + 30, ins = pw * 0.36; line.push(D([[-pw, yb + ph * 0.25], [-pw, yb], [pw, yb], [pw, yb + ph * 0.25], [pw - ins, yb + ph], [-pw + ins, yb + ph]])); }
+    if (tee && n("hood", 0) >= 0.5) { const r = hrx * 1.26, ry = n("hood_height", 350) * 0.5; (B ? garm : line).push(`M${-nwG} ${(-NY).toFixed(1)}C${-r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${-r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} 0 ${(-NY - ry * 1.45).toFixed(1)}C${r * 0.9} ${(-NY - ry * 1.5).toFixed(1)} ${r * 1.4} ${(-NY - ry * 0.9).toFixed(1)} ${nwG} ${(-NY).toFixed(1)}` + (B ? "Z" : "")); }
+    if (B) {
+      // 後ろあき: 後ろ中心に衿ぐりから 12 cm、上にボタン
+      if (on("back_opening") && (id === "bodice" || id === "bodice_sleeve")) { const y = NY - cd; line.push(D([[0, y], [0, y - 120]], false), `M-4 ${(-(y - 8)).toFixed(1)}a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z`); notes.push("後ろあき"); }
+      // シャツの後ろヨーク（袖ぐりの間の横線）と、その下の後ろのひだ
+      if (id === "bodice_sleeve_shirt" && n("shirt_yoke", 0) > 0) {
+        const y = Math.min(SY - 5, Math.max(AY + 10, NY - n("shirt_yoke", 0))), x = xAt([[sx, SY], [chest + 5, AY]], y);
+        line.push(D([[-x, y], [x, y]], false)); notes.push("後ろヨーク");
+        if (n("back_pleat", 0) > 0) { const q = n("back_pleat", 0) / 2; for (const s of [1, -1]) line.push(D([[s * q, y], [s * q, y - 60]], false)); notes.push("後ろのひだ"); }
+      }
+    }
+    if (id === "dress") {
+      skirt(n("skirt_length", 600), (waist + n("waist_ease", 30)) * n("skirt_gather", 1.8) + 4 * n("skirt_flare", 0), null, 1);
+      if (!B) lowerPockets(skirt.edge, 120, 0.5, hemY + 30);
+      // 後ろ中心のファスナー: 衿ぐりの 1 cm 下からスカートの 18 cm（丈の半分まで）下
+      else { const z = -Math.min(180, 0.5 * n("skirt_length", 600)); line.push(D([[0, NY - cd - 10], [0, z]], false), `M-6 ${(-z).toFixed(1)}h12`); notes.push("後ろファスナー"); }
+    }
     // 共布ベルト（ワンピース）: ウエストに幅 4 cm の帯、前の結び目と垂れ 2 本
     if (id === "dress" && on("sash")) {
       const x = fw(wE) + 4;
       const q = Math.min(1, sc);
       garm.push(D([[-x, 20 * q], [x, 20 * q], [x, -20 * q], [-x, -20 * q]]));
-      garm.push(D([[0, 0], [-40 * q, 25 * q], [-40 * q, -25 * q]]), D([[0, 0], [40 * q, 25 * q], [40 * q, -25 * q]]));
+      if (!B) garm.push(D([[0, 0], [-40 * q, 25 * q], [-40 * q, -25 * q]]), D([[0, 0], [40 * q, 25 * q], [40 * q, -25 * q]]));
       const t = n("sash_tail", 550) / 550;
-      line.push(D([[-6, -10 * q], [-30 * q, -260 * q * t]], false), D([[6, -10 * q], [24 * q, -240 * q * t]], false));
+      if (!B) line.push(D([[-6, -10 * q], [-30 * q, -260 * q * t]], false), D([[6, -10 * q], [24 * q, -240 * q * t]], false));
       notes.push("共布ベルト");
     }
   } else if (skirtLike) {
@@ -1247,8 +1267,8 @@ function silhouette(id, v, h) {
     // ベルト（ゴム入りウエストはベルトの幅に波線）
     if (id === "gather" && on("elastic_waist")) { line.push(wave(-wx0, -bw, wx0, -bw)); notes.push("ゴム入りウエスト"); }
     else line.push(D([[-xAt(edge, -bw), -bw], [xAt(edge, -bw), -bw]], false));
-    loops(0.5 * wx0, bw);
-    lowerPockets(edge, (id === "tight" || id === "aline") && pos("yoke_depth") ? Math.max(120, n("yoke_depth", 0) + 30) : 120, ["gather"].includes(id) ? 0.5 : 0.55, -len + 30);
+    loops(B && !["tight", "aline"].includes(id) ? [0, 0.5 * wx0, -0.5 * wx0] : [0.5 * wx0, -0.5 * wx0], bw);
+    if (!B) lowerPockets(edge, (id === "tight" || id === "aline") && pos("yoke_depth") ? Math.max(120, n("yoke_depth", 0) + 30) : 120, ["gather"].includes(id) ? 0.5 : 0.55, -len + 30);
     // プリーツ: 前（半身）の幅を N 等分した折り山の線（N − 1 本）。ベルトの下から裾まで
     if (id === "pleat") {
       const N = Math.min(12, Math.max(4, Math.floor(n("pleats", 8)))), ys = [-bw, -Math.min(hd, len - 10), -len].filter((y, i, a) => a.indexOf(y) === i);
@@ -1261,9 +1281,17 @@ function silhouette(id, v, h) {
       line.push(`M${(-xs).toFixed(1)} ${(-ys).toFixed(1)}Q0 ${(1.4 * yd).toFixed(1)} ${xs.toFixed(1)} ${(-ys).toFixed(1)}`);
     }
     // 巻きスカート: 上前（着る人の左 = 画面の右）の前端は前中心から重なりの分、縦にまっすぐ
-    if (id === "aline" && pos("wrap_overlap")) { const ov = n("wrap_overlap", 0); line.push(D([[ov, 0], [ov, -len]], false)); notes.push(`巻きの重なり ${(ov / 10).toFixed(1)} cm`); }
+    if (!B && id === "aline" && pos("wrap_overlap")) { const ov = n("wrap_overlap", 0); line.push(D([[ov, 0], [ov, -len]], false)); notes.push(`巻きの重なり ${(ov / 10).toFixed(1)} cm`); }
     if ((id === "tight" || id === "aline") && pos("side_slit")) { const h = Math.min(n("side_slit", 0), len - 20), hx = edge[edge.length - 1][0]; for (const s of [1, -1]) line.push(slitAt(s * hx, -len, h, s)); }
     if (pos("slit_length")) notes.push(`後ろスリット ${(n("slit_length", 0) / 10).toFixed(1)} cm`);
+    if (B && (id === "tight" || id === "aline")) {
+      // 後ろ中心: ファスナー（ベルトの下からあき止まり = ヒップの 2 cm 上、丈の半分まで）とその下の縫い目、裾のスリット
+      const st = pos("slit_length") ? Math.min(n("slit_length", 0), len - 40) : 0;
+      line.push(D([[0, -bw], [0, -len + st]], false));
+      if (st) line.push(D([[-5, -len], [0, -len + st], [5, -len]], false));
+      if (!pos("wrap_overlap")) { const z = -Math.min(hd - 20, len / 2); line.push(`M-6 ${(-z).toFixed(1)}h12`); notes.push("後ろファスナー"); }
+    }
+    if (B && (id === "flare" || id === "pleat" || (id === "gather" && !on("elastic_waist")))) notes.push("左脇ファスナー");
   } else if (id === "pants") {
     const len = n("length", 950), hx = fw(hip + n("hip_ease", 60)), cy = -(n("crotch_depth", 260) + n("crotch_ease", 15));
     const hw = fw(n("hem_width", 400)), x0 = Math.max(hx / 2 + 8, hw + 14);
@@ -1275,11 +1303,20 @@ function silhouette(id, v, h) {
     if (on("elastic_waist")) { line.push(wave(-wx0, -bw, wx0, -bw)); notes.push("ゴム入りウエスト"); }
     else {
       line.push(D([[-wx0, -bw], [wx0, -bw]], false));
-      if (pos("front_tuck")) for (const s of [1, -1]) line.push(D([[s * wx0 / 2, -bw], [s * wx0 / 2, -bw - 80]], false));
-      if (on("front_fly")) line.push(D([[-2, -bw], [-2 - 30, -bw - 20], [-2 - 30, 0.65 * cy], [-2, 0.73 * cy]], false));
+      if (!B && pos("front_tuck")) for (const s of [1, -1]) line.push(D([[s * wx0 / 2, -bw], [s * wx0 / 2, -bw - 80]], false));
+      if (!B && on("front_fly")) line.push(D([[-2, -bw], [-2 - 30, -bw - 20], [-2 - 30, 0.65 * cy], [-2, 0.73 * cy]], false));
     }
-    loops(0.35 * wx0, bw);
-    lowerPockets(outer, 120, 0.55, Math.max(-len + 30, cy));
+    loops(B ? [0, 0.67 * wx0, -0.67 * wx0] : [0.35 * wx0, -0.35 * wx0], bw);
+    if (!B) lowerPockets(outer, 120, 0.55, Math.max(-len + 30, cy));
+    else {
+      // 後ろヨーク: 後ろ中心で深さ、脇で半分（ベルトの下端から測る）
+      const yd = n("back_yoke", 0), flap = on("back_pocket") && on("pocket_flap");
+      if (yd > 0) { const ys = -bw - yd / 2, xs = xAt(outer, ys); line.push(D([[-xs, ys], [0, -bw - yd], [xs, ys]], false)); notes.push("後ろヨーク"); }
+      if (on("back_pocket")) {
+        const r = lowerPockets(outer, bw + (yd > 0 ? 0.75 * yd + (flap ? 55 : 35) : 80), 0.5, Math.max(-len + 30, cy), 130, 140, "後ろポケット");
+        if (r && flap) { const [x0, y, w] = r; for (const s of [1, -1]) line.push(D([[s * (x0 - 2), y + 15], [s * (x0 + w + 2), y + 15], [s * (x0 + w - 4), y - 25], [s * (x0 + 4), y - 25]])); }
+      }
+    }
     if (on("seam_pocket")) notes.push("脇ポケット");
     if (on("side_pocket")) notes.push("斜めの脇ポケット");
     if (on("hem_elastic")) { for (const s of [1, -1]) { const y = -len + 20, a = xAt(inner, y), b = xAt(outer, y); line.push(wave(s * a, y, s * b, y)); } notes.push("裾にゴム"); }
@@ -1287,6 +1324,7 @@ function silhouette(id, v, h) {
     else if (pos("hem_slit")) { const h = Math.min(n("hem_slit", 0), len + cy - 20); for (const s of [1, -1]) line.push(slitAt(s * (x0 + hw), -len, h, s)); }
     notes.push(`丈 ${(len / 10).toFixed(1)} cm`, `裾まわり（片脚）${(n("hem_width", 400) / 10).toFixed(0)} cm`);
   }
+  if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
 // 子どもの号を選んでいるときの身長（mm）
@@ -1303,10 +1341,10 @@ function figHeight(id) {
   const row = sizeRow(id);
   return row && row.table === "k" ? Number(row.name) * 10 : undefined;
 }
-function silhouetteSvg(id, v, ja) {
-  const s = silhouette(id, v, figHeight(id)), b = s.bounds, W = 2 * b.x, H = b.top + b.bottom;
-  const desc = `${ja}の正面のシルエット（目安）。${s.notes.join("、")}`;
-  return `<svg class="sil" role="img" aria-labelledby="silt sild" viewBox="${(-b.x).toFixed(0)} ${(-b.top).toFixed(0)} ${W.toFixed(0)} ${H.toFixed(0)}"><title id="silt">仕上がりのイメージ</title><desc id="sild">${esc(desc)}</desc>` +
+function silhouetteSvg(id, v, ja, back) {
+  const s = silhouette(id, v, figHeight(id), back), b = s.bounds, W = 2 * b.x, H = b.top + b.bottom;
+  const desc = `${ja}の${back ? "後ろ" : "正面"}のシルエット（目安）。${s.notes.join("、")}`;
+  return `<svg class="sil" role="img" aria-labelledby="silt sild" viewBox="${(-b.x).toFixed(0)} ${(-b.top).toFixed(0)} ${W.toFixed(0)} ${H.toFixed(0)}"><title id="silt">仕上がりのイメージ${back ? "（後ろ）" : ""}</title><desc id="sild">${esc(desc)}</desc>` +
     s.body.map((d) => `<path d="${d}" fill="none" stroke="var(--mute)" stroke-width="${(W / 400).toFixed(2)}" stroke-dasharray="${(W / 120).toFixed(1)} ${(W / 200).toFixed(1)}"/>`).join("") +
     s.garm.map((d) => `<path class="silg" d="${d}" fill="color-mix(in srgb, var(--blue) 22%, transparent)" stroke="var(--ink)" stroke-width="${(W / 250).toFixed(2)}" stroke-linejoin="round"/>`).join("") +
     s.line.map((d) => `<path d="${d}" fill="none" stroke="var(--ink)" stroke-width="${(W / 300).toFixed(2)}"/>`).join("") + `</svg>`;
@@ -1383,9 +1421,9 @@ function propPane() {
   } else {
     h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
     {
-      const sv = toSend(state.values[state.garment] || {}), si = silhouette(state.garment, sv, figHeight(state.garment));
+      const bk = !!state.silBack, sv = toSend(state.values[state.garment] || {}), si = silhouette(state.garment, sv, figHeight(state.garment), bk);
       const edited = Object.keys(state.edits).some((k) => k.startsWith(state.garment + "|"));
-      h += `<details id="silbox" class="sew"${state.silOpen !== false ? " open" : ""}><summary>仕上がりのイメージ（目安）</summary>${silhouetteSvg(state.garment, sv, G().ja)}<p class="hint">${esc(si.notes.join("・"))}。欄の値から作った正面の模式図で、型紙の形そのものではありません${edited ? "（点の編集は反映しません）" : ""}。</p></details>`;
+      h += `<details id="silbox" class="sew"${state.silOpen !== false ? " open" : ""}><summary>仕上がりのイメージ（目安）</summary><div class="silsw" role="group" aria-label="図の向き"><button class="tb" data-silb="0" aria-pressed="${!bk}">前</button><button class="tb" data-silb="1" aria-pressed="${bk}">後ろ</button></div>${silhouetteSvg(state.garment, sv, G().ja, bk)}<p class="hint">${esc(si.notes.join("・"))}。欄の値から作った${bk ? "後ろ" : "正面"}の模式図で、型紙の形そのものではありません${edited ? "（点の編集は反映しません）" : ""}。</p></details>`;
     }
     h += cutList(g.parts);
     const sw = sewSteps(g.parts, state.garment, state.values[state.garment] || {});
@@ -1401,6 +1439,7 @@ function propPane() {
   el.innerHTML = h;
   if ($("sewsteps")) $("sewsteps").addEventListener("toggle", (e) => { state.sewOpen = e.target.open; });
   if ($("silbox")) $("silbox").addEventListener("toggle", (e) => { state.silOpen = e.target.open; });
+  for (const b of el.querySelectorAll("[data-silb]")) b.addEventListener("click", () => { state.silBack = b.dataset.silb === "1"; propPane(); const f = el.querySelector(`[data-silb="${b.dataset.silb}"]`); if (f) f.focus(); });
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   if ($("seamv")) $("seamv").addEventListener("change", () => {
     const v = parseFloat($("seamv").value);
