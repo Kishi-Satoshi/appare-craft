@@ -3679,11 +3679,13 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("neck_v_back", 100.0),
         ("below_waist", 250.0),
         ("neck_square", 60.0),
+        ("peplum", 120.0),
     ]
     .into_iter()
     .collect();
     // 親の欄がないと使えない欄は、親も一緒にオンにする。
-    let needs: [(&str, &str, f64); 7] = [
+    let needs: [(&str, &str, f64); 8] = [
+        ("peplum_sweep", "peplum", 120.0),
         ("hip", "below_waist", 250.0),
         ("hip_ease", "below_waist", 250.0),
         ("top_hem", "below_waist", 250.0),
@@ -4379,4 +4381,56 @@ fn square_neck_on_collarless_items() {
     // 袖なしで裏地をつけると見返しはなく、裏地に角が写る
     let l = d("bodice", json!({"neck_square": 60.0, "bodice_lining": 1.0}));
     assert_eq!(l["ok"], true, "{l}");
+}
+
+#[test]
+fn peplum_on_waist_length_tops() {
+    let d = |id: &str, v: Value| call_json(json!({"op": "draft", "garment": id, "values": v}));
+    for id in ["bodice", "bodice_sleeve", "bodice_sleeve_shirt"] {
+        let r = d(id, json!({"peplum": 120.0}));
+        assert_eq!(r["ok"], true, "{id} {r}");
+        let names: Vec<&str> = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"PeplumFront") && names.contains(&"PeplumBack"),
+            "{id} {names:?}"
+        );
+        let fh = r["fit"]["peplum_front_waist"].as_f64().unwrap();
+        // シャツは前端まで（持ち出し 1.5 cm 分長い）
+        let plain = d(id, json!({"peplum": 120.0, "front_extension": 0.0}));
+        if id == "bodice_sleeve_shirt" {
+            assert_eq!(plain["field"], "front_extension");
+        } else {
+            assert!(fh > 100.0);
+        }
+    }
+    assert_eq!(
+        d("bodice", json!({"peplum": 120.0, "below_waist": 100.0}))["field"],
+        "peplum"
+    );
+    assert_eq!(d("bodice", json!({"peplum": 20.0}))["field"], "peplum");
+    assert_eq!(
+        d("bodice", json!({"peplum": 120.0, "peplum_sweep": 500.0}))["field"],
+        "peplum_sweep"
+    );
+    assert_eq!(d("bodice", json!({"peplum_sweep": 500.0}))["ok"], true);
+    assert_eq!(
+        d("dress", json!({"peplum": 120.0})).to_string(),
+        d("dress", json!({})).to_string()
+    );
+    let r = render_of(&d(
+        "bodice",
+        json!({"peplum": 120.0, "peplum_sweep": 360.0}),
+    ));
+    assert!(
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "PeplumBack")
+    );
 }

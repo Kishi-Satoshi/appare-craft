@@ -125,7 +125,7 @@ pub fn warnings_flare(m: &FlareMeasurements) -> Vec<(String, String)> {
 /// 弧の通過点の割合（0〜1）。両端に寄せる（余弦の間隔）。
 pub const ARC_POINTS: usize = 17;
 
-fn fractions() -> Vec<f64> {
+pub(crate) fn fractions() -> Vec<f64> {
     (0..ARC_POINTS)
         .map(|i| (1.0 - (std::f64::consts::PI * i as f64 / (ARC_POINTS - 1) as f64).cos()) / 2.0)
         .collect()

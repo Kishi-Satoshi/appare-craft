@@ -140,6 +140,10 @@ await p.fill("#f-neck_v_back", "0"); await p.press("#f-neck_v_back", "Tab"); awa
 await p.fill("#f-neck_square", "6"); await p.press("#f-neck_square", "Tab"); await p.waitForTimeout(400);
 { const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacing")) && (await p.evaluate(() => __cad.specHtml())).includes("スクエアネックの角"), "スクエアネック", e); }
 await p.fill("#f-neck_square", "0"); await p.press("#f-neck_square", "Tab"); await p.waitForTimeout(300);
+// ペプラム
+await p.fill("#f-peplum", "12"); await p.press("#f-peplum", "Tab"); await p.waitForTimeout(400);
+{ const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "PeplumBack")) && (await p.evaluate(() => __cad.specHtml())).includes("ペプラム"), "ペプラム", e); }
+await p.fill("#f-peplum", "0"); await p.press("#f-peplum", "Tab"); await p.waitForTimeout(300);
 // 丈を伸ばす（腰丈）
 {
   const low = () => st(() => Math.min(...__cad.state.geo.parts.find((q) => q.name === "FrontBodice").stitch.map((q) => q[1])));

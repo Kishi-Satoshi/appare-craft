@@ -136,6 +136,8 @@ function edited(piece) {
 const UNUSED = [
   ["neck_square", (v) => v !== 0, ["neck_v", "facing_combined"], "スクエアネックなので V ネックと一枚見返しは使いません"],
   ["neck_v", (v) => v !== 0, ["neck_square"], "V ネックなのでスクエアネックは使いません"],
+  ["below_waist", (v) => v !== 0, ["peplum", "peplum_sweep"], "丈を伸ばしたのでペプラムは付けません"],
+  ["peplum", (v) => v === 0, ["peplum_sweep"], "ペプラムの丈が 0 なのでペプラムは作りません"],
   ["below_waist", (v) => v === 0, ["hip", "hip_ease", "top_hem"], "ウエスト丈なので腰囲と裾の折り代は使いません"],
   ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve", "puff_amount"], "袖なしなので袖は作りません"],
   ["dress_sleeveless", (v) => v < 0.5, ["facing_combined"], "袖つきなので袖ぐりの見返しはありません（一枚見返しは袖なしのときだけ）"],
@@ -1388,7 +1390,7 @@ function sewSteps(parts, garment, vals) {
       st.push("表と裏地を中表に合わせて衿ぐり・袖ぐりを縫い（後ろ中心はあけておく）、カーブの縫い代に切り込みを入れ" + (v("neck_v") ? "（V ネックの底はきわまで）" : v("neck_square") ? "（スクエアネックの角はきわまで）" : "") + "、肩から後ろ中心へ引き出して表に返す。");
       st.push("表と裏地の脇を続けて縫う。");
       st.push(on("back_opening") ? "後ろ中心をあき止まりから下を縫い、衿ぐりの上にループとボタンを付ける。" : "後ろ中心を縫い、あき（ファスナーなど）を作る。");
-      st.push("裾は表と裏地を中表に縫って返すか、それぞれ始末する。");
+      st.push(has("PeplumFront") ? "ペプラムの前後を脇と後ろ中心で縫い、裾を始末して、表と裏地の間に挟んでウエストを縫う（内側の弧に切り込み）。" : "裾は表と裏地を中表に縫って返すか、それぞれ始末する。");
       if (!on("back_opening")) st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
       return st;
     }
@@ -1416,6 +1418,9 @@ function sewSteps(parts, garment, vals) {
       st.push("後ろ中心を縫い、ファスナーを付ける（あき止まりから下を縫う）。見返しの端をファスナーの所で始末する。");
       st.push("スカートの裾を始末する" + (lining ? "（裏地の裾も別に）" : "") + "。");
       if (has("Sash")) st.push("共布ベルトの 2 枚を後ろ中心で縫い合わせ、中表に二つ折りして返し口を残して縫い、表に返して口をまつる。脇の縫い目に糸ループを作って通す。");
+    } else if (has("PeplumFront")) {
+      st.push("ペプラムの前後を脇で縫い合わせ（後ろ中心も縫う）、裾を細い三つ折りかロックで始末する" + (has("FrontFacingLong") ? "。前端も三つ折りで始末する" : "") + "。");
+      st.push("ペプラムを身頃のウエストに中表に合わせ（合印で前中心・脇・後ろ中心をそろえる）、内側の弧の縫い代に切り込みを入れて縫う。");
     } else st.push(v("below_waist") ? "裾を折り代の線で三つ折りにして縫う" + (has("FrontFacingLong") ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : "裾を始末する。");
     if (has("FrontFacingLong")) st.push("前あきにボタンホールを作り、ボタンを付ける。");
     else if (on("back_opening")) st.push("後ろ中心をあき止まりから下を縫う。あきは見返しのある所は見返しと一緒に、その下は縫い代を折ってステッチで始末し、衿ぐりの上にループとボタンを付ける。");
