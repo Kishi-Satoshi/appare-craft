@@ -474,8 +474,15 @@ fn add_chest_pocket(
     pieces: &mut Vec<Piece>,
     warns: &mut Vec<(String, String)>,
 ) -> Result<(), (String, String)> {
-    let mut on = 0.0;
-    read_into(values, [("chest_pocket", &mut on)]);
+    let (mut on, mut fl) = (0.0, 0.0);
+    read_into(values, [("chest_pocket", &mut on), ("chest_flap", &mut fl)]);
+    let flap = fl >= 0.5;
+    if flap && on < 0.5 {
+        return Err(fail(
+            "chest_flap",
+            "フラップは胸ポケットと一緒に使ってください",
+        ));
+    }
     if on < 0.5 {
         return Ok(());
     }
@@ -485,6 +492,12 @@ fn add_chest_pocket(
     let q = (m.bust + m.bust_ease) / 4.0;
     let yc = m.back_length - m.bust / 4.0;
     let (yt, yb) = (yc + 80.0, yc - 20.0);
+    // フラップがあるときは付け線（口から 15 mm 上）の 5 mm 上まで見て、幅も片側 3 mm 足す
+    let (top, half) = if flap {
+        (yt + FLAP_ABOVE + 5.0, w / 2.0 + 3.0)
+    } else {
+        (yt, w / 2.0)
+    };
     let front = pieces
         .iter_mut()
         .find(|p| p.name == "FrontBodice")
@@ -495,10 +508,11 @@ fn add_chest_pocket(
         .iter()
         .filter(|p| p.role == Role::Stitch)
         .flat_map(|p| geom::sample(p, geom::PER))
-        .filter(|q2| q2.0 > 0.3 * q && q2.1 >= yb - 5.0 && q2.1 <= yt + 5.0)
+        .filter(|q2| q2.0 > 0.3 * q && q2.1 >= yb - 5.0 && q2.1 <= top + 5.0)
         .map(|q2| q2.0)
         .fold(f64::MAX, f64::min);
-    let cx = (0.45 * q).min(right - 15.0 - w / 2.0);
+    let cx = (0.45 * q).min(right - 15.0 - half);
+    // 前中心の側はポケットの端で 15 mm（フラップはその 3 mm 外まで）
     if right == f64::MAX || cx - w / 2.0 < 15.0 {
         warns.push(fail(
             "chest_pocket",
@@ -506,6 +520,28 @@ fn add_chest_pocket(
         ));
     } else {
         front.paths.extend(placement_marks(cx - w / 2.0, yt, w, h));
+        if flap {
+            // フラップの付け線: 両端（ポケットの 3 mm 外）と中央に短い印（ポケットの印の後に足す）
+            let fy = yt + FLAP_ABOVE;
+            for fx in [cx - half, cx, cx + half] {
+                front.paths.push(Path {
+                    role: Role::Notch,
+                    curve: Curve::Polyline {
+                        pts: vec![
+                            Pt {
+                                x: Expr::mm(fx),
+                                y: Expr::mm(fy),
+                            },
+                            Pt {
+                                x: Expr::mm(fx),
+                                y: Expr::mm(fy - 6.0),
+                            },
+                        ],
+                        closed: false,
+                    },
+                });
+            }
+        }
     }
     let low = pieces
         .iter()
@@ -518,6 +554,24 @@ fn add_chest_pocket(
     for l in &mut pc.labels {
         l.text_en = "CHEST POCKET".into();
         l.text_ja = "胸ポケット（1 枚、印は左前だけ使う）".into();
+    }
+    if flap {
+        // フラップは印が付かないときも作る（位置は手で決める）
+        let r = geom::contour(&pc, Role::AllowanceBase, geom::PER)
+            .iter()
+            .map(|q2| q2.0)
+            .fold(f64::MIN, f64::max);
+        let y0 = geom::contour(&pc, Role::Stitch, geom::PER)
+            .iter()
+            .map(|q2| q2.1)
+            .fold(f64::MAX, f64::min);
+        let mut fp = flap_piece(w + 6.0, r + 100.0 + seam, y0);
+        fp.name = "ChestFlap".into();
+        for l in &mut fp.labels {
+            l.text_en = "CHEST FLAP".into();
+            l.text_ja = "胸ポケットのフラップ（表・裏 2 枚、上が付け側）".into();
+        }
+        pieces.push(fp);
     }
     pieces.push(pc);
     Ok(())
@@ -1523,7 +1577,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
-                | "knee_lining" | "bodice_lining" | "chest_pocket" => "flag",
+                | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1600,7 +1654,10 @@ fn garment_fields(id: &str) -> Vec<Value> {
     }
     if BODICE_ITEMS.contains(&id) {
         f.extend(fields_json(
-            &[("chest_pocket", 0.0, "胸ポケット（左胸、10 × 10 cm）")],
+            &[
+                ("chest_pocket", 0.0, "胸ポケット（左胸、10 × 10 cm）"),
+                ("chest_flap", 0.0, "胸ポケットのフラップ"),
+            ],
             "pocket",
         ));
     }

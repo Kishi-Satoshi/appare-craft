@@ -141,6 +141,7 @@ const UNUSED = [
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
+  ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
 ];
 // 今の値で使われない欄と理由（元の欄が今のアイテムにあるものだけ）
 function unusedOf(vals) {
@@ -1352,7 +1353,7 @@ function sewSteps(parts, garment, vals) {
     // 身頃・ワンピース
     if (bodLin) {
       st.push("表と裏地それぞれ、ダーツを縫う。");
-      if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。");
+      if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
       st.push("表と裏地それぞれ、肩を縫う。");
       st.push("表と裏地を中表に合わせて衿ぐり・袖ぐりを縫い（後ろ中心はあけておく）、カーブの縫い代に切り込みを入れ、肩から後ろ中心へ引き出して表に返す。");
       st.push("表と裏地の脇を続けて縫う。");
@@ -1362,7 +1363,7 @@ function sewSteps(parts, garment, vals) {
       return st;
     }
     if (darts) st.push("ダーツを縫う。");
-    if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。");
+    if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
     st.push("肩を縫う。");
     const sleeve = has("Sleeve"), all = has("FrontAllFacing"), arm = has("FrontArmFacing");
     if (all) st.push("一枚見返しを身頃と中表に合わせて衿ぐり・袖ぐりを縫い、肩から表に返す（脇を縫う前に）。");
