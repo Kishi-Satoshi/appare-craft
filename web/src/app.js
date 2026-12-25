@@ -331,7 +331,8 @@ function computeGrades() {
   const out = [];
   for (const row of g.sizes.filter((r) => r.table === base.table)) {
     const vals = { ...cur };
-    for (const [k, v] of Object.entries(row.values)) if (Number.isFinite(cur[k])) vals[k] = cur[k] + (v - base.values[k]);
+    // ポケット深さは号で変えない（子どもの号の既定の差で 8 cm を下回らないように、B-29）
+    for (const [k, v] of Object.entries(row.values)) if (Number.isFinite(cur[k]) && k !== "pocket_depth") vals[k] = cur[k] + (v - base.values[k]);
     const ck = JSON.stringify(vals);
     let d = state.gradeCache[ck];
     if (!d) { d = call({ op: "draft", garment: g.id, values: toSend(vals) }); state.gradeCache[ck] = d; }

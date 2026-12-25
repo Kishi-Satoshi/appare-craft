@@ -6254,7 +6254,29 @@ fn front_pocket_fits_kids() {
         assert!(!kids.is_empty(), "{id}");
         for row in &kids {
             let mut v = row["values"].clone();
+            // 子どものパンツの行のポケット深さの既定（B-29）なら、幅 8〜14 cm で注意なし
+            for pw in [80.0, 100.0, 120.0, 140.0] {
+                let mut v = v.clone();
+                v["pocket_width"] = json!(pw);
+                let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+                assert_eq!(d["ok"], true, "{id} {}", row["name"]);
+                assert!(
+                    warn(&d).is_none(),
+                    "{id} {} {pw} {}",
+                    row["name"],
+                    v["pocket_depth"]
+                );
+            }
+            if id == "pants" && v["hip"].as_f64().unwrap() < 800.0 {
+                assert!(
+                    v["pocket_depth"].as_f64().unwrap() >= 80.0,
+                    "{}",
+                    row["name"]
+                );
+            }
+            // 深さ 15 cm（大人の既定）では、パンツは収まる深さを知らせる
             v["pocket_width"] = json!(100.0);
+            v["pocket_depth"] = json!(150.0);
             let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
             assert_eq!(d["ok"], true, "{id} {}", row["name"]);
             let Some(r) = warn(&d) else { continue };
