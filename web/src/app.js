@@ -142,6 +142,7 @@ const UNUSED = [
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
+  ["wrap_overlap", (v) => v !== 0, ["belt_loops"], "巻きスカートにはベルト通しを付けません"],
 ];
 // 今の値で使われない欄と理由（元の欄が今のアイテムにあるものだけ）
 function unusedOf(vals) {
@@ -1308,7 +1309,7 @@ function sewSteps(parts, garment, vals) {
   if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。");
   const bodLin = has("FrontBodiceLining");
   st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
-  const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining"));
+  const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop");
   const lining = any((p) => p.name.endsWith("Lining"));
   const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
   if (["tight", "aline", "flare", "gather", "pleat"].includes(garment)) {
@@ -1330,6 +1331,7 @@ function sewSteps(parts, garment, vals) {
       st.push("脇を縫う" + (seamPocket ? "（袋布を付けながら、ポケット口は縫い残す）" : "") + (leftZip ? "。左脇はあきを残してファスナーを付ける" : "") + "。");
     }
     if (lining) st.push("裏地を同じように縫い（ダーツはタックでもよい）、あきの部分は縫い残す。表と外表に重ね、ウエストで仮どめする。");
+    if (has("BeltLoop")) st.push("ベルト通しを作り、ベルトに挟んで付ける。");
     if (elastic) st.push("ベルト（ゴム通し）を付け、ゴムを通す。");
     else st.push(garment === "gather" ? "ウエストにギャザーを寄せ、ベルトを付ける。" : "ベルトを付ける" + (wrap ? "（両端にひもを付け、右脇のベルトの縫い目に通し口を残す）" : "") + "。");
     if (garment === "flare") st.push("一晩つるしてバイアスの伸びを落ち着かせてから、裾の長さをそろえる。");
