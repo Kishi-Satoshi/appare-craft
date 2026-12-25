@@ -989,19 +989,24 @@ fn add_fly(values: &Value, pieces: &mut Vec<Piece>) -> Result<(), (String, Strin
     Ok(())
 }
 
-/// 後ろポケットの大きさ（mm、仮）。
+/// 後ろポケットの大きさ（mm、仮）。ヒップ 840 mm 未満は小さく（back_pocket_size）。
 const BACK_POCKET: (f64, f64) = (130.0, 140.0);
+
+/// 後ろポケットの幅・高さ・倍率（仮の決め B-27）: ヒップ 840 mm（婦人 5 号）以上は 13 × 14 cm、小さいと幅をヒップに
+/// 比例させて 5 mm 単位に丸め（6 cm まで）、倍率 = 幅 / 13 cm、高さ = 14 cm × 倍率を 5 mm 単位に丸める。
+fn back_pocket_size(hip: f64) -> (f64, f64, f64) {
+    let r5 = |x: f64| (x / 5.0).round() * 5.0;
+    let w = r5(BACK_POCKET.0 * (hip / 840.0).min(1.0)).max(60.0);
+    let k = w / BACK_POCKET.0;
+    (w, r5(BACK_POCKET.1 * k), k)
+}
 /// フラップ: 付け線はポケットの口から 15 mm 上、高さ 55 mm、下の山の深さ 15 mm。
 const FLAP_ABOVE: f64 = 15.0;
 const FLAP_H: f64 = 55.0;
 const FLAP_POINT: f64 = 15.0;
 
-/// 後ろポケットのフラップの布（出来上がり線）。左下の角の高さ y0、左端 x0、幅 `w`。上の辺が付け線。
-fn flap_piece(w: f64, x0: f64, y0: f64) -> Piece {
-    flap_piece_scaled(w, x0, y0, 1.0)
-}
-
-/// フラップの高さと山の深さを k 倍（小さい胸ポケット用、仮の決め B-26）。
+/// ポケットのフラップの布（出来上がり線）。左下の角の高さ y0、左端 x0、幅 `w`。上の辺が付け線。
+/// 高さ・山の深さ・地の目は k 倍（小さい胸ポケット・後ろポケット用、仮の決め B-26・B-27）。
 fn flap_piece_scaled(w: f64, x0: f64, y0: f64, k: f64) -> Piece {
     let (flap_h, flap_point) = (FLAP_H * k, FLAP_POINT * k);
     let m = |x: f64, y: f64| Pt {
@@ -1029,8 +1034,8 @@ fn flap_piece_scaled(w: f64, x0: f64, y0: f64, k: f64) -> Piece {
             poly(
                 Role::Grain,
                 vec![
-                    m(x0 + w * 0.25, y0 + 20.0),
-                    m(x0 + w * 0.25, y0 + flap_h - 8.0),
+                    m(x0 + w * 0.25, y0 + 20.0 * k),
+                    m(x0 + w * 0.25, y0 + flap_h - 8.0 * k),
                 ],
                 false,
             ),
@@ -1076,7 +1081,13 @@ fn add_back_pocket(
     if on < 0.5 {
         return Ok(());
     }
-    let (w, h) = BACK_POCKET;
+    let mut hip = 0.0;
+    read_into(values, [("hip", &mut hip)]);
+    let (w, h, k) = if hip > 0.0 {
+        back_pocket_size(hip)
+    } else {
+        (BACK_POCKET.0, BACK_POCKET.1, 1.0)
+    };
     // 前のポケットがあれば、その上端と同じ高さで右に
     let fold = (pattern_core::pocket::TOP_FOLD - seam).max(0.0);
     let (x0, y0) = match pieces.iter().find(|p| p.name == "Pocket") {
@@ -1103,9 +1114,9 @@ fn add_back_pocket(
         let yoke = pieces_has_yoke;
         // フラップとヨークを一緒に使うときは、フラップの付け線がヨークの縫い代にかからないよう口を下げる
         let drop = match (yoke, flap) {
-            (true, true) => (80.0, 55.0),
-            (true, false) => (80.0, 35.0),
-            _ => (80.0, 80.0),
+            (true, true) => (80.0 * k, 55.0 * k),
+            (true, false) => (80.0 * k, 35.0 * k),
+            _ => (80.0 * k, 80.0 * k),
         };
         match pocket_spots(&probe, w, h, &[0.5], true, drop, false) {
             Some(spots) => {
@@ -1113,7 +1124,7 @@ fn add_back_pocket(
                     back.paths.extend(placement_marks(x, y, w, h));
                     if flap {
                         // フラップの付け線の位置: 口から 15 mm 上、両端（ポケットの 3 mm 外）と中央に短い印
-                        let fy = y + FLAP_ABOVE;
+                        let fy = y + FLAP_ABOVE * k;
                         for fx in [x - 3.0, x + w / 2.0, x + w + 3.0] {
                             back.paths.push(Path {
                                 role: Role::Notch,
@@ -1152,7 +1163,7 @@ fn add_back_pocket(
             .iter()
             .map(|q| q.0)
             .fold(f64::MIN, f64::max);
-        pieces.push(flap_piece(w + 6.0, r + 100.0 + seam, y0));
+        pieces.push(flap_piece_scaled(w + 6.0, r + 100.0 + seam, y0, k));
     }
     pieces.push(bp);
     Ok(())
@@ -2062,7 +2073,11 @@ fn garment_fields(id: &str) -> Vec<Value> {
             &[
                 ("side_pocket", 0.0, "脇ポケット（斜めの口）"),
                 ("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）"),
-                ("back_pocket", 0.0, "後ろポケット（パッチ、13 × 14 cm）"),
+                (
+                    "back_pocket",
+                    0.0,
+                    "後ろポケット（パッチ、13 × 14 cm。ヒップ 84 cm 未満は小さく）",
+                ),
             ],
             "pocket",
         ));
