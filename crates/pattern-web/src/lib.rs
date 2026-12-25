@@ -74,7 +74,7 @@ pub fn handle(req: &str) -> String {
 }
 
 /// パッチポケットを付けられるアイテム。
-const POCKET_ITEMS: [&str; 4] = ["tight", "aline", "gather", "pants"];
+const POCKET_ITEMS: [&str; 5] = ["tight", "aline", "gather", "pants", "dress"];
 /// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
 const POCKET_DEPTH: f64 = 150.0;
 
@@ -196,6 +196,7 @@ fn add_pockets(
     }
     let (front_name, centers): (&str, &[f64]) = match id {
         "gather" => ("FrontTier1", &[0.25, 0.75]),
+        "dress" => ("DressFrontSkirt", &[0.25, 0.75]),
         "pants" => ("FrontPants", &[0.55]),
         _ => ("FrontSkirt", &[0.55]),
     };

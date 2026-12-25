@@ -2146,3 +2146,36 @@ fn flare_seam_pocket() {
     );
     assert_eq!(e["field"], "seam_pocket");
 }
+
+#[test]
+fn dress_patch_pocket() {
+    for fl in [0.0, 150.0] {
+        let base =
+            call_json(json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": fl}}));
+        let d = call_json(
+            json!({"op": "draft", "garment": "dress", "values": {"skirt_flare": fl, "pocket_width": 120.0}}),
+        );
+        assert!(d.get("field").is_none(), "{d}");
+        let n = |v: &Value| {
+            v["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "DressFrontSkirt")
+                .unwrap()["paths"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert!(n(&d) > n(&base), "{fl}");
+        assert!(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "Pocket")
+        );
+        let w = d["warnings"].as_array().cloned().unwrap_or_default();
+        assert!(w.iter().all(|x| x["field"] != "pocket_width"), "{w:?}");
+    }
+}
