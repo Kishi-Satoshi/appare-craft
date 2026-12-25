@@ -154,6 +154,11 @@ await showPat();
     if (["tight", "pants", "bodice", "tee", "gather"].includes(id) && r.length && !(await p.$("#finbox"))) bad.push(id + " no box");
   }
   check(!bad.length, "仕上がり寸法の表", bad.join(", "));
+  // 裾回り（フレア・ワンピース）と、プリーツのひとこと
+  const hemOf = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), L = (n) => by(n).curves[0].segs[0].len; const r = __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})); return { r: r.map((x) => [x.label, x.finished]), f: id === "flare" ? 2 * L("FrontFlare") : id === "dress" ? L("DressFrontSkirt") + 2 * L("DressBackSkirt") : 0, note: !!document.getElementById("finnote") }; }, id); };
+  const fl = await hemOf("flare"), dr = await hemOf("dress"), pl = await hemOf("pleat");
+  const near = (o, lab) => o.r.some((x) => x[0] === lab && Math.abs(x[1] - o.f) < 0.5);
+  check(near(fl, "裾回り") && near(dr, "裾回り") && dr.r.some((x) => x[0] === "バスト") && pl.note && !pl.r.length, "仕上がり寸法（フレア・ワンピースの裾、プリーツ）", JSON.stringify([fl, dr, pl]));
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
   check(/仕上がり寸法（目安）/.test(await st(() => __cad.specHtml())) && /\+4\.0 cm/.test(await p.textContent("#finbox")), "仕上がり寸法（メモ・ゆとり）");
 }
