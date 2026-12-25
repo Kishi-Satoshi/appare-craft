@@ -5466,6 +5466,10 @@ fn marker_op(v: &Value) -> Res {
             ));
         }
     }
+    // 二つ折り（仮の決め M-05）: 表地だけ。生地を縦に二つ折りにして半分の幅に置き、1 回で左右 2 枚を裁つ
+    let folded = v["folded"].as_bool().unwrap_or(false) && !lining && !fusible;
+    // 二つ折りで 1 枚余分に裁てるパーツ（枚数が奇数）
+    let mut spare = Vec::new();
     let mut pieces = Vec::new();
     let mut anchors = Vec::new();
     for p in parts_of(v) {
@@ -5494,12 +5498,25 @@ fn marker_op(v: &Value) -> Res {
         } else {
             marker::cut_counts(&p.name)
         };
-        // 輪のパーツは裁ち線を輪で裏返して全身の形で並べる（芯は半身のまま）
+        // 輪のパーツは裁ち線を輪で裏返して全身の形で並べる（芯は半身のまま）。二つ折りでは半身のまま折り山に
         let outline = match fold_x {
-            Some(fx) if !fusible => {
+            Some(fx) if !fusible && !folded => {
                 marker::unfold(&p.cut, fx).map_err(|e| fail("", format!("{}: {e}", p.name)))?
             }
             _ => p.cut.clone(),
+        };
+        // 二つ折り: 輪のパーツは 1 回で 1 枚（枚数のまま）、ほかは 2 層で 2 枚ずつ（左右の対は自然にできる）
+        let fold = if folded { fold_x } else { None };
+        let (count, mirror_second) = if folded && fold.is_none() {
+            if count % 2 == 1 {
+                spare.push(p.name.clone());
+            }
+            (count.div_ceil(2), false)
+        } else if fold.is_some() {
+            // 折り山に付ける半身は裏返さない（輪の線が折り山から離れる）
+            (count, false)
+        } else {
+            (count, mirror_second)
         };
         // 柄の基準点: 仕上がり線の左端（前中心・後ろ中心）の x と y = 0（同じアイテムの縫い合わせるパーツは
         // 同じ高さの座標を持つので、脇の同じ高さに同じ横の柄が来る。仮の決め）
@@ -5516,6 +5533,7 @@ fn marker_op(v: &Value) -> Res {
             grain,
             count,
             mirror_second,
+            fold,
         });
     }
     if pieces.is_empty() {
@@ -5530,7 +5548,7 @@ fn marker_op(v: &Value) -> Res {
             },
         ));
     }
-    let usable = marker::usable_width(width);
+    let usable = marker::usable_width(width) / if folded { 2.0 } else { 1.0 };
     let l = marker::layout_matched(&pieces, &anchors, usable, one_way, repeat).map_err(|e| {
         fail(
             if repeat != (0.0, 0.0) {
@@ -5552,7 +5570,7 @@ fn marker_op(v: &Value) -> Res {
     let placed: Vec<Value> = l
         .placed
         .iter()
-        .map(|p| json!({"name": p.name, "outline": pts_json(&p.outline), "mirrored": p.mirrored, "rotated": p.rotated, "anchor": p.anchor.map(|a| [a.0, a.1])}))
+        .map(|p| json!({"name": p.name, "outline": pts_json(&p.outline), "mirrored": p.mirrored, "rotated": p.rotated, "anchor": p.anchor.map(|a| [a.0, a.1]), "fold": p.fold}))
         .collect();
     Ok(json!({
         "length": l.length,
@@ -5560,14 +5578,16 @@ fn marker_op(v: &Value) -> Res {
         "efficiency": l.efficiency,
         "plain_meters": plain,
         "usable": usable,
+        "folded": folded,
+        "spare": spare,
         "placed": placed,
-        "pdf": b64(&marker::marker_pdf_repeat(&l, width, if fusible {
+        "pdf": b64(&marker::marker_pdf_folded(&l, width, if fusible {
                 "Fusible marker"
             } else if lining {
                 "Lining marker"
             } else {
                 "Marker"
-            }, repeat)),
+            }, repeat, folded)),
     }))
 }
 

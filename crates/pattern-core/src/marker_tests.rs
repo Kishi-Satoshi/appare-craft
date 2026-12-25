@@ -7,6 +7,7 @@ fn rect(name: &str, w: f64, h: f64, count: u32) -> MarkerPiece {
         grain: ((0.0, h / 2.0), (w, h / 2.0)),
         count,
         mirror_second: false,
+        fold: None,
     }
 }
 
@@ -46,6 +47,7 @@ fn trapezoids_interlock_when_turned_180_degrees() {
         grain: ((0.0, 0.0), (10.0, 0.0)),
         count: 2,
         mirror_second: false,
+        fold: None,
     };
     let free = layout(std::slice::from_ref(&t), 1000.0, false).unwrap();
     let one_way = layout(&[t], 1000.0, true).unwrap();
@@ -104,6 +106,7 @@ fn the_second_copy_is_mirrored() {
         grain: ((0.0, 0.0), (300.0, 0.0)),
         count: 2,
         mirror_second: true,
+        fold: None,
     };
     let l = layout(&[p], 1000.0, true).unwrap();
     assert_valid(&l, 1000.0);
@@ -313,4 +316,70 @@ fn unfold_mirrors_a_half_on_the_fold() {
     );
     assert_eq!(fold_counts("BackBodice"), (1, false));
     assert_eq!(fold_counts("ShirtYoke"), (2, false));
+}
+
+/// 輪のパーツ: 縦の地の目、輪の線は x = `fx`（`left` なら輪が左端、でなければ右端）。台形で向きがわかる。
+fn fold_piece(name: &str, count: u32, left: bool) -> MarkerPiece {
+    // 輪の線（長さ 500）からの幅: 上 150、下 250
+    let (fx, s) = if left { (0.0, 1.0) } else { (300.0, -1.0) };
+    MarkerPiece {
+        name: name.into(),
+        outline: vec![
+            (fx, 0.0),
+            (fx + s * 250.0, 0.0),
+            (fx + s * 150.0, 500.0),
+            (fx, 500.0),
+        ],
+        grain: ((fx + s * 50.0, 50.0), (fx + s * 50.0, 450.0)),
+        count,
+        mirror_second: true,
+        fold: Some(fx),
+    }
+}
+
+#[test]
+fn fold_pieces_sit_on_the_fold_unrotated() {
+    for left in [true, false] {
+        for one_way in [false, true] {
+            for repeat in [(0.0, 0.0), (80.0, 60.0)] {
+                let pieces = [fold_piece("Yoke", 2, left), rect("A", 300.0, 200.0, 3)];
+                let anchors = [(0.0, 0.0), (0.0, 0.0)];
+                let l = layout_matched(&pieces, &anchors, 600.0, one_way, repeat).unwrap();
+                assert_valid(&l, 600.0);
+                let folds: Vec<&Placed> = l.placed.iter().filter(|p| p.fold).collect();
+                // 2 枚とも（輪のパーツの枚数はそのまま）折り山 y = 0 に輪の線の全長が付き、回していない
+                assert_eq!(folds.len(), 2, "{left} {one_way} {repeat:?}");
+                for p in folds {
+                    assert!(!p.rotated);
+                    let on: Vec<&P> = p.outline.iter().filter(|q| q.1.abs() < 1e-6).collect();
+                    assert_eq!(on.len(), 2, "{left} {:?}", p.outline);
+                    assert!((on[0].0 - on[1].0).abs() > 499.0, "{:?}", p.outline);
+                    // 輪の線から離れた辺（幅 150〜250）が上
+                    let top = p.outline.iter().map(|q| q.1).fold(0.0, f64::max);
+                    assert!((top - 250.0).abs() < 1e-6, "{top}");
+                }
+                assert_eq!(l.placed.iter().filter(|p| !p.fold).count(), 3);
+            }
+        }
+    }
+}
+
+#[test]
+fn fold_piece_with_grain_across_the_fold_is_an_error() {
+    let mut p = fold_piece("Bad", 1, true);
+    p.grain = ((10.0, 100.0), (200.0, 100.0));
+    let e = layout(&[p], 600.0, false).unwrap_err();
+    assert!(e.contains("Bad"), "{e}");
+}
+
+#[test]
+fn folded_pdf_mentions_the_fold() {
+    let l = layout(&[fold_piece("Yoke", 1, true)], 600.0, false).unwrap();
+    let pdf = String::from_utf8_lossy(&marker_pdf_folded(&l, 1220.0, "Marker", (0.0, 0.0), true))
+        .to_string();
+    assert!(
+        pdf.contains("FOLD") && pdf.contains("usable 600 mm when folded"),
+        "{}",
+        pdf.len()
+    );
 }

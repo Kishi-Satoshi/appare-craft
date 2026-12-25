@@ -1398,6 +1398,7 @@ fn marking_lays_out_every_garment_at_every_size_and_width() {
                         grain,
                         count,
                         mirror_second,
+                        fold: None,
                     }
                 })
                 .collect();
