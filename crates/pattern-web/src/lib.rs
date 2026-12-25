@@ -2390,6 +2390,24 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
                 put("back_pleat", 20.0);
             }
         }
+        "dress" => {
+            // 子どものワンピース: 胸・ウエスト・肩・背丈・首は表から。ウエストのゆとりは、シャツと同じ式で
+            // ダーツと脇のしぼりを小さく（子どもは胸とウエストの差が小さい）。胸のゆとりは肩幅との釣り合いで 13 cm（シャツと同じ）。スカート丈はひざ丈の目安でパンツ丈（ウエストから足首）の 0.55 倍、
+            // 袖丈は背丈の 0.75 倍（五分袖、袖山の高さ + 8 cm 以上）、袖口は胸囲の 0.36 倍（袖幅より狭く）（いずれも仮の決め）
+            put("bust", v[0]);
+            put("waist", v[1]);
+            put("shoulder_width", v[3]);
+            put("back_length", v[4]);
+            put("neck", v[5]);
+            let ease = 130.0;
+            put("bust_ease", ease);
+            put("waist_ease", (v[0] + ease - 56.0 - v[1]).round());
+            put("skirt_length", (0.55 * v[8]).round());
+            // 袖なしにしたとき、肩で衿ぐりと袖ぐりの見返しが重ならない幅
+            put("facing_width", 30.0);
+            put("sleeve_length", (0.75 * v[4]).round());
+            put("cuff_width", (0.36 * v[0]).round());
+        }
         _ => {
             put("bust", v[0]);
             put("hip", v[2]);
@@ -2430,6 +2448,12 @@ fn size_rows(id: &str) -> Vec<Value> {
         for (n, v) in MEN_SIZES.iter() {
             rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
         }
+        for (n, v) in KIDS_SIZES.iter() {
+            rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
+        }
+    }
+    // 子どものワンピース（紳士の表はなし）
+    if id == "dress" {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
         }

@@ -41,6 +41,8 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if ["tee", "pants", "bodice_sleeve_shirt"].contains(&x["id"].as_str().unwrap()) {
             17
+        } else if x["id"] == "dress" {
+            12
         } else {
             6
         };
@@ -5736,4 +5738,44 @@ fn bow_tie_strip() {
     let b =
         call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": {"bow_tie": 0.0}}));
     assert_eq!(a, b);
+}
+
+#[test]
+fn kids_dress_rows() {
+    let m = call_json(json!({"op": "meta"}));
+    let gm = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "dress")
+        .unwrap()
+        .clone();
+    let kids: Vec<Value> = gm["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["table"] == "k")
+        .cloned()
+        .collect();
+    assert_eq!(kids.len(), 6);
+    let mut last = (0.0, 0.0);
+    for row in &kids {
+        let v = row["values"].clone();
+        let (sk, sl) = (
+            v["skirt_length"].as_f64().unwrap(),
+            v["sleeve_length"].as_f64().unwrap(),
+        );
+        assert!(sk > last.0 && sl > last.1, "{}", row["name"]);
+        last = (sk, sl);
+        for extra in [json!({}), json!({"dress_sleeveless": 1})] {
+            let mut vals = v.clone();
+            for (k, x) in extra.as_object().unwrap() {
+                vals[k] = x.clone();
+            }
+            let d = call_json(json!({"op": "draft", "garment": "dress", "values": vals}));
+            assert!(d.get("field").is_none(), "{} {extra}: {d}", row["name"]);
+            let w = d["warnings"].as_array().map(|w| w.len()).unwrap_or(0);
+            assert_eq!(w, 0, "{} {extra}: {}", row["name"], d["warnings"]);
+        }
+    }
 }

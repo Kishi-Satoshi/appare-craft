@@ -373,6 +373,18 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(await p.textContent("#pdf") === "PDF（実寸）", "完成形を当てると出力の選択は戻る");
   await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
 }
+// 子どものワンピース: 号の値が見本を当てても残る（ノースリーブワンピース = 3 番目）
+{
+  await p.click('[data-tab="pat"]'); await p.waitForTimeout(150);
+  await p.selectOption("#garment", "dress"); await p.waitForTimeout(400);
+  await p.selectOption("#size", "100"); await p.waitForTimeout(500);
+  const sk0 = await st(() => __cad.state.values.dress.skirt_length);
+  await p.click('[data-style="3"]'); await p.waitForTimeout(500);
+  const sk1 = await st(() => __cad.state.values.dress.skirt_length);
+  check(sk0 > 0 && sk0 < 400 && sk1 === sk0 && !(await p.textContent("#perr")), "子どもの号で見本を当ててもスカート丈は子どものまま", [sk0, sk1]);
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+}
 // 印刷の紙
 {
   const media = async (v) => {

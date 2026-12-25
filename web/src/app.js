@@ -598,6 +598,9 @@ function stylePreset(i) {
   snapshot();
   const old = state.values[id] || {}, keep = {};
   for (const f of g.fields) if (KEEP_ON_STYLE.has(f.name) && Number.isFinite(old[f.name])) keep[f.name] = old[f.name];
+  // 紳士・子どもの号のときは、その号の値（スカート丈・袖丈など）を見本が決めない所に残す（大人の既定に戻さない）
+  const row = (g.sizes || []).find((r) => r.name === (state.size || {})[id]);
+  if (row && row.table && row.table !== "w") for (const [k, x] of Object.entries(row.values)) if (!(k in values)) keep[k] = x;
   const hadEdits = Object.keys(state.edits).some((k) => k.startsWith(id + "|")) || (state.pops[id] || []).length || (state.notches[id] || []).length || Object.keys(state.seams[id] || {}).length;
   state.values = { ...state.values, [id]: { ...keep, ...values } };
   for (const k of Object.keys(state.edits)) if (k.startsWith(id + "|")) delete state.edits[k];
