@@ -4727,6 +4727,7 @@ fn dartless_bodices() {
 
 #[test]
 fn sleeves_match_the_body_stripes() {
+    let mut ybs = Vec::new();
     for (id, extra) in [
         ("bodice_sleeve", json!({})),
         ("bodice_sleeve", json!({"puff_sleeve": 1})),
@@ -4758,9 +4759,55 @@ fn sleeves_match_the_body_stripes() {
             .max_by(|a, b| a[1].as_f64().unwrap().total_cmp(&b[1].as_f64().unwrap()))
             .unwrap();
         assert!((top[0].as_f64().unwrap() - mx).abs() < 1e-6, "{id} {extra}");
-        // 袖下は身頃の脇の上より下（袖の座標で、袖口が 0）
         assert!(my.is_finite(), "{id}");
+        // 前の合印で合わせる: 袖の合印の高さ − my = 身頃の袖ぐりの合印の高さ。袖下で合わせたときとの差は小さい
+        let cap: Vec<(f64, f64)> = sleeve["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| {
+                q["role"] == "Stitch"
+                    && q["kind"] == "spline"
+                    && q["pts"].as_array().unwrap().len() == 7
+            })
+            .unwrap()["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap()))
+            .collect();
+        let yb = cap[1].1 - my;
+        let front = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "FrontBodice")
+            .unwrap();
+        let notch_ys: Vec<f64> = front["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .map(|q| q["pts"][0][1].as_f64().unwrap())
+            .collect();
+        assert!(
+            notch_ys.iter().any(|y| (y - yb).abs() < 0.2),
+            "{id} {extra} {yb} {notch_ys:?}"
+        );
+        ybs.push((id, extra.clone(), yb));
     }
+    // パフでも身頃の点は同じ
+    let plain = ybs
+        .iter()
+        .find(|x| x.0 == "bodice_sleeve" && x.1 == json!({}))
+        .unwrap()
+        .2;
+    let puff = ybs
+        .iter()
+        .find(|x| x.1 == json!({"puff_sleeve": 1}))
+        .unwrap()
+        .2;
+    assert!((plain - puff).abs() < 1e-6, "{plain} {puff}");
     // 袖なしは出さない
     for (id, v) in [
         ("bodice", json!({})),

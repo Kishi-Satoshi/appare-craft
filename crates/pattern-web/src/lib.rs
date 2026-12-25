@@ -1138,7 +1138,8 @@ fn add_back_pocket(
 }
 
 /// 前後身頃の半身のウエストの縫い目の長さ（出来上がり線のウエストの長さ − ダーツの口の幅）。
-/// 袖の柄の基準点（袖の座標）: x = 袖山の頂点、y = 袖下の高さ − 前身頃の脇の上の高さ。
+/// 袖の柄の基準点（袖の座標）: x = 袖山の頂点、y = 袖の前の合印の高さ − 前身頃の袖ぐりの合印の高さ
+/// （袖ぐりの合印がなければ 袖下の高さ − 前身頃の脇の上の高さ）。
 /// 前身頃の仕上がり線 3 本目（0 始まり、袖ぐり）の終わりが 4 本目（脇）の始まりと同じで、袖に 7 点の
 /// 仕上がり線のスプライン（袖山）があるときだけ（仮の決め: 袖下で合わせる）。
 fn sleeve_match(pieces: &[Piece]) -> Option<(f64, f64)> {
@@ -1166,7 +1167,24 @@ fn sleeve_match(pieces: &[Piece]) -> Option<(f64, f64)> {
         .filter(|q| q.role == Role::Stitch && matches!(q.curve, Curve::Spline { .. }))
         .map(geom::control_points)
         .find(|c| c.len() == 7)?;
-    let m = (cap[3].0, cap[0].1.min(cap[6].1) - a.1);
+    // 前の合印で合わせる: 袖山の前の合印（通過点 1）と、前身頃の袖ぐりの合印（armhole_notches が脇の上から
+    // 同じ弧長に付けたもの、線の始まりは曲線の 0.1 mm 内）。袖ぐりの合印がなければ袖下で
+    let arm = body.get(3)?;
+    let arm_s = geom::spline_points(arm, geom::PER);
+    let front_notch = pieces
+        .iter()
+        .find(|p| p.name == "FrontBodice")?
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Notch)
+        .map(geom::control_points)
+        .filter(|n| n.len() == 2 && geom::nearest_on(&arm_s, n[0]).0 < 0.2)
+        .map(|n| n[0].1 + (n[0].1 - n[1].1) * 0.02)
+        .next();
+    let m = match front_notch {
+        Some(yb) => (cap[3].0, cap[1].1 - yb),
+        None => (cap[3].0, cap[0].1.min(cap[6].1) - a.1),
+    };
     (m.0.is_finite() && m.1.is_finite()).then_some(m)
 }
 
