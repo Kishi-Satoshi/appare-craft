@@ -673,7 +673,7 @@ fn pocket_too_big_warns_and_bad_values() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|f| f["name"] != "pocket_width")
+            .any(|f| f["name"] == "pocket_width")
     );
 }
 
@@ -2178,4 +2178,64 @@ fn dress_patch_pocket() {
         let w = d["warnings"].as_array().cloned().unwrap_or_default();
         assert!(w.iter().all(|x| x["field"] != "pocket_width"), "{w:?}");
     }
+}
+
+#[test]
+fn flare_patch_pocket() {
+    let notches = |r: &Value| {
+        let f = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "FrontFlare")
+            .unwrap();
+        f["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    for sweep in [90.0, 180.0, 270.0, 360.0] {
+        let base =
+            call_json(json!({"op": "draft", "garment": "flare", "values": {"sweep": sweep}}));
+        let r = call_json(
+            json!({"op": "draft", "garment": "flare", "values": {"pocket_width": 140.0, "sweep": sweep}}),
+        );
+        assert!(r["error"].is_null(), "{sweep}: {}", r["error"]);
+        let (n0, n) = (notches(&base).len(), notches(&r));
+        assert_eq!(n.len(), n0 + 6, "{sweep}");
+        // 左右の印は前中心について対称
+        let cx = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "FrontFlare")
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["role"] == "Grain")
+            .unwrap()["pts"][0][0]
+            .as_f64()
+            .unwrap();
+        let a = n[n0]["pts"][1][0].as_f64().unwrap() - cx;
+        let b = n[n0 + 4]["pts"][1][0].as_f64().unwrap() - cx;
+        assert!((a + b).abs() < 0.01, "{sweep}: {a} {b}");
+        assert!(
+            r["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "Pocket")
+        );
+    }
+    // 丈が短いと収まらない（警告だけで印は付けない）
+    let r = call_json(
+        json!({"op": "draft", "garment": "flare", "values": {"pocket_width": 140.0, "pocket_depth": 150.0, "length": 280.0}}),
+    );
+    assert!(r["warnings"].to_string().contains("pocket_width"));
+    let base = call_json(json!({"op": "draft", "garment": "flare", "values": {"length": 280.0}}));
+    assert_eq!(notches(&r).len(), notches(&base).len());
 }

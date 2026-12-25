@@ -74,7 +74,7 @@ pub fn handle(req: &str) -> String {
 }
 
 /// パッチポケットを付けられるアイテム。
-const POCKET_ITEMS: [&str; 5] = ["tight", "aline", "gather", "pants", "dress"];
+const POCKET_ITEMS: [&str; 6] = ["tight", "aline", "gather", "pants", "dress", "flare"];
 /// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
 const POCKET_DEPTH: f64 = 150.0;
 
@@ -200,7 +200,9 @@ fn add_pockets(
         "pants" => ("FrontPants", &[0.55]),
         _ => ("FrontSkirt", &[0.55]),
     };
-    if let Some(front) = pieces.iter_mut().find(|p| p.name == front_name) {
+    if id == "flare" {
+        flare_pocket_marks(values, w, h, pieces, warns);
+    } else if let Some(front) = pieces.iter_mut().find(|p| p.name == front_name) {
         // ヨークがあれば、口はウエストから 120 mm 下（ヨーク線から少なくとも 30 mm 下）
         let mut yd = 0.0;
         if id == "tight" || id == "aline" {
@@ -233,6 +235,62 @@ fn add_pockets(
         low - seam - 150.0 - h - fold - seam,
     ));
     Ok(())
+}
+
+/// フレアスカートのパッチポケットの付け位置。扇の中心から放射状に、前中心と脇の真ん中の向きに置き、
+/// 口はウエストの弧から 120 mm 外（着たときの下）で、その向きの線に直角。
+fn flare_pocket_marks(
+    values: &Value,
+    w: f64,
+    h: f64,
+    pieces: &mut [Piece],
+    warns: &mut Vec<(String, String)>,
+) {
+    let mut m = FlareMeasurements::default();
+    read_into(values, m.fields_mut());
+    let Some(front) = pieces.iter_mut().find(|p| p.name == "FrontFlare") else {
+        return;
+    };
+    // 地の目線は前中心の上で、ウエストの弧から 60 mm 外から始まる
+    let Some(g) = front
+        .paths
+        .iter()
+        .find(|q| q.role == Role::Grain)
+        .map(geom::control_points)
+    else {
+        return;
+    };
+    let r = m.waist_radius();
+    let big = r + m.length;
+    let half = m.sweep.to_radians() / 4.0;
+    let (cx, cy) = (g[0].0, g[0].1 + r + 60.0);
+    let rho = r + 120.0;
+    // 裾から 30 mm（下の角で測る）、脇の縫い目から 15 mm（口の角から脇の線までの距離）は空ける
+    let to_side = rho * (half / 2.0).sin() - w / 2.0 * (half / 2.0).cos();
+    if (rho + h).hypot(w / 2.0) > big - 30.0 || to_side < 15.0 {
+        warns.push(fail(
+            "pocket_width",
+            "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。幅か深さを小さくしてください",
+        ));
+        return;
+    }
+    for a in [-half / 2.0, half / 2.0] {
+        // 口の左端を原点、下（外）へ向かう向きを −y にした形を回して置く
+        let (d, t) = ((a.sin(), -a.cos()), (a.cos(), a.sin()));
+        for q in placement_marks(-w / 2.0, 0.0, w, h) {
+            let pts = geom::control_points(&q)
+                .into_iter()
+                .map(|(u, v)| Pt {
+                    x: Expr::mm(cx + (rho - v) * d.0 + u * t.0),
+                    y: Expr::mm(cy + (rho - v) * d.1 + u * t.1),
+                })
+                .collect();
+            front.paths.push(Path {
+                role: q.role,
+                curve: Curve::Polyline { pts, closed: false },
+            });
+        }
+    }
 }
 
 /// パンツの前あき（ポケットの付け位置を決めた後に足す。印の点線がダーツと見なされないように）。
