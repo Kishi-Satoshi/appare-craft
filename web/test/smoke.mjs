@@ -280,6 +280,16 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await marks() === n0 + 6 && await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Pocket")), "フレアのパッチポケット");
   await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "change"); await p.waitForTimeout(300);
 }
+{
+  await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(500);
+  await p.click('[data-lpreset="midi"]'); await p.waitForTimeout(500);
+  check(await p.inputValue("#f-length") === "75", "スカート丈の型（ミディ）");
+  await p.click("#undo"); await p.waitForTimeout(500);
+  check(await p.inputValue("#f-length") === "60", "スカート丈の型を元に戻す");
+  await p.selectOption("#garment", "dress"); await p.waitForTimeout(500);
+  await p.click('[data-lpreset="long"]'); await p.waitForTimeout(500);
+  check(await p.inputValue("#f-skirt_length") === "90", "ワンピースのスカート丈の型（ロング）");
+}
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 5), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
