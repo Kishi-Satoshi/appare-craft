@@ -656,13 +656,17 @@ fn radial_marks(p: &mut Piece, a: P, b: P, toward: P) -> bool {
 }
 
 /// 長方形の段（ギャザースカートの 1 段目）の両端（脇の縫い目）に、上端から口の両端の合印を付ける。
-fn rect_pocket_marks(p: &mut Piece) {
+/// `left` / `right` は図の左の端・右の端に付けるか。
+fn rect_pocket_marks(p: &mut Piece, left: bool, right: bool) {
     let c = geom::contour(p, Role::Stitch, geom::PER);
     let (x0, x1) = c
         .iter()
         .fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.0), a.1.max(q.0)));
     let top = c.iter().map(|q| q.1).fold(f64::MIN, f64::max);
-    for (x, d) in [(x0, 1.0), (x1, -1.0)] {
+    for (x, d, on) in [(x0, 1.0, left), (x1, -1.0, right)] {
+        if !on {
+            continue;
+        }
         for s in [SEAM_POCKET.0, SEAM_POCKET.1] {
             let y = top - s;
             p.paths.push(Path {
@@ -1549,21 +1553,17 @@ fn draft(v: &Value) -> Res {
             let mut sp = 0.0;
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
-                if !elastic_on(values) {
-                    return Err(fail(
-                        "seam_pocket",
-                        "ギャザースカートの脇ポケットは、ゴム入りウエストのときだけ使えます（ゴムなしは左脇があきのため）",
-                    ));
-                }
                 if m.tier_height() < SEAM_POCKET.1 + 40.0 {
                     return Err(fail(
                         "seam_pocket",
                         "1 段目が短いので脇ポケットを付けられません（22 cm 以上必要です。段を減らすか丈を長くしてください）",
                     ));
                 }
-                for name in ["FrontTier1", "BackTier1"] {
+                // ゴム入りは両脇。ゴムなしは左脇があきなので右脇だけ（表から見た図で、前は左の端、後ろは右の端）
+                let both = elastic_on(values);
+                for (name, left, right) in [("FrontTier1", true, both), ("BackTier1", both, true)] {
                     if let Some(p) = ps.iter_mut().find(|p| p.name == name) {
-                        rect_pocket_marks(p);
+                        rect_pocket_marks(p, left, right);
                     }
                 }
             }
@@ -2172,8 +2172,8 @@ fn draft(v: &Value) -> Res {
                     .map(|q| q.1)
                     .fold(0.0, f64::min);
                 let mut bag = seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0);
-                if id == "flare" {
-                    // フレアは右脇だけなので 1 組（2 枚）
+                if id == "flare" || (id == "gather" && !elastic_on(values)) {
+                    // フレアとゴムなしのギャザーは右脇だけなので 1 組（2 枚）
                     bag.name = "SeamPocketBagOne".into();
                     for l in &mut bag.labels {
                         l.text_ja = "袋布（右脇のみ、左が脇の縫い目）".into();
