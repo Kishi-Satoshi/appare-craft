@@ -454,6 +454,88 @@ fn waist_notches(p: &mut Piece, fr: &[f64]) {
     p.paths.extend(new);
 }
 
+/// 折れ線の弧長の累計。
+fn cum_len(pts: &[P]) -> Vec<f64> {
+    let mut c = vec![0.0];
+    for s in pts.windows(2) {
+        c.push(c.last().unwrap() + (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1));
+    }
+    c
+}
+
+/// 身頃の袖ぐり（通過点 4 個の出来上がり線、肩 → 脇）に、袖山の合印に合う合印を足す。
+/// 袖山（通過点 7 個、前の袖下 → 後ろの袖下）の合印は通過点 1（前）、5・4（後ろ）。
+/// 下の合印（1 と 5）は袖下の端からの弧長をそのまま、後ろの上の合印（4）は、5 から袖山の頂点までと
+/// 合印 5 の点から肩までの比で写す（いせは合印より上に入る）。
+fn armhole_notches(pieces: &mut [Piece]) {
+    let spline_n = |p: &Piece, n: usize| -> Option<Vec<P>> {
+        let q = p.paths.iter().find(|q| {
+            q.role == Role::Stitch && matches!(&q.curve, Curve::Spline { pts } if pts.len() == n)
+        })?;
+        Some(geom::sample(q, geom::PER))
+    };
+    let Some(cap) = pieces
+        .iter()
+        .find(|p| p.name == "Sleeve")
+        .and_then(|p| spline_n(p, 7))
+    else {
+        return;
+    };
+    let c = cum_len(&cap);
+    let at = |j: usize| c[j * geom::PER];
+    let total = *c.last().unwrap();
+    let front = at(1);
+    let back_lo = total - at(5);
+    let back_hi = total - at(4);
+    let back_apex = total - at(3);
+    for (name, list) in [
+        ("FrontBodice", vec![Some(front)]),
+        ("BackBodice", vec![Some(back_lo), None]),
+    ] {
+        let Some(pc) = pieces.iter_mut().find(|p| p.name == name) else {
+            continue;
+        };
+        let Some(mut arm) = spline_n(pc, 4) else {
+            continue;
+        };
+        arm.reverse(); // 脇 → 肩
+        let ac = cum_len(&arm);
+        let alen = *ac.last().unwrap();
+        let mut ss: Vec<f64> = Vec::new();
+        for s in list {
+            ss.push(match s {
+                Some(s) => s,
+                // 後ろの上の合印: 比で写す
+                None => back_lo + (back_hi - back_lo) * (alen - back_lo) / (back_apex - back_lo),
+            });
+        }
+        for s in ss {
+            if !(s > 5.0 && s < alen - 10.0) {
+                continue;
+            }
+            let i = ac.partition_point(|&v| v < s).clamp(1, arm.len() - 1);
+            let (a, b) = (arm[i - 1], arm[i]);
+            let l = ac[i] - ac[i - 1];
+            let k = if l > 0.0 { (s - ac[i - 1]) / l } else { 0.0 };
+            let q = (a.0 + k * (b.0 - a.0), a.1 + k * (b.1 - a.1));
+            // 脇 → 肩の向きの左手（肩 → 脇の右手）が身頃の内側
+            let (dx, dy) = ((b.0 - a.0) / l.max(1e-9), (b.1 - a.1) / l.max(1e-9));
+            let (nx, ny) = (-dy, dx);
+            let pt = |d: f64| Pt {
+                x: Expr::mm(q.0 + d * nx),
+                y: Expr::mm(q.1 + d * ny),
+            };
+            pc.paths.push(Path {
+                role: Role::Notch,
+                curve: Curve::Polyline {
+                    pts: vec![pt(0.1), pt(5.1)],
+                    closed: false,
+                },
+            });
+        }
+    }
+}
+
 /// ダブル裾の幅の範囲と、中へ折り込む分（mm）。
 const TURN_UP_RANGE: (f64, f64) = (30.0, 50.0);
 const TURN_IN: f64 = 30.0;
@@ -1289,6 +1371,7 @@ fn draft(v: &Value) -> Res {
                         sl
                     });
                 }
+                armhole_notches(&mut pieces);
             }
             if id == "bodice_sleeve_collar" {
                 let mut o = CollarOptions::default();

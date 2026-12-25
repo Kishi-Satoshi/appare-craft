@@ -1785,3 +1785,42 @@ fn pants_turn_up() {
     let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"turn_up": 20.0}}));
     assert_eq!(e["field"], "turn_up");
 }
+
+#[test]
+fn armhole_notches_match_sleeve() {
+    let count = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let plain = call_json(json!({"op": "draft", "garment": "bodice", "values": {}}));
+    for (g, v) in [
+        ("bodice_sleeve", json!({})),
+        ("bodice_sleeve", json!({"cuff_height": 50.0})),
+        ("dress", json!({})),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": g, "values": v}));
+        assert!(d.get("field").is_none(), "{d}");
+        assert_eq!(
+            count(&d, "FrontBodice"),
+            count(&plain, "FrontBodice")
+                + 1
+                + if g == "dress" {
+                    count(&d, "FrontBodice") - count(&plain, "FrontBodice") - 1
+                } else {
+                    0
+                },
+            "{g}"
+        );
+        let back_extra = count(&d, "BackBodice") - count(&plain, "BackBodice");
+        assert!(back_extra >= 2, "{g} {back_extra}");
+    }
+}
