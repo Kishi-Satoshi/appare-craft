@@ -37,20 +37,39 @@ fn front_hem_side_point_is_flared_and_raised() {
 }
 
 #[test]
-fn allowance_base_side_is_on_the_extension_of_the_side_line() {
+fn allowance_base_side_mirrors_the_side_line_below_the_hem() {
     let m = SkirtMeasurements::default();
-    let p = a_line_skirt(&m, &ALineOptions::default()).unwrap();
-    let ab = role(&p[0], Role::AllowanceBase);
-    let hem = pts(ab[0]);
-    let (x, y) = (hem[2].x.value, hem[2].y.value);
-    let rise = 40.0 * 40.0 / 840.0;
-    assert!(near(y, -30.0 + rise));
-    // (242.5, 420) と (282.5, rise) を通る直線の上
-    let t = (420.0 - y) / (420.0 - rise);
-    assert!(near(x, 242.5 + 40.0 * t), "{x}");
-    assert!(x > 282.5);
-    // 中心は裾だけ下げる
-    assert!(near(hem[0].x.value, 0.0) && near(hem[0].y.value, -30.0));
+    for flare in [0.0, 40.0, 100.0] {
+        let p = a_line_skirt(&m, &ALineOptions { flare }).unwrap();
+        let ab = role(&p[0], Role::AllowanceBase);
+        let side = pts(ab[1]);
+        // 裾の下の点 → 出来上がりの裾の脇の点 → 腰の点
+        assert_eq!(side.len(), 3);
+        let rise = flare * flare / 840.0;
+        let (bx, by) = (side[0].x.value, side[0].y.value);
+        let (cx, cy) = (side[1].x.value, side[1].y.value);
+        assert!(near(cx, 242.5 + flare) && near(cy, rise), "{flare}");
+        assert!(near(by, -30.0 + rise), "{flare}");
+        assert!(near(side[2].x.value, 242.5) && near(side[2].y.value, 420.0));
+        // 裾の接線（傾き 2·rise / 脇の x）で折り返すと、脇の線（角 → 腰）と同じ向き
+        let t = (1.0, 2.0 * rise / cx);
+        let v = (bx - cx, by - cy);
+        let k = 2.0 * (v.0 * t.0 + v.1 * t.1) / (t.0 * t.0 + t.1 * t.1);
+        let r = (k * t.0 - v.0, k * t.1 - v.1);
+        let up = (242.5 - cx, 420.0 - cy);
+        let cross = r.0 * up.1 - r.1 * up.0;
+        assert!(
+            cross.abs() / (r.0.hypot(r.1) * up.0.hypot(up.1)) < 1e-9,
+            "{flare}"
+        );
+        // 広がりがあれば内へすぼまる
+        if flare > 0.0 {
+            assert!(bx < cx, "{flare}");
+        }
+        let hem = pts(ab[0]);
+        assert!(near(hem[0].x.value, 0.0) && near(hem[0].y.value, -30.0));
+        assert!(near(hem[2].x.value, bx) && near(hem[2].y.value, by));
+    }
 }
 
 #[test]

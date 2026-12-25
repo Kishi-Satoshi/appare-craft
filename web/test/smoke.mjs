@@ -379,6 +379,11 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check((await p.textContent("#shareerr")).includes("形ではありません"), "壊れた共有コードは開かない");
   await p.fill("#sharein", code.slice(0, 20) + "\n" + code.slice(20)); await p.click("#shareopen"); await p.waitForTimeout(500);
   check(await st(() => __cad.state.garment) === "aline" && await p.inputValue("#f-flare") === "7" && !(await p.evaluate(() => document.getElementById("sharedlg").open)), "共有コードを開くと同じ型紙（改行が入っても）");
+  // B-31 より前の編集: A ラインの元線の脇の腰の点（6|1）は 6|2 へ、増えた角（6|1）には出来上がりの角（1|0）の編集
+  { const r = await st(() => { const e = { "aline|FrontSkirt|6|1": [1, 2], "aline|FrontSkirt|1|0": [3, 4], "aline|BackSkirt|6|1": [5, 6], "dress|DressFrontSkirt|7|1": [7, 8] }; __cad.migrateHemFold(e, { aline: {}, dress: {} }); return JSON.stringify(e); });
+    const y = await st(() => { const e = { "aline|FrontSkirt|6|1": [1, 2] }; __cad.migrateHemFold(e, { aline: { yoke_depth: 6 } }); return JSON.stringify(e); });
+    check(r === JSON.stringify({ "aline|FrontSkirt|1|0": [3, 4], "dress|DressFrontSkirt|7|1": [7, 8], "aline|FrontSkirt|6|2": [1, 2], "aline|FrontSkirt|6|1": [3, 4], "aline|BackSkirt|6|2": [5, 6] }) && y === JSON.stringify({ "aline|FrontSkirt|6|1": [1, 2] }), "前の版の A ラインの編集を引き継ぐ", r + " " + y);
+    check(await st(() => __cad.docOf().hemFold === 1), "保存に新しい形の印"); }
   await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
   check(await st(() => __cad.state.garment) === "pants" && await st(() => __cad.state.undo.length) === n0, "共有コードを開く前に戻せる");
   // リンク（#ac=）で開く

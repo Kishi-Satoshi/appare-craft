@@ -1570,7 +1570,31 @@ function moveHandle(h, to) {
   for (const [i, j] of h.refs) { const k = ekey(h.piece, i, j); if (zero) delete state.edits[k]; else state.edits[k] = d; }
 }
 // 作業全体（アイテム、号、採寸値、点の編集）。元に戻す・保存・自動保存はこれを単位にする。
-const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, sizeFrom: state.sizeFrom || {}, values: state.values, edits: state.edits, seams: state.seams, notches: state.notches, pops: state.pops, layers: state.layers, grade: state.grade });
+// B-31 より前のファイル・自動保存の編集を、A ラインとワンピースのスカートの縫い代の元線の脇に 1 点（出来上がりの裾の角）
+// 増えた形に合わせる: 元線の脇の上の点の編集を 1 つ後ろへ、増えた角には出来上がり線の角の編集を写す
+// [アイテム, パーツ名, 元線の脇の線, 出来上がり線の角（線, 点）]。ヨーク・巻きのときは線の並びが違うので写さない。
+// ワンピースは広がり（skirt_flare）があるときだけ形が変わる
+const HEM_FOLD = [
+  ...["FrontSkirt", "BackSkirt", "FrontSkirtLining", "BackSkirtLining"].map((p) => ["aline", p, 6, 1, 0]),
+  ...["DressFrontSkirt", "DressBackSkirt", "DressFrontLining", "DressBackLining"].map((p) => ["dress", p, 5, 1, 0]),
+  ...["DressFrontSkirt", "DressFrontLining"].map((p) => ["dress", p, 7, 3, 1]),
+];
+function migrateHemFold(edits, values) {
+  const av = (values && values.aline) || {}, dv = (values && values.dress) || {};
+  for (const [g, p, i, si, sj] of HEM_FOLD) {
+    if (g === "aline" && (av.yoke_depth > 0 || av.wrap_overlap > 0)) continue;
+    if (g === "dress" && !(dv.skirt_flare > 0)) continue;
+    const k = (j) => `${g}|${p}|${i}|${j}`;
+    const old = k(1);
+    if (!edits[old] && !edits[`${g}|${p}|${si}|${sj}`]) continue;
+    const moved = edits[old];
+    delete edits[old];
+    if (moved) edits[k(2)] = moved;
+    const corner = edits[`${g}|${p}|${si}|${sj}`];
+    if (corner) edits[k(1)] = corner.slice();
+  }
+}
+const docOf = () => ({ app: "appare-craft-web", version: 1, hemFold: 1, garment: state.garment, size: state.size, sizeFrom: state.sizeFrom || {}, values: state.values, edits: state.edits, seams: state.seams, notches: state.notches, pops: state.pops, layers: state.layers, grade: state.grade });
 function snapshot() { state.undo.push(JSON.stringify(docOf())); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
 function undoRedo(from, to) { if (!from.length) return; to.push(JSON.stringify(docOf())); applyDoc(JSON.parse(from.pop())); }
 // 読み込んだ作業を検証して当てはめる。通らなければ false。
@@ -1595,6 +1619,7 @@ function cleanDoc(d) {
     const parts = k.split("|");
     if (parts.length === 4 && ids.includes(parts[0]) && Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)) out.edits[k] = [v[0], v[1]];
   }
+  if (!d.hemFold) migrateHemFold(out.edits, d.values);
   for (const [k] of LAYERS) if (d.layers && typeof d.layers[k] === "boolean") out.layers[k] = d.layers[k];
   for (const [g, m] of Object.entries(d.seams && typeof d.seams === "object" ? d.seams : {})) {
     if (!ids.includes(g) || !m || typeof m !== "object") continue;
@@ -2423,7 +2448,7 @@ const roundDeep = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Ar
 function sharePayload() {
   const g = state.garment, pick = (o) => (o && o[g] !== undefined ? { [g]: o[g] } : {});
   const edits = Object.fromEntries(Object.entries(state.edits).filter(([k]) => k.startsWith(g + "|")));
-  return roundDeep({ app: "appare-craft-web", version: 1, garment: g, size: pick(state.size), values: pick(state.values), edits, seams: pick(state.seams), notches: pick(state.notches), pops: pick(state.pops) });
+  return roundDeep({ app: "appare-craft-web", version: 1, hemFold: 1, garment: g, size: pick(state.size), values: pick(state.values), edits, seams: pick(state.seams), notches: pick(state.notches), pops: pick(state.pops) });
 }
 function b64url(bytes) {
   let s = "";
@@ -2547,5 +2572,5 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, toSend, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, toSend, migrateHemFold, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
