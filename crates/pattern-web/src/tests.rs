@@ -1612,9 +1612,9 @@ fn render_gives_cut_counts() {
             .unwrap()["cutn"]
             .clone()
     };
-    assert_eq!(cut("FrontPants"), json!([2, true]));
-    assert_eq!(cut("PocketBag"), json!([4, true]));
-    assert_eq!(cut("Waistband"), json!([1, false]));
+    assert_eq!(cut("FrontPants"), json!([2, true, false]));
+    assert_eq!(cut("PocketBag"), json!([4, true, false]));
+    assert_eq!(cut("Waistband"), json!([1, false, false]));
 }
 
 #[test]
@@ -5032,4 +5032,62 @@ fn shirt_sleeve_placket() {
         pattern_core::marker::fusible_counts("PlacketOver"),
         Some((2, true))
     );
+}
+
+#[test]
+fn shirt_back_on_fold() {
+    let vals = json!({"shirt_yoke": 70.0, "back_pleat": 20.0, "back_fold": 1});
+    let d = call_json(json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": vals}));
+    assert!(d.get("field").is_none(), "{d}");
+    let pieces: Vec<Value> = d["pieces"].as_array().unwrap().clone();
+    let r = call_json(
+        json!({"op": "render", "seam": 10.0, "seam_edges": {"BackBodice": [[0, 0, 30.0]]}, "pieces": pieces}),
+    );
+    let parts = r["parts"].as_array().unwrap();
+    let part = |n: &str| parts.iter().find(|p| p["name"] == n).unwrap().clone();
+    for (n, count) in [("BackBodice", 1), ("ShirtYoke", 2)] {
+        let p = part(n);
+        assert_eq!(p["cutn"], json!([count, false, true]), "{n}");
+        assert!(
+            !p["foldmark"].as_array().unwrap().is_empty() || n == "ShirtYoke",
+            "{n}"
+        );
+        // 輪の辺は縫い代 0（辺の指定 3 cm より優先）: 裁ち線のいちばん左 = 仕上がり線のいちばん左
+        let minx = |k: &str| {
+            p[k].as_array()
+                .unwrap()
+                .iter()
+                .map(|q| q[0].as_f64().unwrap())
+                .fold(f64::MAX, f64::min)
+        };
+        assert!((minx("cut") - minx("stitch")).abs() < 1e-6, "{n}");
+    }
+    // 用尺: 輪のパーツは全身にして並べる（後ろ身頃 1 枚の幅は半身の約 2 倍）
+    let m = call_json(
+        json!({"op": "marker", "parts": parts, "fabric_width": 1500.0, "one_way": false}),
+    );
+    assert!(m.get("field").is_none(), "{m}");
+    let placed = m["placed"].as_array().unwrap();
+    assert_eq!(
+        placed.iter().filter(|p| p["name"] == "BackBodice").count(),
+        1
+    );
+    assert_eq!(
+        placed.iter().filter(|p| p["name"] == "ShirtYoke").count(),
+        2
+    );
+    // ヨークなしでは使えない、旗 0 で今と同じ
+    let e = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"back_fold": 1}}),
+    );
+    assert_eq!(e["field"], "back_fold");
+    let a = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"shirt_yoke": 70.0}}),
+    );
+    let b = call_json(
+        json!({"op": "draft", "garment": "bodice_sleeve_shirt", "values": {"shirt_yoke": 70.0, "back_fold": 0}}),
+    );
+    assert_eq!(a, b);
+    // PDF の枚数の行
+    assert_eq!(cut_line_en_fold("BackBodice", true), "CUT 1 ON FOLD");
 }

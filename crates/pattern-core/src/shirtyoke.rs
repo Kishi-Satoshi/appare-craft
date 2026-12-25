@@ -228,6 +228,23 @@ pub const PLEAT_RANGE: (f64, f64) = (10.0, 40.0);
 /// 下の後ろ身頃（`split_shirt_yoke` の下）の後ろ中心を、ヨーク線から裾まで外へ `p` 出す（インバーテッドプリーツ:
 /// 出した端どうしを後ろ中心で縫い、元の後ろ中心で折って左右から突き合わせる）。ヨーク線の元の後ろ中心に合印。
 pub fn add_back_pleat(low: &mut Piece, p: f64) -> Result<(), Fail> {
+    add_back_pleat_fold(low, p, false)
+}
+
+/// 輪のパーツの印（ラベルの英字の末尾）。
+pub const FOLD_TAG: &str = " (FOLD)";
+
+/// パーツを後ろ中心（仕上がり線 0）で輪にする印をラベルに付ける。
+pub fn mark_fold(p: &mut Piece) {
+    if let Some(l) = p.labels.first_mut() {
+        l.text_en.push_str(FOLD_TAG);
+        l.text_ja.push_str("（わ）");
+    }
+}
+
+/// `add_back_pleat` の、輪（`fold`）のときはボックスプリーツの合印（ヨーク線の元の後ろ中心 = 中の折り山、
+/// そこから p/2 外 = 外の折り山）にする版。
+pub fn add_back_pleat_fold(low: &mut Piece, p: f64, fold: bool) -> Result<(), Fail> {
     if !p.is_finite() || p < PLEAT_RANGE.0 || p > PLEAT_RANGE.1 {
         return Err((
             "back_pleat".into(),
@@ -238,7 +255,7 @@ pub fn add_back_pleat(low: &mut Piece, p: f64) -> Result<(), Fail> {
             ),
         ));
     }
-    let mut fold = None;
+    let mut fold_pt = None;
     for role in [Role::Stitch, Role::AllowanceBase] {
         let idx: Vec<usize> = low
             .paths
@@ -260,7 +277,7 @@ pub fn add_back_pleat(low: &mut Piece, p: f64) -> Result<(), Fail> {
             }
         };
         if role == Role::Stitch {
-            fold = Some((cbx, cb.last().unwrap().1));
+            fold_pt = Some((cbx, cb.last().unwrap().1));
         }
         for &k in &[idx[0], idx[1], idx[4]] {
             let v: Vec<P> = geom::control_points(&low.paths[k])
@@ -270,9 +287,14 @@ pub fn add_back_pleat(low: &mut Piece, p: f64) -> Result<(), Fail> {
             low.paths[k] = poly(role, &v);
         }
     }
-    let (x, y) = fold.unwrap();
+    let (x, y) = fold_pt.unwrap();
     low.paths
         .push(poly(Role::Notch, &[(x, y - 0.1), (x, y - 5.1)]));
+    if fold {
+        let x2 = x - p / 2.0;
+        low.paths
+            .push(poly(Role::Notch, &[(x2, y - 0.1), (x2, y - 5.1)]));
+    }
     low.outside.0 -= p;
     Ok(())
 }
