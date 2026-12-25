@@ -162,6 +162,9 @@ await p.fill("#f-cuff_height", "0"); await p.press("#f-cuff_height", "Tab"); awa
 await p.check("#f-sleeve_elastic"); await p.dispatchEvent("#f-sleeve_elastic", "change"); await p.waitForTimeout(400);
 check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("ゴム通し"), "袖口ゴム");
 await p.uncheck("#f-sleeve_elastic"); await p.dispatchEvent("#f-sleeve_elastic", "change"); await p.waitForTimeout(300);
+await p.check("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await p.waitForTimeout(400);
+check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("粗ミシン") && (await p.textContent("body")).includes("ギャザー分"), "パフスリーブ");
+await p.uncheck("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await p.waitForTimeout(300);
 await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
 await p.fill("#f-yoke_depth", "8"); await p.press("#f-yoke_depth", "Tab"); await p.waitForTimeout(250);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontYoke")) && (await p.textContent("#perr")) === "", "ヨーク");
