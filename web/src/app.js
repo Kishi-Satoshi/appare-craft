@@ -1295,7 +1295,9 @@ function sewSteps(parts, garment, vals) {
   } else {
     // 身頃・ワンピース
     if (bodLin) {
-      st.push("表と裏地それぞれ、ダーツと肩を縫う。");
+      st.push("表と裏地それぞれ、ダーツを縫う。");
+      if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。");
+      st.push("表と裏地それぞれ、肩を縫う。");
       st.push("表と裏地を中表に合わせて衿ぐり・袖ぐりを縫い（後ろ中心はあけておく）、カーブの縫い代に切り込みを入れ、肩から後ろ中心へ引き出して表に返す。");
       st.push("表と裏地の脇を続けて縫う。");
       st.push("後ろ中心を縫い、あき（ファスナーなど）を作る。");
@@ -1304,6 +1306,7 @@ function sewSteps(parts, garment, vals) {
       return st;
     }
     if (darts) st.push("ダーツを縫う。");
+    if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。");
     st.push("肩を縫う。");
     const sleeve = has("Sleeve"), all = has("FrontAllFacing"), arm = has("FrontArmFacing");
     if (all) st.push("一枚見返しを身頃と中表に合わせて衿ぐり・袖ぐりを縫い、肩から表に返す（脇を縫う前に）。");
