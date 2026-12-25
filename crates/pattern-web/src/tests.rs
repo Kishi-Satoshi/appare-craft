@@ -3324,3 +3324,45 @@ fn even_skirt_belt_loops() {
     );
     assert_eq!(r["field"], "belt_loops");
 }
+
+#[test]
+fn round_pockets() {
+    let cases = [
+        ("tight", json!({"pocket_width": 140.0})),
+        (
+            "pants",
+            json!({"pocket_width": 140.0, "back_pocket": 1, "pocket_flap": 1}),
+        ),
+        (
+            "bodice_sleeve_shirt",
+            json!({"chest_pocket": 1, "chest_flap": 1}),
+        ),
+        ("dress", json!({"pocket_width": 140.0, "chest_pocket": 1})),
+    ];
+    for (g, v) in cases {
+        let mut v2 = v.clone();
+        v2["pocket_round"] = json!(1);
+        let r = call_json(json!({"op": "draft", "garment": g, "values": v2}));
+        assert_eq!(r["ok"], true, "{g} {r}");
+        let mut n = 0;
+        for p in r["pieces"].as_array().unwrap() {
+            let name = p["name"].as_str().unwrap();
+            let st = p["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["role"] == "Stitch")
+                .count();
+            if ["Pocket", "BackPocket", "ChestPocket"].contains(&name) {
+                assert_eq!(st, 6, "{g} {name}");
+                n += 1;
+            }
+            if name.ends_with("Flap") {
+                assert_eq!(st, 1);
+            }
+        }
+        assert!(n >= 1, "{g}");
+        let rd = render_of(&r);
+        assert_eq!(rd["ok"], true, "{g}");
+    }
+}

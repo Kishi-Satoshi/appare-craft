@@ -18,7 +18,7 @@ use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
 use pattern_core::pdf::tiled_pdf_with;
 use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat, zip_length};
-use pattern_core::pocket::{placement_marks, pocket_piece, validate_pocket};
+use pattern_core::pocket::{ROUND_R, placement_marks, pocket_piece, round_bottom, validate_pocket};
 use pattern_core::{
     ALineOptions, BodiceMeasurements, CollarOptions, Curve, Expr, Label, PantsMeasurements, Path,
     Piece, Pt, Role, SkirtMeasurements, SleeveOptions, a_line_skirt, cap_adjust_secant,
@@ -1638,7 +1638,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
-                | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap" => "flag",
+                | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
+                | "pocket_round" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1722,6 +1723,12 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("pocket_width", 0.0, "ポケット幅（0 で作らない）"),
                 ("pocket_depth", POCKET_DEPTH, "ポケット深さ"),
             ],
+            "pocket",
+        ));
+    }
+    if POCKET_ITEMS.contains(&id) || BODICE_ITEMS.contains(&id) {
+        f.extend(fields_json(
+            &[("pocket_round", 0.0, "ポケットの底を丸くする")],
             "pocket",
         ));
     }
@@ -3120,6 +3127,17 @@ fn draft(v: &Value) -> Res {
                     }
                 }
                 pieces.push(bag);
+            }
+        }
+        // 貼りポケットの底を丸く（前・後ろ・胸のポケット、フラップはそのまま）
+        let mut rd = 0.0;
+        read_into(values, [("pocket_round", &mut rd)]);
+        if rd >= 0.5 {
+            for p in pieces
+                .iter_mut()
+                .filter(|p| ["Pocket", "BackPocket", "ChestPocket"].contains(&p.name.as_str()))
+            {
+                round_bottom(p, ROUND_R);
             }
         }
         (pieces, warns)
