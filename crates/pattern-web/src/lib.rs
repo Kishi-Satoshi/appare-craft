@@ -1978,6 +1978,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     "skirt",
                 ));
             }
+            if id == "bodice" || id == "bodice_sleeve" || id == "dress" {
+                f.extend(fields_json(
+                    &[("neck_v", 0.0, "V ネックの深さ（前中心で下げる、0 で丸首）")],
+                    "facing",
+                ));
+            }
             f.extend(fields_json(
                 &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
                 "facing",
@@ -2916,6 +2922,10 @@ fn draft(v: &Value) -> Res {
         | "dress" => {
             let mut m = BodiceMeasurements::default();
             read_into(values, m.fields_mut());
+            // V ネックは衿なしのアイテムだけ（衿は衿ぐりの形から作るので、衿つきでは丸首のまま）
+            if id == "bodice" || id == "bodice_sleeve" || id == "dress" {
+                read_into(values, [("neck_v", &mut m.neck_v)]);
+            }
             validate_bodice(&m)?;
             // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）
             let (mut raise, mut narrow) = (0.0, 0.0);

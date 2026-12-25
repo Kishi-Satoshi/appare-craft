@@ -125,6 +125,11 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
 // 袖なしの脇を上げる
 await p.keyboard.press("v");
 await p.selectOption("#garment", "bodice"); await p.waitForTimeout(200);
+await p.fill("#f-neck_v", "6"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(400);
+check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("V ネックの底"), "V ネック");
+await p.fill("#f-neck_v", "1"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(300);
+check((await p.textContent("#perr")).includes("V ネック"), "V ネックの範囲");
+await p.fill("#f-neck_v", "0"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(300);
 const sideY = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts.at(-1)[1]);
 const sy0 = await sideY();
 await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await p.waitForTimeout(200);
