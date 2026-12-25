@@ -179,7 +179,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   <h3>書き出しと用尺</h3>
   <ul>
     <li>PDF（実寸）: A4 に分けて印刷します。10 cm の確認用の四角を定規で測ってから使ってください。裁つ枚数も書きます。</li>
-    <li>メモ: 採寸・設定、裁断の一覧、用尺の目安（生地幅 110 / 150 cm）、縫い合わせのチェック、注意、型紙の縮小図を日本語で 1 枚の HTML に保存します。ブラウザで開いて印刷できます。</li>
+    <li>メモ: 採寸・設定、裁断の一覧、縫う順番のあらまし、用尺の目安（生地幅 110 / 150 cm）、縫い合わせのチェック、注意、型紙の縮小図を日本語で 1 枚の HTML に保存します。ブラウザで開いて印刷できます。</li>
     <li>SVG・DXF: ほかのソフトで使うための書き出し。「保存」「開く」で作業ファイル（.json）を出し入れします。</li>
     <li>「用尺」タブ: 生地幅を入れると、並べ方と必要な長さを計算します。</li>
   </ul>
@@ -1430,6 +1430,78 @@ $("svgsave").addEventListener("click", () => {
   if (!state.geo) return;
   save(baseName() + ".svg", patternSvg(true), "SVG");
 });
+// 縫う順番のあらまし（一般的な順番の目安、仮の決め）。パーツの名前と値から並べる
+function sewSteps(parts, garment, vals) {
+  const has = (n) => parts.some((p) => p.name === n), pre = (n) => parts.some((p) => p.name.startsWith(n));
+  const any = (f) => parts.some(f), on = (k) => (vals[k] || 0) >= 0.5, v = (k) => vals[k] || 0;
+  const st = [];
+  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「接着芯」の枚数）。");
+  st.push("縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
+  const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining"));
+  const lining = any((p) => p.name.endsWith("Lining"));
+  const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
+  if (["tight", "aline", "flare", "gather", "pleat"].includes(garment)) {
+    const wrap = has("Tie"), elastic = on("elastic_waist");
+    if (garment === "pleat") {
+      st.push("前と後ろを右脇で縫い合わせる" + (seamPocket ? "（袋布を付けながら）" : "") + "。");
+      st.push("裾を始末する（ひだを折る前に）。");
+      st.push("ひだを置き線で折り、腰丈まで縫い止める。");
+      st.push("左脇を縫い、ファスナーを付ける（あき止まりの合印まで）。");
+    } else {
+      if (darts) st.push("ダーツを縫う。");
+      if (garment === "gather" && v("tiers") > 1) st.push("段ごとに脇をはぎ、下の段にギャザーを寄せて上の段に縫い合わせる。");
+      if (has("FrontYoke")) st.push("ヨークと下のスカートを縫い合わせる。");
+      if (has("Pocket")) st.push("貼りポケットの口を始末し、付け位置の印に縫い付ける。");
+      const cbZip = (garment === "tight" || garment === "aline") && !wrap;
+      if (cbZip) st.push("後ろ中心を縫い、ファスナーを付ける（あき止まりから下を縫う" + (v("slit_length") ? "。スリットも作る" : "") + "）。");
+      if (wrap) st.push("前端を始末する（裏地があれば表と中表に縫って返す）。後ろ中心は上まで縫う。");
+      const leftZip = garment === "flare" || (garment === "gather" && !elastic);
+      st.push("脇を縫う" + (seamPocket ? "（袋布を付けながら、ポケット口は縫い残す）" : "") + (leftZip ? "。左脇はあきを残してファスナーを付ける" : "") + "。");
+    }
+    if (lining) st.push("裏地を同じように縫い（ダーツはタックでもよい）、あきの部分は縫い残す。表と外表に重ね、ウエストで仮どめする。");
+    if (elastic) st.push("ベルト（ゴム通し）を付け、ゴムを通す。");
+    else st.push(garment === "gather" ? "ウエストにギャザーを寄せ、ベルトを付ける。" : "ベルトを付ける" + (wrap ? "（両端にひもを付け、右脇のベルトの縫い目に通し口を残す）" : "") + "。");
+    if (garment === "flare") st.push("一晩つるしてバイアスの伸びを落ち着かせてから、裾の長さをそろえる。");
+    if (garment !== "pleat") st.push("裾を始末する" + (lining ? "（裏地の裾も別に始末する）" : "") + "。");
+  } else if (garment === "pants") {
+    if (darts) st.push("ダーツを縫う。");
+    if (on("front_tuck")) st.push("前のタックをたたんで仮どめする。");
+    if (has("BackYoke")) st.push("後ろヨークを縫い合わせる。");
+    if (has("BackPocket")) st.push("後ろポケット" + (has("PocketFlap") ? "とフラップ" : "") + "を付ける。");
+    if (has("SidePocketFacing") || seamPocket) st.push("脇ポケットを作る（袋布を前に付ける）。");
+    if (has("FlyFacing")) st.push("前股上を縫い、前あき（ファスナー・見返し・持ち出し）を作る。");
+    st.push("脇を縫う。");
+    st.push("股下を縫う。");
+    st.push("左右を合わせて股上を縫う" + (has("FlyFacing") ? "（前あきの下から後ろまで）" : "") + "。");
+    if (!has("FlyFacing") && !on("elastic_waist")) st.push("注: この型紙には前あきがありません（前あきを付けるか、ゴム入りウエストにしてください）。");
+    if (has("BeltLoop")) st.push("ベルト通しを作り、ベルトに挟んで付ける。");
+    st.push(on("elastic_waist") ? "ベルト（ゴム通し）を付け、ゴムを通す。" : "ベルトを付ける。");
+    st.push(v("turn_up") ? "裾を始末し、折り線でダブルに折り上げる。" : "裾を始末する。");
+  } else {
+    // 身頃・ワンピース
+    if (darts) st.push("ダーツを縫う。");
+    st.push("肩を縫う。");
+    const sleeve = has("Sleeve"), all = has("FrontAllFacing"), arm = has("FrontArmFacing");
+    if (all) st.push("一枚見返しを身頃と中表に合わせて衿ぐり・袖ぐりを縫い、肩から表に返す（脇を縫う前に）。");
+    if (has("ShirtCollar")) st.push("上衿を作り、台衿に挟んで縫い、衿ぐりに付ける（後ろ見返しはなし）。");
+    else if (has("Collar") || has("FlatCollar")) st.push("衿を作り、見返しと一緒に衿ぐりに付ける。");
+    else if (has("FrontFacing") || has("FrontFacingLong")) st.push("見返しで衿ぐりを始末する。");
+    if (sleeve) st.push("袖山にいせを入れて、袖を袖ぐりに付ける。");
+    if (has("Cuff")) st.push("袖口のあきとタックを作る（袖下を縫う前に）。");
+    st.push(sleeve ? "脇と袖下を続けて縫う。" : "脇を縫う。");
+    if (arm) st.push("袖ぐりの見返しで袖ぐりを始末する（脇を縫った後に）。");
+    if (has("Cuff")) st.push("カフスを作って袖口に付ける。");
+    else if (sleeve) st.push("袖口を始末する。");
+    if (garment === "dress") {
+      st.push("スカートを作り（脇を縫い、ギャザーを寄せる）、身頃とウエストで縫い合わせる。");
+      st.push("後ろ中心を縫い、ファスナーを付ける（あき止まりから下を縫う）。見返しの端をファスナーの所で始末する。");
+      st.push("スカートの裾を始末する" + (lining ? "（裏地の裾も別に）" : "") + "。");
+    } else st.push("裾を始末する。");
+    if (has("FrontFacingLong")) st.push("前あきにボタンホールを作り、ボタンを付ける。");
+    else if (garment !== "dress") st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
+  }
+  return st;
+}
 // 作り方メモ: 日本語のまとめを 1 枚の HTML に（PDF は英字だけなので）
 function specHtml() {
   const g = G(), sz = $("size").value, parts = state.geo.parts;
@@ -1456,6 +1528,7 @@ function specHtml() {
   let total = 0;
   for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}</td><td class="n">${esc(cutText(r.cutn))}</td><td class="n">${r.fusn ? `${r.fusn[0]} 枚` : ""}</td></tr>`; }
   h += `<tr><td><b>合計</b></td><td class="n"><b>${total} 枚</b></td><td></td></tr></table>`;
+  h += `<h2>縫う順番（あらまし）</h2><ol>${sewSteps(parts, state.garment, vals).map((t) => `<li>${esc(t)}</li>`).join("")}</ol><p class="note">一般的な順番の目安で、仮の決めです。生地や縫い方で前後します。</p>`;
   h += `<h2>用尺の目安</h2><table><tr><th>生地幅</th><th class="n">向き自由</th><th class="n">一方向の柄</th></tr>`;
   for (const fw of [110, 150]) {
     const cell = (one) => { const r = call({ op: "marker", parts: partsForOps(), fabric_width: fw * 10, one_way: one }); return r.ok ? `${r.meters.toFixed(1)} m` : "入りません"; };
