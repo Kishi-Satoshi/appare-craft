@@ -1749,7 +1749,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
     list.iter()
         .map(|(n, v, ja)| {
             let unit = match *n {
-                "sweep" => "deg",
+                "sweep" | "peplum_sweep" => "deg",
                 "gather" | "tier_gather" | "skirt_gather" => "ratio",
                 "tiers" => "count",
                 "pleats" => "folds",
@@ -1903,6 +1903,16 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ("hip", bodice.hip, "腰囲"),
                         ("hip_ease", bodice.hip_ease, "腰囲のゆとり"),
                         ("top_hem", bodice.top_hem, "裾の折り代"),
+                        (
+                            "peplum",
+                            0.0,
+                            "ペプラムの丈（ウエストに付けるフリル、0 でなし）",
+                        ),
+                        (
+                            "peplum_sweep",
+                            PEPLUM_SWEEP,
+                            "ペプラムの広がり（全体の角度、360 で円形）",
+                        ),
                     ],
                     "length",
                 ));
@@ -3620,6 +3630,45 @@ fn draft(v: &Value) -> Res {
                 round_bottom(p, ROUND_R);
             }
         }
+        // ペプラム（ワンピース以外の身頃）: 身頃の半身のウエストの長さから作り、すべてのパーツの下に置く
+        if BODICE_ITEMS.contains(&id) && id != "dress" {
+            let (mut len, mut sweep, mut below) = (0.0, PEPLUM_SWEEP, 0.0);
+            read_into(
+                values,
+                [
+                    ("peplum", &mut len),
+                    ("peplum_sweep", &mut sweep),
+                    ("below_waist", &mut below),
+                ],
+            );
+            validate_peplum(len, sweep)?;
+            if len != 0.0 {
+                if below != 0.0 {
+                    return Err(fail(
+                        "peplum",
+                        "ペプラムは「ウエストから下の丈」と同時に使えません（ペプラムはウエスト丈の身頃に付けます）",
+                    ));
+                }
+                let (fh, bh) = waist_seams(&pieces)?;
+                let mut ext = ext_default(id);
+                read_into(values, [("front_extension", &mut ext)]);
+                let low = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.1)
+                    .fold(0.0, f64::min);
+                pieces.extend(peplum_pieces(
+                    len,
+                    sweep,
+                    fh,
+                    bh,
+                    ext,
+                    low - 2.0 * seam - 150.0,
+                )?);
+                fitv["peplum_front_waist"] = json!(fh);
+                fitv["peplum_back_waist"] = json!(bh);
+            }
+        }
         (pieces, warns)
     };
     Ok(json!({
@@ -3906,6 +3955,7 @@ use pattern_core::flatcollar::flat_collar;
 use pattern_core::fly::front_fly;
 use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::pantsyoke::{BACK_YOKE_RANGE, back_yoke};
+use pattern_core::peplum::{PEPLUM_SWEEP, peplum_pieces, validate_peplum};
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
 use pattern_core::sidepocket::side_pocket;
 use pattern_core::skirt::waistband_piece;
