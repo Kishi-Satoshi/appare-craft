@@ -238,6 +238,18 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     return { name: d.suggestedFilename(), box: (t.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/) || []).slice(1).map(Number), pages: (t.match(/\/Type \/Page /g) || []).length, glue: t.includes("glue"), m: await p.textContent("#msg") };
   };
   const a4 = await media("a4"), a3 = await media("a3"), a4o = await media("a4o"), big = await media("single");
+  {
+    // 日本語（既定 ON）: 文字は画像マスクで、OFF なら今までの英字
+    const pdfOf = async () => { const [d] = await Promise.all([p.waitForEvent("download", { timeout: 8000 }), p.click("#pdf")]); return (await import("node:fs")).readFileSync(await d.path(), "latin1"); };
+    await p.selectOption("#paper", "single");
+    const ja = await pdfOf();
+    (await import("node:fs")).writeFileSync("/tmp/ja.pdf", ja, "latin1");
+    check(await p.isChecked("#pdfja") && (ja.match(/\/ImageMask true/g) || []).length >= 3 && !/\(SAMPLE/.test(ja), "PDF の文字が日本語（画像）", (ja.match(/\/ImageMask true/g) || []).length);
+    await p.uncheck("#pdfja");
+    const en = await pdfOf();
+    check(!en.includes("/ImageMask") && /\(SAMPLE/.test(en), "日本語を外すと英字の PDF");
+    await p.check("#pdfja");
+  }
   check(Math.round(a4.box[0]) === 595 && Math.round(a3.box[0]) === 842 && a3.pages < a4.pages, "A3 の PDF", `${a4.pages} ${a3.pages} ${a3.box}`);
   check(a4o.glue && a4o.pages >= a4.pages && a4o.name.endsWith("-a4-glue.pdf"), "のりしろ付きの PDF", `${a4o.pages} ${a4o.name}`);
   check(big.pages === 1 && big.box[1] > 842 && big.name.endsWith("-large.pdf") && big.m.includes("大判 1 枚"), "大判 1 枚の PDF", `${big.pages} ${big.box} ${big.m}`);
