@@ -52,6 +52,8 @@ input[aria-invalid=true]{outline:2px solid var(--cut);border-color:var(--cut)}
 .kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-variant-numeric:tabular-nums}
 .kv dt{color:var(--mute)}.kv dd{margin:0;text-align:right;font-weight:600}
 .hint{color:var(--mute);font-size:13px;margin:0}
+label.off{opacity:.55}
+.hint.unused{margin:-2px 0 6px}
 .warn{color:var(--cut);font-size:13px;margin:0}
 #status{grid-area:status;display:flex;align-items:center;gap:18px;padding:0 10px;background:var(--chrome2);border-top:1px solid var(--line);font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
 #status b{color:var(--ink);font-weight:600}
@@ -173,6 +175,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
     <li>巻きスカート: A ラインで「前の重なり」を入れると、前を左右 2 枚にしてベルトとひもで結ぶ形になります。ヨーク、裏地、脇ポケット（両脇）も付けられます。</li>
     <li>プリーツスカート（車ひだ）: ひだの数と奥行き、腰丈まで縫い止め。ウエストとヒップの差はひだの置き線で折り込みます。脇の縫い目はひだの奥。左脇のあき止まりの合印、右脇の脇ポケット（縫い目）、裏地（ひだのない A ライン、丈は 2.5 cm 短く）。</li>
     <li>スカート（タイト・A ライン・フレア・ギャザー）: ヨーク、裏地（タイト・A ライン・フレア・ギャザー）、後ろスリット、貼りポケット、脇ポケット（縫い目。フレアとゴムなしのギャザーは右脇だけ）、ゴム入りウエスト（ギャザー）、段（ギャザー）。丈はミニ・ひざ丈・ミディ・ロングのボタンでも選べます。</li>
+    <li>使わない欄: ほかの欄の値で使われなくなる欄は薄く表示して入力できなくし、下に理由を書きます（値は残ります）。</li>
     <li>身頃・袖・衿: 袖なしの袖ぐり調整、見返し、袖なしの裏地、胸ポケット、前あきとボタン、長袖・七分袖・半袖、袖口の広がり、カフス、スタンドカラー・フラットカラー・シャツカラー。袖ぐりと袖山の合印はそろえてあります。</li>
     <li>ワンピース: 身頃＋袖＋ギャザースカート、裾の広がり、貼りポケット（前スカートに左右 2 個）、脇ポケット（縫い目）、スカートの裏地。</li>
     <li>パンツ（ストレート・ワイド）: タック、前あき、ベルト通し、後ろヨーク、後ろポケットとフラップ、斜めの口と縫い目の脇ポケット、ダブル裾、ゴム入りウエスト、膝裏。</li>
@@ -329,27 +332,82 @@ function edited(piece) {
   return { ...piece, paths, edited: any };
 }
 
+// ---- ほかの欄の値で使われなくなる欄: [元の欄, 条件, 使わない欄, 理由] ----
+const UNUSED = [
+  ["bodice_lining", (v) => v >= 0.5, ["facing_width", "facing_combined"], "身頃に裏地を付けたので見返しは作りません"],
+  ["facing_width", (v) => v === 0, ["facing_combined"], "見返し幅が 0 なので見返しを作りません"],
+  ["turn_up", (v) => v !== 0, ["hem_allowance"], "ダブル裾の幅から折り代を決めます"],
+  ["pocket_width", (v) => v === 0, ["pocket_depth"], "ポケット幅が 0 なのでポケットを作りません"],
+  ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
+  ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
+  ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
+];
+// 今の値で使われない欄と理由（元の欄が今のアイテムにあるものだけ）
+function unusedOf(vals) {
+  const out = {};
+  for (const [src, cond, targets, why] of UNUSED) {
+    if (!(src in vals) || !Number.isFinite(vals[src]) || !cond(vals[src])) continue;
+    for (const t of targets) if (t in vals && !out[t]) out[t] = why;
+  }
+  return out;
+}
+// 使わない欄を読むだけにして、理由を欄の下に書く（値は消さない）
+function updateUnused() {
+  const g = G(), raw = {};
+  for (const f of g.fields) {
+    const el = $("f-" + f.name);
+    if (el) raw[f.name] = el.type === "checkbox" ? (el.checked ? 1 : 0) : parseFloat(el.value) * per(f);
+  }
+  const un = unusedOf(raw);
+  for (const f of g.fields) {
+    const el = $("f-" + f.name);
+    if (!el) continue;
+    const lab = el.closest("label"), why = un[f.name], nid = "un-" + f.name;
+    let note = $(nid);
+    if (why) {
+      if (el.type === "checkbox") el.disabled = true; else el.readOnly = true;
+      el.setAttribute("aria-disabled", "true"); el.setAttribute("aria-describedby", nid); el.removeAttribute("aria-invalid");
+      lab.classList.add("off");
+      if (!note) { note = document.createElement("p"); note.className = "hint unused"; note.id = nid; lab.after(note); }
+      note.textContent = why;
+    } else {
+      el.disabled = false; el.readOnly = false; el.removeAttribute("aria-disabled"); el.removeAttribute("aria-describedby");
+      lab.classList.remove("off");
+      if (note) note.remove();
+    }
+  }
+}
+
 // ---- 製図と描画用の線 ----
+// vals は欄のままの値（保存用）、send は製図に送る値（使わない欄は既定値にして、検査で止まらないようにする）
 function readValues() {
   const vals = {};
-  let bad = null;
   for (const f of G().fields) {
     const el = $("f-" + f.name);
     el.removeAttribute("aria-invalid");
     const v = el.type === "checkbox" ? (el.checked ? 1 : 0) : parseFloat(el.value);
-    if (!Number.isFinite(v)) bad = bad || f.name;
     vals[f.name] = v * per(f);
   }
-  return { vals, bad };
+  const un = unusedOf(vals);
+  let bad = null;
+  for (const f of G().fields) if (!un[f.name] && !Number.isFinite(vals[f.name])) bad = bad || f.name;
+  return { vals, send: toSend(vals), bad };
+}
+function toSend(vals) {
+  const un = unusedOf(vals), send = { ...vals };
+  for (const f of G().fields) if (un[f.name]) send[f.name] = f.default;
+  return send;
 }
 function redraft() {
-  const { vals, bad } = readValues();
+  updateUnused();
+  const { vals, send, bad } = readValues();
   state.values[state.garment] = vals;
   state.draftOk = false;
   if (bad) { $("f-" + bad).setAttribute("aria-invalid", "true"); $("perr").textContent = "数値を入れてください"; return false; }
-  const d = call({ op: "draft", garment: state.garment, values: vals });
+  const d = call({ op: "draft", garment: state.garment, values: send });
   if (!d.ok) {
-    if (d.field && $("f-" + d.field)) $("f-" + d.field).setAttribute("aria-invalid", "true");
+    const fe = d.field && $("f-" + d.field);
+    if (fe && fe.getAttribute("aria-disabled") !== "true") fe.setAttribute("aria-invalid", "true");
     $("perr").textContent = d.reason;
     return false;
   }
@@ -421,7 +479,7 @@ function computeGrades() {
     for (const [k, v] of Object.entries(row.values)) if (Number.isFinite(cur[k])) vals[k] = cur[k] + (v - base.values[k]);
     const ck = JSON.stringify(vals);
     let d = state.gradeCache[ck];
-    if (!d) { d = call({ op: "draft", garment: g.id, values: vals }); state.gradeCache[ck] = d; }
+    if (!d) { d = call({ op: "draft", garment: g.id, values: toSend(vals) }); state.gradeCache[ck] = d; }
     if (!d.ok) { out.push({ size: row.name, error: d.reason }); continue; }
     const ap = applyOps(d.pieces, g.id);
     let mismatch = !ap.ok;
@@ -582,7 +640,7 @@ function sleevePreset(kind) {
   const fL = fl("sleeve_length"), fC = fl("cuff_width");
   if (!fL || !fC) return;
   // 袖山の高さと袖口幅の上限は、今の身頃の寸法と既定の袖丈・袖口幅で製図して取る（入力中の袖丈が不正でも求まる）
-  const { vals } = readValues();
+  const { send: vals } = readValues();
   const probe = call({ op: "draft", garment: g.id, values: { ...vals, sleeve_length: fL.default, cuff_width: fC.default } });
   if (!probe.ok || probe.fit.sleeve_cap_height == null) { msg(probe.ok ? "袖山の高さが求まりませんでした。" : probe.reason, true); return; }
   const ch = probe.fit.sleeve_cap_height, cmax = probe.fit.sleeve_cuff_max;
@@ -690,6 +748,7 @@ function patternPane() {
     h += `<label class="row"><span${how ? ` class="how" title="${esc(how)}"` : ""}>${esc(f.ja)}${u}</span><input id="f-${esc(f.name)}" data-f="${esc(f.name)}" type="number" step="${unitStep(f)}" value="${+(v / per(f)).toFixed(2)}"></label>`;
   }
   $("fields").innerHTML = h;
+  updateUnused();
 }
 function applySize(name) {
   const row = G().sizes.find((s) => s.name === name);

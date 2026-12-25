@@ -386,7 +386,9 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.check("#f-chest_pocket"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => __cad.state.geo.parts.filter((q) => q.name === "ChestPocket").length === 1) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("胸ポケットを作り"), "胸ポケット");
   await p.uncheck("#f-chest_pocket"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(300);
-  await p.uncheck("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(300);
+  check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return e.readOnly && e.getAttribute("aria-disabled") === "true" && !!document.getElementById("un-facing_width"); }), "使わない欄（見返し幅）");
+  await p.uncheck("#f-bodice_lining");
+  check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return !e.readOnly && !document.getElementById("un-facing_width"); }), "使わない欄を戻す"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(300);
   await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(500);
   await p.check("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "FrontKneeLining")) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("膝裏"), "パンツの膝裏");
