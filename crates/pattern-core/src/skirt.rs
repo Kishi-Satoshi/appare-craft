@@ -210,6 +210,7 @@ struct Vars {
     length: Expr,
     hip_depth: Expr,
     hem_drop: Expr,
+    seam: Expr,
     d: Expr,
     side_adj: Expr,
     waist_adj: Expr,
@@ -229,6 +230,7 @@ impl Vars {
         Vars {
             length: p("length", m.length),
             hip_depth: p("hip_depth", m.hip_depth),
+            seam: p("seam_allowance", m.seam_allowance),
             hem_drop: Expr::mm(0.0)
                 - (p("hem_allowance", m.hem_allowance) - p("seam_allowance", m.seam_allowance)),
             d: h.clone() - w,
@@ -275,7 +277,13 @@ struct Body {
     label: (&'static str, &'static str),
     /// A ラインの裾の脇の広がり（`None` ならタイトスカート）。
     flare: Option<Expr>,
+    /// 裏地なら裾を `LINING_RAISE` 上げ、裾の縫い代を `LINING_HEM` にする。
+    lining: bool,
 }
+
+/// 裏地の裾は表地の裾から 25 mm 上、裾の縫い代 30 mm（三つ折り）。
+pub const LINING_RAISE: f64 = 25.0;
+pub const LINING_HEM: f64 = 30.0;
 
 fn body(v: &Vars, b: Body) -> Piece {
     let x = |e: Expr| {
@@ -389,8 +397,16 @@ fn body(v: &Vars, b: Body) -> Piece {
         ]);
         first
     };
-    let mut paths = outline(Role::Stitch, zero());
-    paths.extend(outline(Role::AllowanceBase, v.hem_drop.clone()));
+    let (hem_s, hem_a) = if b.lining {
+        (
+            Expr::mm(LINING_RAISE),
+            Expr::mm(LINING_RAISE - LINING_HEM) + v.seam.clone(),
+        )
+    } else {
+        (zero(), v.hem_drop.clone())
+    };
+    let mut paths = outline(Role::Stitch, hem_s);
+    paths.extend(outline(Role::AllowanceBase, hem_a));
 
     // ダーツ: ウエスト線の通過点を口の中心に、幅 0.3 × D
     let half = v.d.clone().scale(0.15);
@@ -500,6 +516,7 @@ pub(crate) fn skirt_pieces(m: &SkirtMeasurements, flare: Option<Expr>) -> Vec<Pi
             darts: (80.0, 90.0),
             label: ("FRONT", "前スカート"),
             flare: flare.clone(),
+            lining: false,
         },
     );
     let back = body(
@@ -515,6 +532,7 @@ pub(crate) fn skirt_pieces(m: &SkirtMeasurements, flare: Option<Expr>) -> Vec<Pi
             darts: (115.0, 130.0),
             label: ("BACK", "後ろスカート"),
             flare,
+            lining: false,
         },
     );
     vec![front, back, waistband(&v)]
@@ -523,3 +541,40 @@ pub(crate) fn skirt_pieces(m: &SkirtMeasurements, flare: Option<Expr>) -> Vec<Pi
 #[cfg(test)]
 #[path = "skirt_tests.rs"]
 mod tests;
+
+/// 前・後ろスカートの裏地（タイト / A ライン）。表地と同じ位置に作る（置き場所は呼ぶ側で動かす）。
+pub fn skirt_linings(m: &SkirtMeasurements, flare: Option<f64>) -> Vec<Piece> {
+    let v = Vars::new(m);
+    let flare = flare.map(|f| Expr::param("flare", f));
+    vec![
+        body(
+            &v,
+            Body {
+                name: "FrontLining",
+                width: v.wf.clone(),
+                center_top: v.length.clone(),
+                dx: Expr::mm(0.0),
+                darts: (80.0, 90.0),
+                label: ("FRONT LINING", "前スカート裏地"),
+                flare: flare.clone(),
+                lining: true,
+            },
+        ),
+        body(
+            &v,
+            Body {
+                name: "BackLining",
+                width: v.wb.clone(),
+                center_top: v.length.clone() - Expr::mm(10.0),
+                dx: match &flare {
+                    None => v.wf.clone() + Expr::mm(100.0),
+                    Some(f) => v.wf.clone() + f.clone() + Expr::mm(100.0),
+                },
+                darts: (115.0, 130.0),
+                label: ("BACK LINING", "後ろスカート裏地"),
+                flare,
+                lining: true,
+            },
+        ),
+    ]
+}

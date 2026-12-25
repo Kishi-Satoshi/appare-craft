@@ -789,7 +789,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "tiers" => "count",
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
-                | "front_fly" | "belt_loops" | "pocket_flap" => "flag",
+                | "front_fly" | "belt_loops" | "pocket_flap" | "lining" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -810,6 +810,9 @@ fn garment_fields(id: &str) -> Vec<Value> {
             &[("yoke_depth", 0.0, "ヨークの深さ（中心で、0 でなし）")],
             "yoke",
         ));
+    }
+    if id == "tight" || id == "aline" {
+        f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
     }
     if id == "tight" {
         f.extend(fields_json(
@@ -1131,6 +1134,40 @@ fn draft(v: &Value) -> Res {
                 }
                 back_slit(&mut ps[1], slit)?;
                 shift_x(&mut ps[1], SLIT_EXT);
+            }
+            let mut lining = 0.0;
+            read_into(values, [("lining", &mut lining)]);
+            if lining >= 0.5 {
+                if slit != 0.0 {
+                    return Err(fail(
+                        "lining",
+                        "裏地は後ろスリットとはまだ一緒に使えません（スリットを 0 にしてください）",
+                    ));
+                }
+                let flare = (id == "aline").then(|| {
+                    let mut o = ALineOptions::default();
+                    read_into(values, [("flare", &mut o.flare)]);
+                    o.flare
+                });
+                let mut ls = skirt_linings(&m, flare);
+                zip_stop(&mut ls[1], hip_y + 20.0);
+                // 裏地はすべてのパーツの右に並べる（ポケットはこの後で一番下に置かれる）
+                let right = |ps: &[Piece]| {
+                    ps.iter()
+                        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                        .map(|q| q.0)
+                        .fold(f64::MIN, f64::max)
+                };
+                let left = ls
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MAX, f64::min);
+                let dx = right(&ps) + 2.0 * m.seam_allowance + 150.0 - left;
+                for l in &mut ls {
+                    shift_x(l, dx);
+                }
+                ps.extend(ls);
             }
             (ps, warnings(&m))
         }
@@ -1991,6 +2028,7 @@ use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::pantsyoke::{BACK_YOKE_RANGE, back_yoke};
 use pattern_core::shirtcollar::{ShirtCollarOptions, shirt_collar};
 use pattern_core::sidepocket::side_pocket;
+use pattern_core::skirt::skirt_linings;
 use pattern_core::skirt::waistband_piece;
 use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve, flare_sleeve, sleeve_sizes,
@@ -2219,7 +2257,8 @@ fn marker_op(v: &Value) -> Res {
     let one_way = v["one_way"].as_bool().unwrap_or(false);
     let mut pieces = Vec::new();
     for p in parts_of(v) {
-        if p.cut.len() < 3 {
+        // 裏地は別の生地なので、表地の用尺には入れない
+        if p.cut.len() < 3 || p.name.ends_with("Lining") {
             continue;
         }
         let grain = p
