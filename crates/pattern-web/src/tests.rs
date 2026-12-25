@@ -3558,3 +3558,120 @@ fn back_opening() {
         );
     }
 }
+
+/// 組み合わせの総当たり: チェックボックスと「よく使う値」の欄を 0〜2 つ同時に入れ、落ちない・おかしな答えを返さないことを確かめる。
+fn combos(id: &str) {
+    let tab: std::collections::BTreeMap<&str, f64> = [
+        ("pocket_width", 140.0),
+        ("yoke_depth", 80.0),
+        ("slit_length", 150.0),
+        ("side_slit", 150.0),
+        ("hem_slit", 80.0),
+        ("turn_up", 40.0),
+        ("front_tuck", 25.0),
+        ("back_yoke", 80.0),
+        ("wrap_overlap", 150.0),
+        ("front_extension", 15.0),
+        ("cuff_height", 50.0),
+        ("sleeve_flare", 40.0),
+        ("skirt_flare", 100.0),
+        ("armhole_raise", 15.0),
+        ("shoulder_narrow", 20.0),
+        ("side_curve_adj", 5.0),
+        ("waist_curve_adj", 5.0),
+    ]
+    .into_iter()
+    .collect();
+    // 親の欄がないと使えない欄は、親も一緒にオンにする。
+    let needs: [(&str, &str, f64); 3] = [
+        ("chest_flap", "chest_pocket", 1.0),
+        ("pocket_flap", "back_pocket", 1.0),
+        ("pocket_round", "pocket_width", 140.0),
+    ];
+    let meta = call_json(json!({"op": "meta"}));
+    let g = meta["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == id)
+        .unwrap();
+    let fields = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    let opts: Vec<(&str, f64)> = fields
+        .iter()
+        .filter_map(|f| {
+            let n = f["name"].as_str().unwrap();
+            if f["unit"] == "flag" {
+                Some((n, 1.0))
+            } else {
+                tab.get(n).map(|v| (n, *v))
+            }
+        })
+        .collect();
+    let mut cases: Vec<Vec<usize>> = vec![vec![]];
+    for i in 0..opts.len() {
+        cases.push(vec![i]);
+        for j in i + 1..opts.len() {
+            cases.push(vec![i, j]);
+        }
+    }
+    let width = if id == "flare" { 1500.0 } else { 1100.0 };
+    for c in cases {
+        let mut vals = serde_json::Map::new();
+        for &i in &c {
+            vals.insert(opts[i].0.into(), json!(opts[i].1));
+        }
+        for (k, parent, v) in needs {
+            if vals.contains_key(k) && names.contains(&parent) {
+                vals.entry(parent).or_insert(json!(v));
+            }
+        }
+        let key: Vec<&str> = c.iter().map(|&i| opts[i].0).collect();
+        let d = call_json(json!({"op": "draft", "garment": id, "values": vals}));
+        if d["ok"] != true {
+            let f = d["field"].as_str().unwrap_or("");
+            assert!(names.contains(&f), "{id} {key:?}: field {f:?} {d}");
+            assert!(
+                !d["reason"].as_str().unwrap_or("").is_empty(),
+                "{id} {key:?}"
+            );
+            continue;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for p in d["pieces"].as_array().unwrap() {
+            assert!(
+                seen.insert(p["name"].as_str().unwrap()),
+                "{id} {key:?}: dup {}",
+                p["name"]
+            );
+        }
+        let r = call_json(json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"]}));
+        assert_eq!(r["ok"], true, "{id} {key:?}: {r}");
+        let pts = |v: &Value| -> Vec<(f64, f64)> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+                .collect()
+        };
+        for p in r["parts"].as_array().unwrap() {
+            for k in ["cut", "stitch"] {
+                assert!(
+                    !geom::self_intersects(&pts(&p[k])),
+                    "{id} {key:?}: {k} of {} crosses itself",
+                    p["name"]
+                );
+            }
+        }
+        let m = call_json(json!({"op": "marker", "fabric_width": width, "parts": r["parts"]}));
+        assert_eq!(m["ok"], true, "{id} {key:?}: marker {m}");
+    }
+}
+
+macro_rules! combo_tests {
+    ($($t:ident => $g:literal),*) => { $( #[test] fn $t() { combos($g); } )* };
+}
+combo_tests!(combos_tight => "tight", combos_flare => "flare", combos_gather => "gather", combos_pleat => "pleat",
+    combos_aline => "aline", combos_bodice => "bodice", combos_bodice_sleeve => "bodice_sleeve",
+    combos_collar => "bodice_sleeve_collar", combos_flat => "bodice_sleeve_flat", combos_shirt => "bodice_sleeve_shirt",
+    combos_pants => "pants", combos_dress => "dress");
