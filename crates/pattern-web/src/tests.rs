@@ -2239,3 +2239,81 @@ fn flare_patch_pocket() {
     let base = call_json(json!({"op": "draft", "garment": "flare", "values": {"length": 280.0}}));
     assert_eq!(notches(&r).len(), notches(&base).len());
 }
+
+#[test]
+fn flare_lining() {
+    let piece = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let notches = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let lowest = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v[1].as_f64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let r = call_json(json!({"op": "draft", "garment": "flare", "values": {"lining": 1.0}}));
+    assert!(r["error"].is_null(), "{}", r["error"]);
+    let (f, fl) = (
+        piece(&r, "FrontFlare").unwrap(),
+        piece(&r, "FrontFlareLining").unwrap(),
+    );
+    assert!(piece(&r, "BackFlareLining").is_some());
+    // 裏地は扇の中心から測って 25 mm 短い（いちばん下の点の高さで比べる。中心の高さは丈で変わる）
+    let fb = lowest(&f);
+    let lb = lowest(&fl);
+    let cy = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["role"] == "Grain")
+            .unwrap()["pts"][0][1]
+            .as_f64()
+            .unwrap()
+    };
+    assert!(
+        ((cy(&f) - fb) - (cy(&fl) - lb) - 25.0).abs() < 0.5,
+        "{} {}",
+        cy(&f) - fb,
+        cy(&fl) - lb
+    );
+    // 脇ポケット付きで裏地にも合印
+    let r2 = call_json(
+        json!({"op": "draft", "garment": "flare", "values": {"lining": 1.0, "seam_pocket": 1.0}}),
+    );
+    assert!(notches(&piece(&r2, "FrontFlareLining").unwrap()) > notches(&fl));
+    // 用尺に裏地は入らない
+    let rr = render_of(&r);
+    let m = call_json(
+        json!({"op": "marker", "parts": rr["parts"], "fabric_width": 1500.0, "one_way": false}),
+    );
+    assert_eq!(m["ok"], true, "{m}");
+    assert!(!m.to_string().contains("Lining"), "{m}");
+    let short = call_json(
+        json!({"op": "draft", "garment": "flare", "values": {"lining": 1.0, "length": 210.0}}),
+    );
+    assert_eq!(short["field"], "lining");
+}

@@ -290,6 +290,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.click('[data-lpreset="long"]'); await p.waitForTimeout(500);
   check(await p.inputValue("#f-skirt_length") === "90", "ワンピースのスカート丈の型（ロング）");
 }
+{
+  await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(500);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => ["FrontFlareLining", "BackFlareLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))), "フレアの裏地");
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+}
 await p.click("#help"); await p.waitForTimeout(200);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 5), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
