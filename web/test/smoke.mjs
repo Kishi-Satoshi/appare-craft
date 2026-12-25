@@ -342,6 +342,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.fill("#f-wrap_overlap", "0"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(300);
 }
 {
+  await showPat(); await p.selectOption("#garment", "pleat"); await p.waitForTimeout(500);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => ["FrontLining", "BackLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "プリーツスカートの裏地");
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+}
+{
   await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(500);
   const m = await p.evaluate(() => __cad.specHtml());
   check(m.includes("フレアスカート") && m.includes("裁断の一覧") && m.includes("用尺の目安") && m.includes("<svg") && m.includes('charset="utf-8"') && !/Flare/.test(m.replace(/<svg[\s\S]*<\/svg>/, "")), "作り方メモ");

@@ -2477,3 +2477,93 @@ fn aline_wrap_skirt() {
         assert_eq!(e["field"], "wrap_overlap", "{v}");
     }
 }
+
+#[test]
+fn pleat_lining() {
+    let names = |r: &Value| -> Vec<String> {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let r = call_json(json!({"op": "draft", "garment": "pleat", "values": {"lining": 1}}));
+    assert_eq!(r["ok"], true, "{r}");
+    let n = names(&r);
+    assert!(
+        n.contains(&"FrontLining".into()) && n.contains(&"BackLining".into()),
+        "{n:?}"
+    );
+    let ys = |p: &Value| -> (f64, f64) {
+        let v: Vec<f64> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t[1].as_f64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        (
+            v.iter().cloned().fold(f64::MAX, f64::min),
+            v.iter().cloned().fold(f64::MIN, f64::max),
+        )
+    };
+    let piece = |n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+            .unwrap()
+    };
+    let (a, b) = ys(&piece("FrontPleat"));
+    let (c, d) = ys(&piece("FrontLining"));
+    assert!(
+        // 裏地の脇の上端は中心より 10 mm 高い（タイトと同じ形）ので、全体の高さの差は 25 − 10 mm
+        ((b - a) - (d - c) - 15.0).abs() < 2.0,
+        "{} {}",
+        b - a,
+        d - c
+    );
+    let notches = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let l0 = notches(&piece("FrontLining"));
+    assert!(l0 >= 1);
+    let r2 = call_json(
+        json!({"op": "draft", "garment": "pleat", "values": {"lining": 1, "seam_pocket": 1}}),
+    );
+    assert_eq!(r2["ok"], true, "{r2}");
+    let fl = r2["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "FrontLining")
+        .cloned()
+        .unwrap();
+    assert_eq!(notches(&fl), l0 + 2);
+    assert!(
+        fl["labels"][0]["ja"]
+            .as_str()
+            .unwrap()
+            .contains("ポケット口")
+    );
+    let r3 = call_json(
+        json!({"op": "draft", "garment": "pleat", "values": {"lining": 1, "length": 300}}),
+    );
+    assert_eq!(r3["ok"], false, "{r3}");
+    assert_eq!(r3["field"], "lining");
+}
