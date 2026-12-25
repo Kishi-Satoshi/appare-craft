@@ -560,10 +560,10 @@ function rebuild(live) {
 
 // ---- グレーディング ----
 // 号ごとの値 = 今の値 + (サイズ表のその号 − 基準の号)。基準は選んでいる号、「自分の寸法」なら表で最も近い号。
-function baseSize() {
-  const g = G(), cur = state.values[g.id] || {};
+function baseSize(g = G()) {
+  const cur = state.values[g.id] || {};
   const s = state.size[g.id] || "9";
-  const row = g.sizes.find((r) => r.name === s);
+  const row = g.sizes.find((r) => r.name === s) || (s === "custom" && sizeRow(g.id));
   if (row) return row;
   // 自分の寸法: 表の行とどれも持つ項目（今の値があるもの）だけで比べて、最も近い行
   const common = Object.keys(g.sizes[0].values).filter((k) => g.sizes.every((r) => k in r.values) && Number.isFinite(cur[k]));
@@ -887,23 +887,27 @@ function stylePreset(i) {
   const [name, id, given, note] = STYLE_PRESETS[i];
   const g = state.meta.garments.find((x) => x.id === id);
   if (!g) return;
-  const row = (g.sizes || []).find((r) => r.name === (state.size || {})[id]);
+  const row = sizeRow(id), custom = (state.size || {})[id] === "custom";
+  const old = state.values[id] || {}, keep = {};
+  // 号の値: 自分の寸法では、今の欄の値をいちばん近い号の値より優先する
+  const rv = row ? { ...row.values } : {};
+  // （体の寸法の欄だけ。丈・裾幅などは号の値から計算し直すので、見本を何度当てても同じになる）
+  if (custom) for (const k of Object.keys(rv)) if (KEEP_ON_STYLE.has(k) && Number.isFinite(old[k])) rv[k] = old[k];
   const values = { ...given };
   const kid = row && row.table === "k" && KID_STYLE[name];
   if (kid) for (const [k, x] of Object.entries(kid[0])) {
     if (x === null) delete values[k];
-    else values[k] = typeof x === "function" ? x(row.values, Number(row.name)) : x;
+    else values[k] = typeof x === "function" ? x(rv, Number(row.name)) : x;
   }
   snapshot();
-  const old = state.values[id] || {}, keep = {};
   for (const f of g.fields) if (KEEP_ON_STYLE.has(f.name) && Number.isFinite(old[f.name])) keep[f.name] = old[f.name];
   // 紳士・子どもの号のときは、その号の値（スカート丈・袖丈など）を見本が決めない所に残す（大人の既定に戻さない）
-  if (row && row.table && row.table !== "w") for (const [k, x] of Object.entries(row.values)) if (!(k in values)) keep[k] = x;
+  if (row && row.table && row.table !== "w") for (const [k, x] of Object.entries(rv)) if (!(k in values)) keep[k] = x;
   // 子どものスカートでは、見本の丈・ひだも子どもの号の値にする（大人の丈では足首より長くなる）
-  const kidWins = row && row.table === "k" && ["gather", "flare", "pleat"].includes(id) ? ["length", "pleats", "pleat_depth"].filter((k) => k in row.values) : [];
+  const kidWins = row && row.table === "k" && ["gather", "flare", "pleat"].includes(id) ? ["length", "pleats", "pleat_depth"].filter((k) => k in rv) : [];
   const hadEdits = Object.keys(state.edits).some((k) => k.startsWith(id + "|")) || (state.pops[id] || []).length || (state.notches[id] || []).length || Object.keys(state.seams[id] || {}).length;
   const vals = { ...keep, ...values };
-  for (const k of kidWins) vals[k] = row.values[k];
+  for (const k of kidWins) vals[k] = rv[k];
   state.values = { ...state.values, [id]: vals };
   for (const k of Object.keys(state.edits)) if (k.startsWith(id + "|")) delete state.edits[k];
   state.pops = { ...state.pops, [id]: [] }; state.notches = { ...state.notches, [id]: [] }; state.seams = { ...state.seams, [id]: {} };
@@ -984,6 +988,7 @@ function profileApply() {
     }
     state.values = { ...state.values, [g.id]: next };
     state.size = { ...state.size, [g.id]: "custom" };
+    if (state.sizeFrom) delete state.sizeFrom[g.id];
   }
   patternPane();
   if (!redraft()) {
@@ -1503,9 +1508,17 @@ function silhouette(id, v, h) {
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
 // 子どもの号を選んでいるときの身長（mm）
-function figHeight(id) {
+// 号の行。自分の寸法は、号の欄から寸法を直して自分の寸法になったときの元の号（仮の決め S-13）。
+// 採寸プロフィールや開いたファイルの自分の寸法は元の号がないので、大人として扱う
+function sizeRow(id) {
   const g = state.meta.garments.find((x) => x.id === id);
-  const row = g && (g.sizes || []).find((r) => r.name === (state.size || {})[id]);
+  if (!g || !(g.sizes || []).length) return undefined;
+  const s = (state.size || {})[id];
+  const name = s === "custom" ? (state.sizeFrom || {})[id] : s;
+  return g.sizes.find((r) => r.name === name);
+}
+function figHeight(id) {
+  const row = sizeRow(id);
   return row && row.table === "k" ? Number(row.name) * 10 : undefined;
 }
 function silhouetteSvg(id, v, ja) {
@@ -1723,7 +1736,7 @@ function moveHandle(h, to) {
   for (const [i, j] of h.refs) { const k = ekey(h.piece, i, j); if (zero) delete state.edits[k]; else state.edits[k] = d; }
 }
 // 作業全体（アイテム、号、採寸値、点の編集）。元に戻す・保存・自動保存はこれを単位にする。
-const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, values: state.values, edits: state.edits, seams: state.seams, notches: state.notches, pops: state.pops, layers: state.layers, grade: state.grade });
+const docOf = () => ({ app: "appare-craft-web", version: 1, garment: state.garment, size: state.size, sizeFrom: state.sizeFrom || {}, values: state.values, edits: state.edits, seams: state.seams, notches: state.notches, pops: state.pops, layers: state.layers, grade: state.grade });
 function snapshot() { state.undo.push(JSON.stringify(docOf())); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
 function undoRedo(from, to) { if (!from.length) return; to.push(JSON.stringify(docOf())); applyDoc(JSON.parse(from.pop())); }
 // 読み込んだ作業を検証して当てはめる。通らなければ false。
@@ -1734,6 +1747,9 @@ function cleanDoc(d) {
   for (const g of state.meta.garments) {
     const s = d.size && d.size[g.id];
     if (typeof s === "string" && (s === "custom" || g.sizes.some((r) => r.name === s))) out.size[g.id] = s;
+    // 自分の寸法の元の号（子どもの扱いを続けるため）。表にない名前は捨てる
+    const sf = d.sizeFrom && d.sizeFrom[g.id];
+    if (typeof sf === "string" && g.sizes.some((r) => r.name === sf)) (out.sizeFrom = out.sizeFrom || {})[g.id] = sf;
     const v = d.values && d.values[g.id];
     if (v && typeof v === "object") {
       const vv = {};
@@ -1768,7 +1784,7 @@ function cleanDoc(d) {
   return out;
 }
 function applyDoc(d) {
-  state.garment = d.garment; state.size = d.size; state.values = d.values; state.edits = d.edits; state.seams = d.seams || {}; state.notches = d.notches || {}; state.pops = d.pops || {};
+  state.garment = d.garment; state.size = d.size; state.sizeFrom = d.sizeFrom || {}; state.values = d.values; state.edits = d.edits; state.seams = d.seams || {}; state.notches = d.notches || {}; state.pops = d.pops || {};
   state.layers = d.layers || state.layers; state.grade = !!d.grade; state.style = null;
   state.sel = null; state.measure = []; state.marker = null;
   $("garment").value = state.garment;
@@ -2100,7 +2116,11 @@ $("fields").addEventListener("click", (e) => {
   const lb = e.target.closest("[data-lpreset]"); if (lb) skirtPreset(lb.dataset.lpreset);
 });
 $("fields").addEventListener("input", (e) => {
-  if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
+  if (["waist", "hip", "bust"].includes(e.target.dataset.f)) {
+    const was = state.size[state.garment] || "9";
+    if (was !== "custom") state.sizeFrom = { ...(state.sizeFrom || {}), [state.garment]: was };
+    $("size").value = "custom"; state.size[state.garment] = "custom";
+  }
   if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");
   if (e.target.dataset.f === "front_tuck") shapeToggled("front_tuck", ["FrontPants"], "前パンツ");
   if (e.target.dataset.f === "back_yoke") shapeToggled("back_yoke", ["BackPants"], "後ろパンツ");
