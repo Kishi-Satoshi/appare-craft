@@ -1600,7 +1600,13 @@ fn garment_fields(id: &str) -> Vec<Value> {
         ));
     }
     if id == "tight" || id == "aline" {
-        f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "yoke"));
+        f.extend(fields_json(
+            &[
+                ("lining", 0.0, "裏地を付ける"),
+                ("belt_loops", 0.0, "ベルト通し（5 本）"),
+            ],
+            "yoke",
+        ));
     }
     if id == "flare" || id == "pleat" || id == "gather" {
         f.extend(fields_json(&[("lining", 0.0, "裏地を付ける")], "style"));
@@ -1982,6 +1988,35 @@ fn draft(v: &Value) -> Res {
                 }
                 back_slit(&mut ps[1], slit)?;
                 shift_x(&mut ps[1], SLIT_EXT);
+            }
+            // ベルト通し: ベルトに付け位置の印（後ろ中心のあきを除く 5 本）と、全パーツの右に布（裏地はこの右に並ぶ）
+            let mut loops = 0.0;
+            read_into(values, [("belt_loops", &mut loops)]);
+            if loops >= 0.5 {
+                if ov != 0.0 {
+                    return Err(fail(
+                        "belt_loops",
+                        "ベルト通しと巻きスカートは同時に使えません",
+                    ));
+                }
+                if let Some(i) = ps.iter().position(|p| p.name == "Waistband") {
+                    ps[i] = rebuild_waistband(&ps[i], b, f, 30.0, 2.0 * m.belt_width, true);
+                    let yb = geom::contour(&ps[i], Role::AllowanceBase, geom::PER)
+                        .iter()
+                        .map(|q| q.1)
+                        .fold(f64::MAX, f64::min);
+                    let xr = ps
+                        .iter()
+                        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                        .map(|q| q.0)
+                        .fold(f64::MIN, f64::max);
+                    ps.push(belt_loop_strip(
+                        m.belt_width,
+                        m.seam_allowance,
+                        xr + 100.0,
+                        yb,
+                    ));
+                }
             }
             let mut lining = 0.0;
             read_into(values, [("lining", &mut lining)]);

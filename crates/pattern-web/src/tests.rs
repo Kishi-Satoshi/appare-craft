@@ -3249,3 +3249,41 @@ fn aline_slit() {
     let r = call_json(json!({"op": "draft", "garment": "aline", "values": {"slit_length": 50.0}}));
     assert_eq!(r["field"], "slit_length");
 }
+
+#[test]
+fn skirt_belt_loops() {
+    for g in ["tight", "aline"] {
+        for extra in [
+            json!({}),
+            json!({"yoke_depth": 80.0}),
+            json!({"lining": 1, "slit_length": 150.0}),
+            json!({"seam_pocket": 1, "pocket_width": 140.0}),
+        ] {
+            if g == "aline" && extra.get("slit_length").is_some() {
+                continue;
+            }
+            let mut v = json!({"belt_loops": 1});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let r = call_json(json!({"op": "draft", "garment": g, "values": v}));
+            assert_eq!(r["ok"], true, "{g} {extra} {r}");
+            let ps = r["pieces"].as_array().unwrap();
+            assert_eq!(ps.iter().filter(|p| p["name"] == "BeltLoop").count(), 1);
+            let wb = ps.iter().find(|p| p["name"] == "Waistband").unwrap();
+            assert_eq!(
+                wb["paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|q| q["role"] == "Dart")
+                    .count(),
+                5
+            );
+        }
+    }
+    let r = call_json(
+        json!({"op": "draft", "garment": "aline", "values": {"belt_loops": 1, "wrap_overlap": 150.0}}),
+    );
+    assert_eq!(r["field"], "belt_loops");
+}
