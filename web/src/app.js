@@ -144,12 +144,14 @@ const UNUSED = [
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
   ["wrap_overlap", (v) => v !== 0, ["belt_loops"], "巻きスカートにはベルト通しを付けません"],
   ["elastic_waist", (v) => v >= 0.5, ["belt_loops"], "ゴム入りウエストにはベルト通しを付けません"],
+  // 貼りポケットがひとつもないとき（欄はアイテムによって違うので、値の表全体を見る）
+  ["pocket_round", (v, all) => !["pocket_width", "back_pocket", "chest_pocket"].some((k) => Number.isFinite(all[k]) && all[k] > 0), ["pocket_round"], "貼りポケットを付けるときに使えます"],
 ];
 // 今の値で使われない欄と理由（元の欄が今のアイテムにあるものだけ）
 function unusedOf(vals) {
   const out = {};
   for (const [src, cond, targets, why] of UNUSED) {
-    if (!(src in vals) || !Number.isFinite(vals[src]) || !cond(vals[src])) continue;
+    if (!(src in vals) || !Number.isFinite(vals[src]) || !cond(vals[src], vals)) continue;
     for (const t of targets) if (t in vals && !out[t]) out[t] = why;
   }
   return out;
@@ -1228,6 +1230,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "skirt_flare") shapeToggled("skirt_flare", ["DressFrontSkirt", "DressBackSkirt", "DressFrontLining", "DressBackLining"], "スカート");
   if (e.target.dataset.f === "side_pocket") shapeToggled("side_pocket", ["FrontPants"], "脇");
   if (e.target.dataset.f === "elastic_waist") shapeToggled("elastic_waist", ["FrontPants", "BackPants"], "ウエスト");
+  if (e.target.dataset.f === "pocket_round") shapeToggled("pocket_round", ["Pocket", "BackPocket", "ChestPocket"], "ポケット");
   if (e.target.dataset.f === "slit_length") shapeToggled("slit_length", ["BackSkirt"], "後ろ中心");
   if (e.target.dataset.f === "yoke_depth") shapeToggled("yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり");
   if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
