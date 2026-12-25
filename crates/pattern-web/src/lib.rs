@@ -1699,6 +1699,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("pocket_flap", 0.0, "後ろポケットのフラップ"),
                 ("turn_up", 0.0, "ダブル裾の幅（0 でなし）"),
                 ("knee_lining", 0.0, "膝裏を付ける"),
+                ("hem_slit", 0.0, "裾スリットの長さ（脇、0 でなし）"),
             ],
             "style",
         ));
@@ -2640,6 +2641,43 @@ fn draft(v: &Value) -> Res {
                 let dx = r + 80.0 - left(&facing);
                 shift_x(&mut facing, dx);
                 ps.extend([bag, facing]);
+            }
+            // 裾スリット: 前・後ろの脇（Stitch の 2 本目、裾 → ウエスト）に裾から長さの所でスリット止まりの合印
+            let mut hs = 0.0;
+            read_into(values, [("hem_slit", &mut hs)]);
+            if hs != 0.0 {
+                let mut tu2 = 0.0;
+                read_into(values, [("turn_up", &mut tu2)]);
+                if tu2 != 0.0 {
+                    return Err(fail("hem_slit", "裾スリットとダブル裾は同時に使えません"));
+                }
+                let max = ((m.length - m.crotch_depth) / 3.0).min(150.0);
+                let min = 50.0f64.max(m.hem_allowance + 20.0);
+                if !hs.is_finite() || hs < min || hs > max {
+                    return Err(fail(
+                        "hem_slit",
+                        format!(
+                            "裾スリットの長さは 0（なし）か {:.1}〜{:.1} cm にしてください（裾の折り代 + 2 cm 以上、股下の 1/3 まで）",
+                            min / 10.0,
+                            max / 10.0
+                        ),
+                    ));
+                }
+                for p in ps.iter_mut().take(2) {
+                    let line = p
+                        .paths
+                        .iter()
+                        .filter(|q| q.role == Role::Stitch)
+                        .nth(1)
+                        .map(|q| geom::sample(q, geom::PER))
+                        .ok_or_else(|| fail("hem_slit", "パンツの脇の線が見つかりません"))?;
+                    if !marks_at(p, &line, &[hs]) {
+                        return Err(fail(
+                            "hem_slit",
+                            "パンツの脇が短いので裾スリットを付けられません",
+                        ));
+                    }
+                }
             }
             (ps, w)
         }

@@ -1348,12 +1348,13 @@ function sewSteps(parts, garment, vals) {
     if (has("SidePocketFacing") || seamPocket) st.push("脇ポケットを作る（袋布を前に付ける）。");
     if (has("FlyFacing")) st.push("前股上を縫い、前あき（ファスナー・見返し・持ち出し）を作る。");
     if (has("FrontKneeLining")) st.push("膝裏の下の端をロックで始末し、前パンツの裏に重ねて脇・股下・ウエストで仮どめする（タックやダーツは一緒にたたむ）。");
-    st.push("脇を縫う。");
+    st.push(v("hem_slit") ? "脇をスリット止まりから上を縫う（脇の縫い代は別々に始末して割る）。" : "脇を縫う。");
     st.push("股下を縫う。");
     st.push("左右を合わせて股上を縫う" + (has("FlyFacing") ? "（前あきの下から後ろまで）" : "") + "。");
     if (!has("FlyFacing") && !on("elastic_waist")) st.push("注: この型紙には前あきがありません（前あきを付けるか、ゴム入りウエストにしてください）。");
     if (has("BeltLoop")) st.push("ベルト通しを作り、ベルトに挟んで付ける。");
     st.push(on("elastic_waist") ? "ベルト（ゴム通し）を付け、ゴムを通す。" : "ベルトを付ける。");
+    if (v("hem_slit")) st.push("スリットの縫い代を割って二つ折りにし、まつる。");
     st.push(v("turn_up") ? "裾を始末し、折り線でダブルに折り上げる。" : "裾を始末する。");
   } else {
     // 身頃・ワンピース
