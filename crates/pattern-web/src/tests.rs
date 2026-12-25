@@ -2866,3 +2866,73 @@ fn marker_lining() {
     assert_eq!(f["ok"], true, "{f}");
     assert_eq!(names(&f).len(), 2);
 }
+
+#[test]
+fn marker_fusible() {
+    let mk = |garment: &str, values: Value, extra: Value| {
+        let d = call_json(json!({"op": "draft", "garment": garment, "values": values}));
+        let r = render_of(&d);
+        let mut req =
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 900.0, "one_way": false});
+        for (k, v) in extra.as_object().unwrap() {
+            req[k] = v.clone();
+        }
+        (r, call_json(req))
+    };
+    let names = |m: &Value| -> Vec<String> {
+        m["placed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (r, m) = mk("tight", json!({}), json!({"fusible": true}));
+    assert_eq!(m["ok"], true, "{m}");
+    assert_eq!(names(&m), vec!["Waistband".to_string()]);
+    let wb = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Waistband")
+        .unwrap();
+    assert_eq!(wb["fusn"], json!([1, false]));
+    let fs = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "FrontSkirt")
+        .unwrap();
+    assert!(fs["fusn"].is_null());
+    let (_, m) = mk(
+        "bodice_sleeve_shirt",
+        json!({"cuff_height": 60}),
+        json!({"fusible": true}),
+    );
+    assert_eq!(m["ok"], true, "{m}");
+    let n = names(&m);
+    for want in ["ShirtCollar", "CollarStand", "Cuff"] {
+        assert!(n.iter().any(|x| x == want), "{want} {n:?}");
+    }
+    assert_eq!(n.iter().filter(|x| *x == "Cuff").count(), 2);
+    // ゴム通しのベルトには貼らない
+    let (r, m) = mk(
+        "gather",
+        json!({"elastic_waist": 1}),
+        json!({"fusible": true}),
+    );
+    assert_eq!(m["ok"], false, "{m}");
+    let wb = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Waistband")
+        .unwrap();
+    assert!(wb["fusn"].is_null());
+    let (_, m) = mk(
+        "tight",
+        json!({"lining": 1}),
+        json!({"fusible": true, "lining": true}),
+    );
+    assert_eq!(m["ok"], false);
+}

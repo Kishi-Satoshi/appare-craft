@@ -673,14 +673,15 @@ function cutText(c) {
 // 名前の末尾の（…）は枚数の書き添えなので、一覧では外す
 const bareJa = (s) => s.replace(/（[^（）]*）$/, "");
 function cutList(parts) {
-  let h = `<h2>裁断の一覧</h2><table id="cutlist" class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">パーツ</th><th style="text-align:right">枚数</th></tr>`;
-  let total = 0;
+  let h = `<h2>裁断の一覧</h2><table id="cutlist" class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">パーツ</th><th style="text-align:right">枚数</th><th style="text-align:right">芯</th></tr>`;
+  let total = 0, ftotal = 0;
   for (const r of parts) {
     total += (r.cutn || [1])[0];
-    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td></tr>`;
+    ftotal += r.fusn ? r.fusn[0] : 0;
+    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td><td style="text-align:right">${r.fusn ? `${r.fusn[0]} 枚` : ""}</td></tr>`;
   }
-  h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td></tr></table>`;
-  return h + `<p class="hint">用尺の計算と同じ枚数です。左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
+  h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td><td style="text-align:right"><b>${ftotal ? `${ftotal} 枚` : ""}</b></td></tr></table>`;
+  return h + `<p class="hint">「芯」は接着芯を貼る枚数です（見返し・ベルト・表衿・カフス全体・フラップの表側など、仮の決め）。用尺の計算と同じ枚数です。左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
 }
 // 保存用の地の目線の矢印（mm の座標、PDF と同じ形）
 function grainHeads(g) {
@@ -839,10 +840,20 @@ function markPane() {
       lh += `<p class="warn">${esc(t)}。裏地の生地幅を広くしてください。</p>`;
     } else lh += `<div class="res">${L.meters.toFixed(1)} m</div>` + kv(L) + pic(L, "mklin") + `<button class="tb" id="mklpdf" style="border-color:var(--line)">裏地のマーキング図を PDF で保存</button>`;
   }
+  if (m.fusible) {
+    const F = m.fusible;
+    lh += `<h2>接着芯の用尺（芯の幅 ${esc(F.width)} cm）</h2>`;
+    if (F.error) {
+      let t = F.error;
+      for (const p of (state.geo ? state.geo.parts : [])) t = t.split(p.name).join(p.ja);
+      lh += `<p class="warn">${esc(t)}。芯の幅を広くしてください。</p>`;
+    } else lh += `<div class="res">${F.meters.toFixed(1)} m</div>` + kv(F) + pic(F, "mkfus") + `<button class="tb" id="mkfpdf" style="border-color:var(--line)">芯のマーキング図を PDF で保存</button>`;
+  }
   el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + kv(m) + pic(m, "mk") +
     (m.stale ? `<p class="warn">型紙が変わりました。もう一度計算してください。</p>` : "") +
     `<button class="tb" id="mkpdf" style="border-color:var(--line)">マーキング図を PDF で保存</button>` + lh + `</div>`;
   $("mkpdf").addEventListener("click", () => save(`marker-${state.garment}-${$("fw").value}cm.pdf`, fromB64(m.pdf), "マーキング図の PDF"));
+  if ($("mkfpdf")) $("mkfpdf").addEventListener("click", () => save(`marker-fusible-${state.garment}-${m.fusible.width}cm.pdf`, fromB64(m.fusible.pdf), "芯のマーキング図の PDF"));
   if ($("mklpdf")) $("mklpdf").addEventListener("click", () => save(`marker-lining-${state.garment}-${m.lining.width}cm.pdf`, fromB64(m.lining.pdf), "裏地のマーキング図の PDF"));
 }
 
@@ -1165,6 +1176,11 @@ $("mkrun").addEventListener("click", () => {
     const lw = $("lfw").value, L = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat(lw) * 10, one_way: false, lining: true });
     state.marker.lining = L.ok ? { ...L, width: lw } : { error: L.reason, width: lw };
   }
+  if (state.marker.error == null && state.geo.parts.some((p) => p.fusn)) {
+    // 接着芯: 芯を貼るパーツだけを、芯の幅に向き自由で並べる
+    const fw = $("ifw").value, F = call({ op: "marker", parts: partsForOps(), fabric_width: parseFloat(fw) * 10, one_way: false, fusible: true });
+    state.marker.fusible = F.ok ? { ...F, width: fw } : { error: F.reason, width: fw };
+  }
   markPane();
 });
 
@@ -1241,17 +1257,19 @@ function specHtml() {
   if (nSeam) h += `<p class="note">縫い代を個別に変えた線が ${nSeam} 本あります（型紙の裁ち線に入っています）。</p>`;
   const ed = parts.filter((r) => r.edited).map((r) => bareJa(r.ja));
   if (ed.length) h += `<p class="note">点を手で直したパーツ: ${esc(ed.join("、"))}</p>`;
-  h += `<h2>裁断の一覧</h2><table><tr><th>パーツ</th><th class="n">枚数</th></tr>`;
+  h += `<h2>裁断の一覧</h2><table><tr><th>パーツ</th><th class="n">枚数</th><th class="n">接着芯</th></tr>`;
   let total = 0;
-  for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}</td><td class="n">${esc(cutText(r.cutn))}</td></tr>`; }
-  h += `<tr><td><b>合計</b></td><td class="n"><b>${total} 枚</b></td></tr></table>`;
+  for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}</td><td class="n">${esc(cutText(r.cutn))}</td><td class="n">${r.fusn ? `${r.fusn[0]} 枚` : ""}</td></tr>`; }
+  h += `<tr><td><b>合計</b></td><td class="n"><b>${total} 枚</b></td><td></td></tr></table>`;
   h += `<h2>用尺の目安</h2><table><tr><th>生地幅</th><th class="n">向き自由</th><th class="n">一方向の柄</th></tr>`;
   for (const fw of [110, 150]) {
     const cell = (one) => { const r = call({ op: "marker", parts: partsForOps(), fabric_width: fw * 10, one_way: one }); return r.ok ? `${r.meters.toFixed(1)} m` : "入りません"; };
     h += `<tr><td>${fw} cm</td><td class="n">${cell(false)}</td><td class="n">${cell(true)}</td></tr>`;
   }
-  const hasLining = parts.some((r) => r.name.endsWith("Lining"));
-  h += `</table><p class="note">1 枚ずつ並べたときの長さです。縮み・柄合わせ・接着芯${hasLining ? "" : "・裏地"}は入っていません${hasLining ? "（裏地は下の表）" : ""}。少し多めに買ってください。</p>`;
+  const hasLining = parts.some((r) => r.name.endsWith("Lining")), hasFus = parts.some((r) => r.fusn);
+  const left = ["縮み", "柄合わせ"].concat(hasFus ? [] : ["接着芯"], hasLining ? [] : ["裏地"]).join("・");
+  const below = [hasLining ? "裏地" : "", hasFus ? "接着芯" : ""].filter(Boolean).join("と");
+  h += `</table><p class="note">1 枚ずつ並べたときの長さです。${left}は入っていません${below ? `（${below}は下の表）` : ""}。少し多めに買ってください。</p>`;
   if (hasLining) {
     h += `<h2>裏地の用尺</h2><table><tr><th>生地幅</th><th class="n">向き自由</th></tr>`;
     for (const fw of [90, 120]) {
@@ -1259,6 +1277,14 @@ function specHtml() {
       h += `<tr><td>${fw} cm</td><td class="n">${r.ok ? `${r.meters.toFixed(1)} m` : "入りません"}</td></tr>`;
     }
     h += `</table>`;
+  }
+  if (hasFus) {
+    h += `<h2>接着芯の用尺</h2><table><tr><th>芯の幅</th><th class="n">向き自由</th></tr>`;
+    for (const fw of [90, 112]) {
+      const r = call({ op: "marker", parts: partsForOps(), fabric_width: fw * 10, one_way: false, fusible: true });
+      h += `<tr><td>${fw} cm</td><td class="n">${r.ok ? `${r.meters.toFixed(1)} m` : "入りません"}</td></tr>`;
+    }
+    h += `</table><p class="note">芯は裁断の一覧の「接着芯」の枚数を、パーツと同じ形（縫い代込み）で並べた長さです。カフスは二つ折りの全体に貼ります（仮の決め）。</p>`;
   }
   const c = checks();
   if (c.length) {

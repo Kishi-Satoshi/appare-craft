@@ -178,3 +178,26 @@ fn marker_pdf_heading() {
     let lin = String::from_utf8_lossy(&marker_pdf_titled(&l, 1100.0, "Lining marker")).into_owned();
     assert!(lin.contains("(Lining marker: fabric width"), "{lin}");
 }
+
+#[test]
+fn fusible_counts_table() {
+    assert_eq!(fusible_counts("Waistband"), Some((1, false)));
+    assert_eq!(
+        fusible_counts("FrontFacing"),
+        Some(cut_counts("FrontFacing"))
+    );
+    assert_eq!(fusible_counts("Collar"), Some((1, false)));
+    assert_eq!(fusible_counts("Cuff"), Some((2, false)));
+    assert_eq!(fusible_counts("PocketFlap"), Some((2, false)));
+    for n in [
+        "FrontSkirt",
+        "Tie",
+        "BeltLoop",
+        "Pocket",
+        "FrontYoke",
+        "SidePocketFacing",
+        "FrontLining",
+    ] {
+        assert_eq!(fusible_counts(n), None, "{n}");
+    }
+}
