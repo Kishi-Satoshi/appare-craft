@@ -24,6 +24,8 @@ pub struct BodiceMeasurements {
     pub neck_wide: f64,
     /// 後ろ V ネックの深さ（後ろ中心で衿ぐりを下げる量、mm。0 でそのまま）。欄の一覧には入れない。
     pub neck_v_back: f64,
+    /// スクエアネックの深さ（前中心で衿ぐりを下げ、首の横の真下で角にする量、mm。0 でなし）。欄の一覧には入れない。
+    pub neck_square: f64,
     /// ウエストから下へ伸ばす丈（mm。0 でウエスト丈）。欄の一覧には入れない（ブラウザ版だけが入れる）。
     pub below_waist: f64,
     /// 腰囲と、そのゆとり（丈を伸ばしたときの脇の出しに使う）。
@@ -47,6 +49,7 @@ impl Default for BodiceMeasurements {
             neck_v: 0.0,
             neck_wide: 0.0,
             neck_v_back: 0.0,
+            neck_square: 0.0,
             below_waist: 0.0,
             hip: 910.0,
             hip_ease: 60.0,
@@ -232,6 +235,22 @@ pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
             ),
         ));
     }
+    let ns = m.neck_square;
+    if !ns.is_finite() || (ns != 0.0 && !(20.0..=neck_v_max(m)).contains(&ns)) {
+        return Err(err(
+            "neck_square",
+            format!(
+                "スクエアネックの深さは 0 か 2〜{:.1} cm にしてください（前中心が胸の線より 3 cm 上に残るまで）",
+                neck_v_max(m) / 10.0
+            ),
+        ));
+    }
+    if ns != 0.0 && nv != 0.0 {
+        return Err(err(
+            "neck_square",
+            "スクエアネックと V ネックは同時に使えません（どちらかを 0 にしてください）",
+        ));
+    }
     let nb = m.neck_v_back;
     if !nb.is_finite() || (nb != 0.0 && !(30.0..=neck_v_back_max(m)).contains(&nb)) {
         return Err(err(
@@ -405,6 +424,8 @@ struct Vars {
     neck_wide: f64,
     /// 後ろ V ネックの深さ（0 でそのまま）
     neck_v_back: f64,
+    /// スクエアネックの深さ（0 でなし）
+    neck_square: f64,
     /// ウエストから下の丈（0 でウエスト丈）、腰の高さでの脇の出し、裾の折り代 − 縫い代
     below: f64,
     below_d: f64,
@@ -434,6 +455,7 @@ impl Vars {
             neck_v: m.neck_v,
             neck_wide: m.neck_wide,
             neck_v_back: m.neck_v_back,
+            neck_square: m.neck_square,
             below: m.below_waist,
             below_d: hip_out(m),
             hem_extra: m.top_hem - m.seam_allowance,
@@ -540,6 +562,11 @@ fn neckline(v: &Vars, front: bool) -> [(Expr, Expr); 3] {
     } else {
         v.bl.clone()
     };
+    if front && v.neck_square != 0.0 {
+        // スクエアネック: 前中心を下げ、首の横の点の真下で角にして、首の横の点へまっすぐ上がる（3 点の折れ線）
+        let low = center_top - Expr::mm(v.neck_square);
+        return [(Expr::mm(0.0), low.clone()), (snp.0.clone(), low), snp];
+    }
     let depth = if front { v.neck_v } else { v.neck_v_back };
     if depth != 0.0 {
         // V ネック: 前中心を下げ、首の横までまっすぐ（通過点を直線の上に置くと 3 点のスプラインは直線になる）
@@ -673,14 +700,19 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
         }
         vec![
             polyline(role, cf_line),
-            spline(
-                role,
-                vec![
+            {
+                let neck = vec![
                     at(zero(), center_top.clone()),
                     at(neck_pass.0.clone(), neck_pass.1.clone()),
                     at(snp.0.clone(), snp.1.clone()),
-                ],
-            ),
+                ];
+                // スクエアネックは角があるので折れ線
+                if front && v.neck_square != 0.0 {
+                    polyline(role, neck)
+                } else {
+                    spline(role, neck)
+                }
+            },
             polyline(
                 role,
                 vec![
@@ -908,7 +940,7 @@ pub const BUTTONS_RANGE: (usize, usize) = (2, 8);
 /// 1 個目と最後のボタンの高さ（前身頃の座標）。1 個目は衿ぐりの前中心から max(15, 持ち出し) 下、最後はウエストの
 /// 前中心から 80 上。
 fn button_span(v: &Vars) -> (f64, f64) {
-    let center_top = v.bl.value - v.d.value - v.neck_v;
+    let center_top = v.bl.value - v.d.value - v.neck_v - v.neck_square;
     let center_bottom = -v.drop.value - v.below;
     let first = if v.first_button > 0.0 {
         v.first_button

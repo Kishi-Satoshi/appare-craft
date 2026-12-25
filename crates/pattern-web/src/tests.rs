@@ -3678,6 +3678,7 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("neck_wide", 30.0),
         ("neck_v_back", 100.0),
         ("below_waist", 250.0),
+        ("neck_square", 60.0),
     ]
     .into_iter()
     .collect();
@@ -4334,4 +4335,48 @@ fn below_waist_lengthens_tops() {
             .any(|x| x["field"] == "buttons"),
         "{w}"
     );
+}
+
+#[test]
+fn square_neck_on_collarless_items() {
+    let d = |id: &str, v: Value| call_json(json!({"op": "draft", "garment": id, "values": v}));
+    for id in ["bodice", "bodice_sleeve", "dress"] {
+        let r = d(id, json!({"neck_square": 60.0}));
+        assert_eq!(r["ok"], true, "{id} {r}");
+        assert!(
+            r["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "FrontFacing"),
+            "{id}"
+        );
+        assert_ne!(r.to_string(), d(id, json!({})).to_string());
+    }
+    // 衿つきは読まない
+    assert_eq!(
+        d("bodice_sleeve_collar", json!({"neck_square": 60.0})).to_string(),
+        d("bodice_sleeve_collar", json!({})).to_string()
+    );
+    assert_eq!(
+        d("bodice", json!({"neck_square": 60.0, "neck_v": 60.0}))["field"],
+        "neck_square"
+    );
+    assert_eq!(
+        d(
+            "bodice_sleeve",
+            json!({"neck_square": 60.0, "front_extension": 15.0})
+        )["field"],
+        "neck_square"
+    );
+    assert_eq!(
+        d(
+            "bodice",
+            json!({"neck_square": 60.0, "facing_combined": 1.0})
+        )["field"],
+        "facing_combined"
+    );
+    // 袖なしで裏地をつけると見返しはなく、裏地に角が写る
+    let l = d("bodice", json!({"neck_square": 60.0, "bodice_lining": 1.0}));
+    assert_eq!(l["ok"], true, "{l}");
 }

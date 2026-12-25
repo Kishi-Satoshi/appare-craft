@@ -11,7 +11,9 @@
 //! 失敗は `{"ok": false, "field": 項目名, "reason": 理由}`。
 
 use pattern_core::dxf::{Ent, Layer, Text, write_dxf};
-use pattern_core::facing::{armhole_facings, facings_overlap_on_shoulder, neck_facings};
+use pattern_core::facing::{
+    armhole_facings, facing_points, facings_overlap_on_shoulder, neck_facings,
+};
 use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
@@ -2003,6 +2005,11 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             0.0,
                             "後ろ V ネックの深さ（後ろ中心で下げる、0 でそのまま）",
                         ),
+                        (
+                            "neck_square",
+                            0.0,
+                            "スクエアネックの深さ（前中心で下げて角にする、0 でなし）",
+                        ),
                     ],
                     "facing",
                 ));
@@ -2959,6 +2966,7 @@ fn draft(v: &Value) -> Res {
                         ("neck_v", &mut m.neck_v),
                         ("neck_wide", &mut m.neck_wide),
                         ("neck_v_back", &mut m.neck_v_back),
+                        ("neck_square", &mut m.neck_square),
                     ],
                 );
             }
@@ -3339,6 +3347,18 @@ fn draft(v: &Value) -> Res {
                 // 見返しの欄は使わない（下の見返しの分岐を通らないように幅を 0 にする）
                 fw = 0.0;
             }
+            if m.neck_square != 0.0 && ext > 0.0 {
+                return Err(fail(
+                    "neck_square",
+                    "スクエアネックと前あきは同時に使えません（どちらかをやめてください）",
+                ));
+            }
+            if m.neck_square != 0.0 && combined && fw > 0.0 {
+                return Err(fail(
+                    "facing_combined",
+                    "スクエアネックでは一枚見返しを使えません（衿ぐりと袖ぐりの見返しを別々に作ります）",
+                ));
+            }
             if combined && ext > 0.0 && fw > 0.0 {
                 return Err(fail(
                     "facing_combined",
@@ -3396,6 +3416,18 @@ fn draft(v: &Value) -> Res {
                     &back,
                     low - seam - 150.0,
                 )?);
+                // スクエアネックは角の高さでも、衿ぐりの見返しと袖ぐりの見返し（胸幅の点から幅だけ内）が離れているか
+                let square_tight = m.neck_square != 0.0 && {
+                    let (inner, _) = facing_points(&m, true, fw);
+                    let cross = armhole_points(&m, true)[1].0.value;
+                    inner[1].0 + 10.0 > cross - fw
+                };
+                if square_tight {
+                    w.push(fail(
+                        "facing_width",
+                        "スクエアネックの角の高さで衿ぐりと袖ぐりの見返しが重なります。見返し幅かスクエアネックの深さを小さくしてください",
+                    ));
+                }
                 if facings_overlap_on_shoulder(&m, fw, narrow) {
                     w.push(fail(
                         "facing_width",
@@ -3867,7 +3899,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 
 use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_seam_at};
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
-use pattern_core::bodice::{bodice_block_opening, hip_out, validate_long};
+use pattern_core::bodice::{armhole_points, bodice_block_opening, hip_out, validate_long};
 use pattern_core::dress::{DressSkirt, dress_linings, dress_skirts};
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;

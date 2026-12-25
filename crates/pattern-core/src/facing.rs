@@ -59,6 +59,16 @@ pub fn validate_facing(
             sl / 10.0
         ));
     }
+    if m.neck_square != 0.0 {
+        // スクエアネックの見返しの内側の角: 胸幅の点より 1 cm 以上内、ダーツの先（胸の線 − 3 cm）より 1 cm 以上上
+        let (inner, _) = facing_points(m, true, width);
+        let corner = inner[1];
+        let cross = val(&armhole_points(m, true)[1]);
+        let yc = m.back_length - m.bust / 4.0;
+        if corner.0 + 10.0 > cross.0 || corner.1 < yc - 20.0 {
+            return e("スクエアネックの見返しが袖ぐりかダーツの先にかかります。見返し幅かスクエアネックの深さを小さくしてください".into());
+        }
+    }
     Ok(())
 }
 
@@ -67,6 +77,13 @@ pub fn facing_points(m: &BodiceMeasurements, front: bool, w: f64) -> (Vec<P>, [P
     let np = neck_points(m, front);
     let n = [val(&np[0]), val(&np[1]), val(&np[2])];
     let sp = val(&armhole_points(m, front)[0]);
+    if front && m.neck_square != 0.0 {
+        // スクエアネック: 内側も角のある折れ線（肩線上の点の真下で角、前中心まで横）
+        let u = unit(n[2], sp);
+        let s1 = (n[2].0 + w * u.0, n[2].1 + w * u.1);
+        let y = n[0].1 - w;
+        return (vec![s1, (s1.0, y), (0.0, y)], n);
+    }
     let neck = Path {
         role: Role::Stitch,
         curve: Curve::Spline {
@@ -95,6 +112,14 @@ pub fn facing_points(m: &BodiceMeasurements, front: bool, w: f64) -> (Vec<P>, [P
 fn piece(m: &BodiceMeasurements, front: bool, w: f64, dx: f64, dy: f64) -> Piece {
     let (inner, n) = facing_points(m, front, w);
     let mv = |p: P| pt((p.0 + dx, p.1 + dy));
+    let square = front && m.neck_square != 0.0;
+    let curve = |pts: Vec<Pt>| {
+        if square {
+            Curve::Polyline { pts, closed: false }
+        } else {
+            Curve::Spline { pts }
+        }
+    };
     let outline = |role: Role| {
         vec![
             Path {
@@ -106,9 +131,7 @@ fn piece(m: &BodiceMeasurements, front: bool, w: f64, dx: f64, dy: f64) -> Piece
             },
             Path {
                 role,
-                curve: Curve::Spline {
-                    pts: n.iter().map(|&p| mv(p)).collect(),
-                },
+                curve: curve(n.iter().map(|&p| mv(p)).collect()),
             },
             Path {
                 role,
@@ -119,9 +142,7 @@ fn piece(m: &BodiceMeasurements, front: bool, w: f64, dx: f64, dy: f64) -> Piece
             },
             Path {
                 role,
-                curve: Curve::Spline {
-                    pts: inner.iter().map(|&p| mv(p)).collect(),
-                },
+                curve: curve(inner.iter().map(|&p| mv(p)).collect()),
             },
         ]
     };
@@ -168,7 +189,10 @@ fn piece(m: &BodiceMeasurements, front: bool, w: f64, dx: f64, dy: f64) -> Piece
         name: name.into(),
         paths,
         labels: vec![Label {
-            at: mv(((n[1].0 + inner[3].0) / 2.0, (n[1].1 + inner[3].1) / 2.0)),
+            at: {
+                let q = if square { inner[1] } else { inner[3] };
+                mv(((n[1].0 + q.0) / 2.0, (n[1].1 + q.1) / 2.0))
+            },
             text_en: en.into(),
             text_ja: ja.into(),
             height: 6.0,
