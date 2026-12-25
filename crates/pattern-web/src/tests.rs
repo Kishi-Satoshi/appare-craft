@@ -3516,6 +3516,26 @@ fn dress_sash() {
             (a.1 - a.0 - (m.waist + 1200.0) / 2.0 - 20.0).abs() < 1.0,
             "{a:?}"
         );
+        // 結んだ先を 30 cm にすると、半分の長さは 25 cm 短くなる
+        let mut v2 = v.clone();
+        v2["sash_tail"] = json!(300.0);
+        let r2 = call_json(json!({"op": "draft", "garment": "dress", "values": v2}));
+        let rd2 = render_of(&r2);
+        let s2 = rd2["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Sash")
+            .unwrap()
+            .clone();
+        let a2 = bb(&s2);
+        assert!(
+            ((a.1 - a.0) - (a2.1 - a2.0) - 250.0).abs() < 1.0,
+            "{a:?} {a2:?}"
+        );
+        v2["sash_tail"] = json!(100.0);
+        let r3 = call_json(json!({"op": "draft", "garment": "dress", "values": v2}));
+        assert_eq!(r3["field"], "sash_tail", "{r3}");
         for p in parts.iter().filter(|p| p["name"] != "Sash") {
             let b = bb(p);
             assert!(
@@ -3808,7 +3828,8 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
     .into_iter()
     .collect();
     // 親の欄がないと使えない欄は、親も一緒にオンにする。
-    let needs: [(&str, &str, f64); 9] = [
+    let needs: [(&str, &str, f64); 10] = [
+        ("sash_tail", "sash", 1.0),
         ("peplum_sweep", "peplum", 120.0),
         ("bow_width", "bow_tie", 500.0),
         ("hip", "below_waist", 250.0),

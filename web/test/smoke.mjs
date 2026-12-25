@@ -385,6 +385,12 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   await p.click('[data-style="3"]'); await p.waitForTimeout(500);
   const sk1 = await st(() => __cad.state.values.dress.skirt_length);
   check(sk0 > 0 && sk0 < 400 && sk1 === sk0 && !(await p.textContent("#perr")), "子どもの号で見本を当ててもスカート丈は子どものまま", [sk0, sk1]);
+  // 子どもの号の共布ベルト（見本で付いた）: 結んだ先 30 cm は注意なし、欄で 50 cm にすると安全の目安の注意
+  check(await st(() => __cad.state.values.dress.sash_tail) === 300, "子どもの共布ベルトは結んだ先 30 cm");
+  await p.evaluate(() => { let d = document.getElementById("f-sash_tail").closest("details"); while (d) { d.open = true; d = d.parentElement.closest("details"); } });
+  await p.fill("#f-sash_tail", "50"); await p.press("#f-sash_tail", "Enter"); await p.waitForTimeout(500);
+  check(/36 cm/.test(await p.textContent("#perr")), "子どもの共布ベルトが長いと注意", await p.textContent("#perr"));
+  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
   await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
   await p.selectOption("#size", "9"); await p.waitForTimeout(400);
   // 子どものプリーツスカートに見本（プリーツスカート = 15 番目）: 丈とひだは子どもの号のまま

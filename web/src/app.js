@@ -136,6 +136,7 @@ function edited(piece) {
 
 // ---- ほかの欄の値で使われなくなる欄: [元の欄, 条件, 使わない欄, 理由] ----
 const UNUSED = [
+  ["sash", (v) => v === 0, ["sash_tail"], "共布ベルトを付けないので結んだ先の長さは使いません"],
   ["neck_square", (v) => v !== 0, ["neck_v", "facing_combined"], "スクエアネックなので V ネックと一枚見返しは使いません"],
   ["neck_v", (v) => v !== 0, ["neck_square"], "V ネックなのでスクエアネックは使いません"],
   ["below_waist", (v) => v !== 0, ["peplum", "peplum_sweep"], "丈を伸ばしたのでペプラムは付けません"],
@@ -243,6 +244,12 @@ function redraft() {
   }
   state.draftOk = true;
   updateCounts();
+  // 子どもの号の共布ベルト: 結んだ先が 31 cm を超えると、ほどいた端が 36 cm を超える（子ども服の安全の考え方 JIS L 4129）
+  {
+    const v = state.values[state.garment] || {};
+    if (state.garment === "dress" && figHeight("dress") && v.sash >= 0.5 && (v.sash_tail ?? 550) > 310 && !d.warnings.some((w) => w.field === "sash_tail"))
+      d.warnings.push({ field: "sash_tail", reason: "子ども服の腰ひもは、ほどいた端が結ぶ所から 36 cm 以下が目安です（結んだ先を 31 cm 以下に）" });
+  }
   $("perr").textContent = d.warnings.map((w) => w.reason).join("／");
   const fi = [];
   state.puff = !!d.fit.puff;
@@ -1190,7 +1197,8 @@ function silhouette(id, v, h) {
       const q = Math.min(1, sc);
       garm.push(D([[-x, 20 * q], [x, 20 * q], [x, -20 * q], [-x, -20 * q]]));
       garm.push(D([[0, 0], [-40 * q, 25 * q], [-40 * q, -25 * q]]), D([[0, 0], [40 * q, 25 * q], [40 * q, -25 * q]]));
-      line.push(D([[-6, -10 * q], [-30 * q, -260 * q]], false), D([[6, -10 * q], [24 * q, -240 * q]], false));
+      const t = n("sash_tail", 550) / 550;
+      line.push(D([[-6, -10 * q], [-30 * q, -260 * q * t]], false), D([[6, -10 * q], [24 * q, -240 * q * t]], false));
       notes.push("共布ベルト");
     }
   } else if (skirtLike) {
@@ -2138,7 +2146,7 @@ function sewSteps(parts, garment, vals) {
       st.push("スカートを作り（脇を縫い、ギャザーを寄せる）、身頃とウエストで縫い合わせる。");
       st.push("後ろ中心を縫い、ファスナーを付ける（あき止まりから下を縫う）。見返しの端をファスナーの所で始末する。");
       st.push("スカートの裾を始末する" + (lining ? "（裏地の裾も別に）" : "") + "。");
-      if (has("Sash")) st.push("共布ベルトの 2 枚を後ろ中心で縫い合わせ、中表に二つ折りして返し口を残して縫い、表に返して口をまつる。脇の縫い目に糸ループを作って通す。");
+      if (has("Sash")) st.push("共布ベルトの 2 枚を後ろ中心で縫い合わせ、中表に二つ折りして返し口を残して縫い、表に返して口をまつる。脇の縫い目に糸ループを作って通す" + (figHeight("dress") ? "。子ども服では、ずれて片側の端が長くならないよう、後ろ中心で身頃に縫い留める" : "") + "。");
     } else if (has("PeplumFront")) {
       st.push("ペプラムの前後を脇で縫い合わせ（後ろ中心も縫う）、裾を細い三つ折りかロックで始末する" + (longFacing() ? "。前端も三つ折りで始末する" : "") + "。");
       st.push("ペプラムを身頃のウエストに中表に合わせ（合印で前中心・脇・後ろ中心をそろえる）、内側の弧の縫い代に切り込みを入れて縫う。");
