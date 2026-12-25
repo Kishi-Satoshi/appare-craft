@@ -358,6 +358,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(/接着芯の用尺/.test(await p.textContent("#mkres")) && await p.isVisible("#mkfpdf"), "接着芯の用尺（ベルト）");
   check((await p.evaluate(() => __cad.specHtml())).includes("接着芯の用尺"), "メモに接着芯の用尺");
   check((await p.evaluate(() => __cad.specHtml())).includes("・芯 1 枚"), "型紙の絵に芯の枚数");
+  { const m = await p.evaluate(() => __cad.specHtml()); check(m.includes("縫う順番") && m.includes("ファスナー") && m.includes("裏地を同じように縫い"), "縫う順番（タイト + 裏地）"); }
   check((await p.evaluate(() => __cad.specHtml())).includes("裏地の用尺"), "メモに裏地の用尺");
   await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
 }
@@ -372,6 +373,13 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => ["FrontGatherLining", "BackGatherLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "ギャザースカートの裏地");
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+}
+{
+  for (const [g, words] of [["bodice_sleeve_shirt", ["台衿", "袖山"]], ["pants", ["股上", "股下"]], ["dress", ["身頃とウエストで縫い合わせる"]]]) {
+    await showPat(); await p.selectOption("#garment", g); await p.waitForTimeout(500);
+    const m = await p.evaluate(() => __cad.specHtml());
+    check(words.every((w) => m.includes(w)), "縫う順番 " + g);
+  }
 }
 {
   await showPat(); await p.selectOption("#garment", "pleat"); await p.waitForTimeout(500);
