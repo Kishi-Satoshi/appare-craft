@@ -3878,3 +3878,38 @@ fn dress_sleeveless() {
     let f = d(json!({"dress_sleeveless": 1, "facing_width": 0.0}));
     assert!(!names(&f).iter().any(|n| n.contains("Facing")));
 }
+
+#[test]
+fn dress_sleeveless_combined_facing() {
+    let d = |v: Value| call_json(json!({"op": "draft", "garment": "dress", "values": v}));
+    let names = |r: &Value| -> Vec<String> {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let r = d(json!({"dress_sleeveless": 1, "facing_combined": 1}));
+    assert_eq!(r["ok"], true, "{r}");
+    let n = names(&r);
+    assert!(
+        n.contains(&"FrontAllFacing".into()) && n.contains(&"BackAllFacing".into()),
+        "{n:?}"
+    );
+    assert!(
+        !n.iter()
+            .any(|x| x == "FrontFacing" || x == "FrontArmFacing"),
+        "{n:?}"
+    );
+    let s = names(&d(json!({"facing_combined": 1})));
+    assert!(
+        s.contains(&"FrontFacing".into()) && !s.contains(&"FrontAllFacing".into()),
+        "{s:?}"
+    );
+    let z = names(&d(
+        json!({"dress_sleeveless": 1, "facing_combined": 1, "facing_width": 0.0}),
+    ));
+    assert!(!z.iter().any(|x| x.contains("Facing")), "{z:?}");
+    assert_eq!(render_of(&r)["ok"], true);
+}

@@ -1979,12 +1979,15 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 &[("facing_width", FACING_WIDTH, "見返し幅（0 で作らない）")],
                 "facing",
             ));
+            if id == "bodice" || id == "dress" {
+                f.extend(fields_json(
+                    &[("facing_combined", 0.0, "衿ぐりと袖ぐりの見返しを一枚にする")],
+                    "facing",
+                ));
+            }
             if id == "bodice" {
                 f.extend(fields_json(
-                    &[
-                        ("facing_combined", 0.0, "衿ぐりと袖ぐりの見返しを一枚にする"),
-                        ("bodice_lining", 0.0, "身頃に裏地を付ける（見返しの代わり）"),
-                    ],
+                    &[("bodice_lining", 0.0, "身頃に裏地を付ける（見返しの代わり）")],
                     "facing",
                 ));
             }
@@ -3221,7 +3224,7 @@ fn draft(v: &Value) -> Res {
             }
             // 袖なしで一枚見返しにするときは、衿ぐり・袖ぐりの見返しの代わりに作る（0.5 以上を「する」とみなす）
             let mut comb = 0.0;
-            if id == "bodice" {
+            if sleeveless {
                 read_into(values, [("facing_combined", &mut comb)]);
             }
             let combined = comb >= 0.5;
