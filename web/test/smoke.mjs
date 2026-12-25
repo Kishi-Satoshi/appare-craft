@@ -181,7 +181,19 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   const c = await b.newContext({ viewport: { width: 1280, height: 800 } }); const q = await c.newPage();
   await q.goto(new URL("../dist/index.html", import.meta.url).href); await q.waitForTimeout(1200);
   const h = await q.evaluate(() => document.getElementById("top").getBoundingClientRect().height);
-  check(h < 50 && await q.getAttribute("#undo", "aria-label") === "元に戻す", "幅 1280 でツールバーが 1 行", h);
+  check(h < 50 && await q.getAttribute("#undo", "aria-label") === "元に戻す" && !(await q.isVisible("#morebtn")), "幅 1280 でツールバーが 1 行", h);
+  await c.close();
+}
+// スマートフォン: メニューにしまってツールバーは 2 行
+{
+  const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }); const q = await c.newPage();
+  await q.goto(new URL("../dist/index.html", import.meta.url).href); await q.waitForTimeout(1500);
+  const h = await q.evaluate(() => document.getElementById("top").getBoundingClientRect().height);
+  check(h < 110 && !(await q.isVisible("#help")), "スマートフォンのツールバーは 2 行", h);
+  await q.tap("#morebtn"); await q.waitForTimeout(150);
+  check(await q.getAttribute("#morebtn", "aria-expanded") === "true" && await q.isVisible("#help"), "メニューを開く");
+  await q.tap("#help"); await q.waitForTimeout(200);
+  check(await q.evaluate(() => document.getElementById("helpdlg").open) && !(await q.isVisible("#svgsave")), "メニューから使い方（メニューは閉じる）");
   await c.close();
 }
 // 共有コード

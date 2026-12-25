@@ -1905,6 +1905,7 @@ function nestPdf() {
 function setGrade(on) {
   state.grade = on;
   $("grade").setAttribute("aria-pressed", String(on));
+  $("morebtn").classList.toggle("on", on);
   computeGrades(); draw(); propPane(); autosave();
 }
 $("grade").addEventListener("click", () => setGrade(!state.grade));
@@ -1996,6 +1997,14 @@ async function shareOpen(text) {
   const doc = await shareDecode(text);
   snapshot(); applyDoc(doc); fit();
 }
+// ---- 狭い画面のメニュー（ふだん使わないボタンをしまう） ----
+const moreOpen = () => $("top").classList.contains("open");
+function setMore(on) { $("top").classList.toggle("open", on); $("morebtn").setAttribute("aria-expanded", String(on)); }
+$("morebtn").addEventListener("click", () => setMore(!moreOpen()));
+// 中のボタンを押したら閉じる（先に閉じてメニューのボタンにフォーカスを戻す。ダイアログはこのボタンに戻る）
+$("more").addEventListener("click", (e) => { if (e.target.closest("button") && moreOpen()) { setMore(false); $("morebtn").focus(); } }, true);
+document.addEventListener("pointerdown", (e) => { if (moreOpen() && !e.target.closest("#more,#morebtn")) setMore(false); }, true);
+window.addEventListener("keydown", (e) => { if (e.key === "Escape" && moreOpen()) { setMore(false); $("morebtn").focus(); e.stopPropagation(); e.preventDefault(); } }, true);
 const shareDlg = $("sharedlg");
 $("share").addEventListener("click", async () => {
   $("sharecode").value = "作っています…"; $("sharein").value = ""; $("shareerr").textContent = ""; $("sharelen").textContent = "";
