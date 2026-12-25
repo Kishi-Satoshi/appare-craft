@@ -2857,7 +2857,7 @@ fn marker_lining() {
     let n = names(&m);
     assert_eq!(n.len(), 4, "{n:?}");
     assert!(n.iter().all(|x| x.ends_with("Lining")));
-    assert!(m["pdf"].is_null());
+    assert!(m["pdf"].as_str().is_some_and(|x| !x.is_empty()));
     let shell = mk("tight", json!({"lining": 1}), false, 1100.0);
     assert!(names(&shell).iter().all(|x| !x.ends_with("Lining")));
     let e = mk("tight", json!({}), true, 1100.0);

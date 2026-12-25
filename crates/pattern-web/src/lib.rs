@@ -3203,7 +3203,7 @@ fn marker_op(v: &Value) -> Res {
         "efficiency": l.efficiency,
         "usable": usable,
         "placed": placed,
-        "pdf": if lining { Value::Null } else { json!(b64(&marker::marker_pdf(&l, width))) },
+        "pdf": b64(&marker::marker_pdf_titled(&l, width, if lining { "Lining marker" } else { "Marker" })),
     }))
 }
 

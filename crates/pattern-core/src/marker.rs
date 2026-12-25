@@ -422,6 +422,11 @@ pub fn check_layout(l: &Layout, usable: f64) -> Result<(), String> {
 
 /// 並べた図の 1 ページの PDF（A4 横、縮小）。注記は英数字だけ。
 pub fn marker_pdf(l: &Layout, fabric_width: f64) -> Vec<u8> {
+    marker_pdf_titled(l, fabric_width, "Marker")
+}
+
+/// `marker_pdf` の見出しの語（"Marker" / "Lining marker"、英字だけ）を変えられる版。
+pub fn marker_pdf_titled(l: &Layout, fabric_width: f64, heading: &str) -> Vec<u8> {
     const PT: f64 = 72.0 / 25.4;
     let (page_w, page_h) = (297.0, 210.0);
     let (area_w, area_h) = (page_w - 20.0, page_h - 50.0);
@@ -486,7 +491,7 @@ pub fn marker_pdf(l: &Layout, fabric_width: f64) -> Vec<u8> {
     let mut text = String::new();
     let _ = write!(
         text,
-        "Marker: fabric width {} mm (usable {} mm), length {} mm = {:.1} m, efficiency {}%",
+        "{heading}: fabric width {} mm (usable {} mm), length {} mm = {:.1} m, efficiency {}%",
         fabric_width.round(),
         usable_width(fabric_width).round(),
         l.length.ceil(),

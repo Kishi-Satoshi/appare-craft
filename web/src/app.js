@@ -837,12 +837,13 @@ function markPane() {
       let t = L.error;
       for (const p of (state.geo ? state.geo.parts : [])) t = t.split(p.name).join(p.ja);
       lh += `<p class="warn">${esc(t)}。裏地の生地幅を広くしてください。</p>`;
-    } else lh += `<div class="res">${L.meters.toFixed(1)} m</div>` + kv(L) + pic(L, "mklin");
+    } else lh += `<div class="res">${L.meters.toFixed(1)} m</div>` + kv(L) + pic(L, "mklin") + `<button class="tb" id="mklpdf" style="border-color:var(--line)">裏地のマーキング図を PDF で保存</button>`;
   }
   el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + kv(m) + pic(m, "mk") +
     (m.stale ? `<p class="warn">型紙が変わりました。もう一度計算してください。</p>` : "") +
     `<button class="tb" id="mkpdf" style="border-color:var(--line)">マーキング図を PDF で保存</button>` + lh + `</div>`;
   $("mkpdf").addEventListener("click", () => save(`marker-${state.garment}-${$("fw").value}cm.pdf`, fromB64(m.pdf), "マーキング図の PDF"));
+  if ($("mklpdf")) $("mklpdf").addEventListener("click", () => save(`marker-lining-${state.garment}-${m.lining.width}cm.pdf`, fromB64(m.lining.pdf), "裏地のマーキング図の PDF"));
 }
 
 // ---- 編集 ----

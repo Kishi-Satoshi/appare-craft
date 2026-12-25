@@ -169,3 +169,12 @@ fn marker_pdf_is_one_landscape_page() {
     assert!(text.contains("/Count 1") && text.contains("841.89 595.28"));
     assert!(text.contains("length 300 mm = 0.3 m"), "{text}");
 }
+
+#[test]
+fn marker_pdf_heading() {
+    let l = layout(&[rect("A", 300.0, 400.0, 2)], 1080.0, false).unwrap();
+    let shell = String::from_utf8_lossy(&marker_pdf(&l, 1100.0)).into_owned();
+    assert!(shell.contains("(Marker: fabric width"), "{shell}");
+    let lin = String::from_utf8_lossy(&marker_pdf_titled(&l, 1100.0, "Lining marker")).into_owned();
+    assert!(lin.contains("(Lining marker: fabric width"), "{lin}");
+}
