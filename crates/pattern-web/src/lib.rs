@@ -17,6 +17,7 @@ use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
 use pattern_core::pdf::tiled_pdf_with;
+use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat};
 use pattern_core::pocket::{placement_marks, pocket_piece, validate_pocket};
 use pattern_core::sizes::{BUST_SIZES, SIZES};
 use pattern_core::{
@@ -35,11 +36,12 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 11] = [
+const GARMENTS: [(&str, &str); 12] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
     ("gather", "ギャザースカート（ティアード）"),
+    ("pleat", "プリーツスカート（車ひだ）"),
     ("bodice", "身頃原型"),
     ("bodice_sleeve", "身頃原型＋袖"),
     ("bodice_sleeve_collar", "身頃原型＋袖＋衿"),
@@ -1116,6 +1118,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "sweep" => "deg",
                 "gather" | "tier_gather" | "skirt_gather" => "ratio",
                 "tiers" => "count",
+                "pleats" => "folds",
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket" => "flag",
@@ -1212,6 +1215,7 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
         "flare" => f.extend(fields_json(&FlareMeasurements::default().fields(), "body")),
         "gather" => f.extend(fields_json(&GatherMeasurements::default().fields(), "body")),
+        "pleat" => f.extend(fields_json(&PleatMeasurements::default().fields(), "body")),
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "bodice" {
@@ -1308,7 +1312,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             .iter()
             .map(|(n, w, _)| json!({"name": n, "values": {"waist": w}}))
             .collect(),
-        "tight" | "aline" | "pants" => SIZES
+        "tight" | "aline" | "pants" | "pleat" => SIZES
             .iter()
             .map(|(n, w, h)| json!({"name": n, "values": {"waist": w, "hip": h}}))
             .collect(),
@@ -1630,6 +1634,11 @@ fn draft(v: &Value) -> Res {
                 }
             }
             (ps, warnings_flare(&m))
+        }
+        "pleat" => {
+            let mut m = PleatMeasurements::default();
+            read_into(values, m.fields_mut());
+            (pleat_skirt(&m)?, warnings_pleat(&m))
         }
         "gather" => {
             let mut m = GatherMeasurements::default();
