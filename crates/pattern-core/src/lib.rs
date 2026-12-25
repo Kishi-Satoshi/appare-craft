@@ -17,6 +17,7 @@ pub mod geom;
 pub mod marker;
 pub mod model;
 pub mod pants;
+pub mod pantsyoke;
 pub mod pdf;
 pub mod pocket;
 pub mod shirtcollar;

@@ -1046,6 +1046,7 @@ $("fields").addEventListener("input", (e) => {
   if (["waist", "hip", "bust"].includes(e.target.dataset.f)) { $("size").value = "custom"; state.size[state.garment] = "custom"; }
   if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");
   if (e.target.dataset.f === "front_tuck") shapeToggled("front_tuck", ["FrontPants"], "前パンツ");
+  if (e.target.dataset.f === "back_yoke") shapeToggled("back_yoke", ["BackPants"], "後ろパンツ");
   if (e.target.dataset.f === "skirt_flare") shapeToggled("skirt_flare", ["DressFrontSkirt", "DressBackSkirt"], "スカート");
   if (e.target.dataset.f === "side_pocket") shapeToggled("side_pocket", ["FrontPants"], "脇");
   if (e.target.dataset.f === "elastic_waist") shapeToggled("elastic_waist", ["FrontPants", "BackPants"], "ウエスト");

@@ -52,7 +52,7 @@ fn spl(role: Role, v: &[P]) -> Path {
 }
 
 /// 折れ線を弧長で等分した n 点。
-fn resample(pts: &[P], n: usize) -> Vec<P> {
+pub(crate) fn resample(pts: &[P], n: usize) -> Vec<P> {
     let total = geom::length(pts);
     let mut out = vec![pts[0]];
     let mut acc = 0.0;
@@ -73,7 +73,7 @@ fn resample(pts: &[P], n: usize) -> Vec<P> {
     out
 }
 
-fn rot(c: P, a: f64) -> impl Fn(P) -> P {
+pub(crate) fn rot(c: P, a: f64) -> impl Fn(P) -> P {
     let (s, co) = a.sin_cos();
     move |p: P| {
         let (dx, dy) = (p.0 - c.0, p.1 - c.1);
@@ -81,7 +81,7 @@ fn rot(c: P, a: f64) -> impl Fn(P) -> P {
     }
 }
 
-fn ang(c: P, p: P) -> f64 {
+pub(crate) fn ang(c: P, p: P) -> f64 {
     (p.1 - c.1).atan2(p.0 - c.0)
 }
 
