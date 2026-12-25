@@ -1138,12 +1138,6 @@ fn draft(v: &Value) -> Res {
             let mut lining = 0.0;
             read_into(values, [("lining", &mut lining)]);
             if lining >= 0.5 {
-                if slit != 0.0 {
-                    return Err(fail(
-                        "lining",
-                        "裏地は後ろスリットとはまだ一緒に使えません（スリットを 0 にしてください）",
-                    ));
-                }
                 let flare = (id == "aline").then(|| {
                     let mut o = ALineOptions::default();
                     read_into(values, [("flare", &mut o.flare)]);
@@ -1151,6 +1145,10 @@ fn draft(v: &Value) -> Res {
                 });
                 let mut ls = skirt_linings(&m, flare);
                 zip_stop(&mut ls[1], hip_y + 20.0);
+                if slit != 0.0 {
+                    // 裏地は後ろ中心を裾からスリットの上端 + 10 mm まで縫わずに開けておく（あき止まりの合印）
+                    zip_stop(&mut ls[1], slit + 10.0);
+                }
                 // 裏地はすべてのパーツの右に並べる（ポケットはこの後で一番下に置かれる）
                 let right = |ps: &[Piece]| {
                     ps.iter()
