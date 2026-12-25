@@ -1278,6 +1278,7 @@ function sewSteps(parts, garment, vals) {
     if (has("BackPocket")) st.push("後ろポケット" + (has("PocketFlap") ? "とフラップ" : "") + "を付ける。");
     if (has("SidePocketFacing") || seamPocket) st.push("脇ポケットを作る（袋布を前に付ける）。");
     if (has("FlyFacing")) st.push("前股上を縫い、前あき（ファスナー・見返し・持ち出し）を作る。");
+    if (has("FrontKneeLining")) st.push("膝裏の下の端をロックで始末し、前パンツの裏に重ねて脇・股下・ウエストで仮どめする（タックやダーツは一緒にたたむ）。");
     st.push("脇を縫う。");
     st.push("股下を縫う。");
     st.push("左右を合わせて股上を縫う" + (has("FlyFacing") ? "（前あきの下から後ろまで）" : "") + "。");

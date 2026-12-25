@@ -307,6 +307,155 @@ const WRAP_MAX: f64 = 200.0;
 
 /// A ラインを巻きスカートにする: 前の前中心を外へ `ov` だけまっすぐ出し（左右 2 枚）、ベルトを前の端から端まで
 /// （2 ×（前 + 後ろ）+ 2·ov）に作り直し、ひも 2 本を足す。`f`・`b` は半身のウエストの縫い目。
+/// パンツの膝裏: 前パンツの出来上がり線のうち y ≥ `y_cut` の部分（脇・股下は切り詰め、下は横 1 本）。
+/// 切れない線（ウエスト・前中心・股ぐり）はそのまま写し、切る線は点列を細かくとって曲線で通す。
+fn knee_lining(pieces: &[Piece], y_cut: f64, seam: f64) -> Result<Piece, (String, String)> {
+    let bad = || {
+        fail(
+            "knee_lining",
+            "膝裏を作れません（股上か丈を見直してください）",
+        )
+    };
+    let front = pieces
+        .iter()
+        .find(|p| p.name == "FrontPants")
+        .ok_or_else(bad)?;
+    let st: Vec<&Path> = front
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch)
+        .collect();
+    let pts: Vec<Vec<P>> = st.iter().map(|q| geom::sample(q, geom::PER)).collect();
+    let top = pts.iter().flatten().map(|q| q.1).fold(f64::MIN, f64::max);
+    if y_cut < 50.0 || top - y_cut < 150.0 {
+        return Err(bad());
+    }
+    let above = |v: &[P]| v.iter().all(|q| q.1 >= y_cut - 1e-6);
+    let n = st.len();
+    let start = (0..n).find(|&i| above(&pts[i])).ok_or_else(bad)?;
+    let pt = |q: P| Pt {
+        x: Expr::mm(q.0),
+        y: Expr::mm(q.1),
+    };
+    // 点列 v の上側の部分（y ≥ y_cut）と切った点
+    let cross = |a: P, b: P| -> P {
+        let t = (y_cut - a.1) / (b.1 - a.1);
+        (a.0 + (b.0 - a.0) * t, y_cut)
+    };
+    let trimmed = |v: &[P], leaving: bool| -> Option<(Vec<P>, P)> {
+        let i = v
+            .windows(2)
+            .position(|w| (w[0].1 - y_cut) * (w[1].1 - y_cut) <= 0.0 && w[0].1 != w[1].1)?;
+        let c = cross(v[i], v[i + 1]);
+        Some(if leaving {
+            let mut k: Vec<P> = v[..=i].to_vec();
+            k.push(c);
+            (k, c)
+        } else {
+            let mut k = vec![c];
+            k.extend_from_slice(&v[i + 1..]);
+            (k, c)
+        })
+    };
+    let as_curve = |k: Vec<P>| -> Curve {
+        if k.len() <= 2 {
+            return Curve::Polyline {
+                pts: k.into_iter().map(pt).collect(),
+                closed: false,
+            };
+        }
+        // 細かい点列を 8 区間ほどに間引いて曲線で通す（端の点は残す）
+        let step = (k.len() / 8).max(1);
+        let mut c: Vec<P> = k.iter().copied().step_by(step).collect();
+        if c.last() != k.last() {
+            c.push(*k.last().unwrap());
+        }
+        Curve::Spline {
+            pts: c.into_iter().map(pt).collect(),
+        }
+    };
+    let mut curves: Vec<Curve> = Vec::new();
+    let mut exit: Option<P> = None;
+    let mut inside = true;
+    for j in 0..n {
+        let i = (start + j) % n;
+        let v = &pts[i];
+        if inside {
+            if above(v) {
+                curves.push(st[i].curve.clone());
+            } else {
+                let (k, c) = trimmed(v, true).ok_or_else(bad)?;
+                curves.push(as_curve(k));
+                exit = Some(c);
+                inside = false;
+            }
+        } else if v.iter().any(|q| q.1 > y_cut + 1e-6) {
+            let (k, c) = trimmed(v, false).ok_or_else(bad)?;
+            curves.push(Curve::Polyline {
+                pts: vec![pt(exit.ok_or_else(bad)?), pt(c)],
+                closed: false,
+            });
+            curves.push(as_curve(k));
+            inside = true;
+        }
+    }
+    if !inside || exit.is_none() {
+        return Err(bad());
+    }
+    let mut paths: Vec<Path> = Vec::new();
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        for c in &curves {
+            paths.push(Path {
+                role,
+                curve: c.clone(),
+            });
+        }
+    }
+    // ダーツは膝裏の範囲にあるものだけ写す
+    for q in front.paths.iter().filter(|q| q.role == Role::Dart) {
+        if above(&geom::sample(q, geom::PER)) {
+            paths.push(q.clone());
+        }
+    }
+    let gx = front
+        .paths
+        .iter()
+        .find(|q| q.role == Role::Grain)
+        .and_then(|q| geom::control_points(q).first().copied())
+        .map_or(0.0, |g| g.0);
+    let h = top - y_cut;
+    paths.push(Path {
+        role: Role::Grain,
+        curve: Curve::Polyline {
+            pts: vec![pt((gx, y_cut + 0.2 * h)), pt((gx, top - 0.2 * h))],
+            closed: false,
+        },
+    });
+    let mut lin = Piece {
+        name: "FrontKneeLining".into(),
+        paths,
+        labels: vec![Label {
+            at: pt((gx, y_cut + 0.5 * h)),
+            text_en: "FRONT KNEE LINING".into(),
+            text_ja: "前膝裏（左右 2 枚、下の端はロック始末）".into(),
+            height: 8.0,
+        }],
+        outside: (front.outside.0, y_cut - 100.0),
+    };
+    // 全パーツの右に並べる
+    let right = pieces
+        .iter()
+        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+        .map(|q| q.0)
+        .fold(f64::MIN, f64::max);
+    let left = geom::contour(&lin, Role::AllowanceBase, geom::PER)
+        .iter()
+        .map(|q| q.0)
+        .fold(f64::MAX, f64::min);
+    shift_x(&mut lin, right + 2.0 * seam + 150.0 - left);
+    Ok(lin)
+}
+
 /// 巻きスカートの前（表・裏地）: 前中心の線を重なり `ov` の分だけ外へ出し、前中心のウエストと裾に合印を付ける。
 fn wrap_front(front: &mut Piece, ov: f64) {
     let pt = |x: f64, y: f64| Pt {
@@ -1251,7 +1400,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "pleats" => "folds",
                 "buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
-                | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket" => "flag",
+                | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
+                | "knee_lining" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1298,6 +1448,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ("back_yoke", 0.0, "後ろヨークの深さ（後ろ中心、0 でなし）"),
                 ("pocket_flap", 0.0, "後ろポケットのフラップ"),
                 ("turn_up", 0.0, "ダブル裾の幅（0 でなし）"),
+                ("knee_lining", 0.0, "膝裏を付ける"),
             ],
             "style",
         ));
@@ -2600,6 +2751,16 @@ fn draft(v: &Value) -> Res {
         if id == "pants" {
             add_back_pocket(values, seam, &mut pieces, &mut warns)?;
             add_fly(values, &mut pieces)?;
+            let mut kl = 0.0;
+            read_into(values, [("knee_lining", &mut kl)]);
+            if kl >= 0.5 {
+                let mut m = PantsMeasurements::default();
+                read_into(values, m.fields_mut());
+                // 膝の線は pants.rs と同じ 0.55 × 股下の高さ（裾が y = 0）。膝裏はその 10 cm 下まで
+                let yk = 0.55 * (m.length - m.crotch_depth - m.crotch_ease);
+                let lin = knee_lining(&pieces, yk - 100.0, seam)?;
+                pieces.push(lin);
+            }
             let mut tu = 0.0;
             read_into(values, [("turn_up", &mut tu)]);
             if tu > 0.0 {
