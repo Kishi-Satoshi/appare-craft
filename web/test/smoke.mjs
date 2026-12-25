@@ -190,6 +190,9 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   await q.goto(new URL("../dist/index.html", import.meta.url).href); await q.waitForTimeout(1500);
   const h = await q.evaluate(() => document.getElementById("top").getBoundingClientRect().height);
   check(h < 110 && !(await q.isVisible("#help")), "スマートフォンのツールバーは 2 行", h);
+  await q.evaluate(() => { document.getElementById("msg").textContent = "保存できませんでした（とても長いお知らせの文。スマートフォンでも最後まで読めるように折り返して出します）。"; });
+  const st = await q.evaluate(() => { const e = document.getElementById("status"), r = e.getBoundingClientRect(); return { h: r.height, ok: e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1, bottom: Math.round(r.bottom), vh: innerHeight }; });
+  check(st.ok && st.h > 28 && st.bottom <= st.vh && !(await q.isVisible("#sx")), "スマートフォンでお知らせが切れない", JSON.stringify(st));
   await q.tap("#morebtn"); await q.waitForTimeout(150);
   check(await q.getAttribute("#morebtn", "aria-expanded") === "true" && await q.isVisible("#help"), "メニューを開く");
   await q.tap("#help"); await q.waitForTimeout(200);

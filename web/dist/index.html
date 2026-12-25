@@ -64,13 +64,16 @@ label.off{opacity:.55}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 @media(max-width:1500px){#top .tb{padding:0 8px}#undo span,#redo span,#fit span{display:none}}#top{position:relative}#more{display:contents}#morebtn{display:none}@media(max-width:760px){
  body{overflow:auto}
- #app{height:auto;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto 62vh auto 28px;grid-template-areas:"top top" "tools canvas" "panel panel" "status status"}
+ #app{height:auto;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto 62vh auto auto;grid-template-areas:"top top" "tools canvas" "panel panel" "status status"}
  #panel{border-left:0;border-top:1px solid var(--line)}
  .tb span{display:none}
  #morebtn{display:inline-flex}#morebtn.on{box-shadow:inset 0 -3px 0 var(--sel,#1f6feb)}
  #more{display:none}
  #top.open #more{display:grid;grid-template-columns:1fr 1fr;gap:4px;position:absolute;top:100%;right:8px;z-index:20;padding:8px;background:var(--chrome);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.18);min-width:220px}
  #more .sep{display:none}
+ #status{min-height:28px;white-space:normal;align-items:flex-start;padding:5px 10px;position:sticky;bottom:0;z-index:5}
+ #status>span:nth-child(1),#status>span:nth-child(2),#status>span:nth-child(4){display:none}
+ #msg{margin-left:0;flex:1;min-width:0;overflow:visible;overflow-wrap:anywhere}
  #top .sep{display:none}
 }
 .res{font:600 28px/1.1 "Noto Sans JP",sans-serif}
@@ -178,7 +181,7 @@ details.sew{margin-top:12px}details.sew summary{cursor:pointer;font-weight:600;f
       <p class="hint">左右対称のパーツは 2 枚（2 枚目は裏返し）、ベルトは 1 枚、衿は 2 枚として並べます。耳を片側 1 cm ずつ除いた幅に置き、10 cm 単位で切り上げます。裏地のパーツがあれば、裏地だけを裏地の生地幅に向き自由で並べた用尺と配置図（PDF でも保存できます）も出します。接着芯を貼るパーツ（見返し・ベルト・表衿・カフスなど）があれば、芯の用尺も出します。保存した型紙の枚数の行にも芯の枚数（FUSE）を書きます。</p>
     </section>
   </aside>
-  <div id="status"><span>X <b id="sx">—</b></span><span>Y <b id="sy">—</b></span><span>表示 <b id="sz">100%</b></span><span>ツール <b id="st">選択</b></span><span id="msg">点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。</span></div>
+  <div id="status"><span>X <b id="sx">—</b></span><span>Y <b id="sy">—</b></span><span>表示 <b id="sz">100%</b></span><span>ツール <b id="st">選択</b></span><span id="msg" role="status" aria-live="polite">点（□）をドラッグすると線を直せます。Shift で 1 mm スナップを外します。</span></div>
 </div>
 <dialog id="sharedlg" class="dlg" aria-labelledby="sharettl"><div class="hin">
   <div class="hhead"><h2 id="sharettl">共有コード</h2><button type="button" class="tb" id="shareclose">閉じる</button></div>
