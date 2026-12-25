@@ -1170,6 +1170,40 @@ fn sleeve_match(pieces: &[Piece]) -> Option<(f64, f64)> {
     (m.0.is_finite() && m.1.is_finite()).then_some(m)
 }
 
+/// T シャツの柄の基準点: 前・後ろは全身のパーツなので地の目線（中心）の x と y = 0、袖は地の目線の x と
+/// 袖下の高さ − 身頃の脇の上の高さ（身頃の地の目線の上端 = 脇の上）。袖下は仕上がり線 0 本目の終わりで、
+/// 最後から 2 本目の始まりと同じ高さのときだけ。
+fn tee_match(pieces: &[Piece]) -> Vec<(&'static str, (f64, f64))> {
+    let grain = |name: &str| -> Option<Vec<geom::P>> {
+        let p = pieces.iter().find(|p| p.name == name)?;
+        let g = geom::control_points(p.paths.iter().find(|q| q.role == Role::Grain)?);
+        (g.len() == 2 && (g[0].0 - g[1].0).abs() < 1e-6).then_some(g)
+    };
+    let (Some(f), Some(b)) = (grain("FrontTee"), grain("BackTee")) else {
+        return Vec::new();
+    };
+    let armpit = f[0].1.max(f[1].1);
+    let mut out = vec![("FrontTee", (f[0].0, 0.0)), ("BackTee", (b[0].0, 0.0))];
+    let sleeve = (|| {
+        let g = grain("TeeSleeve")?;
+        let st: Vec<Vec<geom::P>> = pieces
+            .iter()
+            .find(|p| p.name == "TeeSleeve")?
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Stitch)
+            .map(geom::control_points)
+            .collect();
+        let a = *st.first()?.last()?;
+        let c = *st.get(st.len().checked_sub(2)?)?.first()?;
+        ((a.1 - c.1).abs() < 1e-6).then_some((g[0].0, a.1 - armpit))
+    })();
+    if let Some(s) = sleeve {
+        out.push(("TeeSleeve", s));
+    }
+    out
+}
+
 fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
     let one = |name: &str| -> Result<f64, (String, String)> {
         let p = pieces
@@ -3929,8 +3963,15 @@ fn draft(v: &Value) -> Res {
         (pieces, warns)
     };
     // 柄合わせの袖の基準点（袖下を身頃の脇の上と同じ横の柄に、袖山の頂点を縦の柄に）
+    let mut matches = serde_json::Map::new();
     if let Some(m) = sleeve_match(&pieces) {
-        fitv["match"] = json!({"Sleeve": [m.0, m.1]});
+        matches.insert("Sleeve".into(), json!([m.0, m.1]));
+    }
+    for (k, m) in tee_match(&pieces) {
+        matches.insert(k.into(), json!([m.0, m.1]));
+    }
+    if !matches.is_empty() {
+        fitv["match"] = Value::Object(matches);
     }
     Ok(json!({
         "pieces": pieces.iter().map(piece_json).collect::<Vec<_>>(),
