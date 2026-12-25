@@ -21,7 +21,7 @@ const dl = async (sel, name) => {
   const f = join(tmp, name); await d.saveAs(f); return readFileSync(f);
 };
 const n = await p.evaluate(() => __cad.STYLE_PRESETS.length);
-check(n === 19, "完成形は 19", n);
+check(n === 21, "完成形は 21", n);
 for (let i = 0; i < n; i++) {
   const name = await p.evaluate((i) => __cad.STYLE_PRESETS[i][0], i);
   await p.click("[data-tab=pat]");
