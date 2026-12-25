@@ -1894,6 +1894,17 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         "pleat" => f.extend(fields_json(&PleatMeasurements::default().fields(), "body")),
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
+            if id != "dress" {
+                f.extend(fields_json(
+                    &[
+                        ("below_waist", 0.0, "ウエストから下の丈（0 でウエスト丈）"),
+                        ("hip", bodice.hip, "腰囲"),
+                        ("hip_ease", bodice.hip_ease, "腰囲のゆとり"),
+                        ("top_hem", bodice.top_hem, "裾の折り代"),
+                    ],
+                    "length",
+                ));
+            }
             if id != "bodice" {
                 if id == "dress" {
                     f.extend(fields_json(
@@ -2046,6 +2057,12 @@ fn size_rows(id: &str) -> Vec<Value> {
             "flare" | "gather" => json!({"name": n, "values": {"waist": w}}),
             "tight" | "aline" | "pants" | "pleat" => {
                 json!({"name": n, "values": {"waist": w, "hip": h}})
+            }
+            "dress" => {
+                json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw}})
+            }
+            _ if BODICE_ITEMS.contains(&id) => {
+                json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw, "hip": h}})
             }
             _ => json!({"name": n, "values": {"waist": w, "bust": b, "shoulder_width": sw}}),
         })
@@ -2945,7 +2962,20 @@ fn draft(v: &Value) -> Res {
                     ],
                 );
             }
+            // 丈を伸ばすのはワンピース以外（ワンピースはウエストでスカートとはぐ）
+            if id != "dress" {
+                read_into(
+                    values,
+                    [
+                        ("below_waist", &mut m.below_waist),
+                        ("hip", &mut m.hip),
+                        ("hip_ease", &mut m.hip_ease),
+                        ("top_hem", &mut m.top_hem),
+                    ],
+                );
+            }
             validate_bodice(&m)?;
+            validate_long(&m)?;
             // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）
             let (mut raise, mut narrow) = (0.0, 0.0);
             let mut sl_off = 0.0;
@@ -2988,6 +3018,36 @@ fn draft(v: &Value) -> Res {
             let first = if shirt { 60.0 } else { 0.0 };
             let mut pieces = bodice_block_opening(&m, raise, narrow, ext, buttons, first)?;
             let mut w = warnings_bodice(&m);
+            if m.below_waist > 0.0 {
+                if hip_out(&m) < 0.0 {
+                    w.push(fail(
+                        "hip",
+                        "腰囲（＋ゆとり）が身頃のウエスト幅より小さいので、脇が裾へ向かって内側へ入ります",
+                    ));
+                }
+                // ボタンの間隔（ボタン穴の線は前中心の外 2 mm から内へ 12 mm）
+                if let Some(f) = pieces.iter().find(|p| p.name == "FrontBodice") {
+                    let mut ys: Vec<f64> = f
+                        .paths
+                        .iter()
+                        .filter(|q| q.role == Role::Notch)
+                        .map(geom::control_points)
+                        .filter(|c| {
+                            c.len() == 2
+                                && (c[0].0 + 2.0).abs() < 1e-6
+                                && (c[1].0 - 10.0).abs() < 1e-6
+                        })
+                        .map(|c| c[0].1)
+                        .collect();
+                    ys.sort_by(f64::total_cmp);
+                    if ys.windows(2).any(|v| v[1] - v[0] > 120.0) {
+                        w.push(fail(
+                            "buttons",
+                            "丈を伸ばしたのでボタンの間隔が 12 cm を超えました。ボタンの数を増やすとよいです",
+                        ));
+                    }
+                }
+            }
             if narrow > 20.0 {
                 w.push(fail(
                     "shoulder_narrow",
@@ -3807,7 +3867,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 
 use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_seam_at};
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
-use pattern_core::bodice::bodice_block_opening;
+use pattern_core::bodice::{bodice_block_opening, hip_out, validate_long};
 use pattern_core::dress::{DressSkirt, dress_linings, dress_skirts};
 use pattern_core::facing::{all_in_one_facings, front_long_facing};
 use pattern_core::flatcollar::flat_collar;

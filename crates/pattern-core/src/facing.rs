@@ -572,16 +572,33 @@ pub fn front_long_facing(
     }
     let ct = edge[2];
     let (eb, et) = (edge[0], edge[1]);
-    let cb = waist[waist.len() - 2]; // ウエストの前中心
-    // ダーツの口の内側の点（前中心のひとつ手前）より 10 mm 以上前中心側
-    let dart_in = waist[waist.len() - 3];
+    let cb = waist[waist.len() - 2]; // ウエスト（丈を伸ばしたときは裾）の前中心
+    // ダーツの口の内側の点（ダーツの線の 2 番目の点）より 10 mm 以上前中心側
+    let dart_in = body
+        .paths
+        .iter()
+        .find(|p| p.role == Role::Dart)
+        .map(geom::control_points)
+        .and_then(|d| d.get(2).copied())
+        .unwrap_or(waist[waist.len() - 3]);
+    // 丈を伸ばしたとき、身頃の縫い代の線は裾だけ下がっている。見返しの裾も同じだけ下げる
+    let hem_extra = body
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::AllowanceBase)
+        .nth(5)
+        .map(geom::control_points)
+        .and_then(|a| a.get(a.len().wrapping_sub(2)).map(|q| cb.1 - q.1))
+        .unwrap_or(0.0)
+        .max(0.0);
     if w > dart_in.0 - cb.0 - 10.0 {
         return fail(format!(
             "前あきの見返し幅は {:.1} cm 以下にしてください（ダーツにかからない幅）",
             (dart_in.0 - cb.0 - 10.0) / 10.0
         ));
     }
-    let wy = cb.1 + (dart_in.1 - cb.1) * (w / (dart_in.0 - cb.0));
+    let side = waist[0];
+    let wy = cb.1 + (side.1 - cb.1) * (w / (side.0 - cb.0));
     let (snp, sp) = (sh[0], sh[sh.len() - 1]);
     let u = unit(snp, sp);
     let s1 = (snp.0 + w * u.0, snp.1 + w * u.1);
@@ -612,13 +629,19 @@ pub fn front_long_facing(
         pts: v.iter().map(|&p| mv(p)).collect(),
     };
     let outline = |role: Role| {
+        let e = if role == Role::AllowanceBase {
+            hem_extra
+        } else {
+            0.0
+        };
+        let dn = |p: P| (p.0, p.1 - e);
         vec![
-            path(role, poly(&[eb, et, ct])),
+            path(role, poly(&[dn(eb), et, ct])),
             path(role, spl(&neck_c)),
             path(role, poly(&[snp, s1])),
             path(role, spl(&inner)),
-            path(role, poly(&[j, (j.0, wy)])),
-            path(role, poly(&[(j.0, wy), cb, eb])),
+            path(role, poly(&[j, dn((j.0, wy))])),
+            path(role, poly(&[dn((j.0, wy)), dn(cb), dn(eb)])),
         ]
     };
     let mut paths = outline(Role::Stitch);
@@ -657,6 +680,11 @@ pub fn front_long_facing(
     ));
     paths.push(path(Role::Notch, poly(&[ct, (ct.0, ct.1 - 5.0)])));
     paths.push(path(Role::Notch, poly(&[cb, (cb.0, cb.1 + 5.0)])));
+    if m.below_waist > 0.0 {
+        // ウエストの位置（前中心のウエストは −胸囲/40）の合印を前端に
+        let wc = -m.bust / 40.0;
+        paths.push(path(Role::Notch, poly(&[(eb.0, wc), (eb.0 + 5.0, wc)])));
+    }
     let min_x = eb.0;
     let min_y = cb.1.min(wy);
     Ok(Piece {

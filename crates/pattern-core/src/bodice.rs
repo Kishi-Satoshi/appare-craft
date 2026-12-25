@@ -24,6 +24,13 @@ pub struct BodiceMeasurements {
     pub neck_wide: f64,
     /// 後ろ V ネックの深さ（後ろ中心で衿ぐりを下げる量、mm。0 でそのまま）。欄の一覧には入れない。
     pub neck_v_back: f64,
+    /// ウエストから下へ伸ばす丈（mm。0 でウエスト丈）。欄の一覧には入れない（ブラウザ版だけが入れる）。
+    pub below_waist: f64,
+    /// 腰囲と、そのゆとり（丈を伸ばしたときの脇の出しに使う）。
+    pub hip: f64,
+    pub hip_ease: f64,
+    /// 裾の折り代（丈を伸ばしたとき）。
+    pub top_hem: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -40,8 +47,92 @@ impl Default for BodiceMeasurements {
             neck_v: 0.0,
             neck_wide: 0.0,
             neck_v_back: 0.0,
+            below_waist: 0.0,
+            hip: 910.0,
+            hip_ease: 60.0,
+            top_hem: 30.0,
         }
     }
+}
+
+/// 腰の高さ（ウエストから、仮の決め）。
+pub const HIP_DEPTH: f64 = 200.0;
+/// ウエストから下へ伸ばす丈の範囲（mm）。
+pub const BELOW_WAIST_RANGE: (f64, f64) = (50.0, 400.0);
+
+/// 丈を伸ばしたときの前後それぞれの脇の出し（腰の高さで、ウエストの脇の点から外へ）。
+pub fn hip_out(m: &BodiceMeasurements) -> f64 {
+    let q = (m.bust + m.bust_ease) / 4.0;
+    let wq = (m.waist + m.waist_ease) / 4.0;
+    // 前後の脇のウエストの x の和: (2·(Q+5) + wq)/3 + (2·(Q−5) + wq)/3
+    let sum = (4.0 * q + 2.0 * wq) / 3.0;
+    ((m.hip + m.hip_ease) / 2.0 - sum) / 2.0
+}
+
+/// 脇の出しの、ウエストから t 下での量（腰の高さまでは直線、それより下は真下）。
+fn hip_out_at(d: f64, t: f64) -> f64 {
+    d * t.min(HIP_DEPTH) / HIP_DEPTH
+}
+
+/// フィッシュアイダーツの下の先の、ウエストからの深さ。
+fn dart_tip_depth(below: f64) -> f64 {
+    (0.6 * below).min(120.0)
+}
+
+/// 丈を伸ばす値を確かめる（0 なら何もしない）。
+pub fn validate_long(m: &BodiceMeasurements) -> Result<(), (String, String)> {
+    let l = m.below_waist;
+    if !l.is_finite() || !(l == 0.0 || (BELOW_WAIST_RANGE.0..=BELOW_WAIST_RANGE.1).contains(&l)) {
+        return Err(err(
+            "below_waist",
+            format!(
+                "ウエストから下の丈は 0（ウエスト丈）か {:.0}〜{:.0} cm にしてください",
+                BELOW_WAIST_RANGE.0 / 10.0,
+                BELOW_WAIST_RANGE.1 / 10.0
+            ),
+        ));
+    }
+    if l == 0.0 {
+        return Ok(());
+    }
+    if !m.hip.is_finite() || !(600.0..=1500.0).contains(&m.hip) {
+        return Err(err("hip", "腰囲は 60〜150 cm にしてください"));
+    }
+    if !m.hip_ease.is_finite() || !(0.0..=200.0).contains(&m.hip_ease) {
+        return Err(err("hip_ease", "腰囲のゆとりは 0〜20 cm にしてください"));
+    }
+    if !m.top_hem.is_finite() || m.top_hem < m.seam_allowance || m.top_hem > 60.0 {
+        return Err(err(
+            "top_hem",
+            format!(
+                "裾の折り代は 縫い代（{:.1} cm）〜6 cm にしてください",
+                m.seam_allowance / 10.0
+            ),
+        ));
+    }
+    if m.top_hem >= l {
+        return Err(err(
+            "top_hem",
+            "裾の折り代はウエストから下の丈より短くしてください",
+        ));
+    }
+    // 脇が内へ入りすぎてダーツの下の先の高さで外側の足に 1 cm より近づくと、ダーツが脇にかかる
+    let v = Vars::new(m);
+    let t = dart_tip_depth(l);
+    for front in [true, false] {
+        let width = piece_width(&v, front).value;
+        let excess = width - v.wq.value;
+        let sx = width - excess / 3.0;
+        let dc = if front { v.q.value * 0.45 } else { width * 0.5 };
+        let outer = dc + excess / 3.0;
+        if sx + hip_out_at(v.below_d, t) < outer + 10.0 {
+            return Err(err(
+                "hip",
+                "腰囲が小さすぎて、脇がダーツにかかります。腰囲かゆとりを大きくしてください",
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl BodiceMeasurements {
@@ -314,6 +405,10 @@ struct Vars {
     neck_wide: f64,
     /// 後ろ V ネックの深さ（0 でそのまま）
     neck_v_back: f64,
+    /// ウエストから下の丈（0 でウエスト丈）、腰の高さでの脇の出し、裾の折り代 − 縫い代
+    below: f64,
+    below_d: f64,
+    hem_extra: f64,
 }
 
 impl Vars {
@@ -339,6 +434,9 @@ impl Vars {
             neck_v: m.neck_v,
             neck_wide: m.neck_wide,
             neck_v_back: m.neck_v_back,
+            below: m.below_waist,
+            below_d: hip_out(m),
+            hem_extra: m.top_hem - m.seam_allowance,
         }
     }
 }
@@ -486,6 +584,28 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
     } else {
         zero()
     };
+    // 丈を伸ばすとき: 前中心（後ろ中心）の下端は裾まで。縫い代の線は裾だけ（裾の折り代 − 縫い代）さらに下げる
+    let long = v.below > 0.0;
+    let waist_center = center_bottom.clone();
+    let center_bottom = if long {
+        center_bottom - Expr::mm(v.below)
+    } else {
+        center_bottom
+    };
+    let low = |role: Role| {
+        if long && role == Role::AllowanceBase {
+            v.below + v.hem_extra
+        } else {
+            v.below
+        }
+    };
+    let bottom_of = |role: Role| {
+        if long && role == Role::AllowanceBase {
+            center_bottom.clone() - Expr::mm(v.hem_extra)
+        } else {
+            center_bottom.clone()
+        }
+    };
     let [(_, center_top), neck_pass, _] = neckline(v, front);
     let [_, cross, under, side_top] = armhole(v, front);
     // ダーツ
@@ -508,8 +628,19 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
     let opening = front && v.ext > 0.0;
     let edge_x = || zero() - Expr::mm(v.ext);
     let outline = |role: Role| {
-        let mut waist = vec![at(side_waist_x.clone(), zero())];
-        if front {
+        let center_bottom = bottom_of(role);
+        // 脇の裾の点（丈を伸ばすとき）: 腰の高さまでは外へ出し、それより下は真下
+        let lo = low(role);
+        let side_hem = (
+            side_waist_x.clone() + Expr::mm(hip_out_at(v.below_d, lo)),
+            Expr::mm(-lo),
+        );
+        let mut waist = if long {
+            vec![at(side_hem.0.clone(), side_hem.1.clone())]
+        } else {
+            vec![at(side_waist_x.clone(), zero())]
+        };
+        if front && !long {
             waist.push(at(outer.0.clone(), outer.1.clone()));
             waist.push(at(inner.0.clone(), inner.1.clone()));
         }
@@ -527,6 +658,19 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
                 at(zero(), center_top.clone()),
             ]
         };
+        let mut side = vec![
+            at(side_top.0.clone(), side_top.1.clone()),
+            at(side_waist_x.clone(), zero()),
+        ];
+        if long {
+            if lo > HIP_DEPTH {
+                side.push(at(
+                    side_waist_x.clone() + Expr::mm(v.below_d),
+                    Expr::mm(-HIP_DEPTH),
+                ));
+            }
+            side.push(at(side_hem.0.clone(), side_hem.1.clone()));
+        }
         vec![
             polyline(role, cf_line),
             spline(
@@ -553,31 +697,38 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
                     at(side_top.0.clone(), side_top.1.clone()),
                 ],
             ),
-            polyline(
-                role,
-                vec![
-                    at(side_top.0.clone(), side_top.1.clone()),
-                    at(side_waist_x.clone(), zero()),
-                ],
-            ),
+            polyline(role, side),
             polyline(role, waist),
         ]
     };
     let mut paths = outline(Role::Stitch);
     paths.extend(outline(Role::AllowanceBase));
-    paths.push(polyline(
-        Role::Dart,
-        vec![
-            at(outer.0.clone(), outer.1.clone()),
-            at(dart_c, apex_y),
-            at(inner.0.clone(), inner.1.clone()),
-        ],
-    ));
+    let mut dart = vec![
+        at(outer.0.clone(), outer.1.clone()),
+        at(dart_c.clone(), apex_y),
+        at(inner.0.clone(), inner.1.clone()),
+    ];
+    if long {
+        // フィッシュアイダーツ: ウエストの口から下の先へ閉じる
+        dart.push(at(
+            dart_c,
+            outer.1.clone() - Expr::mm(dart_tip_depth(v.below)),
+        ));
+        dart.push(at(outer.0.clone(), outer.1.clone()));
+    }
+    paths.push(polyline(Role::Dart, dart));
     let gx = v.q.clone().scale(0.2);
     paths.push(polyline(
         Role::Grain,
         vec![
-            at(gx.clone(), Expr::mm(30.0)),
+            at(
+                gx.clone(),
+                if long {
+                    Expr::mm(30.0 - v.below)
+                } else {
+                    Expr::mm(30.0)
+                },
+            ),
             at(gx, v.yc.clone() - Expr::mm(30.0)),
         ],
     ));
@@ -622,6 +773,24 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
                 ],
             ));
         }
+    }
+    if long {
+        // ウエストの位置の合印（脇と、前端または後ろ中心）
+        paths.push(polyline(
+            Role::Notch,
+            vec![
+                at(side_waist_x.clone(), zero()),
+                at(side_waist_x.clone() - Expr::mm(5.0), zero()),
+            ],
+        ));
+        let x0 = if opening { -v.ext } else { 0.0 };
+        paths.push(polyline(
+            Role::Notch,
+            vec![
+                at(Expr::mm(x0), waist_center.clone()),
+                at(Expr::mm(x0 + 5.0), waist_center.clone()),
+            ],
+        ));
     }
     let (en, ja, name) = if front {
         ("FRONT BODICE", "前身頃", "FrontBodice")
@@ -740,7 +909,7 @@ pub const BUTTONS_RANGE: (usize, usize) = (2, 8);
 /// 前中心から 80 上。
 fn button_span(v: &Vars) -> (f64, f64) {
     let center_top = v.bl.value - v.d.value - v.neck_v;
-    let center_bottom = -v.drop.value;
+    let center_bottom = -v.drop.value - v.below;
     let first = if v.first_button > 0.0 {
         v.first_button
     } else {
@@ -811,7 +980,12 @@ pub fn bodice_block_opening(
     v.buttons = buttons;
     v.first_button = first_button;
     let front = piece(&v, true, &Expr::mm(0.0));
-    let dx = v.q.clone() + Expr::mm(5.0) + Expr::mm(100.0);
+    let mut dx = v.q.clone() + Expr::mm(5.0) + Expr::mm(100.0);
+    if m.below_waist > 0.0 {
+        // 丈を伸ばして脇が外へ出る分、後ろ身頃を右へずらす
+        validate_long(m)?;
+        dx = dx + Expr::mm(2.0 * v.below_d.max(0.0));
+    }
     let back = piece(&v, false, &dx);
     Ok(vec![front, back])
 }
