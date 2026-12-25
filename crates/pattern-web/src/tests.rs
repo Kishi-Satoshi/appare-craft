@@ -2471,7 +2471,6 @@ fn aline_wrap_skirt() {
     for v in [
         json!({"wrap_overlap": 50.0}),
         json!({"wrap_overlap": 150.0, "yoke_depth": 60.0}),
-        json!({"wrap_overlap": 150.0, "lining": 1.0}),
     ] {
         let e = call_json(json!({"op": "draft", "garment": "aline", "values": v}));
         assert_eq!(e["field"], "wrap_overlap", "{v}");
@@ -2703,4 +2702,76 @@ fn dress_lining() {
         json!({"op": "draft", "garment": "dress", "values": {"lining": 1, "skirt_length": 300}}),
     );
     assert_eq!(r["ok"], true, "{r}");
+}
+
+#[test]
+fn aline_wrap_seam_pocket_lining() {
+    let piece = |r: &Value, n: &str| {
+        r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+            .unwrap()
+    };
+    let notches = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let width = |p: &Value| -> f64 {
+        let v: Vec<f64> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .flat_map(|q| {
+                q["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t[0].as_f64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    let plain = call_json(json!({"op": "draft", "garment": "aline", "values": {"lining": 1.0}}));
+    let r = call_json(
+        json!({"op": "draft", "garment": "aline", "values": {"wrap_overlap": 150.0, "lining": 1.0}}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let (a, b) = (piece(&plain, "FrontLining"), piece(&r, "FrontLining"));
+    assert!(
+        (width(&b) - width(&a) - 150.0).abs() < 1.0,
+        "{} {}",
+        width(&a),
+        width(&b)
+    );
+    assert_eq!(notches(&b), notches(&a) + 2);
+    // 後ろの裏地にはファスナーのあき止まりがない
+    assert_eq!(
+        notches(&piece(&r, "BackLining")),
+        notches(&piece(&plain, "BackLining")) - 1
+    );
+    let r2 = call_json(
+        json!({"op": "draft", "garment": "aline", "values": {"wrap_overlap": 150.0, "lining": 1.0, "seam_pocket": 1.0}}),
+    );
+    assert_eq!(r2["ok"], true, "{r2}");
+    assert_eq!(notches(&piece(&r2, "FrontLining")), notches(&b) + 2);
+    assert_eq!(
+        notches(&piece(&r2, "FrontSkirt")),
+        notches(&piece(&r, "FrontSkirt")) + 2
+    );
+    assert!(
+        r2["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "SeamPocketBag")
+    );
 }
