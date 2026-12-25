@@ -134,7 +134,7 @@ function edited(piece) {
 
 // ---- ほかの欄の値で使われなくなる欄: [元の欄, 条件, 使わない欄, 理由] ----
 const UNUSED = [
-  ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve"], "袖なしなので袖は作りません"],
+  ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve", "puff_amount"], "袖なしなので袖は作りません"],
   ["dress_sleeveless", (v) => v < 0.5, ["facing_combined"], "袖つきなので袖ぐりの見返しはありません（一枚見返しは袖なしのときだけ）"],
   ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
   ["bodice_lining", (v) => v >= 0.5, ["facing_width", "facing_combined"], "身頃に裏地を付けたので見返しは作りません"],
@@ -146,8 +146,9 @@ const UNUSED = [
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
-  ["cuff_height", (v) => v !== 0, ["puff_sleeve"], "カフスを付けるとパフスリーブは使いません"],
-  ["sleeve_flare", (v) => v !== 0, ["puff_sleeve"], "フレア袖にはパフスリーブを使いません"],
+  ["cuff_height", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "カフスを付けるとパフスリーブは使いません"],
+  ["sleeve_flare", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "フレア袖にはパフスリーブを使いません"],
+  ["puff_sleeve", (v) => v < 0.5, ["puff_amount"], "パフスリーブにしないので使いません"],
   ["sleeve_flare", (v) => v !== 0, ["sleeve_elastic"], "フレア袖には袖口ゴムを使いません"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
@@ -1248,6 +1249,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
   if (e.target.dataset.f === "dress_sleeveless") shapeToggled("dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃");
   if (e.target.dataset.f === "puff_sleeve") shapeToggled("puff_sleeve", ["Sleeve"], "袖");
+  if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
   redraft();
 });

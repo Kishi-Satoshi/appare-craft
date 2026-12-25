@@ -3588,11 +3588,13 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("shoulder_narrow", 20.0),
         ("side_curve_adj", 5.0),
         ("waist_curve_adj", 5.0),
+        ("puff_amount", 60.0),
     ]
     .into_iter()
     .collect();
     // 親の欄がないと使えない欄は、親も一緒にオンにする。
-    let needs: [(&str, &str, f64); 3] = [
+    let needs: [(&str, &str, f64); 4] = [
+        ("puff_amount", "puff_sleeve", 1.0),
         ("chest_flap", "chest_pocket", 1.0),
         ("pocket_flap", "back_pocket", 1.0),
         ("pocket_round", "pocket_width", 140.0),
@@ -3924,4 +3926,39 @@ fn dress_sleeveless_combined_facing() {
     ));
     assert!(!z.iter().any(|x| x.contains("Facing")), "{z:?}");
     assert_eq!(render_of(&r)["ok"], true);
+}
+
+#[test]
+fn puff_amount() {
+    let d = |v: Value| call_json(json!({"op": "draft", "garment": "bodice_sleeve", "values": v}));
+    let cap = |r: &Value| -> Vec<(f64, f64)> {
+        let sl = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Sleeve")
+            .unwrap();
+        sl["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["role"] == "Stitch" && q["pts"].as_array().unwrap().len() == 7)
+            .unwrap()["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+            .collect()
+    };
+    let (a, b) = (
+        cap(&d(json!({}))),
+        cap(&d(json!({"puff_sleeve": 1, "puff_amount": 60.0}))),
+    );
+    assert!((b[3].1 - a[3].1 - 50.0).abs() < 1e-6);
+    assert!((b[6].0 - b[0].0 - (a[6].0 - a[0].0) - 120.0).abs() < 1e-6);
+    assert_eq!(
+        d(json!({"puff_sleeve": 1, "puff_amount": 10.0}))["field"],
+        "puff_amount"
+    );
+    assert_eq!(d(json!({"puff_amount": 10.0}))["ok"], true);
 }

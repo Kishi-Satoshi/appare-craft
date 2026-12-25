@@ -638,13 +638,15 @@ fn even_belt_loops(
     Ok(())
 }
 
-/// パフスリーブ: 片側の切り開き量と袖山を上げる量（mm、仮の決め）。
-const PUFF: (f64, f64) = (30.0, 25.0);
+/// パフスリーブ: 片側の切り開き量の既定と範囲（mm、仮の決め）。袖山を上げる量は切り開きの 5/6。
+const PUFF: f64 = 30.0;
+const PUFF_RANGE: (f64, f64) = (15.0, 60.0);
 
 /// パフスリーブ: 製図した袖（身頃の袖ぐりの合印を付けた後）を平行に切り開く。袖の中心（袖山の 4 点目の x）より前（左）の点は
-/// PUFF.0 だけ左へ、後ろ（右）の点は右へ、中心の上の点は動かさない。袖幅の線より上の点は高さに比例して上げ、袖山の頂点で PUFF.1。
+/// `amount` だけ左へ、後ろ（右）の点は右へ、中心の上の点は動かさない。袖幅の線より上の点は高さに比例して上げ、袖山の頂点で amount × 5/6。
 /// 線・点の数と順番は変えない（画面の点の手直しは番号で写すため）。
-fn puff_sleeve(p: &mut Piece) -> Result<(), (String, String)> {
+fn puff_sleeve(p: &mut Piece, amount: f64) -> Result<(), (String, String)> {
+    let raise = amount * 5.0 / 6.0;
     let cap = p
         .paths
         .iter()
@@ -663,12 +665,12 @@ fn puff_sleeve(p: &mut Piece) -> Result<(), (String, String)> {
         let dx = if (x - x0).abs() < 1e-6 {
             0.0
         } else if x < x0 {
-            -PUFF.0
+            -amount
         } else {
-            PUFF.0
+            amount
         };
         let t = ((y - base) / (top - base)).clamp(0.0, 1.0);
-        (x + dx, y + PUFF.1 * t)
+        (x + dx, y + raise * t)
     };
     let mv = |q: &mut Pt| {
         let (x, y) = map(q.x.value, q.y.value);
@@ -1906,6 +1908,7 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ("cuff_height", 0.0, "カフスの高さ（0 でカフスなし）"),
                         ("sleeve_elastic", 0.0, "袖口にゴムを入れる"),
                         ("puff_sleeve", 0.0, "パフスリーブ（袖山と袖口にギャザー）"),
+                        ("puff_amount", PUFF, "パフの切り開き（片側）"),
                     ],
                     "sleeve",
                 ));
@@ -2988,6 +2991,21 @@ fn draft(v: &Value) -> Res {
                     ],
                 );
                 let puff = puff >= 0.5;
+                let mut puff_amount = PUFF;
+                read_into(values, [("puff_amount", &mut puff_amount)]);
+                if puff
+                    && (!puff_amount.is_finite()
+                        || !(PUFF_RANGE.0..=PUFF_RANGE.1).contains(&puff_amount))
+                {
+                    return Err(fail(
+                        "puff_amount",
+                        format!(
+                            "パフの切り開きは {:.1}〜{:.0} cm にしてください",
+                            PUFF_RANGE.0 / 10.0,
+                            PUFF_RANGE.1 / 10.0
+                        ),
+                    ));
+                }
                 if puff && (flare != 0.0 || cuff0 != 0.0) {
                     return Err(fail(
                         "puff_sleeve",
@@ -3007,7 +3025,7 @@ fn draft(v: &Value) -> Res {
                             "袖口にゴムを入れるときの袖口の折り代は 2.5 cm 以上にしてください（三つ折りのゴム通し）",
                         ));
                     }
-                    if o.cuff_width + if puff { 2.0 * PUFF.0 } else { 0.0 } < 240.0 {
+                    if o.cuff_width + if puff { 2.0 * puff_amount } else { 0.0 } < 240.0 {
                         w.push(fail(
                             "cuff_width",
                             "袖口幅が 24 cm より狭いと、ゴムで絞るゆとりがほとんどありません",
@@ -3107,7 +3125,7 @@ fn draft(v: &Value) -> Res {
                         .iter_mut()
                         .find(|p| p.name == "Sleeve")
                         .ok_or_else(|| fail("puff_sleeve", "袖がありません"))?;
-                    puff_sleeve(sl)?;
+                    puff_sleeve(sl, puff_amount)?;
                     fitv["cap_ease_actual"] = json!(spline_len(sl, 7)? - armhole);
                     fitv["puff"] = json!(true);
                 }
