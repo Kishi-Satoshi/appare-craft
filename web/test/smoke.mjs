@@ -140,6 +140,23 @@ await p.check("#folded"); await p.click("#mkrun"); await p.waitForTimeout(300);
   check(r.folded === true && Math.abs(r.usable * 2 - flat.usable) < 1e-6 && /二つ折り/.test(t) && (await p.$$("#mk path[stroke-width='1.6']")).length === 1, "二つ折りの用尺", t.slice(0, 80));
 }
 await p.uncheck("#folded");
+// 仕上がり寸法（V-06）: 既定の号ではヒップ・バスト = 採寸 + ゆとり、全アイテムで NaN なし
+await showPat();
+{
+  const fin = (id) => p.evaluate((id) => { const c = __cad.state; return c.garment === id ? __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})).map((r) => [r.label, r.finished, r.body, r.ease]) : null; }, id);
+  const want = { tight: ["ヒップ", "hip"], pants: ["ヒップ", "hip"], bodice_sleeve: ["バスト", "bust"], tee: ["バスト", "bust"] };
+  let bad = [];
+  for (const id of await p.evaluate(() => [...document.querySelectorAll("#garment option")].map((o) => o.value))) {
+    await p.selectOption("#garment", id); await p.waitForTimeout(200);
+    const r = await fin(id), v = await p.evaluate((id) => __cad.toSend(__cad.state.values[id] || {}), id);
+    if (!r || r.some((x) => !isFinite(x[1]))) bad.push(id + " NaN");
+    if (want[id]) { const [lab, f] = want[id], x = r.find((x) => x[0] === lab); if (!x || Math.abs(x[1] - (v[f] + v[f + "_ease"])) > 5) bad.push(id + " " + JSON.stringify(x)); }
+    if (["tight", "pants", "bodice", "tee", "gather"].includes(id) && r.length && !(await p.$("#finbox"))) bad.push(id + " no box");
+  }
+  check(!bad.length, "仕上がり寸法の表", bad.join(", "));
+  await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
+  check(/仕上がり寸法（目安）/.test(await st(() => __cad.specHtml())) && /\+4\.0 cm/.test(await p.textContent("#finbox")), "仕上がり寸法（メモ・ゆとり）");
+}
 
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
 await p.fill("#f-pocket_width", "14"); await p.press("#f-pocket_width", "Tab"); await p.waitForTimeout(150);
