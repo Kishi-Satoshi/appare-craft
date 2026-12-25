@@ -47,8 +47,10 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "flare",
             "pleat",
             "aline",
+            "bodice",
             "bodice_sleeve",
             "bodice_sleeve_flat",
+            "bodice_sleeve_collar",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -6001,4 +6003,66 @@ fn darts_fit_short_hip_depth() {
         json!({"op": "draft", "garment": "tight", "values": {}}),
     ));
     assert!((w0 - 130.0).abs() < 0.01, "{w0}");
+}
+
+/// 子どもの袖なし身頃とスタンドカラーのブラウス（仮の決め S-15）: 全号で描け、注意が出ない。
+#[test]
+fn kids_bodice_collar_rows() {
+    let m = call_json(json!({"op": "meta"}));
+    for (id, extras) in [
+        (
+            "bodice",
+            vec![
+                json!({}),
+                json!({"bodice_lining": 1}),
+                json!({"facing_combined": 1}),
+                json!({"below_waist": 0.0, "peplum": 100.0}),
+                json!({"below_waist": 0.0, "peplum": 120.0, "bodice_lining": 1}),
+                json!({"below_waist": 0.0, "peplum": 120.0, "facing_combined": 1}),
+            ],
+        ),
+        (
+            "bodice_sleeve_collar",
+            vec![json!({}), json!({"collar_rise": 0.0})],
+        ),
+    ] {
+        let g = m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap()
+            .clone();
+        let kids: Vec<Value> = g["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["table"] == "k")
+            .cloned()
+            .collect();
+        assert_eq!(kids.len(), 6, "{id}");
+        for row in &kids {
+            for extra in &extras {
+                let mut vals = row["values"].clone();
+                for (k, x) in extra.as_object().unwrap() {
+                    vals[k] = x.clone();
+                }
+                let d = call_json(json!({"op": "draft", "garment": id, "values": vals}));
+                assert_eq!(d["ok"], true, "{id} {} {extra}: {d}", row["name"]);
+                let w = d["warnings"].as_array().map(|w| w.len()).unwrap_or(0);
+                assert_eq!(w, 0, "{id} {} {extra}: {}", row["name"], d["warnings"]);
+                if extra.get("peplum").is_some() {
+                    assert!(
+                        d["pieces"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|p| p["name"] == "PeplumFront"),
+                        "{id} {} {extra}",
+                        row["name"]
+                    );
+                }
+            }
+        }
+    }
 }

@@ -610,6 +610,9 @@ const KID_STYLE = {
   "ティアードスカート": [{ seam_pocket: 0 }, "3 段のギャザー・ゴムのウエスト・ひざ上の丈（脇ポケットなし）"],
   "フレアスカート": [{}, "ゆるやかなフレア（150 度）・脇ポケット・ベルト通し・ひざ上の丈"],
   "プリーツスカート": [{}, "車ひだ（半身 6 本）・裏地・脇ポケット・ひざ上の丈"],
+  // 子どもの袖なし身頃・スタンドカラー（仮の決め S-15）: ペプラムは背丈の 0.4 倍（号の腰丈は外す。ペプラムと一緒に使えない）、見返し幅・袖丈・丈は号の値
+  "ペプラムトップス": [{ neck_square: 0, facing_width: null, below_waist: 0, peplum: (r) => Math.round(0.4 * r.back_length) }, "袖なし・丸首・ペプラム・後ろあき（小さい体ではスクエアネックの角が袖ぐりの見返しと重なるので丸首）"],
+  "スタンドカラーシャツ": [{ sleeve_length: null, cuff_width: null, below_waist: null, buttons: null }, "スタンドカラー・前あき（袖丈・丈・ボタンの数は号の値）"],
   // 重なりは 10 cm（巻きの最小。大人の 15 cm は子どもの前ウエストの幅を超える、仮の決め S-14）
   "巻きスカート": [{ wrap_overlap: 100, length: null }, "前を 10 cm 重ねてひもで結ぶ A ライン（丈は号の値）"],
   "ロングスリーブT": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.3 * r.bust)), below_waist: null }, "ニット・長袖・丸首（リブ）"],
@@ -618,7 +621,7 @@ const KID_STYLE = {
   "ボウタイブラウス": [{ sleeve_length: (r, n) => Math.round(3.3 * n), sleeve_elastic: 0, bow_tie: 0, below_waist: null }, "後ろあき・長袖（子どもの号では首のひもになるボウタイと、袖が細いので袖口ゴムは付けません）"],
   "パフ袖ブラウス": [{ sleeve_length: null }, "フラットカラー・前あき・袖口ゴムのパフスリーブ（袖丈は号の値）"],
   "タンクトップ": [{ armhole_drop: null, neck_drop: null, neck_widen: 0 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）"],
-  "ボタンダウンシャツ": [{ chest_pocket: 0, shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・剣ボロとカフス（胸ポケットなし）"],
+  "ボタンダウンシャツ": [{ chest_pocket: 0, shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null, sleeve_placket: 0 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ（胸ポケットなし。袖口はカフスなしの号の値なので剣ボロもなし）"],
 };
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
@@ -2538,5 +2541,5 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, toSend, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
