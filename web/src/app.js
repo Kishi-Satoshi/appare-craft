@@ -1072,13 +1072,13 @@ $("pdf").addEventListener("click", () => {
   const ed = state.geo.parts.some((r) => r.edited);
   const g = G();
   const note = `SAMPLE - provisional formulas, not checked by a pattern maker. ${g.id} size ${$("size").value}${ed ? " (edited)" : ""}`;
-  const r = call({ op: "pdf", parts: partsForOps(), note });
+  const r = call({ op: "pdf", parts: partsForOps(), note, counts: true });
   if (!r.ok) { msg(r.reason, true); return; }
   save(baseName() + ".pdf", fromB64(r.pdf), `PDF（${r.pages} ページ）`);
 });
 $("dxfsave").addEventListener("click", () => {
   if (!state.geo) return;
-  const r = call({ op: "dxf", parts: partsForOps() });
+  const r = call({ op: "dxf", parts: partsForOps(), counts: true });
   if (!r.ok) { msg(r.reason, true); return; }
   save(baseName() + ".dxf", r.dxf, "DXF");
 });
@@ -1093,6 +1093,7 @@ $("svgsave").addEventListener("click", () => {
     for (const p of r.darts.concat(r.grain)) s += `<path d="${D(p)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
     for (const p of r.notch) s += `<path d="${D(p)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
     for (const l of r.labels) s += `<text x="${l.at[0].toFixed(1)}" y="${(-l.at[1]).toFixed(1)}" font-size="16" text-anchor="middle">${esc(l.ja)}</text>`;
+    if (r.labels[0]) s += `<text x="${r.labels[0].at[0].toFixed(1)}" y="${(-r.labels[0].at[1] + 18).toFixed(1)}" font-size="12" text-anchor="middle">${esc(cutText(r.cutn))}</text>`;
   }
   const w = b.x1 - b.x0 + 2 * pad, h = b.y1 - b.y0 + 2 * pad;
   save(baseName() + ".svg", `<svg xmlns="${NS}" width="${w.toFixed(1)}mm" height="${h.toFixed(1)}mm" viewBox="${(b.x0 - pad).toFixed(1)} ${(-b.y1 - pad).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">${s}</svg>`, "SVG");
