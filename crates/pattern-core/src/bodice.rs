@@ -98,8 +98,8 @@ pub fn validate_long(m: &BodiceMeasurements) -> Result<(), (String, String)> {
     if l == 0.0 {
         return Ok(());
     }
-    if !m.hip.is_finite() || !(600.0..=1500.0).contains(&m.hip) {
-        return Err(err("hip", "腰囲は 60〜150 cm にしてください"));
+    if !m.hip.is_finite() || !(500.0..=1500.0).contains(&m.hip) {
+        return Err(err("hip", "腰囲は 50〜150 cm にしてください"));
     }
     if !m.hip_ease.is_finite() || !(0.0..=200.0).contains(&m.hip_ease) {
         return Err(err("hip_ease", "腰囲のゆとりは 0〜20 cm にしてください"));
@@ -316,7 +316,8 @@ pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
 /// 製図はできるが一般的な範囲を外れる値。
 pub fn warnings_bodice(m: &BodiceMeasurements) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let (lo, hi) = (0.7 * BUST_SIZES[0].1, 1.5 * BUST_SIZES[2].1);
+    // 下限は子どもの表（胸囲 52 cm から）も入るように 7 号の 0.6 倍
+    let (lo, hi) = (0.6 * BUST_SIZES[0].1, 1.5 * BUST_SIZES[2].1);
     if m.bust < lo || m.bust > hi {
         out.push(err(
             "bust",
@@ -327,10 +328,10 @@ pub fn warnings_bodice(m: &BodiceMeasurements) -> Vec<(String, String)> {
             ),
         ));
     }
-    if !(300.0..=500.0).contains(&m.back_length) {
+    if !(240.0..=520.0).contains(&m.back_length) {
         out.push(err(
             "back_length",
-            "背丈が一般的な範囲（300〜500 mm）を外れています",
+            "背丈が一般的な範囲（240〜520 mm）を外れています",
         ));
     }
     let ef = m.q() + 5.0 - m.waist_q();
