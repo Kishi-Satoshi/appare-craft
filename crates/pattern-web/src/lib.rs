@@ -1688,6 +1688,14 @@ fn garment_fields(id: &str) -> Vec<Value> {
             )],
             "back",
         ));
+        f.extend(fields_json(
+            &[(
+                "side_slit",
+                0.0,
+                "脇スリットの長さ（両脇の裾から、0 でなし）",
+            )],
+            "back",
+        ));
     }
     if id == "pants" {
         f.extend(fields_json(
@@ -2156,6 +2164,54 @@ fn draft(v: &Value) -> Res {
                     shift_x(l, dx);
                 }
                 ps.extend(ls);
+            }
+            // 脇スリット: 前・後ろスカート（ヨークがあれば下のスカート）の脇に裾から長さの所で合印、裏地は 2.5 cm 短いので L − 15
+            let mut ss = 0.0;
+            read_into(values, [("side_slit", &mut ss)]);
+            if ss != 0.0 {
+                let min = 50.0f64.max(m.hem_allowance + 20.0);
+                let max = hip_y - 100.0;
+                if max < min {
+                    return Err(fail(
+                        "side_slit",
+                        "スカート丈が短いので脇スリットを作れません（0 にしてください）",
+                    ));
+                }
+                if !ss.is_finite() || !(min..=max).contains(&ss) {
+                    return Err(fail(
+                        "side_slit",
+                        format!(
+                            "脇スリットの長さは 0（なし）か {:.1}〜{:.1} cm（裾の折り代 + 2 cm 以上、腰の線の 10 cm 下まで）にしてください",
+                            min / 10.0,
+                            max / 10.0
+                        ),
+                    ));
+                }
+                for (name, l) in [
+                    ("FrontSkirt", ss),
+                    ("BackSkirt", ss),
+                    ("FrontLining", ss - LINING_RAISE + 10.0),
+                    ("BackLining", ss - LINING_RAISE + 10.0),
+                ] {
+                    let Some(p) = ps.iter_mut().find(|p| p.name == name) else {
+                        continue;
+                    };
+                    let line =
+                        side_line(p).ok_or_else(|| fail("side_slit", "脇の線が見つかりません"))?;
+                    let total = *cum_len(&line).last().unwrap_or(&0.0);
+                    // 脇ポケットの口（上から 180 mm まで）と 3 cm 以上離す
+                    // （表で確かめれば、裏地は口が同じ高さでスリット止まりが 1 cm 上なので 2 cm 以上離れる）
+                    if seam_pocket && !name.ends_with("Lining") && total - l < SEAM_POCKET.1 + 30.0
+                    {
+                        return Err(fail(
+                            "side_slit",
+                            "脇スリットが脇ポケットの口に近すぎます。スリットを短くしてください",
+                        ));
+                    }
+                    if !marks_at(p, &line, &[total - l]) {
+                        return Err(fail("side_slit", "脇が短いので脇スリットを付けられません"));
+                    }
+                }
             }
             (ps, warnings(&m))
         }
