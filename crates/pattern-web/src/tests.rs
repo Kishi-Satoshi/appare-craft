@@ -2834,3 +2834,35 @@ fn aline_wrap_yoke() {
     );
     assert_eq!(r2["ok"], true, "{r2}");
 }
+
+#[test]
+fn marker_lining() {
+    let mk = |garment: &str, values: Value, lining: bool, width: f64| {
+        let d = call_json(json!({"op": "draft", "garment": garment, "values": values}));
+        let r = render_of(&d);
+        call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": width, "one_way": false, "lining": lining}),
+        )
+    };
+    let names = |m: &Value| -> Vec<String> {
+        m["placed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let m = mk("tight", json!({"lining": 1}), true, 1100.0);
+    assert_eq!(m["ok"], true, "{m}");
+    let n = names(&m);
+    assert_eq!(n.len(), 4, "{n:?}");
+    assert!(n.iter().all(|x| x.ends_with("Lining")));
+    assert!(m["pdf"].is_null());
+    let shell = mk("tight", json!({"lining": 1}), false, 1100.0);
+    assert!(names(&shell).iter().all(|x| !x.ends_with("Lining")));
+    let e = mk("tight", json!({}), true, 1100.0);
+    assert_eq!(e["ok"], false);
+    let f = mk("flare", json!({"lining": 1, "sweep": 180}), true, 1500.0);
+    assert_eq!(f["ok"], true, "{f}");
+    assert_eq!(names(&f).len(), 2);
+}
