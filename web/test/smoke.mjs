@@ -153,7 +153,7 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
       const g = __cad.state.meta.garments.find((x) => x.id === id);
       if (!g) { out.push(name + ": no garment"); continue; }
       for (const k of Object.keys(values)) if (!g.fields.some((f) => f.name === k)) out.push(`${name}: no field ${k}`);
-      for (const s of g.sizes) {
+      for (const s of g.sizes.filter((r) => r.table === "w")) {
         const d = __cad.call({ op: "draft", garment: id, values: { ...s.values, ...values } });
         if (!d.ok || d.warnings.length) out.push(`${name} ${s.name}: ${d.reason || d.warnings.map((w) => w.reason).join("/")}`);
       }
@@ -214,6 +214,20 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(sp.includes("ラグラン線で縫い合わせる") && sp.includes("後ろの丸みを縫う") && !sp.includes("リブを中表"), "パーカーの縫う順番");
   await p.uncheck("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await p.waitForTimeout(300);
   await p.uncheck("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await p.waitForTimeout(300);
+  // 紳士・子どものサイズ表
+  await p.selectOption("#size", "M"); await p.waitForTimeout(400);
+  check(await p.inputValue("#f-back_length") === "45" && await p.inputValue("#f-bust") === "90", "紳士 M の値", await p.inputValue("#f-back_length"));
+  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  check(await p.inputValue("#f-back_length") === "38" && await p.inputValue("#f-bust") === "83", "婦人 9 号に戻すと背丈も戻る", await p.inputValue("#f-back_length"));
+  await p.selectOption("#size", "120"); await p.waitForTimeout(400);
+  check((await p.textContent("#perr")).trim() === "" && await p.inputValue("#f-sleeve_length") === "14", "子ども 120", await p.textContent("#perr"));
+  await p.click("#grade"); await p.waitForTimeout(1500);
+  const gs = await st(() => __cad.state.grades.map((x) => x.size + (x.error ? "!" : "")).join(","));
+  check(gs === "100,110,120,130,140,150", "子どもの表だけでグレーディング", gs);
+  check((await p.textContent("#glegend")).includes("子ども 150"), "凡例に表の名前", await p.textContent("#glegend"));
+  await p.click("#grade"); await p.waitForTimeout(300);
+  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  check(await p.inputValue("#f-sleeve_length") === "20", "婦人に戻すと袖丈も既定に", await p.inputValue("#f-sleeve_length"));
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
 }
 // 共有コード

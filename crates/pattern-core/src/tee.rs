@@ -358,23 +358,23 @@ fn half_lengths(h: &Half) -> (f64, f64) {
 /// 値を確かめる。
 pub fn validate_tee(m: &TeeMeasurements) -> Result<(), Fail> {
     let ranges: [(&str, f64, f64, f64, &str); 21] = [
-        ("bust", m.bust, 600.0, 1500.0, "バストは 60〜150 cm"),
-        ("hip", m.hip, 600.0, 1600.0, "ヒップは 60〜160 cm"),
+        ("bust", m.bust, 500.0, 1500.0, "バストは 50〜150 cm"),
+        ("hip", m.hip, 500.0, 1600.0, "ヒップは 50〜160 cm"),
         (
             "back_length",
             m.back_length,
-            300.0,
-            500.0,
-            "背丈は 30〜50 cm",
+            220.0,
+            520.0,
+            "背丈は 22〜52 cm",
         ),
         (
             "shoulder_width",
             m.shoulder_width,
-            280.0,
-            500.0,
-            "肩幅は 28〜50 cm",
+            240.0,
+            520.0,
+            "肩幅は 24〜52 cm",
         ),
-        ("neck", m.neck, 280.0, 500.0, "首回りは 28〜50 cm"),
+        ("neck", m.neck, 250.0, 500.0, "首回りは 25〜50 cm"),
         (
             "bust_ease",
             m.bust_ease,
@@ -518,7 +518,9 @@ pub fn warnings_tee(m: &TeeMeasurements) -> Vec<Fail> {
     let (_, nf) = half_lengths(&half(m, true));
     let (_, nb) = half_lengths(&half(m, false));
     let nl = 2.0 * (nf + nb);
-    if nl * 1.3 < 560.0 {
+    // 頭回りの目安: 大人（首回り 37 cm）で 56 cm、子どもは首回りに合わせて小さく（仮の決め）
+    let head = 400.0 + 0.43 * m.neck;
+    if nl * 1.3 < head {
         w.push(fail(
             "neck",
             "衿ぐりが小さめで頭が通りにくいかもしれません（衿ぐりを広げるか下げてください）",

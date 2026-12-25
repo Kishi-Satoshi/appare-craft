@@ -248,8 +248,8 @@ pub fn validate_pants_e(m: &PantsMeasurements, elastic: bool) -> Result<(), (Str
     if m.length > 1500.0 {
         return Err(err("length", "パンツ丈は 1500 mm 以下にしてください"));
     }
-    if !(280.0..=800.0).contains(&m.hem_width) {
-        return Err(err("hem_width", "裾幅は 280〜800 mm にしてください"));
+    if !(200.0..=800.0).contains(&m.hem_width) {
+        return Err(err("hem_width", "裾幅は 200〜800 mm にしてください"));
     }
     if m.seam_allowance > 20.0 {
         return Err(err("seam_allowance", "縫い代は 20 mm 以下にしてください"));
@@ -274,7 +274,8 @@ pub fn warnings_pants_e(m: &PantsMeasurements, elastic: bool) -> Vec<(String, St
     let (_, w11, h11) = SIZES[2];
     let mut out: Vec<(String, String)> = [
         ("waist", m.waist, "ウエスト", 0.7 * w7, 1.5 * w11),
-        ("hip", m.hip, "ヒップ", 0.7 * h7, 1.5 * h11),
+        // 子どもの表（ヒップ 56 cm から）も入るように下限を下げる
+        ("hip", m.hip, "ヒップ", 0.6 * h7, 1.5 * h11),
     ]
     .into_iter()
     .filter(|&(_, v, _, lo, hi)| v < lo || v > hi)
