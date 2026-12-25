@@ -18,7 +18,9 @@ use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
-use pattern_core::pdf::tiled_pdf_with;
+use pattern_core::pdf::{Paper, single_pdf, tiled_pdf_paper};
+/// PDF ののりしろの上限（mm）。
+const PDF_OVERLAP_MAX: f64 = 20.0;
 use pattern_core::pleat::{PleatMeasurements, pleat_skirt, warnings_pleat, zip_length};
 use pattern_core::pocket::{ROUND_R, placement_marks, pocket_piece, round_bottom, validate_pocket};
 use pattern_core::{
@@ -4157,7 +4159,23 @@ fn pdf(v: &Value) -> Res {
         texts.extend(p.labels.iter().cloned());
     }
     let note = v["note"].as_str().unwrap_or("");
-    let (bytes, t) = tiled_pdf_with(&paths, &texts, note);
+    let overlap = v["overlap"].as_f64().unwrap_or(0.0);
+    if !(0.0..=PDF_OVERLAP_MAX).contains(&overlap) {
+        return Err(fail(
+            "overlap",
+            format!("のりしろは 0〜{} cm にしてください", PDF_OVERLAP_MAX / 10.0),
+        ));
+    }
+    let paper = match v["paper"].as_str().unwrap_or("a4") {
+        "a4" => Paper::A4,
+        "a3" => Paper::A3,
+        "single" => {
+            let (bytes, (w, h)) = single_pdf(&paths, &texts, note).map_err(|e| fail("paper", e))?;
+            return Ok(json!({"pdf": b64(&bytes), "pages": 1, "width": w, "height": h}));
+        }
+        p => return Err(fail("paper", format!("知らない紙です: {p}"))),
+    };
+    let (bytes, t) = tiled_pdf_paper(&paths, &texts, note, Paper { overlap, ..paper });
     Ok(json!({"pdf": b64(&bytes), "pages": t.pages}))
 }
 

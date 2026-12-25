@@ -273,3 +273,89 @@ fn dxf_entities_reads_solidcraft_padding() {
     let p = dxf_entities(d).unwrap();
     assert_eq!(p[0].pts, vec![(0.0, 0.0), (3.0, 4.0)]);
 }
+
+#[test]
+fn a3_pages_are_a3_and_fewer() {
+    let r = [rect(-10.0, -40.0, 262.5, 660.0)];
+    let (pdf, t) = tiled_pdf_paper(&r, &[], "", Paper::A3);
+    let s = text(&pdf);
+    assert!(
+        s.contains("/MediaBox [0 0 841.89 1190.55]"),
+        "{}",
+        &s[..400]
+    );
+    // 範囲 277 × 400 mm: 262.5 → 1 列、660 → 2 行
+    assert_eq!((t.cols, t.rows), (1, 2));
+    assert!(streams(&pdf)[1].contains(&format!("{PT_100} {PT_100} re")));
+}
+
+#[test]
+fn overlap_shares_a_strip_and_draws_glue_lines() {
+    // 幅 380 mm: のりしろなしの A4（範囲 190）なら 2 列、のりしろ 10 mm（間隔 180）なら 3 列
+    let r = [rect(0.0, 0.0, 380.0, 100.0)];
+    let (_, t0) = tiled_pdf_paper(&r, &[], "", Paper::A4);
+    assert_eq!(t0.cols, 2);
+    let p = Paper {
+        overlap: 10.0,
+        ..Paper::A4
+    };
+    let (pdf, t) = tiled_pdf_paper(&r, &[], "", p);
+    assert_eq!((t.cols, t.rows), (3, 1));
+    let s = streams(&pdf);
+    // 1-1 には右隣への破線（x = (10 + 180) mm）と glue 2-1、最後の列には無い
+    let x = format!("{:.2}", 190.0 * PT);
+    assert!(
+        s[1].contains("[3 2] 0 d") && s[1].contains(&format!("{x} 28.35 m")),
+        "{}",
+        s[1]
+    );
+    assert!(s[1].contains("(glue 2-1) Tj"));
+    assert!(!s[3].contains("glue"));
+    assert!(s[0].contains("Overlap 10 mm"));
+    // 100 mm の線は 283.46 pt のまま
+    let (pdf, _) = tiled_pdf_paper(&[vec![(20.0, 150.0), (120.0, 150.0)]], &[], "", p);
+    assert!(streams(&pdf)[1].contains("28.35 28.35 m 311.81 28.35 l S"));
+}
+
+#[test]
+fn overlap_strip_alone_does_not_make_a_page() {
+    // 2 列目（間隔 180〜360）には線がなく、3 列目の線（365〜）が 2 列目のページの端の帯にだけ掛かる: 2 列目は印刷しない
+    let p = Paper {
+        overlap: 10.0,
+        ..Paper::A4
+    };
+    let r = [rect(0.0, 0.0, 185.0, 100.0), rect(0.0, 0.0, 380.0, 1.0)];
+    let (_, t) = tiled_pdf_paper(&r[..1], &[], "", p);
+    assert_eq!(t.cols, 1);
+    let l = [
+        vec![(0.0, 0.0), (0.0, 100.0)],
+        vec![(365.0, 50.0), (400.0, 50.0)],
+    ];
+    let (_, t) = tiled_pdf_paper(&l, &[], "", p);
+    assert_eq!(t.cols, 3);
+    assert_eq!(t.pages, 1 + 2, "{t:?}");
+}
+
+#[test]
+fn single_page_fits_the_pattern() {
+    let r = [rect(-10.0, -40.0, 600.0, 900.0)];
+    let (pdf, (w, h)) = single_pdf(&r, &[], "note").unwrap();
+    assert_eq!((w, h), (620.0, 920.0));
+    let s = text(&pdf);
+    assert_eq!(s.matches("/Type /Page ").count(), 1);
+    assert!(s.contains(&format!(
+        "/MediaBox [0 0 {:.2} {:.2}]",
+        620.0 * PT,
+        920.0 * PT
+    )));
+    let page = &streams(&pdf)[0];
+    assert!(
+        page.contains(&format!("{PT_100} {PT_100} re"))
+            && page.contains("(1-1) Tj")
+            && page.contains("(note) Tj")
+    );
+    // 小さい型紙でも A4 より小さくしない
+    let (_, (w, h)) = single_pdf(&[rect(0.0, 0.0, 50.0, 50.0)], &[], "").unwrap();
+    assert_eq!((w, h), (210.0, 297.0));
+    assert!(single_pdf(&[rect(0.0, 0.0, 6000.0, 10.0)], &[], "").is_err());
+}
