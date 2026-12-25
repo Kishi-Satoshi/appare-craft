@@ -136,6 +136,16 @@ await p.fill("#f-neck_wide", "0"); await p.press("#f-neck_wide", "Tab"); await p
 await p.fill("#f-neck_v_back", "10"); await p.press("#f-neck_v_back", "Tab"); await p.waitForTimeout(400);
 { const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackFacing")), "後ろ V ネック", e); }
 await p.fill("#f-neck_v_back", "0"); await p.press("#f-neck_v_back", "Tab"); await p.waitForTimeout(300);
+// 丈を伸ばす（腰丈）
+{
+  const low = () => st(() => Math.min(...__cad.state.geo.parts.find((q) => q.name === "FrontBodice").stitch.map((q) => q[1])));
+  const y0 = await low();
+  check((await p.$("#f-hip")) !== null && (await p.$("#f-top_hem")) !== null, "腰囲と裾の折り代の欄がある");
+  await p.fill("#f-below_waist", "20"); await p.press("#f-below_waist", "Tab"); await p.waitForTimeout(400);
+  const e = (await p.textContent("#perr")).trim(), y1 = await low();
+  check(!e.includes("にしてください") && y1 < y0 - 190 && (await p.evaluate(() => __cad.specHtml())).includes("三つ折り"), "丈を伸ばす", `${e} ${y0} ${y1}`);
+  await p.fill("#f-below_waist", "0"); await p.press("#f-below_waist", "Tab"); await p.waitForTimeout(300);
+}
 const sideY = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts.at(-1)[1]);
 const sy0 = await sideY();
 await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await p.waitForTimeout(200);

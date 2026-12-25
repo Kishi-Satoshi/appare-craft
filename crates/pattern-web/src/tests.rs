@@ -3677,11 +3677,15 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("neck_v", 60.0),
         ("neck_wide", 30.0),
         ("neck_v_back", 100.0),
+        ("below_waist", 250.0),
     ]
     .into_iter()
     .collect();
     // 親の欄がないと使えない欄は、親も一緒にオンにする。
-    let needs: [(&str, &str, f64); 4] = [
+    let needs: [(&str, &str, f64); 7] = [
+        ("hip", "below_waist", 250.0),
+        ("hip_ease", "below_waist", 250.0),
+        ("top_hem", "below_waist", 250.0),
         ("puff_amount", "puff_sleeve", 1.0),
         ("chest_flap", "chest_pocket", 1.0),
         ("pocket_flap", "back_pocket", 1.0),
@@ -4270,5 +4274,64 @@ fn neck_v_back() {
     assert_eq!(
         neck(&c, "BackBodice"),
         neck(&d("bodice_sleeve_collar", json!({})), "BackBodice")
+    );
+}
+
+#[test]
+fn below_waist_lengthens_tops() {
+    let d = |id: &str, v: Value| call_json(json!({"op": "draft", "garment": id, "values": v}));
+    for id in ["bodice", "bodice_sleeve", "bodice_sleeve_shirt"] {
+        let a = d(id, json!({}));
+        let b = d(id, json!({"below_waist": 200.0}));
+        assert_eq!(a["ok"], true, "{id} {a}");
+        assert_eq!(b["ok"], true, "{id} {b}");
+        assert_ne!(a.to_string(), b.to_string());
+    }
+    // シャツ（前あき）＋丈: 前見返しも裾まで
+    let s = d(
+        "bodice_sleeve_shirt",
+        json!({"below_waist": 250.0, "buttons": 7}),
+    );
+    assert_eq!(s["ok"], true, "{s}");
+    let r = render_of(&s);
+    // 高さ（首の横の点から裾まで）が身頃と見返しで同じ
+    let height = |name: &str| {
+        let ys: Vec<f64> = r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["name"] == name)
+            .flat_map(|p| p["stitch"].as_array().unwrap().iter())
+            .map(|q| q[1].as_f64().unwrap())
+            .collect();
+        ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    let (body, facing) = (height("FrontBodice"), height("FrontFacingLong"));
+    assert!(
+        body > 600.0 && (body - facing).abs() < 1.0,
+        "{body} {facing}"
+    );
+    // ワンピースは丈の欄を読まない
+    assert_eq!(
+        d("dress", json!({"below_waist": 200.0})).to_string(),
+        d("dress", json!({})).to_string()
+    );
+    // 範囲外と、ボタンの間隔の警告
+    assert_eq!(
+        d("bodice", json!({"below_waist": 20.0}))["field"],
+        "below_waist"
+    );
+    let w = d(
+        "bodice_sleeve_shirt",
+        json!({"below_waist": 400.0, "buttons": 3}),
+    );
+    assert_eq!(w["ok"], true);
+    assert!(
+        w["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["field"] == "buttons"),
+        "{w}"
     );
 }

@@ -28,7 +28,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cm1 = (mm) => (mm / 10).toFixed(1);
 const NS = "http://www.w3.org/2000/svg";
-const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なしのとき）", opening: "前あき", facing: "見返し", pocket: "ポケット", yoke: "ヨーク", waist: "ウエスト", back: "後ろ中心", skirt: "スカート" };
+const GROUP_JA = { body: "採寸・ゆとり・縫い代", style: "スタイル", sleeve: "袖", collar: "衿", armhole: "袖ぐり（袖なしのとき）", opening: "前あき", facing: "見返し", pocket: "ポケット", yoke: "ヨーク", length: "丈（ウエストより下）", waist: "ウエスト", back: "後ろ中心", skirt: "スカート" };
 const LAYERS = [
   ["stitch", "仕上がり線", "var(--stitch)", true], ["cut", "裁断線（縫い代）", "var(--cut)", true],
   ["dart", "ダーツ", "var(--blue)", true], ["grain", "地の目線", "var(--blue)", true],
@@ -134,6 +134,7 @@ function edited(piece) {
 
 // ---- ほかの欄の値で使われなくなる欄: [元の欄, 条件, 使わない欄, 理由] ----
 const UNUSED = [
+  ["below_waist", (v) => v === 0, ["hip", "hip_ease", "top_hem"], "ウエスト丈なので腰囲と裾の折り代は使いません"],
   ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve", "puff_amount"], "袖なしなので袖は作りません"],
   ["dress_sleeveless", (v) => v < 0.5, ["facing_combined"], "袖つきなので袖ぐりの見返しはありません（一枚見返しは袖なしのときだけ）"],
   ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
@@ -431,11 +432,12 @@ function draw() {
 }
 
 // フレア袖・前あきの切り替え（0 ⇔ 0 以外）で線の点の数が変わるので、そのパーツの点の編集・足し消し・合印を捨てる
-function shapeToggled(field, pieces, what) {
+// cut（mm）を渡すと、その値をまたいだときも（脇線の点の数が変わる）同じように捨てる
+function shapeToggled(field, pieces, what, cut) {
   const prev = +((state.values[state.garment] || {})[field] || 0);
   const el = $("f-" + field);
   const now = el.type === "checkbox" ? (el.checked ? 1 : 0) : (parseFloat(el.value) || 0) * 10;
-  if ((prev === 0) === (now === 0)) return;
+  if ((prev === 0) === (now === 0) && (cut == null || (prev > cut) === (now > cut))) return;
   const g = state.garment, hit = (name) => pieces.includes(name);
   const ek = Object.keys(state.edits).filter((k) => k.startsWith(g + "|") && hit(k.split("|")[1]));
   const ops = (state.pops[g] || []).filter((o) => hit(o.piece));
@@ -1250,6 +1252,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "dress_sleeveless") shapeToggled("dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃");
   if (e.target.dataset.f === "puff_sleeve") shapeToggled("puff_sleeve", ["Sleeve"], "袖");
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
+  if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontBodiceLining", "BackBodiceLining"], "身頃の裾", 200);
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
   redraft();
 });
@@ -1409,7 +1412,7 @@ function sewSteps(parts, garment, vals) {
       st.push("後ろ中心を縫い、ファスナーを付ける（あき止まりから下を縫う）。見返しの端をファスナーの所で始末する。");
       st.push("スカートの裾を始末する" + (lining ? "（裏地の裾も別に）" : "") + "。");
       if (has("Sash")) st.push("共布ベルトの 2 枚を後ろ中心で縫い合わせ、中表に二つ折りして返し口を残して縫い、表に返して口をまつる。脇の縫い目に糸ループを作って通す。");
-    } else st.push("裾を始末する。");
+    } else st.push(v("below_waist") ? "裾を折り代の線で三つ折りにして縫う" + (has("FrontFacingLong") ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : "裾を始末する。");
     if (has("FrontFacingLong")) st.push("前あきにボタンホールを作り、ボタンを付ける。");
     else if (on("back_opening")) st.push("後ろ中心をあき止まりから下を縫う。あきは見返しのある所は見返しと一緒に、その下は縫い代を折ってステッチで始末し、衿ぐりの上にループとボタンを付ける。");
     else if (garment !== "dress") st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");

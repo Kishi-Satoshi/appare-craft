@@ -385,3 +385,113 @@ fn front_opening_adds_extension_and_buttons() {
         "buttons"
     );
 }
+
+#[test]
+fn long_bodice_extends_below_the_waist() {
+    let p = |piece: &Piece, i: usize| -> Vec<(f64, f64)> {
+        pts(stitch(piece)[i]).iter().map(xy).collect()
+    };
+    for l in [100.0, 200.0, 300.0] {
+        for ext in [0.0, 20.0] {
+            let m = BodiceMeasurements {
+                below_waist: l,
+                ..BodiceMeasurements::default()
+            };
+            let o = bodice_block_opening(&m, 0.0, 0.0, ext, 5, 0.0).unwrap();
+            let (f, b) = (&o[0], &o[1]);
+            let d = hip_out(&m);
+            // 脇線の長さは前後で同じ、点の数は腰の高さより下なら 4
+            let (sf, sb) = (p(f, 4), p(b, 4));
+            let n = if l > HIP_DEPTH { 4 } else { 3 };
+            assert_eq!((sf.len(), sb.len()), (n, n));
+            let length = |v: &[(f64, f64)]| v.windows(2).map(|w| len(w[0], w[1])).sum::<f64>();
+            // ウエストより下（足した分）は前後で同じ長さ
+            assert!(near(length(&sf[1..]), length(&sb[1..]), 1e-6));
+            // 裾の高さ: 脇で −L、前中心で −drop − L、後ろ中心で −L
+            assert!(near(sf.last().unwrap().1, -l, 1e-9));
+            let hf = p(f, 5);
+            assert!(near(hf[1].1, -m.bust / 40.0 - l, 1e-9));
+            assert!(near(p(b, 5)[1].1, -l, 1e-9));
+            // 裾の幅の和（脇の x − 中心の x）
+            let dx = b
+                .paths
+                .iter()
+                .find(|q| q.role == Role::Stitch)
+                .map(|q| pts(q)[0].x.value)
+                .unwrap();
+            let widths = hf[0].0 + (p(b, 5)[0].0 - dx);
+            let sx_sum =
+                (4.0 * (m.bust + m.bust_ease) / 4.0 + 2.0 * (m.waist + m.waist_ease) / 4.0) / 3.0;
+            assert!(near(
+                widths,
+                sx_sum + 2.0 * d * l.min(HIP_DEPTH) / HIP_DEPTH,
+                1e-6
+            ));
+            // フィッシュアイダーツは 5 点で閉じ、身頃の内側
+            for piece in [f, b] {
+                let dart: Vec<_> = pts(one(piece, Role::Dart)).iter().map(xy).collect();
+                assert_eq!(dart.len(), 5);
+                assert_eq!(dart[0], dart[4]);
+                let ring = crate::geom::contour(piece, Role::Stitch, crate::geom::PER);
+                assert!(!crate::geom::self_intersects(&ring));
+                assert!(dart[3].1 > -l);
+            }
+            // 縫い代の線の裾は (裾の折り代 − 縫い代) だけ下
+            let ab: Vec<&Path> = f
+                .paths
+                .iter()
+                .filter(|q| q.role == Role::AllowanceBase)
+                .collect();
+            let a5: Vec<_> = pts(ab[5]).iter().map(xy).collect();
+            assert!(near(
+                a5[1].1,
+                hf[1].1 - (m.top_hem - m.seam_allowance),
+                1e-9
+            ));
+            // 前後が重ならない
+            let maxf = crate::geom::contour(f, Role::AllowanceBase, crate::geom::PER)
+                .iter()
+                .map(|q| q.0)
+                .fold(f64::MIN, f64::max);
+            let minb = crate::geom::contour(b, Role::AllowanceBase, crate::geom::PER)
+                .iter()
+                .map(|q| q.0)
+                .fold(f64::MAX, f64::min);
+            assert!(maxf + 2.0 * m.seam_allowance < minb);
+        }
+    }
+    // 範囲外
+    for (bad, field) in [
+        (
+            BodiceMeasurements {
+                below_waist: 30.0,
+                ..BodiceMeasurements::default()
+            },
+            "below_waist",
+        ),
+        (
+            BodiceMeasurements {
+                below_waist: 100.0,
+                top_hem: 5.0,
+                ..BodiceMeasurements::default()
+            },
+            "top_hem",
+        ),
+        (
+            BodiceMeasurements {
+                below_waist: 200.0,
+                hip: 500.0,
+                hip_ease: 0.0,
+                ..BodiceMeasurements::default()
+            },
+            "hip",
+        ),
+    ] {
+        assert_eq!(
+            bodice_block_opening(&bad, 0.0, 0.0, 0.0, 5, 0.0)
+                .unwrap_err()
+                .0,
+            field
+        );
+    }
+}
