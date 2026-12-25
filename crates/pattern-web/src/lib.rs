@@ -638,6 +638,66 @@ fn even_belt_loops(
     Ok(())
 }
 
+/// 後ろあき（キーホール）の長さ（mm、衿ぐりの後ろ中心から）。
+const BACK_OPENING: f64 = 120.0;
+
+/// 後ろあき: 後ろ身頃（と裏地）の後ろ中心（出来上がり線の 1 本目、ウエスト → 衿ぐり）に、衿ぐりから 120 mm 下のあき止まりの合印と、
+/// 衿ぐりから 10 mm 下のループ付け位置の短い横線を最後に足す（裏地は表と同じ線の番号のまま）。前あきとはエラー。
+fn add_back_opening(
+    id: &str,
+    values: &Value,
+    pieces: &mut [Piece],
+) -> Result<(), (String, String)> {
+    let mut on = 0.0;
+    read_into(values, [("back_opening", &mut on)]);
+    if on < 0.5 {
+        return Ok(());
+    }
+    let mut ext = ext_default(id);
+    read_into(values, [("front_extension", &mut ext)]);
+    if ext != 0.0 {
+        return Err(fail(
+            "back_opening",
+            "後ろあきと前あきは同時に使えません（どちらかにしてください）",
+        ));
+    }
+    for p in pieces
+        .iter_mut()
+        .filter(|p| p.name == "BackBodice" || p.name == "BackBodiceLining")
+    {
+        let cb = p
+            .paths
+            .iter()
+            .find(|q| q.role == Role::Stitch)
+            .map(geom::control_points)
+            .ok_or_else(|| fail("back_opening", "後ろ中心の線が見つかりません"))?;
+        let (x, top) = cb
+            .iter()
+            .fold((cb[0].0, f64::MIN), |(x, t), q| (x, t.max(q.1)));
+        let mk = |a: (f64, f64), b: (f64, f64)| Path {
+            role: Role::Notch,
+            curve: Curve::Polyline {
+                pts: vec![
+                    Pt {
+                        x: Expr::mm(a.0),
+                        y: Expr::mm(a.1),
+                    },
+                    Pt {
+                        x: Expr::mm(b.0),
+                        y: Expr::mm(b.1),
+                    },
+                ],
+                closed: false,
+            },
+        };
+        let y = top - BACK_OPENING;
+        p.paths.push(mk((x + 0.1, y), (x + 5.1, y)));
+        p.paths
+            .push(mk((x + 3.0, top - 10.0), (x + 13.0, top - 10.0)));
+    }
+    Ok(())
+}
+
 /// 袖なし身頃の総裏: 前・後ろ身頃をそのまま写して名前とラベルだけ変え、裁ち線の上端を `top_to` に下げて並べる。
 /// 画面の編集は表の名前で裏地にも当てるので、線の順番は表と同じに保つ。
 fn bodice_linings(
@@ -1639,7 +1699,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
-                | "pocket_round" | "sash" => "flag",
+                | "pocket_round" | "sash" | "back_opening" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1860,6 +1920,16 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         ("facing_combined", 0.0, "衿ぐりと袖ぐりの見返しを一枚にする"),
                         ("bodice_lining", 0.0, "身頃に裏地を付ける（見返しの代わり）"),
                     ],
+                    "facing",
+                ));
+            }
+            if id == "bodice" || id == "bodice_sleeve" {
+                f.extend(fields_json(
+                    &[(
+                        "back_opening",
+                        0.0,
+                        "後ろあき（衿ぐりから 12 cm、ボタンとループ）",
+                    )],
                     "facing",
                 ));
             }
@@ -3195,6 +3265,9 @@ fn draft(v: &Value) -> Res {
         }
         if BODICE_ITEMS.contains(&id) {
             add_chest_pocket(values, seam, &mut pieces, &mut warns)?;
+        }
+        if id == "bodice" || id == "bodice_sleeve" {
+            add_back_opening(id, values, &mut pieces)?;
         }
         if id == "pants" {
             add_back_pocket(values, seam, &mut pieces, &mut warns)?;
