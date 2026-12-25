@@ -591,7 +591,7 @@ const STYLE_PRESETS = [
   ["プリーツスカート", "pleat", { pleats: 8, pleat_depth: 25, lining: 1, seam_pocket: 1, length: 650 }, "車ひだ（半身 8 本）・裏地・脇ポケット・丈 65 cm"],
   ["Tシャツ", "tee", {}, "ニット・半袖・丸首（リブ）・腰が隠れる丈"],
   ["ロングスリーブT", "tee", { sleeve_length: 600, cuff_width: 200, below_waist: 250 }, "ニット・長袖・丸首（リブ）"],
-  ["パーカー", "tee", { raglan: 1, hood: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・ゆったり"],
+  ["パーカー", "tee", { raglan: 1, hood: 1, kangaroo: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・前のポケット・ゆったり"],
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
@@ -611,7 +611,7 @@ const KID_STYLE = {
   "フレアスカート": [{}, "ゆるやかなフレア（150 度）・脇ポケット・ベルト通し・ひざ上の丈"],
   "プリーツスカート": [{}, "車ひだ（半身 6 本）・裏地・脇ポケット・ひざ上の丈"],
   "ロングスリーブT": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.3 * r.bust)), below_waist: null }, "ニット・長袖・丸首（リブ）"],
-  "パーカー": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.32 * r.bust)), below_waist: null, bust_ease: null }, "ニット・ラグラン袖・フードつき"],
+  "パーカー": [{ sleeve_length: (r, n) => Math.round(3.3 * n), cuff_width: (r) => Math.max(160, Math.round(0.32 * r.bust)), below_waist: null, bust_ease: null }, "ニット・ラグラン袖・フードつき・前のポケット"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
   "ボウタイブラウス": [{ sleeve_length: (r, n) => Math.round(3.3 * n), sleeve_elastic: 0, bow_tie: 0, below_waist: null }, "後ろあき・長袖（子どもの号では首のひもになるボウタイと、袖が細いので袖口ゴムは付けません）"],
   "パフ袖ブラウス": [{ sleeve_length: null }, "フラットカラー・前あき・袖口ゴムのパフスリーブ（袖丈は号の値）"],
