@@ -137,6 +137,8 @@ const UNUSED = [
   ["bodice_lining", (v) => v >= 0.5, ["facing_width", "facing_combined"], "身頃に裏地を付けたので見返しは作りません"],
   ["facing_width", (v) => v === 0, ["facing_combined"], "見返し幅が 0 なので見返しを作りません"],
   ["turn_up", (v) => v !== 0, ["hem_allowance"], "ダブル裾の幅から折り代を決めます"],
+  ["turn_up", (v) => v !== 0, ["hem_elastic"], "ダブル裾には裾ゴムを使いません"],
+  ["hem_slit", (v) => v !== 0, ["hem_elastic"], "裾スリットがあるので裾ゴムは使いません"],
   ["pocket_width", (v) => v === 0, ["pocket_depth"], "ポケット幅が 0 なのでポケットを作りません"],
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
@@ -1359,7 +1361,7 @@ function sewSteps(parts, garment, vals) {
     if (has("BeltLoop")) st.push("ベルト通しを作り、ベルトに挟んで付ける。");
     st.push(on("elastic_waist") ? "ベルト（ゴム通し）を付け、ゴムを通す。" : "ベルトを付ける。");
     if (v("hem_slit")) st.push("スリットの縫い代を割って二つ折りにし、まつる。");
-    st.push(v("turn_up") ? "裾を始末し、折り線でダブルに折り上げる。" : "裾を始末する。");
+    st.push(v("turn_up") ? "裾を始末し、折り線でダブルに折り上げる。" : on("hem_elastic") && !v("hem_slit") ? "裾を三つ折りにしてゴム通しを縫い（股下に 2 cm の通し口を残す）、ゴムを通す。ゴムの長さは足首まわり + 2 cm が目安。" : "裾を始末する。");
   } else {
     // 身頃・ワンピース
     if (bodLin) {
