@@ -61,7 +61,7 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "PocketBag" | "SeamPocketBag" => (4, true),
         "PocketFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
-        | "Cuff" | "Tie" | "ChestFlap" => (2, false),
+        | "Cuff" | "Tie" | "ChestFlap" | "Sash" => (2, false),
         _ => (1, false),
     }
 }
