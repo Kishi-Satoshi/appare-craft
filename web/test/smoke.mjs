@@ -262,6 +262,17 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   await p.fill("#rpa", "0"); await p.fill("#rpc", "0"); await p.click("[data-tab=pat]");
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
 }
+// T シャツの柄合わせ（ボーダー）
+{
+  await p.selectOption("#garment", "tee"); await p.waitForTimeout(500);
+  await p.click("[data-tab=mark]"); await p.fill("#rpa", "5"); await p.fill("#rpc", "0"); await p.click("#mkrun"); await p.waitForTimeout(800);
+  const r = await st(() => __cad.state.marker);
+  const on = (v) => Math.abs(Math.round(v / 50) * 50 - v) < 1e-6;
+  const sl = (r.placed || []).filter((q) => q.name === "TeeSleeve");
+  check(sl.length === 2 && (r.placed || []).every((q) => q.anchor && on(q.anchor[0])), "T シャツの袖と身頃がボーダーの格子に乗る", JSON.stringify((r.placed || []).map((q) => q.anchor)));
+  await p.fill("#rpa", "0"); await p.click("[data-tab=pat]");
+  await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
+}
 // 仕上がりのイメージ
 {
   const r = await st(() => {

@@ -4770,3 +4770,68 @@ fn sleeves_match_the_body_stripes() {
         assert!(d["fit"].get("match").is_none(), "{id}");
     }
 }
+
+#[test]
+fn tee_stripes_match() {
+    let meta = call_json(json!({"op": "meta"}));
+    let kids: Vec<Value> = meta["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "tee")
+        .unwrap()["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["table"] == "k")
+        .map(|r| r["values"].clone())
+        .collect();
+    let mut cases = vec![
+        json!({}),
+        json!({"raglan": 1}),
+        json!({"raglan": 1, "hood": 1}),
+        json!({"below_waist": 160.0}),
+        json!({"below_waist": 160.0, "raglan": 1}),
+    ];
+    cases.extend(kids);
+    for v in cases {
+        let d = call_json(json!({"op": "draft", "garment": "tee", "values": v}));
+        assert!(d.get("field").is_none(), "{v} {d}");
+        let m = &d["fit"]["match"];
+        let piece = |n: &str| {
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap()
+                .clone()
+        };
+        let grain = |n: &str| {
+            piece(n)["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|q| q["role"] == "Grain")
+                .unwrap()["pts"]
+                .clone()
+        };
+        for n in ["FrontTee", "BackTee", "TeeSleeve"] {
+            assert!(
+                (m[n][0].as_f64().unwrap() - grain(n)[0][0].as_f64().unwrap()).abs() < 1e-6,
+                "{n} {v}"
+            );
+        }
+        assert_eq!(m["FrontTee"][1].as_f64(), Some(0.0));
+        // 袖下 − 脇の上
+        let armpit = grain("FrontTee")[1][1].as_f64().unwrap();
+        let under = piece("TeeSleeve")["paths"][0]["pts"][1][1]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (m["TeeSleeve"][1].as_f64().unwrap() - (under - armpit)).abs() < 1e-6,
+            "{v}"
+        );
+        assert!(m.get("Hood").is_none() && m.get("NeckRib").is_none());
+    }
+}
