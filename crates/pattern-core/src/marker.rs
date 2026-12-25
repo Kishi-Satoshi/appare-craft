@@ -69,6 +69,48 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
     }
 }
 
+/// 輪で裁つときの枚数: 半身の枚数の半分、同じ向き（後ろ身頃 1 枚、ヨーク 2 枚）。
+pub fn fold_counts(sketch: &str) -> (u32, bool) {
+    let (n, _) = cut_counts(sketch);
+    ((n / 2).max(1), false)
+}
+
+/// 輪のパーツの裁ち線（輪の辺は縫い代 0 で x = `fx` の上）を、輪で裏返して全身の外形にする。
+/// 輪の辺の上の点は両端だけ残し、裏返した側をつなぐ。輪の辺が x = fx の上にないときはエラー。
+pub fn unfold(cut: &[P], fx: f64) -> Result<Vec<P>, String> {
+    const BAD: &str = "輪の辺が縦の直線ではありません（後ろ中心の点の編集を取り消してください）";
+    let n = cut.len();
+    if n < 3 || cut.iter().any(|q| q.0 < fx - 1e-3) {
+        return Err(BAD.into());
+    }
+    let on: Vec<bool> = cut.iter().map(|q| (q.0 - fx).abs() < 1e-3).collect();
+    if on.iter().filter(|&&b| b).count() < 2 {
+        return Err(BAD.into());
+    }
+    // 輪の上の連続した区間の最初（直前が輪の外）から回す
+    let Some(start) = (0..n).find(|&i| on[i] && !on[(i + n - 1) % n]) else {
+        return Err(BAD.into());
+    };
+    let rot: Vec<P> = (0..n).map(|k| cut[(start + k) % n]).collect();
+    let ron: Vec<bool> = (0..n).map(|k| on[(start + k) % n]).collect();
+    let mut end = 0;
+    while end + 1 < n && ron[end + 1] {
+        end += 1;
+    }
+    if end + 1 >= n || ron[end + 1..].iter().any(|&b| b) {
+        return Err(BAD.into());
+    }
+    // rot[0] → … → rot[end] が輪の上、rot[end+1..] が片側。輪の両端を fx にそろえる
+    let (a, z) = ((fx, rot[0].1), (fx, rot[end].1));
+    let side: Vec<P> = rot[end + 1..].to_vec();
+    let mut out = vec![z];
+    out.extend(side.iter().copied());
+    out.push(a);
+    out.extend(side.iter().rev().map(|&(x, y)| (2.0 * fx - x, y)));
+    out.dedup_by(|p, q| (p.0 - q.0).hypot(p.1 - q.1) < 1e-9);
+    Ok(out)
+}
+
 /// 接着芯を貼るパーツと芯の枚数（2 枚目を反転するか）。芯を貼らないパーツは None（仮の決め）。
 /// 見返しは表と同じ枚数、衿は表衿だけ、カフスは二つ折りの 1 枚に全体、フラップは表側だけ。
 pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {

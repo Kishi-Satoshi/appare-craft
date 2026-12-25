@@ -287,3 +287,30 @@ fn marker_pdf_draws_the_repeat_grid() {
         "{y}"
     );
 }
+
+#[test]
+fn unfold_mirrors_a_half_on_the_fold() {
+    // 左の辺 x = 10 が輪の半身（右へ 50、高さ 100、余分な点つき）
+    let half = vec![
+        (10.0, 0.0),
+        (60.0, 0.0),
+        (60.0, 100.0),
+        (10.0, 100.0),
+        (10.0, 50.0),
+    ];
+    let full = unfold(&half, 10.0).unwrap();
+    let xs: Vec<f64> = full.iter().map(|p| p.0).collect();
+    assert!((xs.iter().cloned().fold(f64::MIN, f64::max) - 60.0).abs() < 1e-9);
+    assert!((xs.iter().cloned().fold(f64::MAX, f64::min) + 40.0).abs() < 1e-9);
+    assert!((area(&full).abs() - 2.0 * area(&half).abs()).abs() < 1e-6);
+    // 輪の辺が斜め・外に出ているとエラー
+    assert!(
+        unfold(
+            &[(10.0, 0.0), (60.0, 0.0), (60.0, 100.0), (5.0, 100.0)],
+            10.0
+        )
+        .is_err()
+    );
+    assert_eq!(fold_counts("BackBodice"), (1, false));
+    assert_eq!(fold_counts("ShirtYoke"), (2, false));
+}

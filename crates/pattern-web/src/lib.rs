@@ -1853,7 +1853,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
-                | "sleeve_placket" => "flag",
+                | "sleeve_placket" | "back_fold" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -2086,6 +2086,14 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             "後ろのひだ分（片側、ヨークの下の後ろ中心、0 でなし）",
                         ),
                     ],
+                    "style",
+                ));
+                f.extend(fields_json(
+                    &[(
+                        "back_fold",
+                        0.0,
+                        "後ろ身頃とヨークを輪で裁つ（後ろ中心を縫わない）",
+                    )],
                     "style",
                 ));
                 f.extend(fields_json(
@@ -2334,6 +2342,8 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("dartless", 1.0);
             put("shirt_yoke", if kid { 50.0 } else { 70.0 });
             put("sleeve_placket", if kid { 0.0 } else { 1.0 });
+            // 紳士は後ろを輪で裁ち、ひだは表に縫い目の出ないボックスプリーツ
+            put("back_fold", if kid { 0.0 } else { 1.0 });
             // 紳士は後ろ中心にひだ（左右で 4 cm）
             if !kid {
                 put("back_pleat", 20.0);
@@ -4019,8 +4029,27 @@ fn draft(v: &Value) -> Res {
                 if pep != 0.0 {
                     return Err(fail("back_pleat", "後ろのひだはペプラムと同時に使えません"));
                 }
+                let mut fold = 0.0;
+                read_into(values, [("back_fold", &mut fold)]);
                 if let Some(p) = pieces.iter_mut().find(|p| p.name == "BackBodice") {
-                    pattern_core::shirtyoke::add_back_pleat(p, pleat)?;
+                    pattern_core::shirtyoke::add_back_pleat_fold(p, pleat, fold >= 0.5)?;
+                }
+            }
+            // 後ろを輪で裁つ（ヨークがあるときだけ）: 下の後ろ身頃とヨークのラベルに印
+            let mut fold = 0.0;
+            read_into(values, [("back_fold", &mut fold)]);
+            if fold >= 0.5 {
+                if depth == 0.0 {
+                    return Err(fail(
+                        "back_fold",
+                        "後ろを輪で裁つのは後ろヨークがあるときだけです",
+                    ));
+                }
+                for p in pieces
+                    .iter_mut()
+                    .filter(|p| p.name == "BackBodice" || p.name == "ShirtYoke")
+                {
+                    pattern_core::shirtyoke::mark_fold(p);
                 }
             }
         }
@@ -4392,8 +4421,23 @@ fn render(v: &Value) -> Res {
     for pv in v["pieces"].as_array().into_iter().flatten() {
         let p = piece_of(pv)?;
         let stitch = geom::contour(&p, Role::Stitch, geom::PER);
-        let specs = seam_specs(v, &p.name)?;
+        let mut specs = seam_specs(v, &p.name)?;
+        // 輪のパーツ: 仕上がり線 0（後ろ中心）の辺は縫い代 0（辺ごとの指定より優先）
+        let fold = is_fold(p.labels.iter().map(|l| l.text_en.as_str()));
+        if fold {
+            let n0 = p
+                .paths
+                .iter()
+                .find(|q| q.role == Role::Stitch)
+                .map_or(0, |q| geom::control_points(q).len().saturating_sub(1));
+            specs.retain(|s| s.0 != 0);
+            specs.extend((0..n0.max(1)).map(|si| (0, si, 0.0)));
+        }
         let (cut, allow) = cut_line(&p, seam, &specs);
+        let fold_x = stitch.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
+        if fold {
+            marker::unfold(&cut, fold_x).map_err(|e| fail("", format!("{}: {e}", p.name)))?;
+        }
         let open = |r: Role| -> Vec<Value> {
             p.paths
                 .iter()
@@ -4402,7 +4446,11 @@ fn render(v: &Value) -> Res {
                 .collect()
         };
         let area = geom::signed_area(&stitch).abs();
-        let cutn = marker::cut_counts(&p.name);
+        let cutn = if fold {
+            marker::fold_counts(&p.name)
+        } else {
+            marker::cut_counts(&p.name)
+        };
         let fusn = fusible_of(&p.name, p.labels.iter().map(|l| l.text_en.as_str()));
         out.push(json!({
             "name": p.name,
@@ -4414,12 +4462,44 @@ fn render(v: &Value) -> Res {
             "labels": pv["labels"],
             "perimeter": geom::length(&stitch) + stitch.first().zip(stitch.last()).map_or(0.0, |(a, z)| (a.0 - z.0).hypot(a.1 - z.1)),
             "area": area,
-            "cutn": [cutn.0, cutn.1],
+            "cutn": [cutn.0, cutn.1, fold],
+            "foldmark": if fold { fold_mark(&stitch, fold_x) } else { Vec::new() }.iter().map(|q| pts_json(q)).collect::<Vec<_>>(),
             "fusn": fusn.map(|f| json!([f.0, f.1])),
             "curves": with_allow(stitch_curves(&p), &allow),
         }));
     }
     Ok(json!({"parts": out}))
+}
+
+/// ラベルの英字に輪の印（" (FOLD)"）があるか。
+fn is_fold<'a>(mut labels_en: impl Iterator<Item = &'a str>) -> bool {
+    labels_en.any(|t| t.contains(pattern_core::shirtyoke::FOLD_TAG.trim()))
+}
+
+/// 輪の印: 輪の辺（x = fx）から 8 mm 内に平行な線と、その両端から輪の辺へ向かう線（矢印の先）。
+fn fold_mark(stitch: &[P], fx: f64) -> Vec<Vec<P>> {
+    let on: Vec<f64> = stitch
+        .iter()
+        .filter(|q| (q.0 - fx).abs() < 1e-3)
+        .map(|q| q.1)
+        .collect();
+    let (lo, hi) = on.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, &y| {
+        (a.0.min(y), a.1.max(y))
+    });
+    if hi - lo <= 60.0 || (hi - lo).is_nan() {
+        return Vec::new();
+    }
+    let (a, b) = (lo + 20.0, hi - 20.0);
+    let x = fx + 8.0;
+    vec![
+        vec![(x, a), (x, b)],
+        vec![(x, a), (fx + 0.5, a)],
+        vec![(x, b), (fx + 0.5, b)],
+        vec![(fx + 0.5, a), (fx + 3.0, a + 2.0)],
+        vec![(fx + 0.5, a), (fx + 3.0, a - 2.0)],
+        vec![(fx + 0.5, b), (fx + 3.0, b + 2.0)],
+        vec![(fx + 0.5, b), (fx + 3.0, b - 2.0)],
+    ]
 }
 
 /// 接着芯の枚数。ゴム通しのベルト（名前は Waistband のまま、英字のラベルで見分ける）には貼らない。
@@ -4428,6 +4508,13 @@ fn fusible_of<'a>(name: &str, mut labels_en: impl Iterator<Item = &'a str>) -> O
         return None;
     }
     marker::fusible_counts(name)
+}
+
+/// 輪のパーツなら輪の辺の x（仕上がり線のいちばん左）。
+fn part_fold_x(p: &Part) -> Option<f64> {
+    is_fold(p.labels.iter().map(|l| l.1.as_str()))
+        .then(|| p.stitch.iter().map(|q| q.0).fold(f64::INFINITY, f64::min))
+        .filter(|x| x.is_finite())
 }
 
 /// 描画済みのパーツ（`render` の答えの形）。
@@ -4500,7 +4587,15 @@ fn b64(data: &[u8]) -> String {
 }
 
 /// 裁つ枚数の英語の行（PDF・DXF 用、ASCII のみ）。
+#[cfg(test)]
 fn cut_line_en(name: &str) -> String {
+    cut_line_en_fold(name, false)
+}
+
+fn cut_line_en_fold(name: &str, fold: bool) -> String {
+    if fold {
+        return format!("CUT {} ON FOLD", marker::fold_counts(name).0);
+    }
     match marker::cut_counts(name) {
         (n, true) if n >= 2 && n % 2 == 0 => {
             let pairs = n / 2;
@@ -4510,7 +4605,10 @@ fn cut_line_en(name: &str) -> String {
     }
 }
 
-fn cut_line_ja(name: &str) -> String {
+fn cut_line_ja(name: &str, fold: bool) -> String {
+    if fold {
+        return format!("裁断 {} 枚（わ）", marker::fold_counts(name).0);
+    }
     match marker::cut_counts(name) {
         (n, true) if n >= 2 && n % 2 == 0 => format!("裁断 {n} 枚（左右 {} 組）", n / 2),
         (n, _) => format!("裁断 {n} 枚"),
@@ -4526,8 +4624,9 @@ fn with_counts(parts: &mut [Part], v: &Value) {
         // 芯を貼るパーツは同じ行に「/ FUSE n」（行を増やすと小さいパーツで線にかかるため）
         let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
         if let Some(&((x, y), _, _)) = p.labels.first() {
-            let mut t = cut_line_en(&p.name);
-            let mut j = cut_line_ja(&p.name);
+            let fold = is_fold(p.labels.iter().map(|l| l.1.as_str()));
+            let mut t = cut_line_en_fold(&p.name, fold);
+            let mut j = cut_line_ja(&p.name, fold);
             if let Some((n, _)) = fus {
                 t.push_str(&format!(" / FUSE {n}"));
                 j.push_str(&format!("・芯 {n} 枚"));
@@ -4574,6 +4673,9 @@ fn pdf(v: &Value) -> Res {
         }
         paths.extend(p.darts.iter().chain(&p.grain).chain(&p.notch).cloned());
         paths.extend(p.grain.iter().flat_map(|g| grain_heads(g)));
+        if let Some(fx) = part_fold_x(p) {
+            paths.extend(fold_mark(&p.stitch, fx));
+        }
         texts.extend(p.labels.iter().cloned());
     }
     let note = v["note"].as_str().unwrap_or("");
@@ -4699,6 +4801,11 @@ fn dxf(v: &Value) -> Res {
         for n in &p.notch {
             lines(n, Layer::Notch);
         }
+        if let Some(fx) = part_fold_x(p) {
+            for m in fold_mark(&p.stitch, fx) {
+                lines(&m, Layer::Notch);
+            }
+        }
         for (at, t, _) in &p.labels {
             texts.push(Text {
                 at: *at,
@@ -4759,10 +4866,20 @@ fn marker_op(v: &Value) -> Res {
                 l(a).total_cmp(&l(b))
             })
             .unwrap_or(((0.0, 0.0), (0.0, 1.0)));
+        let fold_x = part_fold_x(&p);
         let (count, mirror_second) = if fusible {
             fus.unwrap_or((1, false))
+        } else if fold_x.is_some() {
+            marker::fold_counts(&p.name)
         } else {
             marker::cut_counts(&p.name)
+        };
+        // 輪のパーツは裁ち線を輪で裏返して全身の形で並べる（芯は半身のまま）
+        let outline = match fold_x {
+            Some(fx) if !fusible => {
+                marker::unfold(&p.cut, fx).map_err(|e| fail("", format!("{}: {e}", p.name)))?
+            }
+            _ => p.cut.clone(),
         };
         // 柄の基準点: 仕上がり線の左端（前中心・後ろ中心）の x と y = 0（同じアイテムの縫い合わせるパーツは
         // 同じ高さの座標を持つので、脇の同じ高さに同じ横の柄が来る。仮の決め）
@@ -4775,7 +4892,7 @@ fn marker_op(v: &Value) -> Res {
         anchors.push(given.unwrap_or((if left.is_finite() { left } else { 0.0 }, 0.0)));
         pieces.push(MarkerPiece {
             name: p.name,
-            outline: p.cut,
+            outline,
             grain,
             count,
             mirror_second,

@@ -414,6 +414,9 @@ function draw() {
     if (L.stitch) s += `<path d="${dpath(r.stitch, true)}" fill="none" stroke="${sel ? "var(--sel)" : "var(--stitch)"}" stroke-width="${sel ? 2.2 : 1.6}" pointer-events="none"/>`;
     if (L.dart) for (const p of r.darts) s += `<path d="${dpath(p)}" fill="none" stroke="var(--blue)" stroke-dasharray="5 3" pointer-events="none"/>`;
     if (L.notch) for (const p of r.notch) s += `<path d="${dpath(p)}" stroke="var(--stitch)" stroke-width="1.6" fill="none" pointer-events="none"/>`;
+    // 輪の印（後ろ中心）と「わ」
+    for (const p of r.foldmark || []) s += `<path d="${dpath(p)}" stroke="var(--blue)" stroke-width="1.2" fill="none" pointer-events="none"/>`;
+    if ((r.foldmark || []).length) { const [a, b] = r.foldmark[0], q = toScreen([a[0] + 6, (a[1] + b[1]) / 2]); s += `<text x="${q[0].toFixed(1)}" y="${q[1].toFixed(1)}" fill="var(--blue)" font-size="13" pointer-events="none">わ</text>`; }
     if (L.notch) for (const un of r.userNotch || []) s += `<path d="${dpath(un.line)}" stroke="var(--sel)" stroke-width="2" fill="none" pointer-events="none"/>`;
     if (L.grain) for (const p of r.grain) {
       const [a, z] = [toScreen(p[0]), toScreen(p[p.length - 1])];
@@ -982,7 +985,8 @@ function checks() {
 }
 // 裁つ枚数: 2 枚以上なら、左右対称（2 枚目を裏返す）か同じ向きか
 function cutText(c) {
-  const [n, mirror] = c || [1, false];
+  const [n, mirror, fold] = c || [1, false, false];
+  if (fold) return `${n} 枚（わ）`;
   return n >= 2 ? `${n} 枚（${mirror ? "左右対称" : "同じ向き"}）` : `${n} 枚`;
 }
 // 名前の末尾の（…）は枚数の書き添えなので、一覧では外す
@@ -1771,6 +1775,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
   if (e.target.dataset.f === "neck_square") shapeToggled("neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり");
   if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontBodiceLining", "BackBodiceLining"], "身頃の裾", 200);
+  if (e.target.dataset.f === "back_fold") shapeToggled("back_fold", ["BackBodice", "ShirtYoke"], "後ろ中心");
   if (e.target.dataset.f === "back_pleat") shapeToggled("back_pleat", ["BackBodice"], "後ろ中心");
   if (e.target.dataset.f === "shirt_yoke") shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃");
   if (e.target.dataset.f === "dartless") shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト");
@@ -1913,6 +1918,8 @@ function patternSvg(mm) {
     for (const p of r.darts.concat(r.grain)) s += `<path d="${D(p)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
     for (const g of r.grain) for (const h of grainHeads(g)) s += `<path d="${D(h)}" fill="none" stroke="#0b4f8a" stroke-width="0.5"/>`;
     for (const p of r.notch) s += `<path d="${D(p)}" fill="none" stroke="#10131a" stroke-width="0.8"/>`;
+    for (const p of r.foldmark || []) s += `<path d="${D(p)}" fill="none" stroke="#0b4f8a" stroke-width="0.6"/>`;
+    if ((r.foldmark || []).length) { const [a, b] = r.foldmark[0]; s += `<text x="${(a[0] + 6).toFixed(1)}" y="${(-(a[1] + b[1]) / 2).toFixed(1)}" font-size="14" fill="#0b4f8a">わ</text>`; }
     for (const l of r.labels) s += `<text x="${l.at[0].toFixed(1)}" y="${(-l.at[1]).toFixed(1)}" font-size="16" text-anchor="middle">${esc(l.ja)}</text>`;
     if (r.labels[0]) s += `<text x="${r.labels[0].at[0].toFixed(1)}" y="${(-r.labels[0].at[1] + 18).toFixed(1)}" font-size="12" text-anchor="middle">${esc(cutText(r.cutn) + (r.fusn ? `・芯 ${r.fusn[0]} 枚` : ""))}</text>`;
   }
@@ -2019,7 +2026,9 @@ function sewSteps(parts, garment, vals) {
     if (darts) st.push("ダーツを縫う。");
     if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
     if (has("ShirtYoke")) {
-      st.push(on("back_pleat") || v("back_pleat") > 0
+      const fold = on("back_fold"), pleat = v("back_pleat") > 0;
+      if (fold) st.push(pleat ? "後ろ身頃は輪で裁ってあるので後ろ中心は縫わない。ボックスプリーツを合印でたたみ（外の折り山の合印を中の合印＝後ろ中心へ、左右から突き合わせる）、ヨーク線で仮どめする。" : "後ろ身頃とヨークは輪で裁ってあるので、後ろ中心は縫わない。");
+      else st.push(pleat
         ? "左右の後ろ身頃の後ろ中心（ひだ分を出した端）を縫い、ヨーク線の合印で折って左右から突き合わせ（インバーテッドプリーツ）、ヨーク線で仮どめする。表ヨーク・裏ヨークもそれぞれ後ろ中心を縫う。"
         : "左右の後ろ身頃の後ろ中心を縫い、表ヨーク・裏ヨークもそれぞれ後ろ中心を縫う。");
       st.push("表ヨークと裏ヨークで後ろ身頃を挟んでヨーク線を縫い、表に返して押さえる（合印を合わせる）。");
