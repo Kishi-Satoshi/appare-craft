@@ -1824,3 +1824,21 @@ fn armhole_notches_match_sleeve() {
         assert!(back_extra >= 2, "{g} {back_extra}");
     }
 }
+
+#[test]
+fn back_pocket_flap() {
+    for v in [
+        json!({"back_pocket": 1.0, "pocket_flap": 1.0}),
+        json!({"back_pocket": 1.0, "pocket_flap": 1.0, "back_yoke": 100.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert!(d.get("field").is_none(), "{d}");
+        let ps = d["pieces"].as_array().unwrap();
+        assert!(ps.iter().any(|p| p["name"] == "PocketFlap"));
+        let w = d["warnings"].as_array().cloned().unwrap_or_default();
+        assert!(w.iter().all(|x| x["field"] != "back_pocket"), "{d}");
+    }
+    assert_eq!(pattern_core::marker::cut_counts("PocketFlap"), (4, false));
+    let e = call_json(json!({"op": "draft", "garment": "pants", "values": {"pocket_flap": 1.0}}));
+    assert_eq!(e["field"], "pocket_flap");
+}

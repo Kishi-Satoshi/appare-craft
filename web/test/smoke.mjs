@@ -221,6 +221,10 @@ check(await st(() => { const f = __cad.state.geo.parts.find((q) => q.name === "F
 await p.fill("#f-turn_up", "0"); await p.dispatchEvent("#f-turn_up", "change"); await p.waitForTimeout(300);
 await showPat(); await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(400);
 check(await st(() => { const f = __cad.state.geo.parts.find((q) => q.name === "FrontBodice"), b = __cad.state.geo.parts.find((q) => q.name === "BackBodice"); return !!f && !!b && f.notch.length >= 2 && b.notch.length >= 3; }), "袖ぐりの合印");
+await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
+await p.check("#f-back_pocket"); await p.waitForTimeout(300); await p.check("#f-pocket_flap"); await p.waitForTimeout(400);
+check(await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketFlap")), "後ろポケットのフラップ");
+await p.uncheck("#f-pocket_flap"); await p.waitForTimeout(300); await p.uncheck("#f-back_pocket"); await p.waitForTimeout(300);
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
