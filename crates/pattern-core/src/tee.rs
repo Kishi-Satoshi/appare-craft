@@ -104,7 +104,11 @@ impl TeeMeasurements {
             ),
             ("cuff_width", self.cuff_width, "袖口の一周"),
             ("rib_width", self.rib_width, "衿ぐりのリブの幅（仕上がり）"),
-            ("rib_ratio", self.rib_ratio, "リブの長さ ÷ 衿ぐりの長さ"),
+            (
+                "rib_ratio",
+                self.rib_ratio,
+                "リブの長さ ÷ 付ける線（衿ぐり・袖ぐり）の長さ",
+            ),
             ("hem", self.hem, "裾・袖口・フードの前端の折り代"),
             ("raglan", self.raglan, "ラグラン袖にする"),
             ("hood", self.hood, "フードを付ける（リブの代わり）"),
@@ -1118,6 +1122,45 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     let rw = 2.0 * m.rib_width;
     let y0 = -m.below_waist - m.hem - 2.0 * m.seam_allowance - 60.0 - rw;
     let x0 = -width;
+    pieces.push(rib_piece(
+        "NeckRib",
+        "NECK RIB",
+        "衿ぐりのリブ（二つ折りの輪）",
+        rl,
+        rw,
+        (x0, y0),
+        &[0.25, 0.5, 0.75],
+    ));
+    Ok((
+        pieces,
+        TeeInfo {
+            armhole_front: ahf,
+            armhole_back: ahb,
+            cap_front: cf,
+            cap_back: cb,
+            cap_height: ch,
+            neckline: nl,
+            rib_length: rl,
+        },
+    ))
+}
+
+/// 後ろ身頃の右端の x。
+fn pieces_right(width: f64) -> f64 {
+    2.0 * width + 100.0 + width
+}
+
+/// リブ（二つ折りの輪の帯）のパーツ: 長さ rl・幅 rw（二つ折り前）の長方形を (x0, y0) から。
+/// 折り山の印は両端の中央、marks は長さに対する割合の位置に両方の端へ印（衿ぐり・袖ぐりに合わせる）。
+pub fn rib_piece(
+    name: &str,
+    en: &str,
+    ja: &str,
+    rl: f64,
+    rw: f64,
+    (x0, y0): (f64, f64),
+    marks: &[f64],
+) -> Piece {
     let r = |x: f64, y: f64| (x0 + x, y0 + y);
     let rect = [r(0.0, 0.0), r(0.0, rw), r(rl, rw), r(rl, 0.0), r(0.0, 0.0)];
     let mut paths = vec![
@@ -1140,7 +1183,7 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
         &[r(rl, rw / 2.0), r(rl - 5.0, rw / 2.0)],
         0.0,
     ));
-    for k in [0.25, 0.5, 0.75] {
+    for &k in marks {
         paths.push(poly(Role::Notch, &[r(rl * k, 0.0), r(rl * k, 5.0)], 0.0));
         paths.push(poly(
             Role::Notch,
@@ -1148,34 +1191,17 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
             0.0,
         ));
     }
-    pieces.push(Piece {
-        name: "NeckRib".into(),
+    Piece {
+        name: name.into(),
         paths,
         labels: vec![Label {
             at: ptp(r(rl / 2.0, rw / 2.0 + 3.0), 0.0),
-            text_en: "NECK RIB".into(),
-            text_ja: "衿ぐりのリブ（二つ折りの輪）".into(),
+            text_en: en.into(),
+            text_ja: ja.into(),
             height: 6.0,
         }],
         outside: (x0 + rl / 2.0, y0 - 100.0),
-    });
-    Ok((
-        pieces,
-        TeeInfo {
-            armhole_front: ahf,
-            armhole_back: ahb,
-            cap_front: cf,
-            cap_back: cb,
-            cap_height: ch,
-            neckline: nl,
-            rib_length: rl,
-        },
-    ))
-}
-
-/// 後ろ身頃の右端の x。
-fn pieces_right(width: f64) -> f64 {
-    2.0 * width + 100.0 + width
+    }
 }
 
 #[cfg(test)]

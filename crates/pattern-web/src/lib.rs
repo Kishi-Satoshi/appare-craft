@@ -1857,7 +1857,9 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
-                | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" => "flag",
+                | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank" => {
+                    "flag"
+                }
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -1997,6 +1999,10 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             let m = TeeMeasurements::default();
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
+            f.extend(fields_json(
+                &[("tank", 0.0, "袖なし（タンクトップ、袖ぐりはリブで始末）")],
+                "style",
+            ));
         }
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
@@ -3956,7 +3962,52 @@ fn draft(v: &Value) -> Res {
         "tee" => {
             let mut m = TeeMeasurements::default();
             read_into(values, m.fields_mut());
-            let (ps, info) = tee_pieces(&m)?;
+            // 袖なし（タンクトップ）: 袖を作らず、袖ぐりを二つ折りのリブで包む（仮の決め B-23）。
+            // リブの幅だけ肩を細くし（仕上がりの肩幅が元の肩幅になる）、脇を 1 cm 下げる。
+            // 袖は作らないので、袖の欄（灰色）は長袖・細い袖口（下限 16 cm）にして袖の検査で止まらないようにする
+            let mut tank = 0.0;
+            read_into(values, [("tank", &mut tank)]);
+            if tank >= 0.5 {
+                if m.raglan >= 0.5 {
+                    return Err(fail(
+                        "tank",
+                        "袖なしとラグラン袖は同時に使えません（どちらかをやめてください）",
+                    ));
+                }
+                m.armhole_drop += 10.0;
+                m.sleeve_length = 600.0;
+                m.cuff_width = 160.0;
+            }
+            // 肩を細くすると肩線が短くなりすぎる（子どもの小さい号など）ときは元の肩幅のまま
+            let narrow = TeeMeasurements {
+                shoulder_width: m.shoulder_width - 2.0 * m.rib_width,
+                ..m.clone()
+            };
+            let (mut ps, info) = if tank >= 0.5 {
+                tee_pieces(&narrow).or_else(|_| tee_pieces(&m))?
+            } else {
+                tee_pieces(&m)?
+            };
+            if tank >= 0.5 {
+                ps.retain(|p| p.name != "TeeSleeve");
+                let rl = ((info.armhole_front + info.armhole_back) * m.rib_ratio).round();
+                let rw = 2.0 * m.rib_width;
+                let (x0, low) = ps
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .fold((f64::MAX, f64::MAX), |a, q| (a.0.min(q.0), a.1.min(q.1)));
+                // 印: 中央は肩、両端（輪にした縫い目）は脇
+                ps.push(pattern_core::tee::rib_piece(
+                    "ArmholeRib",
+                    "ARMHOLE RIB (CUT 2)",
+                    "袖ぐりのリブ（2 枚、二つ折りの輪）",
+                    rl,
+                    rw,
+                    (x0, low - 2.0 * m.seam_allowance - 40.0 - rw),
+                    &[0.5],
+                ));
+                fitv["armhole_rib"] = json!(rl);
+            }
             fitv["armhole_front"] = json!(info.armhole_front);
             fitv["armhole_back"] = json!(info.armhole_back);
             fitv["cap_height"] = json!(info.cap_height);
