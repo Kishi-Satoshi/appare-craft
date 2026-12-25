@@ -1770,6 +1770,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
   if (e.target.dataset.f === "neck_square") shapeToggled("neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり");
   if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontBodiceLining", "BackBodiceLining"], "身頃の裾", 200);
+  if (e.target.dataset.f === "back_pleat") shapeToggled("back_pleat", ["BackBodice"], "後ろ中心");
   if (e.target.dataset.f === "shirt_yoke") shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃");
   if (e.target.dataset.f === "dartless") shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong"], "前中心");
@@ -2017,7 +2018,9 @@ function sewSteps(parts, garment, vals) {
     if (darts) st.push("ダーツを縫う。");
     if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
     if (has("ShirtYoke")) {
-      st.push("左右の後ろ身頃の後ろ中心を縫い、表ヨーク・裏ヨークもそれぞれ後ろ中心を縫う。");
+      st.push(on("back_pleat") || v("back_pleat") > 0
+        ? "左右の後ろ身頃の後ろ中心（ひだ分を出した端）を縫い、ヨーク線の合印で折って左右から突き合わせ（インバーテッドプリーツ）、ヨーク線で仮どめする。表ヨーク・裏ヨークもそれぞれ後ろ中心を縫う。"
+        : "左右の後ろ身頃の後ろ中心を縫い、表ヨーク・裏ヨークもそれぞれ後ろ中心を縫う。");
       st.push("表ヨークと裏ヨークで後ろ身頃を挟んでヨーク線を縫い、表に返して押さえる（合印を合わせる）。");
       st.push("前身頃の肩を表ヨークの肩に縫い、裏ヨークの肩の縫い代を折ってまつる（またはくるんで縫う）。");
     } else st.push("肩を縫う。");

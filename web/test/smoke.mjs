@@ -250,6 +250,7 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     const names = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
     const sp = await st(() => __cad.specHtml());
     check(names.includes("ShirtYoke") && sp.includes("表ヨークと裏ヨークで後ろ身頃を挟んで") && !sp.includes("NaN"), "紳士のシャツは後ろヨークつき", names);
+    check(sp.includes("インバーテッドプリーツ"), "紳士のシャツの後ろのひだ");
   }
   await p.selectOption("#size", "9"); await p.waitForTimeout(500);
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");

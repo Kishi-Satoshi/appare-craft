@@ -55,3 +55,44 @@ fn yoke_splits_the_back() {
     assert!(l.paths.iter().any(|p| p.role == Role::Dart));
     assert!(!y.paths.iter().any(|p| p.role == Role::Dart));
 }
+
+#[test]
+fn back_pleat_extends_the_centre_back() {
+    for below in [0.0, 250.0] {
+        let b = bodice_block(&BodiceMeasurements {
+            below_waist: below,
+            ..BodiceMeasurements::default()
+        })
+        .unwrap()
+        .remove(1);
+        let (y, l0) = split_shirt_yoke(&b, 70.0, 50.0).unwrap();
+        let mut l = l0.clone();
+        add_back_pleat(&mut l, 20.0).unwrap();
+        let (s0, s1, sy) = (stitch(&l0), stitch(&l), stitch(&y));
+        let len = |v: &Vec<P>| geom::length(v);
+        assert!((len(&s1[1]) - len(&sy[4]) - 20.0).abs() < 1e-6);
+        assert!((len(&s1[4]) - len(&s0[4]) - 20.0).abs() < 1e-6);
+        assert!((s1[0][0].0 - s0[0][0].0 + 20.0).abs() < 1e-6);
+        assert_eq!(s1[2], s0[2]);
+        assert_eq!(s1[3], s0[3]);
+        // 縫い代の元線の後ろ中心も出る
+        let ab = |p: &Piece| -> f64 {
+            p.paths
+                .iter()
+                .find(|q| q.role == Role::AllowanceBase)
+                .map(geom::control_points)
+                .unwrap()[0]
+                .0
+        };
+        assert!((ab(&l0) - ab(&l) - 20.0).abs() < 1e-6);
+        // 輪郭は閉じる
+        for i in 0..s1.len() {
+            let (a, b) = (*s1[i].last().unwrap(), s1[(i + 1) % s1.len()][0]);
+            assert!((a.0 - b.0).hypot(a.1 - b.1) < 1e-6, "{below} {i}");
+        }
+        // 合印が 1 本増える
+        let notches = |p: &Piece| p.paths.iter().filter(|q| q.role == Role::Notch).count();
+        assert_eq!(notches(&l), notches(&l0) + 1);
+        assert!(add_back_pleat(&mut l0.clone(), 50.0).is_err());
+    }
+}
