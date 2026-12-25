@@ -793,24 +793,34 @@ fn page_map(
         Some(((MARGIN + 5.0) * PT, (MARGIN + 5.0 + SQ + 3.5) * PT)),
     );
     let f = |(x, y): (f64, f64)| ((ox + (x - x0) * k) * PT, (oy + (y - y0) * k) * PT);
-    s.push_str("0.3 w\n");
+    // 型紙は灰色、枠と番号を濃く
+    s.push_str("0.3 w 0.6 G\n");
     stroke(&mut s, paths, f);
-    s.push_str("0.8 w\n");
+    s.push_str("0 G 0.8 w\n");
     for &(c, r) in tiles {
+        // そのページが受け持つ範囲（のりしろがあっても枠が重ならない）
         let (a, b) = f((x0 + c as f64 * pw, y0 + r as f64 * ph));
+        let w = if c + 1 == cols { aw } else { pw } * k * PT;
+        let h = if r + 1 == rows { ah } else { ph } * k * PT;
+        let _ = writeln!(s, "{a:.2} {b:.2} {w:.2} {h:.2} re S");
+        // 番号は枠の中央に、白い下地の上に
+        let name = format!("{}-{}", c + 1, r + 1);
+        let n = name.len() as f64;
+        let size = (h * 0.4)
+            .clamp(8.0, 14.0)
+            .min(w / (n * 0.55 + 0.5))
+            .max(5.0);
+        let tw = n * size * 0.55;
+        let (cx, cy) = (a + w / 2.0, b + h / 2.0);
         let _ = writeln!(
             s,
-            "{a:.2} {b:.2} {:.2} {:.2} re S",
-            aw * k * PT,
-            ah * k * PT
+            "1 g {:.2} {:.2} {:.2} {:.2} re f 0 g",
+            cx - tw / 2.0 - 1.0,
+            cy - size / 2.0 - 1.0,
+            tw + 2.0,
+            size + 2.0
         );
-        label(
-            &mut s,
-            a + 3.0,
-            b + 3.0,
-            10.0,
-            &format!("{}-{}", c + 1, r + 1),
-        );
+        label(&mut s, cx - tw / 2.0, cy - 0.36 * size, size, &name);
     }
     lt.ui_label(
         &mut s,
