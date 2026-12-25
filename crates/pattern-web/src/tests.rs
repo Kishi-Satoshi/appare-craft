@@ -3674,6 +3674,7 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
         ("side_curve_adj", 5.0),
         ("waist_curve_adj", 5.0),
         ("puff_amount", 60.0),
+        ("neck_v", 60.0),
     ]
     .into_iter()
     .collect();
@@ -4046,4 +4047,70 @@ fn puff_amount() {
         "puff_amount"
     );
     assert_eq!(d(json!({"puff_amount": 10.0}))["ok"], true);
+}
+
+#[test]
+fn neck_v() {
+    let d = |g: &str, v: Value| call_json(json!({"op": "draft", "garment": g, "values": v}));
+    let neck = |r: &Value, n: &str| -> Vec<(f64, f64)> {
+        let p = r["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap();
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["role"] == "Stitch" && q["pts"].as_array().unwrap().len() == 3)
+            .unwrap()["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t[0].as_f64().unwrap(), t[1].as_f64().unwrap()))
+            .collect()
+    };
+    for g in ["bodice", "bodice_sleeve", "dress"] {
+        let a = d(g, json!({}));
+        let b = d(g, json!({"neck_v": 60.0}));
+        assert_eq!(b["ok"], true, "{g} {b}");
+        let (na, nb) = (neck(&a, "FrontBodice"), neck(&b, "FrontBodice"));
+        assert!((na[0].1 - nb[0].1 - 60.0).abs() < 1e-6, "{na:?} {nb:?}");
+        assert!((na[2].0 - nb[2].0).abs() < 1e-9 && (na[2].1 - nb[2].1).abs() < 1e-9);
+        // 通過点は前中心と首の横を結ぶ直線の上
+        let (p0, p1, p2) = (nb[0], nb[1], nb[2]);
+        let cross = (p1.0 - p0.0) * (p2.1 - p0.1) - (p1.1 - p0.1) * (p2.0 - p0.0);
+        assert!(cross.abs() < 1e-6, "{nb:?}");
+        // 見返しの外側は身頃の衿ぐりと同じ形（縦にずらしただけ）
+        let f = neck(&b, "FrontFacing");
+        let dy = f[0].1 - nb[0].1;
+        for i in 0..3 {
+            assert!(
+                (f[i].0 - nb[i].0).abs() < 1e-6 && (f[i].1 - nb[i].1 - dy).abs() < 1e-6,
+                "{g} {f:?} {nb:?}"
+            );
+        }
+        assert_eq!(render_of(&b)["ok"], true);
+    }
+    assert_eq!(d("bodice", json!({"neck_v": 10.0}))["field"], "neck_v");
+    assert_eq!(d("bodice", json!({"neck_v": 300.0}))["field"], "neck_v");
+    assert_eq!(
+        d(
+            "bodice",
+            json!({"neck_v": 60.0, "front_extension": 15.0, "buttons": 4})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        d("bodice", json!({"neck_v": 60.0, "facing_combined": 1}))["ok"],
+        true
+    );
+    // 衿つきでは読まない
+    let c = d("bodice_sleeve_collar", json!({"neck_v": 60.0}));
+    assert_eq!(c["ok"], true);
+    assert_eq!(
+        neck(&c, "FrontBodice"),
+        neck(&d("bodice_sleeve_collar", json!({})), "FrontBodice")
+    );
 }

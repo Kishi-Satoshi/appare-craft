@@ -18,6 +18,8 @@ pub struct BodiceMeasurements {
     pub bust_ease: f64,
     pub waist_ease: f64,
     pub seam_allowance: f64,
+    /// V ネックの深さ（前中心で衿ぐりを下げる量、mm。0 で丸首のまま）。欄の一覧には入れない（ブラウザ版だけが入れる）。
+    pub neck_v: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -31,6 +33,7 @@ impl Default for BodiceMeasurements {
             bust_ease: 100.0,
             waist_ease: 30.0,
             seam_allowance: 10.0,
+            neck_v: 0.0,
         }
     }
 }
@@ -89,7 +92,23 @@ fn err(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// 製図できない採寸値を、項目名と理由で返す。
+/// V ネックの深さの上限: 下げた前中心が胸の線より 3 cm 上に残る量（mm）。
+pub fn neck_v_max(m: &BodiceMeasurements) -> f64 {
+    let v = Vars::new(m);
+    v.bl.value - v.d.value - v.yc.value - 30.0
+}
+
 pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
+    let nv = m.neck_v;
+    if !nv.is_finite() || (nv != 0.0 && !(30.0..=neck_v_max(m)).contains(&nv)) {
+        return Err(err(
+            "neck_v",
+            format!(
+                "V ネックの深さは 0（丸首）か 3〜{:.1} cm にしてください（前中心が胸の線より 3 cm 上に残るまで）",
+                neck_v_max(m) / 10.0
+            ),
+        ));
+    }
     for (name, v, ja) in m.fields() {
         if !v.is_finite() {
             return Err(err(name, format!("{ja}が数値ではありません")));
@@ -247,6 +266,8 @@ struct Vars {
     buttons: usize,
     /// 1 個目のボタンの衿ぐりの前中心からの距離（0 で自動）
     first_button: f64,
+    /// V ネックの深さ（0 で丸首）
+    neck_v: f64,
 }
 
 impl Vars {
@@ -269,6 +290,7 @@ impl Vars {
             ext: 0.0,
             buttons: 0,
             first_button: 0.0,
+            neck_v: m.neck_v,
         }
     }
 }
@@ -348,6 +370,15 @@ fn neckline(v: &Vars, front: bool) -> [(Expr, Expr); 3] {
     } else {
         v.bl.clone()
     };
+    if front && v.neck_v != 0.0 {
+        // V ネック: 前中心を下げ、首の横までまっすぐ（通過点を直線の上に置くと 3 点のスプラインは直線になる）
+        let center_top = center_top - Expr::mm(v.neck_v);
+        let neck_pass = (
+            snp.0.clone().scale(0.7),
+            center_top.clone() + (snp.1.clone() - center_top.clone()).scale(0.7),
+        );
+        return [(Expr::mm(0.0), center_top), neck_pass, snp];
+    }
     let neck_pass = (
         snp.0.clone().scale(0.7),
         center_top.clone() + (snp.1.clone() - center_top.clone()).scale(0.3),
@@ -635,7 +666,7 @@ pub const BUTTONS_RANGE: (usize, usize) = (2, 8);
 /// 1 個目と最後のボタンの高さ（前身頃の座標）。1 個目は衿ぐりの前中心から max(15, 持ち出し) 下、最後はウエストの
 /// 前中心から 80 上。
 fn button_span(v: &Vars) -> (f64, f64) {
-    let center_top = v.bl.value - v.d.value;
+    let center_top = v.bl.value - v.d.value - v.neck_v;
     let center_bottom = -v.drop.value;
     let first = if v.first_button > 0.0 {
         v.first_button

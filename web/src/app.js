@@ -1379,7 +1379,7 @@ function sewSteps(parts, garment, vals) {
       st.push("表と裏地それぞれ、ダーツを縫う。");
       if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
       st.push("表と裏地それぞれ、肩を縫う。");
-      st.push("表と裏地を中表に合わせて衿ぐり・袖ぐりを縫い（後ろ中心はあけておく）、カーブの縫い代に切り込みを入れ、肩から後ろ中心へ引き出して表に返す。");
+      st.push("表と裏地を中表に合わせて衿ぐり・袖ぐりを縫い（後ろ中心はあけておく）、カーブの縫い代に切り込みを入れ" + (v("neck_v") ? "（V ネックの底はきわまで）" : "") + "、肩から後ろ中心へ引き出して表に返す。");
       st.push("表と裏地の脇を続けて縫う。");
       st.push(on("back_opening") ? "後ろ中心をあき止まりから下を縫い、衿ぐりの上にループとボタンを付ける。" : "後ろ中心を縫い、あき（ファスナーなど）を作る。");
       st.push("裾は表と裏地を中表に縫って返すか、それぞれ始末する。");
@@ -1394,6 +1394,7 @@ function sewSteps(parts, garment, vals) {
     if (has("ShirtCollar")) st.push("上衿を作り、台衿に挟んで縫い、衿ぐりに付ける（後ろ見返しはなし）。");
     else if (has("Collar") || has("FlatCollar")) st.push("衿を作り、見返しと一緒に衿ぐりに付ける。");
     else if (has("FrontFacing") || has("FrontFacingLong")) st.push("見返しで衿ぐりを始末する。");
+    if (v("neck_v") && (has("FrontFacing") || has("FrontFacingLong") || all)) st.push("V ネックの底は、衿ぐりを縫った後に縫い代へ底のきわまで切り込みを入れてから表に返す。");
     const puff = on("puff_sleeve") && !v("sleeve_flare") && !v("cuff_height");
     if (sleeve) st.push(puff ? "袖山の合印の間に粗ミシンを 2 本かけてギャザーを寄せ、袖ぐりに合わせて付ける。" : "袖山にいせを入れて、袖を袖ぐりに付ける。");
     if (has("Cuff")) st.push("袖口のあきとタックを作る（袖下を縫う前に）。");
