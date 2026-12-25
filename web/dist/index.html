@@ -1701,12 +1701,17 @@ function finishedSizes(id, geo, v) {
       row("袖幅", chord(sl, y), null, "袖山の下");
     }
   }
+  // ゆとりの目安（V-07）: 表に出す 0.5 cm 単位の値で分ける（mm）。織物の身頃・スカート・パンツと編み物の T シャツで別
+  const band = id === "tight" || id === "aline" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : [60, 180];
+  for (const r of out) if (r.ease != null) { const e = Math.round(r.ease / 5) * 5; r.fit = e < band[0] ? "tight" : e > band[1] ? "loose" : "normal"; }
   return out;
 }
+const FIT_JA = { tight: "きつめ", normal: "ふつう", loose: "ゆったり" };
 function finishedTable(rows, cls) {
   const c = (mm) => (Math.round(mm / 5) / 2).toFixed(1);
-  return `<table class="${cls || ""}"><tr><th>項目</th><th>仕上がり</th><th>採寸</th><th>ゆとり</th></tr>` +
-    rows.map((r) => `<tr><td>${esc(r.label)}</td><td style="text-align:right">${c(r.finished)} cm</td><td style="text-align:right">${r.body ? c(r.body) + " cm" : "—"}</td><td style="text-align:right">${r.ease != null ? (r.ease >= 0 ? "+" : "") + c(r.ease) + " cm" : "—"}</td></tr>`).join("") + `</table>`;
+  return `<table class="${cls || ""}"><tr><th>項目</th><th>仕上がり</th><th>採寸</th><th>ゆとり</th><th>目安</th></tr>` +
+    rows.map((r) => `<tr><td>${esc(r.label)}</td><td style="text-align:right">${c(r.finished)} cm</td><td style="text-align:right">${r.body ? c(r.body) + " cm" : "—"}</td><td style="text-align:right">${r.ease != null ? (r.ease >= 0 ? "+" : "") + c(r.ease) + " cm" : "—"}</td><td>${r.fit ? FIT_JA[r.fit] : ""}</td></tr>`).join("") + `</table>` +
+    (rows.some((r) => r.fit === "tight") ? `<p class="hint" data-fit="tight">きつめの所は、動くと窮屈かもしれません。ゆとりの欄を増やすと楽になります。</p>` : "");
 }
 function propPane() {
   const el = $("tab-prop");

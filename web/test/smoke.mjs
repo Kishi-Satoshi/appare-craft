@@ -161,6 +161,15 @@ await showPat();
   check(near(fl, "裾回り") && near(dr, "裾回り") && dr.r.some((x) => x[0] === "バスト") && pl.note && !pl.r.length, "仕上がり寸法（フレア・ワンピースの裾、プリーツ）", JSON.stringify([fl, dr, pl]));
   await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
   check(/仕上がり寸法（目安）/.test(await st(() => __cad.specHtml())) && /\+4\.0 cm/.test(await p.textContent("#finbox")), "仕上がり寸法（メモ・ゆとり）");
+  // ゆとりの目安（V-07）: 既定は ふつう、ヒップのゆとり 1 cm で きつめ とひとこと
+  {
+    const t0 = await p.textContent("#finbox");
+    if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+    await p.fill("#f-hip_ease", "1"); await p.dispatchEvent("#f-hip_ease", "change"); await p.waitForTimeout(300);
+    const t1 = await p.textContent("#finbox");
+    check(/ふつう/.test(t0) && !/きつめ/.test(t0) && /きつめ/.test(t1) && /窮屈/.test(t1), "ゆとりの目安", t1.slice(0, 120));
+    await p.fill("#f-hip_ease", "4"); await p.dispatchEvent("#f-hip_ease", "change"); await p.waitForTimeout(300);
+  }
 }
 
 await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
