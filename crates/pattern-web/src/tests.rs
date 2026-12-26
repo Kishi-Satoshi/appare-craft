@@ -11472,7 +11472,21 @@ fn coat_hem_flare_does_not_add_overlaps_in_the_draft_layout() {
                     .iter()
                     .find(|x| x.0 == a && x.1 == b)
                     .map_or(0.0, |x| x.2);
-                assert!(w <= was + 3.0, "{} {extra}: {a} {b} {w} {was}", row["name"]);
+                // まっすぐなときに袖の列が身頃に重なる組み合わせ（腰のゆとり 30 cm）は、205 から
+                // まっすぐな側だけ右へずれる（J-66）ので、外枠ではなく裁ち線そのものが交わらないことを見る
+                let ok = w <= was + 3.0 || {
+                    let r = render_of(&draft_with("coat", v.clone()));
+                    let cut = |n: &str| {
+                        let p = r["parts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|p| p["name"] == n);
+                        pts(&p.unwrap()["cut"])
+                    };
+                    !cuts_cross(&cut(&a), &cut(&b))
+                };
+                assert!(ok, "{} {extra}: {a} {b} {w} {was}", row["name"]);
             }
         }
     }
@@ -12250,4 +12264,148 @@ fn clip_out_notch_cuts_a_u_shape_and_matches_the_quadrant_clip() {
     }
     // 切り欠きにかからない輪郭はそのまま
     assert_eq!(clip_out_notch(&rect, 400.0, 500.0, 0.0), rect);
+}
+
+/// 205（C-26）: 脇のスリットの見返しは、辺ごとの縫い代を変えても残る（脇・袖ぐり・裾のどれを変えても）。
+#[test]
+fn side_slit_facing_survives_edge_allowance_overrides() {
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "coat")
+        .unwrap()
+        .clone();
+    let v = coat_row_values(&g, &g["sizes"][2], &json!({"coat_side_slit": 200.0}));
+    let d = draft_with("coat", v);
+    assert_eq!(d["ok"], true, "{d}");
+    let base = render_of(&d);
+    let part = |r: &Value, name: &str| {
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let right = |p: &Value| pts(&p["cut"]).iter().map(|q| q.0).fold(f64::MIN, f64::max);
+    for name in ["FrontBodice", "BackBodice"] {
+        let b = part(&base, name);
+        let side = pts(&b["stitch"])
+            .iter()
+            .map(|q| q.0)
+            .fold(f64::MIN, f64::max);
+        let seam = d["seam"].as_f64().unwrap();
+        // 見返し（4 cm）+ 縫い代。脇の下の辺の縫い代は、見返し込みの 5 cm ではなく縫い代の幅で出る
+        assert!(
+            (right(&b) - (side + SIDE_SLIT_EXT + seam)).abs() < 1e-3,
+            "{name}"
+        );
+        assert_eq!(b["curves"][4]["segs"][2]["allow"], json!(seam), "{name}");
+        // 同じ幅を入れても形は変わらない（袖ぐり・脇の下の辺）
+        for (ci, si) in [(3, 0), (4, 2)] {
+            let r = part(&render_with(&d, json!({name: [[ci, si, seam]]})), name);
+            assert_eq!(r["cut"], b["cut"], "{name} {ci} {si}");
+        }
+        // 脇の下の辺を 2.5 cm に: 見返しは残り、まわりの縫い代だけ 1.5 cm 広がる
+        let r = part(&render_with(&d, json!({name: [[4, 2, 25.0]]})), name);
+        assert!((right(&r) - right(&b) - 15.0).abs() < 1e-3, "{name}");
+        assert_eq!(r["curves"][4]["segs"][2]["allow"], json!(25.0), "{name}");
+        // 0 にしても見返しの幅は残る
+        let r = part(&render_with(&d, json!({name: [[4, 2, 0.0]]})), name);
+        assert!((right(&r) - side - SIDE_SLIT_EXT).abs() < 1e-3, "{name}");
+        // 袖ぐり・裾を変えても見返しは残る
+        for spec in [json!([[3, 0, 25.0]]), json!([[5, 0, 20.0]])] {
+            let r = part(&render_with(&d, json!({name: spec})), name);
+            assert!((right(&r) - right(&b)).abs() < 1e-3, "{name} {spec}");
+        }
+    }
+}
+
+/// 2 つの閉じた裁ち線の辺が交わるか。
+fn cuts_cross(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+    let cross = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    (0..a.len()).any(|i| {
+        let (p, q) = (a[i], a[(i + 1) % a.len()]);
+        (0..b.len()).any(|j| {
+            let (r, s) = (b[j], b[(j + 1) % b.len()]);
+            cross(r, s, p) * cross(r, s, q) < 0.0 && cross(p, q, r) * cross(p, q, s) < 0.0
+        })
+    })
+}
+
+/// 205（J-66）: 袖の列が身頃の列に重なる組み合わせでは右の列を右へずらす。重ならないときは動かさない。
+#[test]
+fn jacket_columns_move_apart_only_when_cut_lines_would_overlap() {
+    let cuts = |id: &str, row: usize, extra: Value| -> Vec<(String, Vec<(f64, f64)>)> {
+        let m = call_json(json!({"op": "meta"}));
+        let g = m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id)
+            .unwrap()
+            .clone();
+        let d = draft_with(id, coat_row_values(&g, &g["sizes"][row], &extra));
+        assert_eq!(d["ok"], true, "{id} {extra} {d}");
+        render_of(&d)["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap().to_string(), pts(&p["cut"])))
+            .collect()
+    };
+    let left = |c: &[(String, Vec<(f64, f64)>)], name: &str| {
+        let p = c.iter().find(|p| p.0 == name).unwrap();
+        p.1.iter().map(|q| q.0).fold(f64::MAX, f64::min)
+    };
+    // 205 より前は袖（か袖の裏地）の裁ち線が後ろ身頃（の裏地）に重なっていた組み合わせ
+    for (id, row, extra) in [
+        ("coat", 2, json!({"hip_ease": 300.0})),
+        (
+            "jacket",
+            0,
+            json!({"puff_sleeve": 1.0, "puff_amount": 60.0}),
+        ),
+        (
+            "jacket",
+            4,
+            json!({"puff_sleeve": 1.0, "cuff_width": 340.0}),
+        ),
+        (
+            "coat",
+            5,
+            json!({"hem_flare": 10.0, "hip_ease": 240.0, "lining": 1.0, "seam_allowance": 20.0,
+                "dartless": 1.0, "cap_ease": 0.0}),
+        ),
+    ] {
+        let c = cuts(id, row, extra.clone());
+        for i in 0..c.len() {
+            for j in i + 1..c.len() {
+                assert!(
+                    !cuts_cross(&c[i].1, &c[j].1),
+                    "{id} {extra}: {} x {}",
+                    c[i].0,
+                    c[j].0
+                );
+            }
+        }
+    }
+    // 重ならないときは動かさない: 関係のない欄（ボタンの数）を変えても袖・衿の位置は同じで、
+    // 腰のゆとりを広げたときだけ、袖と衿が同じ幅だけ右へ動く
+    let (a, b, wide) = (
+        cuts("coat", 2, json!({})),
+        cuts("coat", 2, json!({"buttons": 6.0})),
+        cuts("coat", 2, json!({"hip_ease": 300.0})),
+    );
+    for name in ["Sleeve", "TailoredCollar"] {
+        assert_eq!(left(&a, name), left(&b, name), "{name}");
+    }
+    let dx = left(&wide, "Sleeve") - left(&a, "Sleeve");
+    assert!(dx > 1.0, "{dx}");
+    assert!((left(&wide, "TailoredCollar") - left(&a, "TailoredCollar") - dx).abs() < 1e-3);
 }
