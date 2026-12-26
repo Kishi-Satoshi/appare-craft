@@ -1693,9 +1693,11 @@ function finishedSizes(id, geo, v) {
   if (id === "tight" || id === "aline") {
     const f = by("FrontSkirt"), b = by("BackSkirt");
     if (f && b) {
-      if (!v.yoke_depth) { const y = v.length - v.hip_depth; row("ヒップ", 2 * (chord(f, y, 0) + chord(b, y)), v.hip, "腰丈の高さ"); }
+      // ヨークの深さは腰丈 − 3 cm までなので、ヒップの線はいつも下のスカート（裾が y = 0）にある
+      { const y = v.length - v.hip_depth; row("ヒップ", 2 * (chord(f, y, 0) + chord(b, y)), v.hip, "腰丈の高さ"); }
       if (!v.slit_length && !v.wrap_overlap) row("裾回り", 2 * (hemLen(f) + hemLen(b)), null, "裾線の長さ");
-      if (!v.yoke_depth) row("スカート丈", vchord(f, 0.3), null, "前中心");
+      const fy = by("FrontYoke");
+      row("スカート丈", vchord(f, 0.3) + (fy ? vchord(fy, 0.3) : 0), null, fy ? "前中心（ヨークを含む）" : "前中心");
     }
   } else if (id === "flare") {
     // 扇の外側の弧（線 0）。バイアスの落ちで短くなった分も入る
@@ -1730,7 +1732,9 @@ function finishedSizes(id, geo, v) {
       if (tee) { const yf = Math.min(...ys(fb)) + 3, yb = Math.min(...ys(bb)) + 3; row("裾回り", chord(fb, yf) + chord(bb, yb), v.hip, "裾"); }
       // 着丈: 後ろ中心（身頃は左端、T シャツは真ん中）。ワンピースは後ろスカートの左の辺（後ろ中心）を足す
       const ds = by("DressBackSkirt");
-      if (!by("ShirtYoke") && !by("PeplumBack")) row("着丈", vchord(bb, tee ? (xmin(bb) + xmax(bb)) / 2 : xmin(bb) + 0.3) + (ds ? vchord(ds, xmin(ds) + 0.3) : 0), null, "後ろ中心");
+      // 後ろヨーク・ペプラムはパーツごとの後ろ中心（左端）の高さを足す（後ろのタックで左端はパーツごとに違う）
+      const sy = by("ShirtYoke"), pb = by("PeplumBack"), cb = (p) => vchord(p, xmin(p) + 0.3);
+      row("着丈", vchord(bb, tee ? (xmin(bb) + xmax(bb)) / 2 : xmin(bb) + 0.3) + (sy ? cb(sy) : 0) + (pb ? cb(pb) : 0) + (ds ? cb(ds) : 0), null, sy ? "後ろ中心（ヨークを含む）" : pb ? "後ろ中心（ペプラムを含む）" : "後ろ中心");
     }
     const df = by("DressFrontSkirt"), db = by("DressBackSkirt");
     if (df && db) row("裾回り", mult(df) * hem0(df) + mult(db) * hem0(db), null, "スカートの裾線の長さ");
