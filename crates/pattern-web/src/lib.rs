@@ -2799,6 +2799,11 @@ const JACKET_VENT_WAIST: f64 = 20.0;
 /// ジャケットのボタンの間隔の目安（mm、仮の決め J-03）。シャツ・ブラウスは 12 cm
 const JACKET_BUTTON_GAP: f64 = 150.0;
 
+/// 紳士のジャケットの号の値（mm・個、仮の決め J-21・J-22）: 胸囲のゆとり、ウエストから下の丈、ボタンの数
+const MEN_JACKET_EASE: f64 = 160.0;
+const MEN_JACKET_BELOW: f64 = 280.0;
+const MEN_JACKET_BUTTONS: f64 = 5.0;
+
 /// 送られなかった欄にジャケットの既定を足した値。
 fn with_jacket_defaults(values: &Value) -> Value {
     let mut v = if values.is_object() {
@@ -3442,6 +3447,29 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
                 put("back_pleat", 20.0);
             }
         }
+        // 紳士のジャケット（仮の決め J-20〜J-23）: ダーツなしの箱型（紳士のシャツと同じ考え方）で、
+        // ゆとり・丈・袖をジャケットの値に。前の合わせ（着る人の左が上）は型紙の形を変えない
+        // （前身頃は左右同じ形を 2 枚裁ち、ボタンホールを作る側が変わるだけ。作り方メモに書く）
+        "jacket" => {
+            put("bust", v[0]);
+            put("waist", v[1]);
+            put("hip", v[2]);
+            put("shoulder_width", v[3]);
+            put("back_length", v[4]);
+            put("neck", v[5]);
+            put("bust_ease", MEN_JACKET_EASE);
+            // ウエスト・腰のゆとりは紳士のシャツと同じ式（脇のしぼりを片身 14 mm に、裾は胸と同じ幅以上に）
+            put("waist_ease", (v[0] + MEN_JACKET_EASE - 56.0 - v[1]).round());
+            put(
+                "hip_ease",
+                (v[0] + MEN_JACKET_EASE - v[2]).max(100.0).round(),
+            );
+            put("below_waist", MEN_JACKET_BELOW);
+            put("buttons", MEN_JACKET_BUTTONS);
+            put("sleeve_length", (600.0 + (v[0] - 860.0) / 4.0).round());
+            put("cuff_width", (280.0 + (v[0] - 860.0) / 8.0).round());
+            put("dartless", 1.0);
+        }
         // 子どものブラウス（仮の決め S-12）: 子どものワンピースと同じゆとり・五分袖、ダーツなしの箱型、
         // 丈は子どものシャツと同じ（背丈の 0.6 倍で 17 cm まで）、丸衿は小さめ
         "bodice" | "bodice_sleeve" | "bodice_sleeve_flat" | "bodice_sleeve_collar" => {
@@ -3572,6 +3600,12 @@ fn size_rows(id: &str) -> Vec<Value> {
         }
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
+        }
+    }
+    // 紳士のジャケット（仮の決め J-20。子どもの表はなし）
+    if id == "jacket" {
+        for (n, v) in MEN_SIZES.iter() {
+            rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
         }
     }
     // 子どものワンピースとスカート（紳士の表はなし）
