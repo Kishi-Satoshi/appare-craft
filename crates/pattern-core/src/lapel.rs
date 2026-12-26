@@ -9,7 +9,7 @@
 //! - 刻み: ゴージ線の上、ラペルの先から `NOTCH` 手前で衿が終わる。
 //! - 身頃の輪郭の並び（`outline`）は変えない: 前端線 = 前端の裾 → 折り返り止まり → ラペルの外回り → ラペルの先 → 衿の終わり、
 //!   衿ぐり = 衿の終わり → ゴージの角 → 首の横（折れ線）。
-//! - 衿は後ろ中心を縦にした左右つないだ全体。付け線の後ろは長さが後ろ衿ぐりの円弧で、首の横で折り返り線に平行、
+//! - 衿は後ろ中心を縦にした右半分（表衿は後ろ中心が輪、裏衿は後ろ中心ではぐ。J-38・J-39）。線は左右つないだ形で決める。付け線の後ろは長さが後ろ衿ぐりの円弧で、首の横で折り返り線に平行、
 //!   後ろ中心までに向きが `tilt()` だけ肩の側へ倒れる（外回りが、衿腰と衿幅の差の 1/4 円の分だけ長くなる角度）。
 
 use crate::expr::Expr;
@@ -39,6 +39,19 @@ const NOTCH_ANGLE_DEG: f64 = 70.0;
 const LAPEL_BULGE: f64 = 7.0;
 /// 折り返り止まりから 1 個目のボタンまで（mm）。
 pub const BREAK_ABOVE_BUTTON: f64 = 15.0;
+/// 表衿の返りの分: 表衿の外回りを裏衿より外へ出す長さ（mm、J-38）。
+pub const TURN_COLLAR: f64 = 3.0;
+/// ラペルの返りの分: 前見返しのラペルの外回りを身頃より外へ出す長さ（mm、J-40）。
+pub const TURN_LAPEL: f64 = 2.0;
+/// ラペルの返りの分を、折り返り止まりから 0 → `TURN_LAPEL` に増やす長さ（mm）。
+pub const TURN_RAMP: f64 = 40.0;
+/// 裏衿の地の目線（バイアス）の長さ（mm）。
+const BIAS_GRAIN: f64 = 50.0;
+/// 衿の首の横の合印の長さ（mm）。
+const SNP_NOTCH: f64 = 5.0;
+/// 衿の半身の線の通過点: 左右つないだ線の 1 区間を 20 に分けた点の番号（後ろ中心が 0、元の通過点が 20・40）。
+/// 後ろ中心のすぐ隣に 1 点置いて、線が後ろ中心に直角に入るようにする。
+const HALF_AT: [usize; 6] = [0, 2, 10, 20, 30, 40];
 /// 折り返り線の長さの下限: ゴージ線が折り返り線を横切る点から折り返り止まりまで（mm）。
 const ROLL_MIN: f64 = 100.0;
 
@@ -260,7 +273,7 @@ fn tailored_front_in(front: &mut Piece, break_y: f64) -> Result<Lapel, (String, 
     Ok(l)
 }
 
-/// 衿の右半分の点（後ろ中心が x = 0、付け線の後ろ中心が原点、y は外回りの側）。
+/// 衿の右半分の元の点（左右つないだ線の通過点。後ろ中心が x = 0、付け線の後ろ中心が原点、y は外回りの側）。
 struct Half {
     /// 付け線の後ろ（後ろ中心 → 首の横）: 長さが後ろ衿ぐり、向きが `tilt()` だけ変わる円弧の上の点。
     arc: Vec<P>,
@@ -314,79 +327,220 @@ fn half(l: &Lapel, back_neck: f64) -> Half {
     }
 }
 
-/// テーラードカラーの衿（表衿・裏衿は同じ形）。`back_neck` は後ろ衿ぐりの長さ（後ろ中心 → 首の横）。
-/// 付け線の後ろ中心を (`cx`, `cy`) に置く。付け線は 後ろ中心 → 首の横（円弧、長さは後ろ衿ぐり）→ ゴージの角 →
-/// 衿の終わり（身頃の衿ぐりと同じ長さの直線 2 本）。
+/// 衿の右半分の線の通過点（後ろ中心が x = 0、付け線の後ろ中心が原点）。
+struct HalfLines {
+    /// 付け線の後ろ（後ろ中心 → 首の横）。
+    arc: Vec<P>,
+    /// 首の横 → ゴージの角 → 衿の終わり → 衿先。
+    front: [P; 4],
+    /// 外回り（衿先 → 後ろ中心）。
+    outer: Vec<P>,
+    /// 後ろ中心の幅（付け線から外回りまで）。
+    width: f64,
+    /// 折り返り線（後ろ中心 → ゴージ線の上、折れ線）。
+    roll: Vec<P>,
+}
+
+/// 左右つないだ線（通過点 `full_pts`、まん中が後ろ中心）の右半分を、半身の通過点にする。
+/// 半身だけで引くと後ろ中心で線が直角にならないので、左右つないだ線の上の点を `HALF_AT` の所で取る。
+fn right_half(full_pts: &[P]) -> Vec<P> {
+    let v = geom::spline_points(full_pts, 20);
+    let c = v.len() / 2;
+    let mut h: Vec<P> = HALF_AT.iter().map(|&k| v[c + k]).collect();
+    h[0].0 = 0.0;
+    h
+}
+
+/// 衿の右半分の線。`turn` は外回りを外へ出す分（表衿の返りの分、裏衿は 0）。
+/// 付け線と衿の終わりまでの点は `turn` で変わらない。衿先は外回りに直角に `turn` 出す（外回りが平行に出て、衿の前の端も少し長くなる）。
+fn half_lines(l: &Lapel, back_neck: f64, turn: f64) -> HalfLines {
+    let h = half(l, back_neck);
+    let snp = h.arc[h.arc.len() - 1];
+    let w = STAND + FALL;
+    let th = tilt();
+    let r = back_neck / th;
+    let mid = |k: f64| ((r + k) * (th / 2.0).sin(), -r + (r + k) * (th / 2.0).cos());
+    // 外回りの衿先での向き（裏衿の線で測る）から、外への向きを出す
+    let base = geom::spline_points(&[h.outer[0], h.outer[1], h.tip], 48);
+    let (p, q) = (base[base.len() - 2], base[base.len() - 1]);
+    let tl = (q.0 - p.0).hypot(q.1 - p.1).max(1e-9);
+    let mut nrm = (-(q.1 - p.1) / tl, (q.0 - p.0) / tl);
+    if nrm.1 < 0.0 {
+        nrm = (-nrm.0, -nrm.1);
+    }
+    let tip = (h.tip.0 + nrm.0 * turn, h.tip.1 + nrm.1 * turn);
+    let mut outer = right_half(&full(&[(0.0, w + turn), mid(w + turn), tip]));
+    outer.reverse();
+    let roll = geom::spline_points(&full(&[(0.0, STAND), h.roll_snp, h.roll_end]), 4);
+    HalfLines {
+        arc: right_half(&full(&h.arc)),
+        front: [snp, h.gorge, h.notch, tip],
+        outer,
+        width: w + turn,
+        roll: roll[roll.len() / 2..].to_vec(),
+    }
+}
+
+/// 衿の右半分のパーツ。線の並びは 後ろ中心（外回り → 付け線）・付け線の後ろ・首の横から衿先まで・外回り。
+fn collar_piece(name: &str, hl: &HalfLines, cx: f64, cy: f64) -> Result<Piece, (String, String)> {
+    let mv = |p: P| (p.0 + cx, p.1 + cy);
+    let mvs = |v: &[P]| -> Vec<P> { v.iter().map(|&p| mv(p)).collect() };
+    let outline = |role: Role| {
+        vec![
+            poly(role, &mvs(&[(0.0, hl.width), (0.0, 0.0)])),
+            spl(role, &mvs(&hl.arc)),
+            poly(role, &mvs(&hl.front)),
+            spl(role, &mvs(&hl.outer)),
+        ]
+    };
+    let mut paths = outline(Role::Stitch);
+    paths.extend(outline(Role::AllowanceBase));
+    // 合印: 首の横（付け線から直角に 5 mm 内へ。付け線はここで曲線から直線になじむので角にならない）、折り返り線
+    let snp = hl.front[0];
+    let (c, s) = (tilt().cos(), tilt().sin());
+    paths.push(poly(
+        Role::Notch,
+        &mvs(&[snp, (snp.0 + SNP_NOTCH * s, snp.1 + SNP_NOTCH * c)]),
+    ));
+    paths.push(poly(Role::Notch, &mvs(&hl.roll)));
+    let piece = Piece {
+        name: name.into(),
+        paths,
+        labels: Vec::new(),
+        outside: (cx + 0.5 * snp.0, cy + hl.width + 100.0),
+    };
+    let ring = geom::contour(&piece, Role::Stitch, geom::PER);
+    if geom::self_intersects(&ring) || geom::signed_area(&ring).abs() < 500.0 {
+        return Err(err("衿の線が交わります"));
+    }
+    Ok(piece)
+}
+
+fn check_back_neck(back_neck: f64) -> Result<(), (String, String)> {
+    if !back_neck.is_finite() || back_neck < 40.0 {
+        return Err(err("後ろ衿ぐりが短すぎて衿を作れません"));
+    }
+    Ok(())
+}
+
+/// テーラードカラーの表衿（J-38）: 後ろ中心を輪にした右半分、1 枚。外回りは裏衿より `TURN_COLLAR` 大きい。
+/// `back_neck` は後ろ衿ぐりの長さ（後ろ中心 → 首の横）。付け線の後ろ中心を (`cx`, `cy`) に置く。
+/// 付け線は 後ろ中心 → 首の横（長さは後ろ衿ぐり）→ ゴージの角 → 衿の終わり（身頃の衿ぐりと同じ長さの直線 2 本）で、裏衿と同じ。
 pub fn tailored_collar(
     l: &Lapel,
     back_neck: f64,
     cx: f64,
     cy: f64,
 ) -> Result<Piece, (String, String)> {
-    if !back_neck.is_finite() || back_neck < 40.0 {
-        return Err(err("後ろ衿ぐりが短すぎて衿を作れません"));
-    }
-    let h = half(l, back_neck);
-    let snp = h.arc[h.arc.len() - 1];
-    let w = STAND + FALL;
-    let mv = |p: P| (p.0 + cx, p.1 + cy);
-    let mvs = |v: &[P]| -> Vec<P> { v.iter().map(|&p| mv(p)).collect() };
-    let outer: Vec<P> = full(&[h.outer[0], h.outer[1], h.tip])
-        .into_iter()
-        .rev()
-        .collect();
-    let outline = |role: Role| {
-        vec![
-            poly(
-                role,
-                &mvs(&[mir(h.tip), mir(h.notch), mir(h.gorge), mir(snp)]),
-            ),
-            spl(role, &mvs(&full(&h.arc))),
-            poly(role, &mvs(&[snp, h.gorge, h.notch, h.tip])),
-            spl(role, &mvs(&outer)),
-        ]
-    };
-    let mut paths = outline(Role::Stitch);
-    paths.extend(outline(Role::AllowanceBase));
-    // 合印: 後ろ中心（付け線から 5 mm）、折り返り線。首の横は付け線の角（曲線と直線の境）
-    paths.push(poly(Role::Notch, &mvs(&[(0.0, 0.1), (0.0, 5.1)])));
-    let roll = geom::spline_points(&full(&[(0.0, STAND), h.roll_snp, h.roll_end]), 4);
-    paths.push(poly(Role::Notch, &mvs(&roll)));
-    paths.push(poly(Role::Grain, &mvs(&[(0.0, 0.3 * w), (0.0, 0.9 * w)])));
-    let piece = Piece {
-        name: "TailoredCollar".into(),
-        paths,
-        labels: vec![Label {
-            at: pt(mv((0.5 * snp.0, STAND + 0.35 * FALL))),
-            text_en: "COLLAR".into(),
-            text_ja: "衿（表衿・裏衿）".into(),
-            height: 6.0,
-        }],
-        outside: (cx, cy + w + 100.0),
-    };
-    let ring = geom::contour(&piece, Role::Stitch, geom::PER);
-    if geom::self_intersects(&ring) || geom::signed_area(&ring).abs() < 1000.0 {
-        return Err(err("衿の線が交わります"));
-    }
+    check_back_neck(back_neck)?;
+    let hl = half_lines(l, back_neck, TURN_COLLAR);
+    let mut piece = collar_piece("TailoredCollar", &hl, cx, cy)?;
+    // 地の目は輪（後ろ中心）に平行
+    let gx = cx + 0.3 * hl.front[0].0;
+    piece.paths.push(poly(
+        Role::Grain,
+        &[(gx, cy + 0.2 * hl.width), (gx, cy + 0.8 * hl.width)],
+    ));
+    piece.labels.push(Label {
+        at: pt((cx + 0.45 * hl.front[0].0, cy + STAND + 0.35 * FALL)),
+        text_en: format!("UPPER COLLAR{}", crate::shirtyoke::FOLD_TAG),
+        text_ja: "表衿（わ）".into(),
+        height: 6.0,
+    });
     Ok(piece)
 }
 
-/// 衿の付け線の長さ（片側）: (後ろ中心 → 首の横, 首の横 → ゴージの角, ゴージの角 → 衿の終わり)。
-pub fn collar_attach_lengths(collar: &Piece) -> Option<(f64, f64, f64)> {
-    let st: Vec<&Path> = collar
+/// テーラードカラーの裏衿（J-39）: 後ろ中心ではぐ右半分、左右 2 枚。地の目はバイアス（後ろ中心から 45°）。
+/// 付け線は表衿と同じ、外回りは返りの分がない（ステージ 1 の衿の線）。
+pub fn tailored_under_collar(
+    l: &Lapel,
+    back_neck: f64,
+    cx: f64,
+    cy: f64,
+) -> Result<Piece, (String, String)> {
+    check_back_neck(back_neck)?;
+    let hl = half_lines(l, back_neck, 0.0);
+    let mut piece = collar_piece("TailoredUnderCollar", &hl, cx, cy)?;
+    let (gx, gy, d) = (
+        cx + 0.3 * hl.front[0].0,
+        cy + 0.5 * hl.width,
+        0.5 * BIAS_GRAIN / std::f64::consts::SQRT_2,
+    );
+    piece
+        .paths
+        .push(poly(Role::Grain, &[(gx - d, gy - d), (gx + d, gy + d)]));
+    piece.labels.push(Label {
+        at: pt((cx + 0.45 * hl.front[0].0, cy + STAND + 0.35 * FALL)),
+        text_en: "UNDER COLLAR (BIAS)".into(),
+        text_ja: "裏衿（バイアス）".into(),
+        height: 6.0,
+    });
+    Ok(piece)
+}
+
+fn collar_stitch(collar: &Piece) -> Vec<&Path> {
+    collar
         .paths
         .iter()
         .filter(|p| p.role == Role::Stitch)
-        .collect();
+        .collect()
+}
+
+/// 衿（表衿・裏衿の半身）の付け線の長さ: (後ろ中心 → 首の横, 首の横 → ゴージの角, ゴージの角 → 衿の終わり)。
+pub fn collar_attach_lengths(collar: &Piece) -> Option<(f64, f64, f64)> {
+    let st = collar_stitch(collar);
     let front = geom::control_points(st.get(2)?);
     if front.len() != 4 {
         return None;
     }
     Some((
-        geom::length(&geom::sample(st.get(1)?, 200)) / 2.0,
+        geom::length(&geom::sample(st.get(1)?, 200)),
         geom::length(&front[..2]),
         geom::length(&front[1..3]),
     ))
+}
+
+/// 衿（半身）の外回り（衿先 → 後ろ中心）を細かい折れ線にしたもの。
+pub fn collar_outer(collar: &Piece) -> Option<Vec<P>> {
+    Some(geom::sample(collar_stitch(collar).get(3)?, 200))
+}
+
+/// 前見返しの前端線（J-40）: 身頃の前端線 `edge`（前端の裾 → 折り返り止まり → ラペルの外回り → ラペルの先 → 衿の終わり）の
+/// ラペルの外回りを、返りの分 `TURN_LAPEL` だけ外へ出す。折り返り止まりでは 0、そこから `TURN_RAMP` の間でなだらかに増やす。
+/// ラペルの先はゴージ線の向きのまま延ばす（ラペルの上の辺はゴージ線の上のまま）。裾・折り返り止まり・衿の終わりは動かさない。
+pub fn facing_edge(l: &Lapel, edge: &[P]) -> Vec<P> {
+    let n = edge.len();
+    if n < 5 {
+        return edge.to_vec();
+    }
+    let unit = |a: P, b: P| {
+        let d = (b.0 - a.0).hypot(b.1 - a.1).max(1e-9);
+        ((b.0 - a.0) / d, (b.1 - a.1) / d)
+    };
+    let mut out = edge.to_vec();
+    let mut s = 0.0;
+    for i in 2..n - 1 {
+        s += (edge[i].0 - edge[i - 1].0).hypot(edge[i].1 - edge[i - 1].1);
+        let f = (s / TURN_RAMP).min(1.0);
+        let k = TURN_LAPEL * f * f * (3.0 - 2.0 * f);
+        // 外への向き: 前後の点を結ぶ向きに直角で、折り返り線から離れる側
+        let last = i == n - 2;
+        let t = unit(edge[i - 1], if last { edge[i] } else { edge[i + 1] });
+        let mut nrm = (-t.1, t.0);
+        if nrm.0 * l.n.0 + nrm.1 * l.n.1 < 0.0 {
+            nrm = (-nrm.0, -nrm.1);
+        }
+        let mut dir = (nrm.0 * k, nrm.1 * k);
+        if last {
+            let g = unit(edge[n - 1], edge[i]);
+            let dot = g.0 * nrm.0 + g.1 * nrm.1;
+            if dot > 0.3 {
+                dir = (g.0 * k / dot, g.1 * k / dot);
+            }
+        }
+        out[i] = (edge[i].0 + dir.0, edge[i].1 + dir.1);
+    }
+    out
 }
 
 #[cfg(test)]

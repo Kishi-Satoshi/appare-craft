@@ -5080,12 +5080,15 @@ fn draft(v: &Value) -> Res {
                     .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
                     .map(|q| q.0)
                     .fold(f64::MIN, f64::max);
-                let half_w = bn + l.front_neck_length() + lapel::COLLAR_END;
-                pieces.push(lapel::tailored_collar(
+                // 表衿（輪の半身、J-38）の右に裏衿（後ろ中心はぎの半身、J-39）
+                let half_w = bn + l.front_neck_length() + lapel::COLLAR_END + lapel::TURN_COLLAR;
+                let cy = m.back_length - lapel::STAND - lapel::FALL - lapel::TURN_COLLAR;
+                pieces.push(lapel::tailored_collar(l, bn, right + 100.0, cy)?);
+                pieces.push(lapel::tailored_under_collar(
                     l,
                     bn,
-                    right + 100.0 + half_w,
-                    m.back_length - lapel::STAND - lapel::FALL,
+                    right + 100.0 + half_w + 60.0,
+                    cy,
                 )?);
             }
             // 見返しは最後に、全パーツの裁ち線より下に置く
@@ -5369,9 +5372,15 @@ fn draft(v: &Value) -> Res {
                     .filter(|p| p.name == "UpperSleeve" || p.name == "UnderSleeve")
                     .map(|p| xs(p).1)
                     .fold(f64::MIN, f64::max);
-                if let Some(c) = pieces.iter_mut().find(|p| p.name == "TailoredCollar") {
-                    let dx = right + 100.0 - xs(c).0;
-                    if dx > 0.0 {
+                let dx = pieces
+                    .iter()
+                    .find(|p| p.name == "TailoredCollar")
+                    .map_or(0.0, |c| right + 100.0 - xs(c).0);
+                if dx > 0.0 {
+                    for c in pieces
+                        .iter_mut()
+                        .filter(|p| p.name == "TailoredCollar" || p.name == "TailoredUnderCollar")
+                    {
                         shift_x(c, dx);
                     }
                 }

@@ -100,25 +100,149 @@ fn collar_neck_edge_matches_the_neckline_at_every_size() {
         let ring = geom::contour(&f, Role::Stitch, geom::PER);
         assert!(!geom::self_intersects(&ring), "{name}");
         let bn = back_neck(&back);
-        let c = tailored_collar(&l, bn, 1000.0, 300.0).unwrap();
-        let (cb, sg, gn) = collar_attach_lengths(&c).unwrap();
+        let up = tailored_collar(&l, bn, 1000.0, 300.0).unwrap();
+        let un = tailored_under_collar(&l, bn, 2000.0, 300.0).unwrap();
         let d = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
-        assert!((cb - bn).abs() < 0.3, "{name}: {cb} {bn}");
-        assert!((sg - d(l.snp, l.gorge)).abs() < 1e-6, "{name}");
-        assert!((gn - d(l.gorge, l.notch)).abs() < 1e-6, "{name}");
-        assert!((cb + sg + gn - bn - l.front_neck_length()).abs() < 0.3);
-        // 左右対称で、後ろ中心の幅は 衿腰 + 衿幅。外回りは付け線の後ろより長い
-        let ring = geom::contour(&c, Role::Stitch, geom::PER);
-        let (lo, hi) = ring
-            .iter()
-            .fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.0), a.1.max(q.0)));
-        assert!((lo + hi - 2000.0).abs() < 1e-6, "{name}");
-        let st: Vec<&Path> = c.paths.iter().filter(|p| p.role == Role::Stitch).collect();
-        let outer = geom::sample(st[3], 60);
-        let mid = outer[outer.len() / 2];
-        assert!((mid.0 - 1000.0).abs() < 1e-6 && (mid.1 - 300.0 - STAND - FALL).abs() < 1e-6);
-        assert!(geom::length(&outer) / 2.0 > cb + sg + 10.0, "{name}");
+        for (c, cx) in [(&up, 1000.0), (&un, 2000.0)] {
+            let (cb, sg, gn) = collar_attach_lengths(c).unwrap();
+            assert!((cb - bn).abs() < 0.3, "{name}: {cb} {bn}");
+            assert!((sg - d(l.snp, l.gorge)).abs() < 1e-6, "{name}");
+            assert!((gn - d(l.gorge, l.notch)).abs() < 1e-6, "{name}");
+            assert!((cb + sg + gn - bn - l.front_neck_length()).abs() < 0.3);
+            // 半身: 後ろ中心（x = cx）がいちばん左で、縦の直線
+            let ring = geom::contour(c, Role::Stitch, geom::PER);
+            assert!(!geom::self_intersects(&ring), "{name}");
+            let lo = ring.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+            assert!((lo - cx).abs() < 1e-9, "{name}");
+            let st: Vec<&Path> = c.paths.iter().filter(|p| p.role == Role::Stitch).collect();
+            assert_eq!(st.len(), 4);
+            let cbl = geom::control_points(st[0]);
+            let w = STAND
+                + FALL
+                + if c.name == "TailoredCollar" {
+                    TURN_COLLAR
+                } else {
+                    0.0
+                };
+            assert_eq!(cbl, vec![(cx, 300.0 + w), (cx, 300.0)], "{name}");
+            // 付け線と外回りは後ろ中心に直角（1° 以内。左右を合わせたとき角にならない）
+            for (q, first) in [(st[1], true), (st[3], false)] {
+                let v = geom::sample(q, 200);
+                let (a, b) = if first {
+                    (v[0], v[1])
+                } else {
+                    (v[v.len() - 1], v[v.len() - 2])
+                };
+                let ang = ((b.1 - a.1) / (b.0 - a.0)).atan().to_degrees();
+                assert!(ang.abs() < 1.0, "{name} {} {ang}", c.name);
+            }
+            assert!(
+                geom::length(&collar_outer(c).unwrap()) > cb + sg + 10.0,
+                "{name}"
+            );
+        }
+        // 付け線（後ろ中心 → 衿の終わり）は表衿と裏衿で同じ点。衿先だけ違う
+        let st = |c: &Piece, k: usize| -> Vec<P> {
+            let q: Vec<&Path> = c.paths.iter().filter(|p| p.role == Role::Stitch).collect();
+            geom::control_points(q[k])
+        };
+        let moved = |v: Vec<P>| -> Vec<P> { v.iter().map(|q| (q.0 + 1000.0, q.1)).collect() };
+        let near =
+            |a: &[P], b: &[P]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| d(*p, *q) < 1e-9);
+        assert!(near(&moved(st(&up, 1)), &st(&un, 1)), "{name}");
+        assert!(near(&moved(st(&up, 2))[..3], &st(&un, 2)[..3]), "{name}");
+        // 裏衿はステージ 1 の衿（左右つないだ線）の右半分と同じ線: 6 点の通過点が元の線の上にあり、間も 0.1 mm 以内
+        let h = half(&l, bn);
+        let old_arc = geom::spline_points(&full(&h.arc), 200);
+        let old_outer = geom::spline_points(&full(&[h.outer[0], h.outer[1], h.tip]), 200);
+        let un_st: Vec<&Path> = un.paths.iter().filter(|p| p.role == Role::Stitch).collect();
+        for (q, old) in [(un_st[1], &old_arc), (un_st[3], &old_outer)] {
+            assert_eq!(geom::control_points(q).len(), 6, "{name}");
+            for p in geom::sample(q, 40) {
+                let dd = geom::nearest_on(old, (p.0 - 2000.0, p.1 - 300.0)).0;
+                assert!(dd < 0.1, "{name}: {dd}");
+            }
+        }
+        // 返りの分: 表衿の外回りは裏衿の外回りから TURN_COLLAR（±0.15 mm）外。外回りも衿の前の端も、表衿が少し（3 mm 未満）長い
+        let (ou, on) = (collar_outer(&up).unwrap(), collar_outer(&un).unwrap());
+        let on: Vec<P> = on.iter().map(|q| (q.0 - 1000.0, q.1)).collect();
+        for q in &ou {
+            let dd = geom::nearest_on(&on, *q).0;
+            assert!((dd - TURN_COLLAR).abs() < 0.15, "{name}: {dd}");
+        }
+        let (fu, fn_) = (st(&up, 2), st(&un, 2));
+        let (eu, en) = (d(fu[2], fu[3]), d(fn_[2], fn_[3]));
+        assert!((en - COLLAR_END).abs() < 1e-9, "{name}");
+        assert!((1.5..TURN_COLLAR).contains(&(eu - en)), "{name}: {eu} {en}");
+        let turn = ((fu[3].1 - fu[2].1).atan2(fu[3].0 - fu[2].0)
+            - (fn_[3].1 - fn_[2].1).atan2(fn_[3].0 - fn_[2].0))
+        .to_degrees();
+        assert!(turn.abs() < 5.0, "{name}: {turn}");
+        let longer = geom::length(&ou) - geom::length(&on);
+        assert!((0.0..TURN_COLLAR).contains(&longer), "{name}: {longer}");
+        // 地の目: 表衿は輪に平行（縦）、裏衿は 45°。印: 首の横の合印（付け線から 5 mm）と折り返り線
+        let grain = |c: &Piece| {
+            let g = c.paths.iter().find(|p| p.role == Role::Grain).unwrap();
+            let v = geom::control_points(g);
+            ((v[1].1 - v[0].1).atan2(v[1].0 - v[0].0).to_degrees(), v)
+        };
+        assert!((grain(&up).0 - 90.0).abs() < 1e-9, "{name}");
+        assert!((grain(&un).0 - 45.0).abs() < 1e-9, "{name}");
+        for c in [&up, &un] {
+            let ring = geom::contour(c, Role::Stitch, geom::PER);
+            for q in grain(c).1 {
+                assert!(geom::nearest_on(&ring, q).0 > 3.0, "{name} {}", c.name);
+            }
+            let nt: Vec<Vec<P>> = c
+                .paths
+                .iter()
+                .filter(|p| p.role == Role::Notch)
+                .map(geom::control_points)
+                .collect();
+            assert_eq!(nt.len(), 2, "{name}");
+            assert_eq!(nt[0][0], st(c, 2)[0], "{name}: 首の横");
+            assert!((d(nt[0][0], nt[0][1]) - 5.0).abs() < 1e-9, "{name}");
+        }
+        assert!(up.labels[0].text_en.contains("(FOLD)") && !un.labels[0].text_en.contains("FOLD"));
     }
+}
+
+#[test]
+fn under_collar_halves_mirror_at_the_centre_back() {
+    // 裏衿は半身を左右 2 枚（marker の cut_counts で 2 枚目を裏返す）。裏返すと後ろ中心で合い、地の目は逆向きの 45°
+    let mut m = BodiceMeasurements::default();
+    jacket(&mut m);
+    let (mut f, back, by) = front_back(&m);
+    let l = tailored_front(&mut f, by).unwrap();
+    let un = tailored_under_collar(&l, back_neck(&back), 0.0, 0.0).unwrap();
+    assert_eq!(crate::marker::cut_counts("TailoredUnderCollar"), (2, true));
+    assert_eq!(crate::marker::cut_counts("TailoredCollar"), (2, false));
+    assert_eq!(crate::marker::fold_counts("TailoredCollar"), (1, false));
+    for n in ["TailoredCollar", "TailoredUnderCollar"] {
+        assert_eq!(crate::marker::fusible_counts(n), Some((2, true)));
+    }
+    let ring = geom::contour(&un, Role::Stitch, geom::PER);
+    let mirrored: Vec<P> = ring.iter().map(|&q| mir(q)).collect();
+    // 後ろ中心の辺（x = 0）は裏返しても同じ線、ほかの点は左右対称の位置（x の符号だけ違う）
+    let on_cb = |v: &[P]| -> Vec<f64> {
+        let mut y: Vec<f64> = v.iter().filter(|q| q.0.abs() < 1e-9).map(|q| q.1).collect();
+        y.sort_by(f64::total_cmp);
+        vec![y[0], y[y.len() - 1]]
+    };
+    assert_eq!(on_cb(&ring), vec![0.0, STAND + FALL]);
+    assert_eq!(on_cb(&ring), on_cb(&mirrored));
+    assert!(ring.iter().all(|q| q.0 >= 0.0) && mirrored.iter().all(|q| q.0 <= 0.0));
+    assert!(
+        (geom::signed_area(&ring) + geom::signed_area(&mirrored)).abs() < 1e-6,
+        "裏返した半身は同じ大きさ"
+    );
+    // 並べるとき: 45° の地の目線を x に向けて回し、2 枚目は上下に裏返す（地の目は同じ向きのまま）
+    let g = geom::control_points(un.paths.iter().find(|p| p.role == Role::Grain).unwrap());
+    let t = crate::marker::bias_turn((g[0], g[1])).unwrap();
+    let (a, b) = (t(g[0]), t(g[1]));
+    assert!((a.1 - b.1).abs() < 1e-9 && b.0 - a.0 > 40.0);
+    assert!(crate::marker::bias_turn(((0.0, 0.0), (0.0, 50.0))).is_none());
+    assert!(crate::marker::bias_turn(((0.0, 0.0), (50.0, 40.0))).is_none());
 }
 
 #[test]
@@ -146,7 +270,42 @@ fn lapel_facing_copies_the_front_edge_and_gorge() {
                 .zip(b)
                 .all(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1) < 1e-9)
     };
-    assert!(close(&up(bo.center), &geom::control_points(fo.edge)));
+    // 前端線（J-40）: 裾・折り返り止まり・衿の終わりは身頃と同じ点。ラペルの外回りは身頃の外回りから
+    // 0（折り返り止まり）→ TURN_LAPEL（TURN_RAMP から先）外。ラペルの先はゴージ線の上のまま外へ
+    let (be, fe) = (up(bo.center), geom::control_points(fo.edge));
+    let n = be.len();
+    assert_eq!(fe.len(), n);
+    for i in [0, 1, n - 1] {
+        assert!(close(&be[i..=i], &fe[i..=i]), "{i}");
+    }
+    let d = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut s = 0.0;
+    let mut prev = 0.0;
+    for i in 2..n - 1 {
+        s += d(be[i], be[i - 1]);
+        let off = geom::nearest_on(&be[1..n - 1], fe[i]).0;
+        let dd = d(be[i], fe[i]);
+        if i < n - 2 {
+            assert!((off - dd).abs() < 0.02, "{i}: 外回りに直角 {off} {dd}");
+        }
+        assert!(off >= prev - 1e-9 && off <= TURN_LAPEL + 1e-9, "{i}: {off}");
+        if s >= TURN_RAMP {
+            assert!((off - TURN_LAPEL).abs() < 0.02, "{i}: {off}");
+        }
+        // 身頃の外（前端の外 = x の小さい側）へ
+        assert!(fe[i].0 < be[i].0, "{i}");
+        prev = off;
+    }
+    assert!(s > 2.0 * TURN_RAMP);
+    let cross = |a: P, b: P, c: P| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    assert!(
+        cross(be[n - 1], be[n - 2], fe[n - 2]).abs() < 1e-6,
+        "ゴージ線の上"
+    );
+    let top = d(fe[n - 1], fe[n - 2]) - d(be[n - 1], be[n - 2]);
+    assert!((1.0..2.0 * TURN_LAPEL).contains(&top), "{top}");
+    // 身頃の前端線は変わらない（見返しだけ大きい）
+    assert_eq!(facing_edge(&l, &be[..4]), be[..4].to_vec());
     assert!(close(&up(bo.neck), &geom::control_points(fo.neck)));
     assert!(matches!(fo.neck.curve, Curve::Polyline { .. }));
     // ラペルなしの見返しは今までどおり（衿ぐりは曲線）

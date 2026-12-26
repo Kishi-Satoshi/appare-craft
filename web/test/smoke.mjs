@@ -1118,11 +1118,13 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   const tcRow = () => p.evaluate(() => (__cad.checks().find((r) => r[0] === "衿付けの差（テーラードカラー）") || [])[1]);
   const part = (n) => p.evaluate((n) => { const q = __cad.state.geo.parts.find((x) => x.name === n); return q ? { cut: q.cutn[0], fus: q.fusn && q.fusn[0], ja: q.labels.map((l) => l.ja).join("|") } : null; }, n);
   {
-    const c = await part("TailoredCollar"), f = await part("FrontBodice"), d = await tcRow();
-    check(c && c.cut === 2 && c.fus === 2 && c.ja === "衿（表衿・裏衿）" && /折り返り線/.test(f.ja) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.state.draft.warnings.length)) === 0, "テーラードカラー: 衿 2 枚（芯 2 枚）、前身頃に折り返り線、警告なし", JSON.stringify([c, f]));
+    const c = await part("TailoredCollar"), uc = await part("TailoredUnderCollar"), f = await part("FrontBodice"), d = await tcRow();
+    check(c && c.cut === 1 && c.fus === 2 && c.ja === "表衿（わ）" && uc && uc.cut === 2 && uc.fus === 2 && uc.ja === "裏衿（バイアス）" && /折り返り線/.test(f.ja) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.state.draft.warnings.length)) === 0, "テーラードカラー: 表衿は輪で 1 枚・裏衿はバイアスで 2 枚（芯は 2 枚ずつ）、前身頃に折り返り線、警告なし", JSON.stringify([c, uc, f]));
+    const tr = await p.evaluate(() => { const r = __cad.checks().find((x) => x[0] === "表衿の返りの分の差（テーラードカラー）"), g = __cad.state.geo.parts, q = (n) => g.find((x) => x.name === n), a = q("TailoredCollar"), b = q("TailoredUnderCollar"), deg = (x) => { const s = x.grain[0], e = s[s.length - 1]; return Math.round(Math.atan2(e[1] - s[0][1], e[0] - s[0][0]) * 180 / Math.PI); }; return { row: r && r[1], w: a.curves[0].len - b.curves[0].len, ga: deg(a), gb: deg(b), fold: a.cutn[2], mir: b.cutn[1] }; });
+    check(tr.row != null && Math.abs(tr.row) < 1e-6 && Math.abs(tr.w - 3) < 1e-6 && Math.abs(tr.ga) === 90 && Math.abs(tr.gb) % 90 === 45 && tr.fold === true && tr.mir === true, "表衿は裏衿より 3 mm 広く（返りの分）、裏衿の地の目は 45°、表衿は輪・裏衿は左右の対", JSON.stringify(tr));
     check(d != null && Math.abs(d) < 1, "テーラードカラーの衿付けの差は 0.1 cm 以内", d);
     const memo = await p.evaluate(() => __cad.specHtml());
-    check(memo.includes("テーラードカラー: 衿の 1 枚（裏衿）を身頃の衿ぐりに") && memo.includes("衿は表衿・裏衿の 2 枚とも貼る") && memo.includes("ラペルの外回り → 折り返り止まり → 前端") && !memo.includes("見返しで衿ぐりを始末する") && !/NaN|undefined/.test(memo), "テーラードカラーの作り方メモ（裏地なし）");
+    check(memo.includes("テーラードカラー: 裏衿（バイアス、左右 2 枚）の後ろ中心を中表に縫って") && memo.includes("衿は表衿・裏衿の両方に貼る") && memo.includes("返りの分は型紙に入っている") && !memo.includes("注（1 段目）") && memo.includes("ラペルの外回り → 折り返り止まり → 前端") && !memo.includes("見返しで衿ぐりを始末する") && !/NaN|undefined/.test(memo), "テーラードカラーの作り方メモ（裏地なし）");
     const sil = await p.evaluate(() => { const c = __cad.state, v = __cad.toSend(c.values.jacket), a = __cad.silhouette("jacket", v), b = __cad.silhouette("jacket", { ...v, tailored_collar: 0 }), k = __cad.silhouette("jacket", v, undefined, true); return { on: a.garm.length, off: b.garm.length, back: k.garm.length, note: a.notes.join(), bad: /NaN/.test(a.garm.join() + a.line.join() + k.garm.join()) }; });
     check(sil.on === sil.off + 4 && sil.back === sil.off + 1 && sil.note.includes("テーラードカラー") && !sil.bad, "テーラードカラーのイメージ図（ラペルと上衿が左右に、後ろ姿に衿）", JSON.stringify(sil));
   }
@@ -1134,7 +1136,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     for (const sz of ["5", "7", "9", "11", "13", "15", "S", "M", "L", "XL", "XXL"]) {
       await p.selectOption("#size", sz); await p.waitForTimeout(350);
       const ps = await names(), d = await tcRow(), er = (await p.textContent("#perr")).trim(), wn = await p.evaluate(() => __cad.state.draft ? __cad.state.draft.warnings.length : -1);
-      if (!(["TailoredCollar", "FrontJacketLining", "UpperSleeve", "UnderSleeve", "Pocket"].every((n) => ps.includes(n)) && er === "" && wn === 0 && d != null && Math.abs(d) < 1)) bad.push(`${sz}: ${er} ${wn} ${d}`);
+      if (!(["TailoredCollar", "TailoredUnderCollar", "FrontJacketLining", "UpperSleeve", "UnderSleeve", "Pocket"].every((n) => ps.includes(n)) && er === "" && wn === 0 && d != null && Math.abs(d) < 1)) bad.push(`${sz}: ${er} ${wn} ${d}`);
     }
     check(bad.length === 0, "テーラードジャケットは全号（婦人 6・紳士 5）で警告なし", bad.join(" / "));
     const memo = await p.evaluate(() => __cad.specHtml());
@@ -1143,7 +1145,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error; }), "テーラードジャケットの用尺（表地・裏地・芯）");
     await showPat();
     // 内袖の右に衿が並ぶ（重ならない）
-    check(await p.evaluate(() => { const g = __cad.state.geo.parts, bx = (n) => { const q = g.find((x) => x.name === n).cut; return [Math.min(...q.map((c) => c[0])), Math.max(...q.map((c) => c[0]))]; }; return bx("TailoredCollar")[0] > bx("UnderSleeve")[1] + 50; }), "衿は内袖の右に置く");
+    check(await p.evaluate(() => { const g = __cad.state.geo.parts, bx = (n) => { const q = g.find((x) => x.name === n).cut; return [Math.min(...q.map((c) => c[0])), Math.max(...q.map((c) => c[0]))]; }; return bx("TailoredCollar")[0] > bx("UnderSleeve")[1] + 50 && bx("TailoredUnderCollar")[0] > bx("TailoredCollar")[1] + 20; }), "衿は内袖の右に置く（表衿、その右に裏衿）");
   }
   // 元に戻す: 完成形の値を外すと、衿なしの既定の形
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(200);
