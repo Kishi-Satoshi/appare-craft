@@ -7,6 +7,11 @@ use crate::expr::Expr;
 use crate::model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
 use crate::sizes::{SIZES, size};
 
+/// スカート（タイト・A ライン・フレア・ギャザー・プリーツ）の縫い代の上限（mm、仮の決め K-13。身頃原型と同じ）。
+pub const SEAM_ALLOWANCE_MAX: f64 = 30.0;
+/// スカート（タイト・A ライン・フレア・ギャザー・プリーツ）の裾の折り代の上限（mm、仮の決め K-13）。
+pub const HEM_ALLOWANCE_MAX: f64 = 150.0;
+
 /// タイトスカートの採寸値と製図の設定（mm）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkirtMeasurements {
@@ -119,6 +124,21 @@ pub fn validate(m: &SkirtMeasurements) -> Result<(), (String, String)> {
     }
     if m.length > 1500.0 {
         return Err(err("length", "スカート丈は 1500 mm 以下にしてください"));
+    }
+    if m.seam_allowance > SEAM_ALLOWANCE_MAX {
+        return Err(err(
+            "seam_allowance",
+            format!("縫い代は {SEAM_ALLOWANCE_MAX} mm 以下にしてください"),
+        ));
+    }
+    if m.hem_allowance > HEM_ALLOWANCE_MAX {
+        return Err(err(
+            "hem_allowance",
+            format!(
+                "裾の折り代は縫い代（{} mm）以上 {HEM_ALLOWANCE_MAX} mm 以下にしてください",
+                Expr::mm(m.seam_allowance).text
+            ),
+        ));
     }
     if m.seam_allowance > m.hem_allowance {
         return Err(err(

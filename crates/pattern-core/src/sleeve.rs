@@ -251,7 +251,7 @@ pub fn validate_sleeve(
         return Err(err(
             "sleeve_length",
             format!(
-                "袖丈は袖山の高さ + 80 = {} mm 以上にしてください",
+                "袖丈は {} mm 以上にしてください（袖山の高さ + 80 mm）",
                 Expr::mm((min_len * 10.0).ceil() / 10.0).text
             ),
         ));

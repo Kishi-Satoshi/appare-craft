@@ -1048,7 +1048,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
   check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && m.fusible.placed.length === 10 && !!m.lining && !m.lining.error; }), "ベンツつきの用尺（表地・裏地・芯）");
   await showPat(); await p.fill("#f-back_vent", "30"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(400);
-  check(/ベンツの長さは/.test(await p.textContent("#perr")), "長すぎるベンツは止める", (await p.textContent("#perr")).slice(0, 80));
+  check(/ベンツが今の丈には長すぎます.*ウエストから下の丈を 32\.0 cm 以上/.test(await p.textContent("#perr")), "長すぎるベンツは止める（丈も書く）", (await p.textContent("#perr")).slice(0, 80));
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
   await p.fill("#f-back_vent", "0"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(400);
   check((await backOf()) === b0 && (await p.textContent("#perr")).trim() === "", "ベンツを 0 に戻すと元の後ろ身頃");

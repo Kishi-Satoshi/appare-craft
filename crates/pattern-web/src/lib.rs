@@ -79,10 +79,85 @@ pub fn handle(req: &str) -> String {
     match out {
         Ok(mut v) => {
             v["ok"] = json!(true);
+            let warnings = v.get_mut("warnings").and_then(Value::as_array_mut);
+            for w in warnings.into_iter().flatten() {
+                if let Some(r) = w["reason"].as_str().map(cm_text) {
+                    w["reason"] = json!(r);
+                }
+            }
             v.to_string()
         }
-        Err((field, reason)) => json!({"ok": false, "field": field, "reason": reason}).to_string(),
+        Err((field, reason)) => {
+            json!({"ok": false, "field": field, "reason": cm_text(&reason)}).to_string()
+        }
     }
+}
+
+/// エラー・注意の文の「数 mm」を「数 cm」に書き直す（画面の欄はどれも cm。仮の決め V-13）。
+/// pattern-core の古い製図（スカート・身頃・袖・衿・パンツ）は SolidCraft プラグインと文を共有していて mm で書くので、
+/// ブラウザへ返す出口で直す。「A〜B mm」は両方、式の「(-20) mm」は「−2 cm」に。cm は小数 2 桁（0.1 mm）まで。
+fn cm_text(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    // 数の文字の並び c[a..b] を 1/10 にした文字
+    let tenth = |a: usize, b: usize| -> Option<String> {
+        let v: f64 = c[a..b].iter().collect::<String>().parse().ok()?;
+        let t = format!("{:.2}", v / 10.0);
+        Some(t.trim_end_matches('0').trim_end_matches('.').to_string())
+    };
+    // b の手前で終わる数の始まり
+    let number = |b: usize| -> Option<usize> {
+        let mut a = b;
+        while a > 0 && (c[a - 1].is_ascii_digit() || c[a - 1] == '.') {
+            a -= 1;
+        }
+        (a < b && c[a].is_ascii_digit() && c[b - 1].is_ascii_digit()).then_some(a)
+    };
+    // (始まり, 終わり, 置きかえる文字)。うしろから集める
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for i in 1..c.len().saturating_sub(1) {
+        let unit = c[i] == 'm'
+            && c[i + 1] == 'm'
+            && !c.get(i + 2).is_some_and(char::is_ascii_alphanumeric);
+        if !unit {
+            continue;
+        }
+        let end = if c[i - 1] == ' ' { i - 1 } else { i };
+        // 負の数は式の書き方で括弧に入っている
+        let paren = end >= 4 && c[end - 1] == ')';
+        let stop = if paren { end - 1 } else { end };
+        let Some(a) = number(stop) else { continue };
+        let Some(t) = tenth(a, stop) else { continue };
+        let mut found = vec![(i, i + 2, "cm".to_string())];
+        if paren {
+            if a < 2 || c[a - 1] != '-' || c[a - 2] != '(' {
+                continue;
+            }
+            found.push((a - 2, end, format!("−{t}")));
+        } else {
+            found.push((a, stop, t));
+            // 「A〜B mm」の A（符号は数の外）
+            if a > 0
+                && c[a - 1] == '〜'
+                && let Some(a0) = number(a - 1)
+                && let Some(t0) = tenth(a0, a - 1)
+            {
+                found.push((a0, a - 1, t0));
+            }
+        }
+        edits.extend(found);
+    }
+    if edits.is_empty() {
+        return s.to_string();
+    }
+    edits.sort_by_key(|e| e.0);
+    let (mut out, mut at) = (String::new(), 0);
+    for (a, b, t) in edits {
+        out.extend(&c[at..a]);
+        out.push_str(&t);
+        at = b;
+    }
+    out.extend(&c[at..]);
+    out
 }
 
 /// パッチポケットを付けられるアイテム。
@@ -3735,6 +3810,20 @@ fn coat_side_slit(
             ),
         ));
     }
+    if slit.is_finite() && slit > max && slit <= hi {
+        // 丈を短くしたせいで長すぎるとき（スリットそのものは範囲の中）: 今の丈と、どちらを直してもよいことを書く
+        return Err(fail(
+            F,
+            format!(
+                "脇のスリットが今の丈には長すぎます（ウエストから下の丈 {:.1} cm では {:.1} cm まで。スリット止まりは腰の高さの {:.0} cm 下まで）。スリットを {:.1} cm 以下か 0（なし）にするか、ウエストから下の丈を {:.1} cm 以上にしてください",
+                m.below_waist / 10.0,
+                max / 10.0,
+                (SIDE_SLIT_HIP + SIDE_SLIT_EXT) / 10.0,
+                max / 10.0,
+                (m.below_waist + slit - max).ceil() / 10.0
+            ),
+        ));
+    }
     if !slit.is_finite() || !(min..=max).contains(&slit) {
         return Err(fail(
             F,
@@ -6040,7 +6129,10 @@ fn draft(v: &Value) -> Res {
                 if r.abs() > 1.0 {
                     w.push(fail(
                         "cap_ease",
-                        format!("袖山と袖ぐりの差が {:.1} mm になりました", o.cap_ease + r),
+                        format!(
+                            "袖山と袖ぐりの差が {:.2} cm になりました",
+                            (o.cap_ease + r) / 10.0
+                        ),
                     ));
                 }
                 let mut cuff = 0.0;
@@ -6167,7 +6259,7 @@ fn draft(v: &Value) -> Res {
                 if r.abs() > 1.0 {
                     w.push(fail(
                         "collar_height",
-                        format!("衿の付け線と衿ぐりの差が {r:.1} mm になりました"),
+                        format!("衿の付け線と衿ぐりの差が {:.2} cm になりました", r / 10.0),
                     ));
                 }
                 pieces.push(collar_piece(&m, &o, k)?);
@@ -6439,6 +6531,21 @@ fn draft(v: &Value) -> Res {
                     return Err(fail(
                         "back_vent",
                         "丈が短いのでベンツを作れません（0 にするか、ウエストから下の丈を長くしてください）",
+                    ));
+                }
+                if vent.is_finite() && vent > max {
+                    // 長すぎるのは、丈を短くしたせいのことが多い（完成形・コートの既定のベンツのまま丈を短くしたとき）。
+                    // 今の丈と、どちらを直してもよいことを書く
+                    return Err(fail(
+                        "back_vent",
+                        format!(
+                            "ベンツが今の丈には長すぎます（ウエストから下の丈 {:.1} cm では {:.1} cm まで。ベンツ止まりはウエストの {:.0} cm 下まで）。ベンツの長さを {:.1} cm 以下か 0（なし）にするか、ウエストから下の丈を {:.1} cm 以上にしてください",
+                            m.below_waist / 10.0,
+                            max / 10.0,
+                            keep / 10.0,
+                            max / 10.0,
+                            (m.below_waist + vent - max).ceil() / 10.0
+                        ),
                     ));
                 }
                 if !vent.is_finite() || !(VENT_MIN..=max).contains(&vent) {
@@ -7486,7 +7593,7 @@ fn sample_op(v: &Value) -> Res {
 fn render(v: &Value) -> Res {
     let seam = v["seam"].as_f64().unwrap_or(10.0);
     if !(seam > 0.0 && seam <= 100.0) {
-        return Err(fail("seam_allowance", "縫い代は 0〜100 mm にしてください"));
+        return Err(fail("seam_allowance", "縫い代は 0〜10 cm にしてください"));
     }
     let mut out = Vec::new();
     for pv in v["pieces"].as_array().into_iter().flatten() {
@@ -7899,10 +8006,32 @@ fn dxf(v: &Value) -> Res {
     Ok(json!({"dxf": text}))
 }
 
+/// 用尺のエラーの文に出るパーツの名前（英字）を、型紙のラベルの日本語の名前にする（括弧の注記は外す）。
+/// 長い名前から置きかえる（`FrontBodiceLining` の中の `FrontBodice` を先に変えないように）。
+fn ja_part_names(text: &str, parts: &[Part]) -> String {
+    let mut names: Vec<(&str, &str)> = parts
+        .iter()
+        .filter_map(|p| {
+            let ja = p.labels.first()?.2.as_str();
+            let bare = match ja.rfind('（') {
+                Some(i) if i > 0 && ja.ends_with('）') => &ja[..i],
+                _ => ja,
+            };
+            (!p.name.is_empty() && bare != p.name).then_some((p.name.as_str(), bare))
+        })
+        .collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.0.len()));
+    names.iter().fold(text.to_string(), |t, (en, ja)| {
+        // 「Sleeve が…」の英字のあとの空白は、日本語の名前では要らない
+        t.replace(&format!("{en} が"), &format!("{ja}が"))
+            .replace(en, ja)
+    })
+}
+
 fn marker_op(v: &Value) -> Res {
     let width = v["fabric_width"].as_f64().unwrap_or(f64::NAN);
     if !(600.0..=2000.0).contains(&width) {
-        return Err(fail("fabric_width", "生地幅は 600〜2000 mm にしてください"));
+        return Err(fail("fabric_width", "生地幅は 60〜200 cm にしてください"));
     }
     let one_way = v["one_way"].as_bool().unwrap_or(false);
     // lining: true は裏地の用尺（名前が Lining で終わるパーツだけ）。false は表地（裏地は別の生地なので外す）
@@ -7933,6 +8062,7 @@ fn marker_op(v: &Value) -> Res {
     let mut spare = Vec::new();
     let mut pieces = Vec::new();
     let mut anchors = Vec::new();
+    let all = parts_of(v);
     for p in parts_of(v) {
         let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
         if p.cut.len() < 3
@@ -7961,9 +8091,8 @@ fn marker_op(v: &Value) -> Res {
         };
         // 輪のパーツは裁ち線を輪で裏返して全身の形で並べる（芯は半身のまま）。二つ折りでは半身のまま折り山に
         let outline = match fold_x {
-            Some(fx) if !fusible && !folded => {
-                marker::unfold(&p.cut, fx).map_err(|e| fail("", format!("{}: {e}", p.name)))?
-            }
+            Some(fx) if !fusible && !folded => marker::unfold(&p.cut, fx)
+                .map_err(|e| fail("", ja_part_names(&format!("{}: {e}", p.name), &all)))?,
             _ => p.cut.clone(),
         };
         // 裾（袖口）だけに貼る芯（J-14）: 裁ち線の下から印の高さまでの帯を並べる
@@ -8062,7 +8191,7 @@ fn marker_op(v: &Value) -> Res {
             } else {
                 "fabric_width"
             },
-            e,
+            ja_part_names(&e, &all),
         )
     })?;
     // 柄合わせのときは、柄合わせなしの用尺も返す（差を見せる）

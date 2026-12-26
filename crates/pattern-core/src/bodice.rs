@@ -398,7 +398,7 @@ pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
         return Err(err(
             "back_length",
             format!(
-                "背丈は 胸囲 / 4 + 120 = {} mm 以上にしてください",
+                "背丈は {} mm 以上にしてください（胸囲 / 4 + 120 mm）",
                 Expr::mm(m.bust / 4.0 + 120.0).text
             ),
         ));

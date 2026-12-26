@@ -250,7 +250,7 @@ pub fn validate_collar(
         return Err(err(
             "collar_rise",
             format!(
-                "前の反り上がりは 0〜{} mm にしてください（30、衿の高さ / 2、前の衿ぐりの長さ / 4 のうち小さいほう）",
+                "前の反り上がりは 0〜{} mm にしてください（30 mm、衿の高さ / 2、前の衿ぐりの長さ / 4 のうち小さいほう）",
                 Expr::mm((max_rise * 10.0).floor() / 10.0).text
             ),
         ));
