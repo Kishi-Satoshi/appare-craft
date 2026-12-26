@@ -18,6 +18,7 @@ use pattern_core::flare::{FlareMeasurements, flare_skirt, warnings_flare};
 use pattern_core::gather::{GatherMeasurements, gather_skirt, warnings_gather};
 use pattern_core::geom::{self, P};
 use pattern_core::marker::{self, MarkerPiece};
+use pattern_core::outline;
 use pattern_core::pdf::{
     Img, Lettering, Paper, PdfText, single_pdf_lettered, tiled_pdf_lettered, ui_texts_ja,
 };
@@ -1386,14 +1387,29 @@ fn jacket_linings(
     let (ub, us) = JACKET_LINING_UNDERARM;
 
     // ---- 前
-    let (fs, gs) = (st(front), st(ffac));
+    // 前身頃と前見返しの線は輪郭の名前で引く（前端・衿ぐりの点の数は見ない）
+    let cp = geom::control_points;
+    let (Some(fo), Some(go)) = (
+        outline::body_outline(front, Role::Stitch),
+        outline::long_facing_outline(ffac, Role::Stitch),
+    ) else {
+        return Err(bad());
+    };
+    let (f_edge, f_sh, f_arm, f_side, f_hem) = (
+        cp(fo.center),
+        cp(fo.shoulder),
+        cp(fo.armhole),
+        cp(fo.side),
+        cp(fo.hem),
+    );
+    let (g_sh, g_inner, g_drop) = (cp(go.shoulder), cp(go.inner), cp(go.drop));
     let hs_len = st(bfac).get(3).map_or(0, Vec::len);
-    if fs.len() < 6 || gs.len() < 6 || gs[3].len() < 2 || gs[4].len() != 2 || fs[4].len() < 2 {
+    if g_inner.len() < 2 || g_drop.len() != 2 || f_side.len() < 2 {
         return Err(bad());
     }
-    let dyf = fs[2][0].1 - gs[2][0].1;
+    let dyf = f_sh[0].1 - g_sh[0].1;
     let up = |q: &P, dy: f64| (q.0, q.1 + dy);
-    let mut inner: Vec<P> = gs[3].iter().map(|q| up(q, dyf)).collect();
+    let mut inner: Vec<P> = g_inner.iter().map(|q| up(q, dyf)).collect();
     inner.reverse(); // 見返しの縦線の上 → 肩
     // 袖ぐり（通過点 4 個）・袖山（7 個）と取り違えない点の数であること（合印を付ける決まりが点の数で線を探す）
     if matches!(inner.len(), 4 | 7) || matches!(hs_len, 4 | 7) {
@@ -1401,15 +1417,15 @@ fn jacket_linings(
     }
     let j = inner[0];
     let s1 = *inner.last().ok_or_else(bad)?;
-    let sp = *fs[2].last().ok_or_else(bad)?;
-    let wy = gs[4][1].1 + dyf; // 見返しの内側の線が裾に当たる高さ
-    let mut arm = fs[3].clone();
+    let sp = *f_sh.last().ok_or_else(bad)?;
+    let wy = g_drop[1].1 + dyf; // 見返しの内側の線が裾に当たる高さ
+    let mut arm = f_arm;
     arm.last_mut().ok_or_else(bad)?.1 += ub;
-    let side = side_of(&fs[4], ub).ok_or_else(bad)?;
+    let side = side_of(&f_side, ub).ok_or_else(bad)?;
     let side_end = *side.last().ok_or_else(bad)?;
     let mut hem = vec![side_end];
     hem.extend(
-        fs[5]
+        f_hem
             .iter()
             .skip(1)
             .filter(|q| q.0 > j.0 + 1e-6)
@@ -1445,7 +1461,7 @@ fn jacket_linings(
         paths,
         labels: label(
             front,
-            (j.0 - fs[0][0].0) / 2.0,
+            (j.0 - f_edge[0].0) / 2.0,
             "FRONT LINING",
             "前身頃 裏地（ダーツはタック）",
         ),
@@ -2608,7 +2624,8 @@ fn armhole_notches(pieces: &mut [Piece]) {
         let Some(pc) = pieces.iter_mut().find(|p| p.name == name) else {
             continue;
         };
-        let Some(mut arm) = spline_n(pc, 4) else {
+        // 袖ぐりは輪郭の名前で引く（衿ぐりが通過点 4 個の曲線になっても取り違えない）
+        let Some(mut arm) = outline::armhole_path(pc).map(|q| geom::sample(q, geom::PER)) else {
             continue;
         };
         arm.reverse(); // 脇 → 肩
@@ -3757,6 +3774,15 @@ fn spline_len(p: &Piece, n: usize) -> Result<f64, (String, String)> {
     Ok(v[0])
 }
 
+/// 身頃の袖ぐりの長さ。輪郭の名前で引き（衿ぐりの点の数に左右されない）、輪郭の形が違うパーツでは
+/// これまでどおり通過点 4 個の曲線を探す。
+fn armhole_len(p: &Piece) -> Result<f64, (String, String)> {
+    match outline::armhole_length(p) {
+        Some(l) => Ok(l),
+        None => spline_len(p, 4),
+    }
+}
+
 fn draft(v: &Value) -> Res {
     let id = v["garment"].as_str().unwrap_or("");
     let jv;
@@ -4804,7 +4830,7 @@ fn draft(v: &Value) -> Res {
                     o.cuff_width = 120.0;
                     o.sleeve_hem_allowance = (m.seam_allowance + 10.0).min(60.0);
                 }
-                let armhole = spline_len(&front, 4)? + spline_len(&back, 4)?;
+                let armhole = armhole_len(&front)? + armhole_len(&back)?;
                 let (k, r) = fit(
                     &|k| {
                         validate_sleeve(&m, &o, k)?;

@@ -8,6 +8,7 @@ use crate::bodice::{BodiceMeasurements, armhole_points, neck_points};
 use crate::expr::Expr;
 use crate::geom::{self, P};
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
+use crate::outline;
 
 /// 見返し幅の範囲（mm）。0 は作らない。
 pub const WIDTH_RANGE: (f64, f64) = (30.0, 80.0);
@@ -567,8 +568,8 @@ fn all_piece(body: &Piece, front: bool, w: f64, dy: f64) -> Result<Piece, (Strin
     })
 }
 
-/// 前あきの前見返し（前端に沿ってウエストまで）。`body` は持ち出しつきの前身頃（仕上がり線の 0 = 前端線
-/// [前端の下, 前端の上, 衿ぐりの前中心]、1 = 衿ぐり、2 = 肩線、5 = ウエスト線）。内側は衿ぐりの見返しと同じく
+/// 前あきの前見返し（前端に沿ってウエストまで）。`body` は持ち出しつきの前身頃（線は `outline::body_outline` の
+/// 名前で引く: 前端線 [前端の下, …, 衿ぐりの前中心]、衿ぐり、肩線、ウエスト線。前端線の点の数は決めない）。内側は衿ぐりの見返しと同じく
 /// 衿ぐりを幅だけずらした点を通り、前中心から幅 w の縦線（衿ぐりの前中心から 1.5w 下から）でウエストまで下りる。
 pub fn front_long_facing(
     m: &BodiceMeasurements,
@@ -579,24 +580,18 @@ pub fn front_long_facing(
 ) -> Result<Piece, (String, String)> {
     validate_facing(m, w, narrow)?;
     let fail = |r: String| Err(("facing_width".to_string(), r));
-    let st: Vec<&Path> = body
-        .paths
-        .iter()
-        .filter(|p| p.role == Role::Stitch)
-        .collect();
-    if st.len() < 6 {
+    // 前端・衿ぐり・肩・裾は輪郭の名前で引く（前端の点の数は決めない）
+    let Some(ol) = outline::body_outline(body, Role::Stitch) else {
         return fail("身頃の線が足りません".into());
-    }
-    let edge = geom::control_points(st[0]);
-    let neck_c = geom::control_points(st[1]);
-    let sh = geom::control_points(st[2]);
-    let waist = geom::control_points(st[5]); // 脇 → … → 前中心 → 前端
-    if edge.len() != 3 || waist.len() < 3 {
+    };
+    let neck_c = geom::control_points(ol.neck);
+    let sh = geom::control_points(ol.shoulder);
+    let Some(fe) = outline::front_edge(&ol) else {
         return fail("前あきの身頃ではありません".into());
-    }
-    let ct = edge[2];
-    let (eb, et) = (edge[0], edge[1]);
-    let cb = waist[waist.len() - 2]; // ウエスト（丈を伸ばしたときは裾）の前中心
+    };
+    let ct = fe.neck_center();
+    let eb = fe.bottom();
+    let cb = fe.hem_center; // ウエスト（丈を伸ばしたときは裾）の前中心
     // ダーツの口の内側の点（ダーツの線の 2 番目の点）より 10 mm 以上前中心側
     let dart_in = body
         .paths
@@ -611,12 +606,8 @@ pub fn front_long_facing(
             (0.45 * q - excess / 3.0, cb.1)
         });
     // 丈を伸ばしたとき、身頃の縫い代の線は裾だけ下がっている。見返しの裾も同じだけ下げる
-    let hem_extra = body
-        .paths
-        .iter()
-        .filter(|p| p.role == Role::AllowanceBase)
-        .nth(5)
-        .map(geom::control_points)
+    let hem_extra = outline::body_outline(body, Role::AllowanceBase)
+        .map(|o| geom::control_points(o.hem))
         .and_then(|a| a.get(a.len().wrapping_sub(2)).map(|q| cb.1 - q.1))
         .unwrap_or(0.0)
         .max(0.0);
@@ -626,14 +617,14 @@ pub fn front_long_facing(
             (dart_in.0 - cb.0 - 10.0) / 10.0
         ));
     }
-    let side = waist[0];
+    let side = fe.hem_side;
     let wy = cb.1 + (side.1 - cb.1) * (w / (side.0 - cb.0));
     let (snp, sp) = (sh[0], sh[sh.len() - 1]);
     let u = unit(snp, sp);
     let s1 = (snp.0 + w * u.0, snp.1 + w * u.1);
     let down = if u.0 > 0.0 { (u.1, -u.0) } else { (-u.1, u.0) };
     let j = (cb.0 + w, ct.1 - 1.5 * w);
-    let sn = geom::sample(st[1], 60);
+    let sn = geom::sample(ol.neck, 60);
     let last = sn.len() - 1;
     let mut chain = vec![s1, (s1.0 + 0.15 * w * down.0, s1.1 + 0.15 * w * down.1)];
     for f in [0.7, 0.55, 0.4] {
@@ -664,8 +655,11 @@ pub fn front_long_facing(
             0.0
         };
         let dn = |p: P| (p.0, p.1 - e);
+        // 前端線は身頃の点をそのまま写す（裾の点だけ下げる）
+        let mut edge = fe.pts.clone();
+        edge[0] = dn(eb);
         vec![
-            path(role, poly(&[dn(eb), et, ct])),
+            path(role, poly(&edge)),
             path(role, spl(&neck_c)),
             path(role, poly(&[snp, s1])),
             path(role, spl(&inner)),
@@ -714,7 +708,7 @@ pub fn front_long_facing(
         let wc = -m.bust / 40.0;
         paths.push(path(Role::Notch, poly(&[(eb.0, wc), (eb.0 + 5.0, wc)])));
     }
-    let min_x = eb.0;
+    let min_x = fe.min_x();
     let min_y = cb.1.min(wy);
     Ok(Piece {
         name: "FrontFacingLong".into(),
