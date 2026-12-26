@@ -1001,7 +1001,20 @@ pub fn validate_opening(
     buttons: usize,
     first_button: f64,
 ) -> Result<(), (String, String)> {
-    if !ext.is_finite() || !(ext == 0.0 || (EXT_RANGE.0..=EXT_RANGE.1).contains(&ext)) {
+    validate_opening_upto(m, ext, buttons, first_button, EXT_RANGE.1)
+}
+
+/// `validate_opening` の、持ち出しの上限を `ext_max` にした形（ダブルの前合わせの広い持ち出し用、J-55）。
+/// `ext_max` が `EXT_RANGE.1` 以下のときは `validate_opening` と同じ。
+fn validate_opening_upto(
+    m: &BodiceMeasurements,
+    ext: f64,
+    buttons: usize,
+    first_button: f64,
+    ext_max: f64,
+) -> Result<(), (String, String)> {
+    let wide = ext_max > EXT_RANGE.1 && ext > EXT_RANGE.1 && ext <= ext_max;
+    if !ext.is_finite() || !(ext == 0.0 || wide || (EXT_RANGE.0..=EXT_RANGE.1).contains(&ext)) {
         return Err(err(
             "front_extension",
             format!(
@@ -1046,9 +1059,23 @@ pub fn bodice_block_opening(
     buttons: usize,
     first_button: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
+    bodice_block_opening_upto(m, raise, narrow, ext, buttons, first_button, EXT_RANGE.1)
+}
+
+/// `bodice_block_opening` の、持ち出しを `ext_max` まで広くできる形（ダブルの前合わせ用、J-55）。
+/// 持ち出しが `EXT_RANGE` の中なら `bodice_block_opening` と同じ型紙になる。
+pub fn bodice_block_opening_upto(
+    m: &BodiceMeasurements,
+    raise: f64,
+    narrow: f64,
+    ext: f64,
+    buttons: usize,
+    first_button: f64,
+    ext_max: f64,
+) -> Result<Vec<Piece>, (String, String)> {
     validate_bodice(m)?;
     validate_sleeveless(m, raise, narrow)?;
-    validate_opening(m, ext, buttons, first_button)?;
+    validate_opening_upto(m, ext, buttons, first_button, ext_max)?;
     let mut v = Vars::new(m);
     v.raise = raise;
     v.narrow = narrow;

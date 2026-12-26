@@ -1224,6 +1224,26 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
       check(bad.length === 0, "胸の箱ポケット（9 号の型 0・XL の型 2）: 警告なし・口布（芯 1 枚）と袋布（2 枚）・フラップは使わない欄・イメージ図・メモ", bad.join(" / "));
       check((await all()) === d0 && (await p.textContent("#perr")).trim() === "", "箱ポケットと胸ポケットを切ると元の形");
     }
+    // ダブルの前合わせ（J-55〜J-60）: M（ピークド・3 段）・XL（型 0 = 2 段。前の確認と同じ号に戻る）で警告なし、前端は前中心から 6 cm、ボタンは 2 列、持ち出し・ボタンの数は使わない欄、イメージ図・メモ、切ると元の形
+    {
+      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+      const d0 = await all();
+      check(await p.evaluate(() => { const e = document.querySelector("#f-double_breasted"); return e.closest("details").dataset.grp === "collar" && !e.checked && !e.disabled && !document.querySelector("#un-double_breasted"); }), "ダブルの前合わせの欄は衿のグループで、既定はオフ");
+      const bad = [];
+      for (const [sz, k, pk] of [["M", 3, 1], ["XL", 0, 0]]) {
+        await p.selectOption("#size", sz); await p.waitForTimeout(350);
+        await setF("lapel_buttons", k); await setC("lapel_peaked", pk); await setC("double_breasted", 1);
+        const er = (await p.textContent("#perr")).trim(), wn = await p.evaluate(() => __cad.state.draft ? __cad.state.draft.warnings.length : -1), d = await tcRow(), rows = k || 2;
+        const f = await p.evaluate(() => { const ps = __cad.state.draft.pieces, fr = ps.find((q) => q.name === "FrontBodice"), fa = ps.find((q) => q.name === "FrontFacingLong").paths.filter((q) => q.role === "Stitch"), nt = fr.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && q.pts[0][1] === q.pts[1][1]); return { x: fr.paths.find((q) => q.role === "Stitch").pts[0][0], holes: nt.filter((q) => q.pts[0][0] === -42 && q.pts[1][0] === -30).length, inner: nt.filter((q) => q.pts[0][0] === 35 && q.pts[1][0] === 45).length, drop: Math.min(...fa[fa.length - 2].pts.map((q) => q[0])), un: ["front_extension", "buttons"].every((n) => /ダブルの前合わせ/.test((document.querySelector("#un-" + n) || {}).textContent || "")) }; });
+        const sil = await p.evaluate(() => { const a = __cad.silhouette("jacket", __cad.toSend(__cad.state.values.jacket)); return { note: a.notes.join(), bad: /NaN/.test(a.garm.join() + a.line.join()) }; });
+        const memo = await p.evaluate(() => __cad.specHtml());
+        if (!(er === "" && wn === 0 && d != null && Math.abs(d) < 1 && f.x === -60 && f.holes === rows && f.inner === rows && f.drop >= 60 && f.un && sil.note.includes(`ダブルの前合わせ（ボタン 2 列 × ${rows} 段）`) && !sil.bad && memo.includes(`ダブルの前合わせのボタン: 2 列 × ${rows} 段`) && !/NaN|undefined/.test(memo))) bad.push(`${sz} ${k}: ${er} ${wn} ${d} ${JSON.stringify(f)} ${sil.note}`);
+        await setC("double_breasted", 0); await setC("lapel_peaked", 0);
+      }
+      await setF("lapel_buttons", 0);
+      check(bad.length === 0, "ダブルの前合わせ（M のピークド 3 段・XL の 2 段）: 警告なし・前端 6 cm・ボタン 2 列・見返しが内の列を覆う・使わない欄・イメージ図・メモ", bad.join(" / "));
+      check((await all()) === d0 && (await p.textContent("#perr")).trim() === "", "ダブルの前合わせを切ると元の形");
+    }
     // 範囲の外は知らせが出る
     await setF("lapel_width", "12");
     check(/ラペルの幅は 5.5〜9.5 cm/.test(await p.textContent("#perr")), "ラペルの幅は 5.5〜9.5 cm", (await p.textContent("#perr")).slice(0, 80));
@@ -1248,7 +1268,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.fill("#f-front_extension", "2"); await p.dispatchEvent("#f-front_extension", "change"); await p.waitForTimeout(300);
   await p.uncheck("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await p.waitForTimeout(400);
   check((await all()) === w0 && (await p.textContent("#perr")).trim() === "", "テーラードカラーを外して元に戻る");
-  check(await p.evaluate(() => ["lapel_buttons", "lapel_width", "lapel_peaked", "gorge_depth"].every((k) => !!document.querySelector("#un-" + k))), "テーラードカラーでないとき、ラペルの欄（ボタンの型・幅・ピークド・ゴージ）は使わない欄として知らせる");
+  check(await p.evaluate(() => ["lapel_buttons", "lapel_width", "lapel_peaked", "gorge_depth", "double_breasted"].every((k) => !!document.querySelector("#un-" + k))), "テーラードカラーでないとき、ラペルの欄（ボタンの型・幅・ピークド・ゴージ・ダブル）は使わない欄として知らせる");
 }
 {
   await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
