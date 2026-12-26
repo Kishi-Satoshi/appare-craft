@@ -6500,9 +6500,7 @@ fn side_pocket_scales_for_kids() {
                 v[k] = x.clone();
             }
             let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
-            if row["name"] == "5" && extra.get("elastic_waist").is_none() {
-                continue; // 5 号はウエストが狭くて付かない（前から）
-            }
+            // 婦人 5 号の細いウエストでも付く（B-33）
             assert_eq!(d["ok"], true, "{} {extra} {d}", row["name"]);
             let f = d["pieces"]
                 .as_array()
