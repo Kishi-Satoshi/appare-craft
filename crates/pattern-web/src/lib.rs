@@ -1029,6 +1029,388 @@ fn bodice_linings(
     Ok(lin)
 }
 
+/// ジャケットの裏地（仮の決め J-07〜J-12）。
+/// 後ろ中心のきせ（半身で、mm）。左右で 2 cm のゆとり
+const JACKET_LINING_PLEAT: f64 = 10.0;
+/// 脇の上（袖ぐりの底）を上げる量（身頃の裏地, 袖の裏地の袖下、mm）と、袖山の頂点を上げる量（mm）。
+/// 袖ぐりの縫い代（上へ立つ）を裏地がまたぐ分。袖山のいせは表より 4〜6 mm 少なくなる（裏地はいせにくい）
+const JACKET_LINING_UNDERARM: (f64, f64) = (10.0, 15.0);
+const JACKET_LINING_CAP: f64 = 10.0;
+/// タックの印（ダーツの代わり）の、ダーツのいちばん広い所から上下への長さ（mm）。
+const JACKET_LINING_TUCK: f64 = 20.0;
+
+/// ジャケットの裏地 3 枚（前・後ろ・袖）。表のパーツと見返し（前あきの長い見返し・後ろの衿ぐり見返し）の線から作る。
+/// - 前: 見返しの内側の線 → 肩の残り → 袖ぐり → 脇 → 裾（見返しの線は同じ縫い目なので、縫い代は両方に付く）
+/// - 後ろ: 後ろ中心をきせの分だけ外へ平行に出し、上は見返しの内側の線。後ろ中心の位置に合印
+/// - 袖: 袖と同じ形で、袖下を 15 mm、袖山を 10 mm 高く
+/// - 裾・袖口: 裁ち線が表の出来上がりの裾線（出来上がり線は縫い代の分だけ上）。折り代は付けない
+/// - ダーツはタックの印（短い縦線 2 本）にする。ポケット・ボタンなどの印は写さない
+///
+/// 上端を `top_to` に置く。裾（袖口）の折り代は `2 × 縫い代 + 10` 以上が要る。
+fn jacket_linings(
+    pieces: &[Piece],
+    top_to: f64,
+    seam: f64,
+) -> Result<Vec<Piece>, (String, String)> {
+    let get = |n: &str, why: &str| {
+        pieces
+            .iter()
+            .find(|p| p.name == n)
+            .ok_or_else(|| fail("lining", why))
+    };
+    const NEED: &str = "裏地には前あき（持ち出し）と見返しが要ります（前あきの持ち出しと見返し幅を入れてください）";
+    let front = get("FrontBodice", "前身頃がありません")?;
+    let back = get("BackBodice", "後ろ身頃がありません")?;
+    let sleeve = get("Sleeve", "袖がありません")?;
+    let ffac = get("FrontFacingLong", NEED)?;
+    let bfac = get("BackFacing", NEED)?;
+    let st = |p: &Piece| -> Vec<Vec<P>> {
+        p.paths
+            .iter()
+            .filter(|q| q.role == Role::Stitch)
+            .map(geom::control_points)
+            .collect()
+    };
+    let bad = || {
+        fail(
+            "lining",
+            "裏地を作れません（身頃・袖・見返しの線が思った形ではありません）",
+        )
+    };
+    let ss = st(sleeve);
+    if ss.len() != 4 || ss[0].len() != 2 || ss[1].len() != 7 || ss[2].len() != 2 {
+        return Err(fail(
+            "lining",
+            "裏地はふつうの袖のときだけ付けられます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）",
+        ));
+    }
+    // 折り代（縫い代の元線が出来上がり線より下がっている分 + 縫い代）
+    let hem_allowance = |p: &Piece| -> f64 {
+        let low = |role: Role| {
+            p.paths
+                .iter()
+                .filter(|q| q.role == role)
+                .flat_map(geom::control_points)
+                .map(|q| q.1)
+                .fold(f64::MAX, f64::min)
+        };
+        low(Role::Stitch) - low(Role::AllowanceBase) + seam
+    };
+    let need = 2.0 * seam + 10.0;
+    for (p, field, what, more) in [
+        (
+            front,
+            "top_hem",
+            "裾",
+            "。ウエスト丈のときは「ウエストから下の丈」も入れてください",
+        ),
+        (
+            back,
+            "top_hem",
+            "裾",
+            "。ウエスト丈のときは「ウエストから下の丈」も入れてください",
+        ),
+        (sleeve, "sleeve_hem_allowance", "袖口", ""),
+    ] {
+        if hem_allowance(p) < need - 1e-6 {
+            return Err(fail(
+                field,
+                format!(
+                    "裏地を付けるときの{what}の折り代は {:.1} cm 以上にしてください（裏地を折り代に縫い付けます）{more}",
+                    need / 10.0
+                ),
+            ));
+        }
+    }
+    let pt = |q: P| Pt {
+        x: Expr::mm(q.0),
+        y: Expr::mm(q.1),
+    };
+    let poly = |role: Role, v: &[P]| Path {
+        role,
+        curve: Curve::Polyline {
+            pts: v.iter().map(|&q| pt(q)).collect(),
+            closed: false,
+        },
+    };
+    let spline = |role: Role, v: &[P]| Path {
+        role,
+        curve: Curve::Spline {
+            pts: v.iter().map(|&q| pt(q)).collect(),
+        },
+    };
+    // 出来上がり線の並び（true = 曲線）から、出来上がり線と縫い代の元線（同じ形）を作る
+    let outline = |segs: &[(bool, Vec<P>)]| -> Vec<Path> {
+        let mut out = Vec::new();
+        for role in [Role::Stitch, Role::AllowanceBase] {
+            for (curved, v) in segs {
+                out.push(if *curved {
+                    spline(role, v)
+                } else {
+                    poly(role, v)
+                });
+            }
+        }
+        out
+    };
+    let notch = |a: P, b: P| poly(Role::Notch, &[a, b]);
+    // 脇線（上 → 裾）: 上を `up` 上げ、下を縫い代の分だけ手前で止める
+    let side_of = |side: &[P], up: f64| -> Option<Vec<P>> {
+        let mut v = side.to_vec();
+        let level = v.last()?.1 + seam;
+        while v.len() >= 2 && v[v.len() - 2].1 <= level {
+            v.pop();
+        }
+        if v.len() < 2 {
+            return None;
+        }
+        let (a, b) = (v[v.len() - 2], v[v.len() - 1]);
+        let k = (a.1 - level) / (a.1 - b.1);
+        let n = v.len();
+        v[n - 1] = (a.0 + k * (b.0 - a.0), level);
+        v[0].1 += up;
+        Some(v)
+    };
+    // ダーツ → タックの印: いちばん広い 2 点の x に、その高さから上下 20 mm の縦線
+    let tucks = |p: &Piece, floor: f64| -> Vec<Path> {
+        let mut out = Vec::new();
+        for d in p.paths.iter().filter(|q| q.role == Role::Dart) {
+            let c = geom::control_points(d);
+            let by_x = |a: &&P, b: &&P| a.0.total_cmp(&b.0);
+            let (Some(&l), Some(&r)) = (c.iter().min_by(by_x), c.iter().max_by(by_x)) else {
+                continue;
+            };
+            if r.0 - l.0 < 1.0 {
+                continue;
+            }
+            for q in [l, r] {
+                let lo = (q.1 - JACKET_LINING_TUCK).max(floor);
+                out.push(notch((q.0, lo), (q.0, q.1 + JACKET_LINING_TUCK)));
+            }
+        }
+        out
+    };
+    let label = |p: &Piece, dx: f64, en: &str, ja: &str| -> Vec<Label> {
+        p.labels
+            .first()
+            .cloned()
+            .map(|l| Label {
+                at: pt((l.at.x.value + dx, l.at.y.value)),
+                text_en: en.into(),
+                text_ja: ja.into(),
+                ..l
+            })
+            .into_iter()
+            .collect()
+    };
+    let grain_y = |p: &Piece, floor: f64| -> Option<(f64, f64)> {
+        let g = p.paths.iter().find(|q| q.role == Role::Grain)?;
+        let c = geom::control_points(g);
+        let (a, b) = (c.first()?.1, c.last()?.1);
+        Some((a.min(b).max(floor + 10.0), a.max(b)))
+    };
+    let (ub, us) = JACKET_LINING_UNDERARM;
+
+    // ---- 前
+    let (fs, gs) = (st(front), st(ffac));
+    let hs_len = st(bfac).get(3).map_or(0, Vec::len);
+    if fs.len() < 6 || gs.len() < 6 || gs[3].len() < 2 || gs[4].len() != 2 || fs[4].len() < 2 {
+        return Err(bad());
+    }
+    let dyf = fs[2][0].1 - gs[2][0].1;
+    let up = |q: &P, dy: f64| (q.0, q.1 + dy);
+    let mut inner: Vec<P> = gs[3].iter().map(|q| up(q, dyf)).collect();
+    inner.reverse(); // 見返しの縦線の上 → 肩
+    // 袖ぐり（通過点 4 個）・袖山（7 個）と取り違えない点の数であること（合印を付ける決まりが点の数で線を探す）
+    if matches!(inner.len(), 4 | 7) || matches!(hs_len, 4 | 7) {
+        return Err(bad());
+    }
+    let j = inner[0];
+    let s1 = *inner.last().ok_or_else(bad)?;
+    let sp = *fs[2].last().ok_or_else(bad)?;
+    let wy = gs[4][1].1 + dyf; // 見返しの内側の線が裾に当たる高さ
+    let mut arm = fs[3].clone();
+    arm.last_mut().ok_or_else(bad)?.1 += ub;
+    let side = side_of(&fs[4], ub).ok_or_else(bad)?;
+    let side_end = *side.last().ok_or_else(bad)?;
+    let mut hem = vec![side_end];
+    hem.extend(
+        fs[5]
+            .iter()
+            .skip(1)
+            .filter(|q| q.0 > j.0 + 1e-6)
+            .map(|q| up(q, seam)),
+    );
+    hem.push((j.0, wy + seam));
+    let mut paths = outline(&[
+        (false, vec![(j.0, wy + seam), j]),
+        (true, inner.clone()),
+        (false, vec![s1, sp]),
+        (true, arm),
+        (false, side.clone()),
+        (false, hem),
+    ]);
+    let side_min = side.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+    let dart_max = front
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Dart)
+        .flat_map(geom::control_points)
+        .map(|q| q.0)
+        .fold(j.0, f64::max);
+    paths.extend(tucks(front, wy + seam));
+    if let Some((a, b)) = grain_y(front, wy + seam) {
+        let gx = (dart_max + side_min) / 2.0;
+        paths.push(poly(Role::Grain, &[(gx, a), (gx, b)]));
+    }
+    if side.len() >= 3 {
+        paths.push(notch(side[1], (side[1].0 - 5.0, side[1].1)));
+    }
+    let front_l = Piece {
+        name: "FrontBodice".into(),
+        paths,
+        labels: label(
+            front,
+            (j.0 - fs[0][0].0) / 2.0,
+            "FRONT LINING",
+            "前身頃 裏地（ダーツはタック）",
+        ),
+        outside: (j.0 - 100.0, front.outside.1),
+    };
+
+    // ---- 後ろ
+    let (bs, hs) = (st(back), st(bfac));
+    if bs.len() < 6 || hs.len() < 4 || hs[3].len() < 2 || bs[0].len() != 2 || bs[4].len() < 2 {
+        return Err(bad());
+    }
+    let cbx = bs[0][0].0;
+    if (bs[0][1].0 - cbx).abs() > 1e-6 {
+        return Err(fail(
+            "lining",
+            "後ろ中心が縦の直線ではないので、裏地を作れません（後ろ中心の点の編集を取り消してください）",
+        ));
+    }
+    let dyb = bs[2][0].1 - hs[2][0].1;
+    let mut inner: Vec<P> = hs[3].iter().map(|q| up(q, dyb)).collect();
+    inner.reverse(); // 後ろ中心 → 肩
+    let top = inner[0];
+    let s1 = *inner.last().ok_or_else(bad)?;
+    let sp = *bs[2].last().ok_or_else(bad)?;
+    let mut arm = bs[3].clone();
+    arm.last_mut().ok_or_else(bad)?.1 += ub;
+    let side = side_of(&bs[4], ub).ok_or_else(bad)?;
+    let side_end = *side.last().ok_or_else(bad)?;
+    let px = cbx - JACKET_LINING_PLEAT;
+    let hem_cb = bs[5].last().ok_or_else(bad)?.1 + seam;
+    let mut hem = vec![side_end];
+    let n5 = bs[5].len();
+    hem.extend(bs[5][1..n5 - 1].iter().map(|q| up(q, seam)));
+    hem.push((px, hem_cb));
+    let mut paths = outline(&[
+        (false, vec![(px, hem_cb), (px, top.1), top]),
+        (true, inner),
+        (false, vec![s1, sp]),
+        (true, arm),
+        (false, side.clone()),
+        (false, hem),
+    ]);
+    paths.extend(tucks(back, hem_cb));
+    if let Some((a, b)) = grain_y(back, hem_cb) {
+        let g = back
+            .paths
+            .iter()
+            .find(|q| q.role == Role::Grain)
+            .map(|q| geom::control_points(q)[0].0)
+            .unwrap_or(cbx + 50.0);
+        paths.push(poly(Role::Grain, &[(g, a), (g, b)]));
+    }
+    // きせの合印: 後ろ中心の位置（上端と裾）、ウエスト（外へ出した端）、脇のウエスト
+    paths.push(notch((cbx, top.1 - 0.1), (cbx, top.1 - 5.1)));
+    paths.push(notch((cbx, hem_cb + 0.1), (cbx, hem_cb + 5.1)));
+    if hem_cb < -5.0 {
+        paths.push(notch((px, 0.0), (px + 5.0, 0.0)));
+    }
+    if side.len() >= 3 {
+        paths.push(notch(side[1], (side[1].0 - 5.0, side[1].1)));
+    }
+    let back_l = Piece {
+        name: "BackBodice".into(),
+        paths,
+        labels: label(
+            back,
+            0.0,
+            "BACK LINING",
+            "後ろ身頃 裏地（後ろ中心にきせ 1 cm・ダーツはタック）",
+        ),
+        outside: (back.outside.0, back.outside.1),
+    };
+
+    // ---- 袖
+    let mut cap = ss[1].clone();
+    for (i, q) in cap.iter_mut().enumerate() {
+        let t = (3.0 - i as f64).abs() / 3.0; // 頂点 0 → 袖下 1
+        q.1 += JACKET_LINING_CAP + (us - JACKET_LINING_CAP) * t;
+    }
+    // 袖下の線（袖口の端 → 袖下の上）: 袖口は元の線の上で縫い代の分だけ上、上は上げた袖山の端
+    let lift = |hem: P, top: P| -> P {
+        let k = seam / (top.1 - hem.1);
+        (hem.0 + k * (top.0 - hem.0), hem.1 + seam)
+    };
+    let (h0, h1) = (lift(ss[0][0], ss[0][1]), lift(ss[2][1], ss[2][0]));
+    let mut paths = outline(&[
+        (false, vec![h0, cap[0]]),
+        (true, cap.clone()),
+        (false, vec![cap[6], h1]),
+        (false, vec![h1, h0]),
+    ]);
+    if let Some(g) = sleeve.paths.iter().find(|q| q.role == Role::Grain) {
+        paths.push(poly(Role::Grain, &geom::control_points(g)));
+    }
+    paths.push(notch(
+        (cap[3].0, cap[3].1 - 0.1),
+        (cap[3].0, cap[3].1 - 5.1),
+    ));
+    // 袖山の合印（表の袖と同じ通過点 1・5・4、内向き）
+    let sm = geom::spline_points(&cap, geom::PER);
+    for i in [1usize, 5, 4] {
+        let k = i * geom::PER;
+        let (a, b) = (sm[k - 1], sm[k + 1]);
+        let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-9);
+        let (nx, ny) = ((b.1 - a.1) / l, -(b.0 - a.0) / l);
+        let q = sm[k];
+        paths.push(notch(
+            (q.0 + 0.1 * nx, q.1 + 0.1 * ny),
+            (q.0 + 5.1 * nx, q.1 + 5.1 * ny),
+        ));
+    }
+    let sleeve_l = Piece {
+        name: "Sleeve".into(),
+        paths,
+        labels: label(sleeve, 0.0, "SLEEVE LINING", "袖 裏地"),
+        outside: sleeve.outside,
+    };
+
+    // 袖ぐりの合印は表と同じ決まりで、裏地の袖山と袖ぐりから付ける（名前は付けてから変える）
+    let mut lin = vec![front_l, back_l, sleeve_l];
+    armhole_notches(&mut lin);
+    for (p, n) in lin
+        .iter_mut()
+        .zip(["FrontJacketLining", "BackJacketLining", "SleeveLining"])
+    {
+        p.name = n.into();
+    }
+    let top = lin
+        .iter()
+        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+        .map(|q| q.1)
+        .fold(f64::MIN, f64::max);
+    let dy = top_to - (top + seam);
+    for p in &mut lin {
+        shift_y(p, dy);
+    }
+    Ok(lin)
+}
+
 /// 巻きスカートの前（表・裏地）: 前中心の線を重なり `ov` の分だけ外へ出し、前中心のウエストと裾に合印を付ける。
 fn wrap_front(front: &mut Piece, ov: f64) {
     let pt = |x: f64, y: f64| Pt {
@@ -2366,6 +2748,18 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
                 x["default"] = json!(d);
             }
         }
+        // 裏地（J-07）は見返しの欄のすぐ下に
+        let at = f
+            .iter()
+            .position(|x| x["name"] == "facing_width")
+            .map_or(f.len(), |i| i + 1);
+        f.splice(
+            at..at,
+            fields_json(
+                &[("lining", 0.0, "裏地を付ける（身頃と袖。見返しはそのまま）")],
+                "facing",
+            ),
+        );
     }
     f
 }
@@ -4424,6 +4818,38 @@ fn draft(v: &Value) -> Res {
                         "facing_width",
                         "肩で衿ぐりと袖ぐりの見返しが重なります。見返し幅を狭くするか、肩を狭める量を減らしてください",
                     ));
+                }
+            }
+            // ジャケットの裏地（J-07〜）: 見返しを作ったあとで、すべてのパーツの下に置く
+            if id == "jacket" {
+                let mut lining = 0.0;
+                read_into(values, [("lining", &mut lining)]);
+                if lining >= 0.5 {
+                    // 袖の裏地はふつうの袖の形から作る
+                    let mut sv = [0.0; 4];
+                    let [a, b, c, d] = &mut sv;
+                    read_into(
+                        values,
+                        [
+                            ("sleeve_flare", a),
+                            ("cuff_height", b),
+                            ("puff_sleeve", c),
+                            ("sleeve_elastic", d),
+                        ],
+                    );
+                    if sv.iter().any(|&x| x != 0.0) {
+                        return Err(fail(
+                            "lining",
+                            "裏地はふつうの袖のときだけ付けられます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）",
+                        ));
+                    }
+                    let low = pieces
+                        .iter()
+                        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                        .map(|q| q.1)
+                        .fold(0.0, f64::min);
+                    let lin = jacket_linings(&pieces, low - seam - 150.0, seam)?;
+                    pieces.extend(lin);
                 }
             }
             (pieces, w)

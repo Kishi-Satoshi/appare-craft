@@ -481,7 +481,7 @@ function draw() {
 // cut（mm）を渡すと、その値をまたいだときも（脇線の点の数が変わる）同じように捨てる
 const FRONT_YOKE_PIECES = ["FrontBodice", "ShirtYoke", "FrontFacingLong", "FrontFacingRight", "FrontFacing"];
 const PLACKET_PIECES = ["FrontBodice", "FrontFacingLong", "FrontFacingRight", "FrontPlacket"];
-const DARTLESS_PIECES = ["FrontBodice", "BackBodice", "FrontBodiceLining", "BackBodiceLining", "FrontFacingLong", "FrontFacingRight"];
+const DARTLESS_PIECES = ["FrontBodice", "BackBodice", "FrontBodiceLining", "BackBodiceLining", "FrontFacingLong", "FrontFacingRight", "FrontJacketLining", "BackJacketLining"];
 function shapeToggled(field, pieces, what, cut) {
   const prev = +((state.values[state.garment] || {})[field] || 0);
   const el = $("f-" + field);
@@ -598,7 +598,7 @@ const STYLE_PRESETS = [
   ["パーカー", "tee", { raglan: 1, hood: 1, kangaroo: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・前のポケット・ゆったり"],
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
-  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140 }, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈・腰のパッチポケット"],
+  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1 }, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -2204,7 +2204,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "puff_sleeve") shapeToggled("puff_sleeve", ["Sleeve"], "袖");
   if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
   if (e.target.dataset.f === "neck_square") shapeToggled("neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontFacingRight", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり");
-  if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontFacingRight", "FrontBodiceLining", "BackBodiceLining"], "身頃の裾", 200);
+  if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontFacingRight", "FrontBodiceLining", "BackBodiceLining", "FrontJacketLining", "BackJacketLining"], "身頃の裾", 200);
   if (e.target.dataset.f === "front_placket") shapeToggled("front_placket", PLACKET_PIECES, "前あき");
   if (e.target.dataset.f === "shirttail") shapeToggled("shirttail", ["FrontBodice", "BackBodice"], "裾");
   if (e.target.dataset.f === "front_yoke") shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩");
@@ -2379,8 +2379,10 @@ function sewSteps(parts, garment, vals) {
   const st = [];
   if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。");
   const bodLin = has("FrontBodiceLining");
+  // ジャケットの裏地（身頃と袖、見返しつき。J-07〜）
+  const jl = has("FrontJacketLining");
   const plk = has("FrontPlacket");
-  st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
+  st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : jl ? "縫い代の端をロックミシンかジグザグミシンで始末する（裏地に隠れる縫い代は、ほつれにくい生地ならしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop"
     && p.name !== "Cuff" && !p.name.startsWith("Placket") && p.name !== "FrontPlacket" && p.name !== "BowTie" && !(plk && p.name === "FrontBodice" && p.darts.every((d) => d.length <= 2)) && !(p.name === "Sleeve" && has("Cuff"))); // カフスつきの袖の印はタック（袖口の手順で書く）
   const lining = any((p) => p.name.endsWith("Lining"));
@@ -2489,7 +2491,7 @@ function sewSteps(parts, garment, vals) {
       st.push("ボウタイの 2 枚を後ろ中心で縫い合わせ" + (on("back_opening") || garment === "dress" ? "（後ろあきのときは縫わずに、端を始末してスナップやループで留める）" : "") + "、中表に二つ折りにして、前中心の合印から先（タイの部分）を縫って表に返す。");
       st.push("ボウタイの表の側を衿ぐりに中表に合わせ（後ろ中心・肩・前中心の合印をそろえる）て縫い、裏の側の縫い代を折って衿ぐりの縫い目にまつる。前で結ぶ。");
     }
-    else if (has("FrontFacing") || longFacing()) st.push("見返しで衿ぐりを始末する。");
+    else if (has("FrontFacing") || longFacing()) st.push(jl ? "前見返しと後ろ見返しを肩で縫っておく（衿ぐりと前端は、あとで裏地を付けた見返しで始末する）。" : "見返しで衿ぐりを始末する。");
     if (v("neck_v") && (has("FrontFacing") || longFacing() || all)) st.push("V ネックの底は、衿ぐりを縫った後に縫い代へ底のきわまで切り込みを入れてから表に返す。");
     if (v("neck_square") && has("FrontFacing")) st.push("スクエアネックの角は、衿ぐりを縫った後に縫い代へ角のきわまで切り込みを入れてから表に返す（角は角の目打ちで整える）。");
     const puff = on("puff_sleeve") && !v("sleeve_flare") && !v("cuff_height");
@@ -2501,8 +2503,14 @@ function sewSteps(parts, garment, vals) {
     if (has("Cuff")) st.push("カフスを作って袖口に付ける。");
     else if (sleeve && puff && !on("sleeve_elastic")) st.push("袖口にもギャザーを寄せ、バイアス布で始末する（袖口の折り代は裁ち落とす）。");
     else if (sleeve && on("sleeve_elastic") && !v("sleeve_flare")) st.push("袖口を三つ折りにしてゴム通しを縫い（袖下に 2 cm の通し口を残す）、ゴムを通す。ゴムの長さは腕のその位置のまわり + 2 cm が目安。");
-    else if (sleeve) st.push("袖口を始末する。");
-    if (garment === "dress") {
+    else if (sleeve) st.push(jl ? "袖口を折り代の線で折り上げ、奥をまつる（三つ折りにしない）。" : "袖口を始末する。");
+    if (jl) {
+      st.push("裏地を縫う: " + (on("dartless") ? "" : "ダーツの位置は縦の印の 2 本を合わせてタックにたたみ（印の長さ＝上下 2 cm ずつだけ縫う）、") + "左右の後ろ中心を縫い、肩・脇・袖下を縫って袖を付ける。後ろ中心は上端と裾の合印（もとの後ろ中心）で折って片側へ倒す（きせ 1 cm、ゆとりになる）。");
+      st.push("裏地の前の端と後ろの上の端を、見返しの内側の端と中表に縫う（後ろ中心のきせはたたんだまま。縫い代は裏地側へ倒す）。");
+      st.push("裏地の付いた見返しを表と中表に合わせ、前端・衿ぐり・見返しの裾を縫い、カーブの縫い代に切り込みを入れて表に返す。");
+      st.push("表の裾を折り代の線で折り上げて奥をまつる（三つ折りにしない）。裏地の裾は縫い代 1 cm を折り、表の裾から 2 cm 上（表の折り代に 2 cm 重なる位置）にまつる。裏地が 1 cm ほどたるむのが、動きのゆとり（きせ）。");
+      st.push("裏地の袖口も同じように、表の袖口から 2 cm 上にまつる。肩先と袖ぐりの底で、表と裏地の縫い代どうしを糸で 1 cm ほどゆるく留める。");
+    } else if (garment === "dress") {
       st.push("スカートを作り（脇を縫い、ギャザーを寄せる）、身頃とウエストで縫い合わせる。");
       st.push("後ろ中心を縫い、ファスナーを付ける（あき止まりから下を縫う）。見返しの端をファスナーの所で始末する。");
       st.push("スカートの裾を始末する" + (lining ? "（裏地の裾も別に）" : "") + "。");
