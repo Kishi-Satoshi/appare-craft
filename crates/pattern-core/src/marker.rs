@@ -72,7 +72,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // テーラードカラーの裏衿は後ろ中心ではぐ半身を左右 2 枚（J-39）。表衿（TailoredCollar）は輪で 1 枚（fold_counts）
         "TailoredUnderCollar" => (2, true),
         "PocketBag" | "SeamPocketBag" | "ShirtYoke" => (4, true),
-        "PocketFlap" => (4, false),
+        // 腰のポケットのフラップ（J-63）も左右 × 表・裏の 4 枚
+        "PocketFlap" | "HipFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
         | "TailoredCollar" | "Cuff" | "Tie" | "ChestFlap" | "Sash" | "PlacketUnder" => (2, false),
         _ => (1, false),
@@ -130,7 +131,7 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "FrontFacingRight" | "FrontPlacket" => Some((1, false)),
         "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "FlyFacing"
         | "FlyShield" => Some((1, false)),
-        "Cuff" | "PocketFlap" => Some((2, false)),
+        "Cuff" | "PocketFlap" | "HipFlap" => Some((2, false)),
         "PlacketOver" => Some((2, true)),
         // 胸の箱ポケットの口布は 1 枚の全体に貼る（仮の決め J-53）
         "ChestFlap" | "ChestWelt" => Some((1, false)),
