@@ -95,6 +95,8 @@ const BODICE_ITEMS: [&str; 7] = [
     "bodice_sleeve_shirt",
     "dress",
 ];
+/// 折り返したラペルが胸ポケットにかぶってよい幅（ポケット幅に対する割合、仮の決め J-45）。これを超えると警告。
+const CHEST_LAPEL_COVER: f64 = 0.5;
 /// 胸ポケットの幅と深さ（mm、仮の決め）。
 const CHEST_POCKET: (f64, f64) = (100.0, 100.0);
 
@@ -742,6 +744,35 @@ fn add_chest_pocket(
             "胸ポケットが前身頃に収まらないので、付け位置の印を付けていません",
         ));
     } else {
+        // テーラードカラー（J-45）: 折り返したラペルが胸ポケットにかぶる幅（ポケットの前中心の側の端から）
+        if let Some(fl) = lapel::folded_lapel(front) {
+            let (left, lo) = (cx - half, yt - h);
+            let mut cover: f64 = 0.0;
+            for s in fl.windows(2) {
+                let n = ((s[1].0 - s[0].0).hypot(s[1].1 - s[0].1) / 2.0)
+                    .ceil()
+                    .max(1.0) as usize;
+                for k in 0..=n {
+                    let t = k as f64 / n as f64;
+                    let (x, y) = (
+                        s[0].0 + (s[1].0 - s[0].0) * t,
+                        s[0].1 + (s[1].1 - s[0].1) * t,
+                    );
+                    if y >= lo && y <= top {
+                        cover = cover.max(x - left);
+                    }
+                }
+            }
+            if cover > CHEST_LAPEL_COVER * w {
+                warns.push(fail(
+                    "chest_pocket",
+                    format!(
+                        "折り返したラペルが胸ポケットの半分より多く（{:.1} cm）かぶります。ラペルの幅を狭くするか、ボタンの型（折り返り止まりの高さ）を変えるとよいです",
+                        cover / 10.0
+                    ),
+                ));
+            }
+        }
         front.paths.extend(placement_marks(cx - w / 2.0, yt, w, h));
         if flap {
             // フラップの付け線: 両端（ポケットの 3 mm 外）と中央に短い印（ポケットの印の後に足す）
@@ -2825,7 +2856,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" => "ratio",
                 "tiers" => "count",
                 "pleats" => "folds",
-                "buttons" => "pieces",
+                "buttons" | "lapel_buttons" => "pieces",
                 "facing_combined" | "elastic_waist" | "side_pocket" | "back_pocket"
                 | "front_fly" | "belt_loops" | "pocket_flap" | "lining" | "seam_pocket"
                 | "knee_lining" | "bodice_lining" | "chest_pocket" | "chest_flap"
@@ -3068,11 +3099,19 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
         f.splice(
             at..at,
             fields_json(
-                &[(
-                    "tailored_collar",
-                    0.0,
-                    "テーラードカラー（ラペルと上衿。胸の高さから折り返す）",
-                )],
+                &[
+                    (
+                        "tailored_collar",
+                        0.0,
+                        "テーラードカラー（ラペルと上衿）",
+                    ),
+                    (
+                        "lapel_buttons",
+                        0.0,
+                        "テーラードカラーのボタンの型（1〜3 個をウエストのまわりに並べ、その上から折り返す。0 で胸の高さから折り返し、ボタンは「ボタンの数」）",
+                    ),
+                    ("lapel_width", lapel::LAPEL_WIDTH, "ラペルの幅（5.5〜9.5 cm）"),
+                ],
                 "collar",
             ),
         );
@@ -4728,13 +4767,21 @@ fn draft(v: &Value) -> Res {
             }
             // シャツは一番上のボタンが台衿にあるので、身頃の 1 個目は衿ぐりから 6 cm 下げる
             let mut first = if shirt { 60.0 } else { 0.0 };
-            // テーラードカラー（J-32〜）: 折り返り止まりは胸の線の高さ、1 個目のボタンはその 1.5 cm 下
-            let mut tailored = 0.0;
+            // テーラードカラー（J-32〜）: 折り返り止まりは胸の線の高さ、1 個目のボタンはその 1.5 cm 下。
+            // ボタンの型（J-43、1〜3 個）では、ボタンをウエストのまわりに並べ、折り返り止まりは 1 個目の 1.5 cm 上
+            let (mut tailored, mut style, mut lapel_w) = (0.0, 0.0, lapel::LAPEL_WIDTH);
             if id == "jacket" {
                 read_into(values, [("tailored_collar", &mut tailored)]);
             }
             let tailored = tailored >= 0.5;
-            let break_y = m.back_length - m.bust / 4.0;
+            if tailored {
+                read_into(
+                    values,
+                    [("lapel_buttons", &mut style), ("lapel_width", &mut lapel_w)],
+                );
+            }
+            let mut break_y = m.back_length - m.bust / 4.0;
+            let mut style_n = 0;
             if tailored {
                 if ext <= 0.0 {
                     return Err(fail(
@@ -4742,16 +4789,54 @@ fn draft(v: &Value) -> Res {
                         "テーラードカラーには前あきの持ち出しが要ります（持ち出しを入れてください）",
                     ));
                 }
+                if !(style.is_finite()
+                    && style.fract() == 0.0
+                    && (0.0..=lapel::STYLE_BUTTONS_MAX as f64).contains(&style))
+                {
+                    return Err(fail(
+                        "lapel_buttons",
+                        "テーラードカラーのボタンの型は 0（胸の高さから折り返す）か 1〜3 個にしてください",
+                    ));
+                }
+                style_n = style as usize;
                 first = pattern_core::bodice::neck_points(&m, true)[0].1.value - break_y
                     + lapel::BREAK_ABOVE_BUTTON;
             }
-            let mut pieces = bodice_block_opening(&m, raise, narrow, ext, buttons, first)?;
+            let mut pieces = if style_n > 0 {
+                // ボタンの印はあとで置き換えるので、「ボタンの数」は使わない（仮に 2 個で作る）
+                bodice_block_opening(&m, raise, narrow, ext, 2, 0.0)?
+            } else {
+                bodice_block_opening(&m, raise, narrow, ext, buttons, first)?
+            };
             let lap = if tailored {
                 let front = pieces
                     .iter_mut()
                     .find(|p| p.name == "FrontBodice")
                     .ok_or_else(|| fail("", "前身頃がありません"))?;
-                Some(lapel::tailored_front(front, break_y)?)
+                if style_n > 0 {
+                    // 前端の裾（出来上がり線の最初の点）からウエストの前中心の高さを出す
+                    let hem = outline::body_outline(front, Role::Stitch)
+                        .map(|o| geom::control_points(o.center)[0].1)
+                        .ok_or_else(|| fail("", "前身頃の線が足りません"))?;
+                    let ys = lapel::style_button_heights(style_n, hem + m.below_waist.max(0.0));
+                    let low = ys[ys.len() - 1];
+                    if low < hem + lapel::BUTTON_ABOVE_HEM {
+                        return Err(fail(
+                            "lapel_buttons",
+                            format!(
+                                "丈が短くて、いちばん下のボタンが裾に近すぎます。ウエストから下の丈を {:.0} cm 以上にするか、ボタンの型を変えてください",
+                                ((hem + lapel::BUTTON_ABOVE_HEM - low + m.below_waist.max(0.0))
+                                    / 10.0)
+                                    .ceil()
+                            ),
+                        ));
+                    }
+                    if !lapel::set_buttons(front, &ys) {
+                        return Err(fail("", "ボタンの印が見つかりません"));
+                    }
+                    break_y = ys[0] + lapel::BREAK_ABOVE_BUTTON;
+                }
+                Some(lapel::tailored_front(front, break_y, lapel_w)?)
             } else {
                 None
             };

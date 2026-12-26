@@ -8782,7 +8782,10 @@ fn jacket_tailored_collar_every_size() {
     assert_eq!(fields[at]["default"], json!(0.0));
     assert_eq!(fields[at]["unit"], "flag");
     assert_eq!(fields[at]["group"], "collar");
-    assert_eq!(fields[at + 1]["name"], "front_extension");
+    // ボタンの型とラペルの幅（J-43・J-44）がすぐ下、その下が前あき
+    assert_eq!(fields[at + 1]["name"], "lapel_buttons");
+    assert_eq!(fields[at + 2]["name"], "lapel_width");
+    assert_eq!(fields[at + 3]["name"], "front_extension");
     // ほかのアイテムには出ない
     let m = call_json(json!({"op": "meta"}));
     for x in m["garments"].as_array().unwrap() {
@@ -9216,6 +9219,229 @@ fn jacket_tailored_collar_with_lining_and_options() {
 }
 
 #[test]
+fn jacket_tailored_button_style_and_lapel_width() {
+    // ボタンの型・ラペルの幅（J-43〜J-45）: 既定（型 0・幅 7.5 cm）は欄を送らないときと同じ、オフでは欄を変えても同じ。
+    // 婦人・紳士の全号 × 型 0〜3 × 幅 5.5〜9.5 cm で警告なし、衿の付け線と衿ぐりは 1 mm 以内、見返しの前端は身頃と同じ点
+    let (g, _) = jacket_meta();
+    let fields = g["fields"].as_array().unwrap();
+    let field = |n: &str| fields.iter().find(|f| f["name"] == n).unwrap();
+    let (fb, fw) = (field("lapel_buttons"), field("lapel_width"));
+    assert_eq!(
+        (&fb["default"], &fb["unit"], &fb["group"]),
+        (&json!(0.0), &json!("pieces"), &json!("collar"))
+    );
+    assert_eq!(
+        (&fw["default"], &fw["unit"], &fw["group"]),
+        (&json!(lapel::LAPEL_WIDTH), &json!("mm"), &json!("collar"))
+    );
+    let m = call_json(json!({"op": "meta"}));
+    for x in m["garments"].as_array().unwrap() {
+        for n in ["lapel_buttons", "lapel_width"] {
+            let has = x["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == n);
+            assert_eq!(has, x["id"] == "jacket", "{} {n}", x["id"]);
+        }
+    }
+    let find = |d: &Value, n: &str| -> Piece {
+        piece_of(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("{n} がありません")),
+        )
+        .unwrap()
+    };
+    let dist = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
+    let draft = |v: &Value| call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+    let buttons = |f: &Piece| -> Vec<f64> {
+        f.paths
+            .iter()
+            .filter(|q| q.role == Role::Notch)
+            .map(geom::control_points)
+            .filter(|c| c.len() == 2 && (c[0].0 + 2.0).abs() < 1e-6 && (c[1].0 - 10.0).abs() < 1e-6)
+            .map(|c| c[0].1)
+            .collect()
+    };
+    let full = [
+        ("lining", 1.0),
+        ("pocket_width", 130.0),
+        ("pocket_depth", 140.0),
+        ("back_vent", 180.0),
+        ("shoulder_pad", 10.0),
+        ("two_piece_sleeve", 1.0),
+        ("sleeve_vent", 90.0),
+    ];
+    for (name, row) in jacket_rows() {
+        // オフ: 欄を変えても同じ
+        let mut v = row.clone();
+        v["tailored_collar"] = json!(0.0);
+        let off = draft(&v);
+        v["lapel_buttons"] = json!(2.0);
+        v["lapel_width"] = json!(999.0);
+        assert_eq!(draft(&v), off, "{name}");
+        // オン: 既定の値を送っても、欄を送らなくても同じ
+        let mut v = row.clone();
+        v["tailored_collar"] = json!(1.0);
+        let base = draft(&v);
+        let o = v.as_object_mut().unwrap();
+        o.remove("lapel_buttons");
+        o.remove("lapel_width");
+        assert_eq!(draft(&v), base, "{name}");
+        let plain_buttons = buttons(&find(&base, "FrontBodice"));
+        for style in 0..=lapel::STYLE_BUTTONS_MAX {
+            for width in [55.0, 65.0, 75.0, 85.0, 95.0] {
+                for opts in [false, true] {
+                    let mut v = row.clone();
+                    v["tailored_collar"] = json!(1.0);
+                    v["lapel_buttons"] = json!(style as f64);
+                    v["lapel_width"] = json!(width);
+                    if opts {
+                        for (k, x) in full {
+                            v[k] = json!(x);
+                        }
+                    }
+                    let tag = format!("{name} 型 {style} 幅 {width} {opts}");
+                    let d = draft(&v);
+                    assert_eq!(d["ok"], true, "{tag} {d}");
+                    assert!(
+                        d["warnings"].as_array().unwrap().is_empty(),
+                        "{tag} {}",
+                        d["warnings"]
+                    );
+                    let (front, back, fac) = (
+                        find(&d, "FrontBodice"),
+                        find(&d, "BackBodice"),
+                        find(&d, "FrontFacingLong"),
+                    );
+                    let o = outline::body_outline(&front, Role::Stitch).unwrap();
+                    let (edge, neck) =
+                        (geom::control_points(o.center), geom::control_points(o.neck));
+                    let brk = edge[1];
+                    // ボタン: 型 0 は今までどおり（「ボタンの数」）、型 1〜3 はその数をウエストをまん中に 10 cm おき
+                    let ys = buttons(&front);
+                    let waist = edge[0].1 + v["below_waist"].as_f64().unwrap();
+                    if style == 0 {
+                        assert_eq!(ys, plain_buttons, "{tag}");
+                    } else {
+                        assert_eq!(ys.len(), style, "{tag}");
+                        for w in ys.windows(2) {
+                            assert!((w[0] - w[1] - lapel::BUTTON_PITCH).abs() < 1e-9, "{tag}");
+                        }
+                        let mid = (ys[0] + ys[ys.len() - 1]) / 2.0;
+                        assert!((mid - waist).abs() < 1e-9, "{tag}");
+                        assert!(
+                            ys[ys.len() - 1] >= edge[0].1 + lapel::BUTTON_ABOVE_HEM,
+                            "{tag}"
+                        );
+                        // 「ボタンの数」は使わない
+                        let mut v8 = v.clone();
+                        v8["buttons"] = json!(8.0);
+                        assert_eq!(draft(&v8), d, "{tag}");
+                    }
+                    assert!(
+                        (brk.0 - edge[0].0).abs() < 1e-9
+                            && (brk.1 - ys[0] - lapel::BREAK_ABOVE_BUTTON).abs() < 1e-6,
+                        "{tag}"
+                    );
+                    // 折り返り線とラペルの幅
+                    let r = front
+                        .paths
+                        .iter()
+                        .filter(|q| q.role == Role::Notch)
+                        .map(geom::control_points)
+                        .find(|c| c.len() == 2 && dist(c[0], c[1]) > 100.0)
+                        .unwrap_or_else(|| panic!("{tag}: 折り返り線がありません"));
+                    assert_eq!(r[0], brk, "{tag}");
+                    let peak = edge[edge.len() - 2];
+                    let cross =
+                        |a: P, b: P, c: P| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+                    assert!(
+                        (cross(r[0], r[1], peak).abs() / dist(r[0], r[1]) - width).abs() < 1e-6,
+                        "{tag}"
+                    );
+                    // 衿の付け線と衿ぐり: 1 mm 以内（表衿・裏衿とも、辺ごとにも）
+                    let bn = geom::length(&geom::sample(
+                        outline::body_outline(&back, Role::Stitch).unwrap().neck,
+                        200,
+                    ));
+                    let neckline = bn + geom::length(&neck);
+                    for c in ["TailoredCollar", "TailoredUnderCollar"] {
+                        let (cb, sg, gn) = lapel::collar_attach_lengths(&find(&d, c)).unwrap();
+                        assert!((cb - bn).abs() < 1.0, "{tag}: 後ろ {cb} {bn}");
+                        assert!((sg - dist(neck[2], neck[1])).abs() < 1e-6, "{tag}");
+                        assert!((gn - dist(neck[1], neck[0])).abs() < 1e-6, "{tag}");
+                        assert!((cb + sg + gn - neckline).abs() < 1.0, "{tag}");
+                    }
+                    // 見返し: 裾・折り返り止まり・衿の終わり・衿ぐりは身頃と同じ点、ラペルの外回りは返りの分 2 mm まで外
+                    let fo = outline::long_facing_outline(&fac, Role::Stitch).unwrap();
+                    let dy = geom::control_points(fo.shoulder)[0].1 - neck[2].1;
+                    let moved = |v: &[P]| -> Vec<P> { v.iter().map(|q| (q.0, q.1 + dy)).collect() };
+                    let (be, fe) = (moved(&edge), geom::control_points(fo.edge));
+                    let n = be.len();
+                    assert_eq!(fe.len(), n, "{tag}");
+                    for i in [0, 1, n - 1] {
+                        assert!(dist(be[i], fe[i]) < 1e-6, "{tag} {i}");
+                    }
+                    for (i, q) in fe.iter().enumerate().take(n - 1).skip(2) {
+                        let off = geom::nearest_on(&be[1..n - 1], *q).0;
+                        // ラペルの先はゴージ線の向きに延ばすので、外回りから測ると少し長い（幅が広いほど。2 割まで）
+                        let lim = if i == n - 2 { 1.2 } else { 1.01 } * lapel::TURN_LAPEL;
+                        assert!(off <= lim, "{tag} {i}: {off}");
+                    }
+                    for (a, b) in moved(&neck).iter().zip(geom::control_points(fo.neck)) {
+                        assert!(dist(*a, b) < 1e-6, "{tag}");
+                    }
+                    // 前の裏地と前見返しの縫い合わせる辺（内側の曲線）の長さが同じ
+                    if opts {
+                        let fl = find(&d, "FrontJacketLining");
+                        let st: Vec<&Path> =
+                            fl.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+                        let len = |q: &Path| geom::length(&geom::sample(q, 24));
+                        assert!((len(st[1]) - len(fo.inner)).abs() < 1e-6, "{tag}");
+                    }
+                    // 描画と用尺（表・裏地・芯）。芯の枚数は型・幅で変わらない
+                    if width != 75.0 && !(opts && style == 2) {
+                        continue;
+                    }
+                    let rd = call_json(
+                        json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+                    );
+                    assert_eq!(rd["ok"], true, "{tag} {rd}");
+                    let part = |n: &str| {
+                        rd["parts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|p| p["name"] == n)
+                            .unwrap()
+                            .clone()
+                    };
+                    assert_eq!(part("TailoredCollar")["fusn"], json!([2, true]), "{tag}");
+                    assert!(
+                        front.labels.iter().any(|l| l.text_en == FUSE_ALL_TAG),
+                        "{tag}"
+                    );
+                    for (lining, fus) in [(false, false), (true, false), (false, true)] {
+                        if lining && !opts {
+                            continue;
+                        }
+                        let mk = call_json(
+                            json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "one_way": false, "lining": lining, "fusible": fus}),
+                        );
+                        assert_eq!(mk["ok"], true, "{tag} {lining} {fus}: {}", mk["reason"]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn jacket_tailored_collar_limits() {
     let (_, defaults) = jacket_meta();
     let draft = |extra: &[(&str, f64)]| {
@@ -9258,6 +9484,71 @@ fn jacket_tailored_collar_limits() {
         let r = draft(&[(k, x)]);
         assert_eq!(r["ok"], true, "{k} {x} {r}");
     }
+    // ボタンの型は 0〜3 の整数、ラペルの幅は 5.5〜9.5 cm（J-43・J-44）
+    for (k, x) in [
+        ("lapel_buttons", 4.0),
+        ("lapel_buttons", -1.0),
+        ("lapel_buttons", 1.5),
+        ("lapel_width", 54.0),
+        ("lapel_width", 96.0),
+    ] {
+        let e = draft(&[(k, x)]);
+        assert_eq!(
+            (e["ok"].clone(), e["field"].clone()),
+            (json!(false), json!(k)),
+            "{k} {x} {e}"
+        );
+    }
+    // ボタンの型では、いちばん下のボタンから裾まで 6 cm 要る（1 個 = 丈 6 cm、2 個 = 11 cm、3 個 = 16 cm から）
+    for (k, need) in [(1.0, 60.0), (2.0, 110.0), (3.0, 160.0)] {
+        let e = draft(&[("lapel_buttons", k), ("below_waist", need - 10.0)]);
+        assert_eq!(
+            (e["ok"].clone(), e["field"].clone()),
+            (json!(false), json!("lapel_buttons")),
+            "{k} {e}"
+        );
+        assert!(
+            e["reason"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{:.0} cm 以上", need / 10.0)),
+            "{k} {e}"
+        );
+        let r = draft(&[("lapel_buttons", k), ("below_waist", need)]);
+        assert_eq!(r["ok"], true, "{k} {r}");
+        // 丈を伸ばしてもボタンの間は 10 cm のままなので、間隔の知らせは出ない
+        let r = draft(&[("lapel_buttons", k), ("below_waist", 400.0)]);
+        assert_eq!(r["ok"], true, "{k} {r}");
+        assert!(r["warnings"].as_array().unwrap().is_empty(), "{k} {r}");
+    }
+    // 持ち出し・見返し幅・ダーツなし・肩パッドとも組み合わせられる
+    for k in 1..=3 {
+        for (n, x) in [
+            ("front_extension", 10.0),
+            ("front_extension", 30.0),
+            ("facing_width", 30.0),
+            ("dartless", 1.0),
+            ("shoulder_pad", 20.0),
+        ] {
+            for w in [55.0, 95.0] {
+                let r = draft(&[("lapel_buttons", k as f64), ("lapel_width", w), (n, x)]);
+                assert_eq!(r["ok"], true, "{k} {n} {x} {w} {r}");
+                assert!(r["warnings"].as_array().unwrap().is_empty(), "{k} {n} {r}");
+            }
+        }
+    }
+    // 胸ポケット（J-45）: 折り返したラペルがポケットの半分より多くかぶると知らせる。既定（胸の高さ・7.5 cm）では出ない
+    let r = draft(&[("chest_pocket", 1.0)]);
+    assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
+    let r = draft(&[
+        ("chest_pocket", 1.0),
+        ("lapel_buttons", 1.0),
+        ("lapel_width", 95.0),
+    ]);
+    let w = r["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{r}");
+    assert_eq!(w[0]["field"], "chest_pocket");
+    assert!(w[0]["reason"].as_str().unwrap().contains("ラペル"), "{r}");
     // ほかのアイテムでは欄を送っても何も変わらない
     for id in [
         "bodice_sleeve",

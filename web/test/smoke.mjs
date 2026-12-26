@@ -1147,6 +1147,36 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     // 内袖の右に衿が並ぶ（重ならない）
     check(await p.evaluate(() => { const g = __cad.state.geo.parts, bx = (n) => { const q = g.find((x) => x.name === n).cut; return [Math.min(...q.map((c) => c[0])), Math.max(...q.map((c) => c[0]))]; }; return bx("TailoredCollar")[0] > bx("UnderSleeve")[1] + 50 && bx("TailoredUnderCollar")[0] > bx("TailoredCollar")[1] + 20; }), "衿は内袖の右に置く（表衿、その右に裏衿）");
   }
+  // ボタンの型・ラペルの幅（J-43〜J-45）: 完成形のまま、型 1〜3 × 幅 5.5・9.5 cm で警告なし、衿付けの差 0.1 cm 以内、ボタンの印は型の数
+  {
+    const setF = async (k, x) => { await p.fill("#f-" + k, String(x)); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+    const btn = () => p.evaluate(() => { const f = __cad.state.draft.pieces.find((q) => q.name === "FrontBodice"); return f.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && Math.abs(q.pts[0][0] + 2) < 1e-6 && Math.abs(q.pts[1][0] - 10) < 1e-6).map((q) => q.pts[0][1]); });
+    check(await p.evaluate(() => ["lapel_buttons", "lapel_width"].every((k) => document.querySelector("#f-" + k).closest("details").dataset.grp === "collar") && document.querySelector("#f-lapel_buttons").value === "0" && document.querySelector("#f-lapel_width").value === "7.5" && !document.querySelector("#un-buttons")), "ボタンの型・ラペルの幅の欄は衿のグループで、既定は 0・7.5 cm");
+    const bad = [];
+    for (const sz of ["9", "XL"]) {
+      await p.selectOption("#size", sz); await p.waitForTimeout(350);
+      const d0 = await all(), b0 = await btn();
+      for (const k of [1, 2, 3]) for (const w of ["5.5", "9.5"]) {
+        await setF("lapel_buttons", k); await setF("lapel_width", w);
+        const d = await tcRow(), er = (await p.textContent("#perr")).trim(), wn = await p.evaluate(() => __cad.state.draft ? __cad.state.draft.warnings.length : -1), ys = await btn();
+        const un = await p.evaluate(() => !!document.querySelector("#un-buttons"));
+        const sil = await p.evaluate(() => { const a = __cad.silhouette("jacket", __cad.toSend(__cad.state.values.jacket)); return { note: a.notes.join(), bad: /NaN/.test(a.garm.join() + a.line.join()) }; });
+        if (!(er === "" && wn === 0 && d != null && Math.abs(d) < 1 && ys.length === k && ys.every((y, i) => i === 0 || Math.abs(ys[i - 1] - y - 100) < 1e-6) && un && sil.note.includes(`${k} つボタン・ラペルの幅 ${w} cm`) && !sil.bad)) bad.push(`${sz} ${k} ${w}: ${er} ${wn} ${d} ${ys} ${un} ${sil.note}`);
+      }
+      const memo = await p.evaluate(() => __cad.specHtml());
+      if (!(memo.includes("テーラードカラーのボタンは 3 個") && !/NaN|undefined/.test(memo))) bad.push(`${sz}: メモ`);
+      await setF("lapel_buttons", 0); await setF("lapel_width", "7.5");
+      if ((await all()) !== d0 || String(await btn()) !== String(b0) || (await p.evaluate(() => !!document.querySelector("#un-buttons")))) bad.push(`${sz}: 既定に戻らない`);
+    }
+    check(bad.length === 0, "ボタンの型 1〜3 × ラペルの幅 5.5・9.5 cm: 警告なし・衿付けの差 0.1 cm 以内・ボタンの印とイメージ図・メモ、0・7.5 cm で元の形", bad.join(" / "));
+    // 範囲の外は知らせが出る
+    await setF("lapel_width", "12");
+    check(/ラペルの幅は 5.5〜9.5 cm/.test(await p.textContent("#perr")), "ラペルの幅は 5.5〜9.5 cm", (await p.textContent("#perr")).slice(0, 80));
+    await setF("lapel_width", "7.5"); await setF("lapel_buttons", 4);
+    check(/ボタンの型は 0/.test(await p.textContent("#perr")), "ボタンの型は 0〜3", (await p.textContent("#perr")).slice(0, 80));
+    await setF("lapel_buttons", 0);
+    check((await p.textContent("#perr")).trim() === "", "ボタンの型・ラペルの幅を既定に戻すと知らせが消える");
+  }
   // 元に戻す: 完成形の値を外すと、衿なしの既定の形
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(200);
   await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(200);

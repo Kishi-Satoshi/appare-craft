@@ -1,4 +1,4 @@
-//! テーラードカラー（ラペルと上衿、独自定義、ブラウザ版用。仮の決め J-32〜）。
+//! テーラードカラー（ラペルと上衿、独自定義、ブラウザ版用。仮の決め J-32〜J-46）。
 //!
 //! 持ち出しつきの前身頃（衿なし）の前端と衿ぐりを作り替える。考え方:
 //! - 折り返り線: 前端の「折り返り止まり」から、肩線を首の側へ `ROLL_IN` 延ばした点へ引く直線。
@@ -27,8 +27,16 @@ pub const ROLL_IN: f64 = 20.0;
 pub const GORGE_DEPTH: f64 = 40.0;
 /// ゴージ線がラペルの先へ向かって下がる分（折り返り線に沿って、mm）。
 pub const GORGE_DROP: f64 = 30.0;
-/// ラペルの幅（折り返り線からラペルの先まで直角に、mm）。
+/// ラペルの幅の既定（折り返り線からラペルの先まで直角に、mm）。
 pub const LAPEL_WIDTH: f64 = 75.0;
+/// ラペルの幅の範囲（mm、J-44）。
+pub const LAPEL_WIDTH_RANGE: (f64, f64) = (55.0, 95.0);
+/// ボタンの型（J-43）のボタンの間隔（mm）。ウエストの前中心をまん中にして並べる。
+pub const BUTTON_PITCH: f64 = 100.0;
+/// ボタンの型で選べるボタンの数の上限（1〜3 個）。
+pub const STYLE_BUTTONS_MAX: usize = 3;
+/// ボタンの型で、いちばん下のボタンから裾の出来上がり線までに残す長さ（mm）。
+pub const BUTTON_ABOVE_HEM: f64 = 60.0;
 /// ラペルの先から衿の終わりまで（ゴージ線の上、mm）。
 pub const NOTCH: f64 = 35.0;
 /// 衿の前の端の長さ（衿の終わりから衿先まで、mm）。
@@ -132,22 +140,104 @@ impl Lapel {
     }
 }
 
+/// 折り返したラペルの形（J-45）: ラペルつきの前身頃（`tailored_front` のあと）の前端線のうち、折り返り線より外の部分を
+/// 折り返り線で身頃の側へ写した多角形（折り返り止まり → 外回り → ラペルの先 → 衿の終わり → 折り返り線の上の端）。
+/// 折り返り線（前端線の上の点から始まる長い合印）がなければ `None`。
+pub fn folded_lapel(front: &Piece) -> Option<Vec<P>> {
+    let edge = geom::control_points(front.paths.iter().find(|p| p.role == Role::Stitch)?);
+    let same = |a: P, b: P| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+    let (brk, top) = front.paths.iter().find_map(|p| {
+        let c = geom::control_points(p);
+        (p.role == Role::Notch
+            && c.len() == 2
+            && (c[1].0 - c[0].0).hypot(c[1].1 - c[0].1) > 50.0
+            && edge.iter().skip(1).any(|&e| same(e, c[0])))
+        .then(|| (c[0], c[1]))
+    })?;
+    let rl = (top.0 - brk.0).hypot(top.1 - brk.1);
+    let d = ((top.0 - brk.0) / rl, (top.1 - brk.1) / rl);
+    let at = edge.iter().position(|&e| same(e, brk))?;
+    let mut v: Vec<P> = edge[at..]
+        .iter()
+        .map(|&p| {
+            // 折り返り線に写す: 線に沿った成分はそのまま、直角の成分の符号を変える
+            let r = (p.0 - brk.0, p.1 - brk.1);
+            let t = r.0 * d.0 + r.1 * d.1;
+            (2.0 * (brk.0 + t * d.0) - p.0, 2.0 * (brk.1 + t * d.1) - p.1)
+        })
+        .collect();
+    v.push(top);
+    Some(v)
+}
+
 /// 衿の付け線の後ろ（円弧）で向きが変わる角度（ラジアン）。
 /// 外回りが (衿幅 − 衿腰) の 1/4 円の分だけ長くなる角度: π/2 × (衿幅 − 衿腰) / (衿幅 + 衿腰)。
 pub fn tilt() -> f64 {
     std::f64::consts::FRAC_PI_2 * (FALL - STAND) / (FALL + STAND)
 }
 
-/// 持ち出しつきの前身頃 `front`（衿なし）にラペルを付ける。`break_y` は折り返り止まりの高さ（前身頃の座標）。
+/// ボタンの型（J-43）のボタンの高さ（上から、前身頃の座標）。`waist_y` はウエストの前中心の高さ。
+/// ウエストをまん中に `BUTTON_PITCH` おき: 1 個 = ウエスト、2 個 = ±5 cm、3 個 = +10・0・−10 cm。
+pub fn style_button_heights(style: usize, waist_y: f64) -> Vec<f64> {
+    let top = waist_y + BUTTON_PITCH * (style.max(1) - 1) as f64 / 2.0;
+    (0..style.max(1))
+        .map(|k| top - BUTTON_PITCH * k as f64)
+        .collect()
+}
+
+/// ボタン位置の印（ボタン穴の線: 前中心の外 2 mm から内へ 12 mm の横線）かどうか。
+fn is_button_mark(p: &Path) -> bool {
+    let c = geom::control_points(p);
+    p.role == Role::Notch
+        && c.len() == 2
+        && (c[0].0 + 2.0).abs() < 1e-6
+        && (c[1].0 - 10.0).abs() < 1e-6
+        && (c[0].1 - c[1].1).abs() < 1e-9
+}
+
+/// 前身頃のボタン位置の印を、高さ `ys` の印に置き換える（線の並びの同じ所に入れる）。
+/// 置き換える印がなければ何もしないで `false`。
+pub fn set_buttons(front: &mut Piece, ys: &[f64]) -> bool {
+    let Some(at) = front.paths.iter().position(is_button_mark) else {
+        return false;
+    };
+    front.paths.retain(|p| !is_button_mark(p));
+    let marks = ys
+        .iter()
+        .map(|&y| poly(Role::Notch, &[(-2.0, y), (10.0, y)]));
+    front.paths.splice(at..at, marks);
+    true
+}
+
+/// 持ち出しつきの前身頃 `front`（衿なし）にラペルを付ける。`break_y` は折り返り止まりの高さ（前身頃の座標）、
+/// `width` はラペルの幅（折り返り線からラペルの先まで直角に。既定は `LAPEL_WIDTH`）。
 /// 前端線と衿ぐり（出来上がり線と縫い代の元線）を作り替え、衿ぐりの前中心の合印を外し、折り返り線を足す。
-pub fn tailored_front(front: &mut Piece, break_y: f64) -> Result<Lapel, (String, String)> {
+pub fn tailored_front(
+    front: &mut Piece,
+    break_y: f64,
+    width: f64,
+) -> Result<Lapel, (String, String)> {
+    if !width.is_finite() || !(LAPEL_WIDTH_RANGE.0..=LAPEL_WIDTH_RANGE.1).contains(&width) {
+        return Err((
+            "lapel_width".to_string(),
+            format!(
+                "ラペルの幅は {}〜{} cm にしてください",
+                LAPEL_WIDTH_RANGE.0 / 10.0,
+                LAPEL_WIDTH_RANGE.1 / 10.0
+            ),
+        ));
+    }
     let mut work = front.clone();
-    let l = tailored_front_in(&mut work, break_y)?;
+    let l = tailored_front_in(&mut work, break_y, width)?;
     *front = work;
     Ok(l)
 }
 
-fn tailored_front_in(front: &mut Piece, break_y: f64) -> Result<Lapel, (String, String)> {
+fn tailored_front_in(
+    front: &mut Piece,
+    break_y: f64,
+    width: f64,
+) -> Result<Lapel, (String, String)> {
     let (edge, neck, sh) = {
         let Some(ol) = outline::body_outline(front, Role::Stitch) else {
             return Err(err("前身頃の線が足りません"));
@@ -194,7 +284,7 @@ fn tailored_front_in(front: &mut Piece, break_y: f64) -> Result<Lapel, (String, 
     };
     let s = l.frame(snp);
     let g = (s.0 + GORGE_DEPTH, s.1);
-    let peak = (g.0 + GORGE_DROP, LAPEL_WIDTH);
+    let peak = (g.0 + GORGE_DROP, width);
     let gl = (peak.0 - g.0).hypot(peak.1 - g.1);
     let gu = ((peak.0 - g.0) / gl, (peak.1 - g.1) / gl);
     let notch = (peak.0 - NOTCH * gu.0, peak.1 - NOTCH * gu.1);
