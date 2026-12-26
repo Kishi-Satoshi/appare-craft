@@ -938,7 +938,15 @@ fn add_chest_pocket(
     let half = if flap { w / 2.0 + 3.0 } else { w / 2.0 };
     let cx = (0.45 * q).min(right - gap - half);
     // 前中心の側はポケット（フラップはその 3 mm 外）の端で 持ち出し + 空き
-    if right == f64::MAX || w < 50.0 || cx - half < ext + gap {
+    let fits = !(right == f64::MAX || w < 50.0 || cx - half < ext + gap);
+    // 収まらないときもパーツは作る（位置は手で決める）。幅はいちばん狭い 5 cm より小さくしない
+    // （仮の決め B-36。それより狭いと、丸い底の半径 2.5 cm の弧が重なる・幅が 0 以下になる）
+    let (w, h, kf) = if w < 50.0 {
+        (50.0, if welt { h } else { 50.0 }, 50.0 / CHEST_POCKET.0)
+    } else {
+        (w, h, kf)
+    };
+    if !fits {
         warns.push(fail(
             "chest_pocket",
             "胸ポケットが前身頃に収まらないので、付け位置の印を付けていません",
@@ -3485,8 +3493,11 @@ fn spread_for_flare(pieces: &mut [Piece], flare: f64) {
 const COLUMN_CLEAR: f64 = 20.0;
 
 /// 右の列（`spread_for_flare` と同じ分け方）のパーツか。
+/// スタンドカラーの衿（`Collar`。ジャケット・コートにはない）は身頃の下に置くので、名前では右の列にしない。
 fn in_right_column(p: &Piece, left: f64, under: f64) -> bool {
-    p.name.contains("Sleeve") || p.name.contains("Collar") || left >= under - 1.0
+    p.name.contains("Sleeve")
+        || (p.name.contains("Collar") && p.name != "Collar")
+        || left >= under - 1.0
 }
 
 /// 多角形 `c` の、高さ `y0`〜`y1` の帯にかかる部分の x の範囲。
@@ -3515,31 +3526,39 @@ fn band_x(c: &[P], y0: f64, y1: f64) -> Option<(f64, f64)> {
     r
 }
 
-/// ジャケット・コートの製図の並び（仮の決め J-66）: 右の列（袖・衿と、その下の裏地など）の裁ち線が、
-/// 左の列（後ろ身頃とその下）の裁ち線に重なる・触れる（間が 1 mm 未満）ときだけ、間が `COLUMN_CLEAR` になるまで
-/// 右の列を右へずらす。
+/// 点列の外枠 `(x0, y0, x1, y1)`。
+fn bbox_of(c: &[P]) -> (f64, f64, f64, f64) {
+    c.iter()
+        .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, q| {
+            (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1))
+        })
+}
+
+/// 身頃（袖つきのトップス・ワンピース・ジャケット・コート）の製図の並び（仮の決め J-66・M-06）: 右の列
+/// （袖・衿と、その下の裏地など）の裁ち線が、左の列（後ろ身頃とその下）の裁ち線に重なる・触れる（間が 1 mm 未満）
+/// ときだけ、間が `COLUMN_CLEAR` になるまで右の列を右へずらす。ずらした幅を返す（ずらさなければ 0）。
 /// 形は変えない。完成形・既定の値では離れているので何もしない。
-fn clear_right_column(pieces: &mut [Piece], seam: f64) {
+fn clear_right_column(pieces: &mut [Piece], seam: f64) -> f64 {
     let Some(back) = pieces.iter().find(|p| p.name == "BackBodice") else {
-        return;
+        return 0.0;
     };
     let Some(under) = outline::body_outline(back, Role::Stitch)
         .and_then(|o| geom::control_points(o.side).first().map(|q| q.0))
     else {
-        return;
+        return 0.0;
     };
-    // (x0, y0, x1, y1)
-    let bbox = |c: &[P]| {
-        c.iter()
-            .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, q| {
-                (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1))
-            })
-    };
+    clear_columns(pieces, seam, |p, left| in_right_column(p, left, under))
+}
+
+/// 製図の並び: `is_right(パーツ, 縫い代の元線の左端)` が真のパーツ（右の列）の裁ち線が、残り（左の列）の裁ち線に
+/// 重なる・触れる（横の間が 1 mm 未満）ときだけ、間が `COLUMN_CLEAR` になるまで右の列を右へずらす。ずらした幅を返す。
+fn clear_columns(pieces: &mut [Piece], seam: f64, is_right: impl Fn(&Piece, f64) -> bool) -> f64 {
+    let bbox = bbox_of;
     let shapes: Vec<(bool, Vec<P>)> = pieces
         .iter()
         .map(|p| {
             let c = geom::contour(p, Role::AllowanceBase, geom::PER);
-            (in_right_column(p, bbox(&c).0, under), c)
+            (is_right(p, bbox(&c).0), c)
         })
         .collect();
     // 裁ち線（辺ごとの縫い代の指定は見ない。`render` の指定なしと同じ）は、近い組のパーツだけ作る
@@ -3579,12 +3598,103 @@ fn clear_right_column(pieces: &mut [Piece], seam: f64) {
             }
         }
     }
-    if gap < 1.0 {
-        let dx = COLUMN_CLEAR - gap;
-        for (p, (right, _)) in pieces.iter_mut().zip(&shapes) {
-            if *right {
-                shift_x(p, dx);
+    if gap >= 1.0 {
+        return 0.0;
+    }
+    let dx = COLUMN_CLEAR - gap;
+    for (p, (right, _)) in pieces.iter_mut().zip(&shapes) {
+        if *right {
+            shift_x(p, dx);
+        }
+    }
+    dx
+}
+
+/// 裁ち線（辺ごとの縫い代の指定は見ない）の外枠。縫い代の元線がないパーツは `None`。
+fn cut_bbox(p: &Piece, seam: f64) -> Option<(f64, f64, f64, f64)> {
+    let c = geom::contour(p, Role::AllowanceBase, geom::PER);
+    (c.len() >= 3).then(|| bbox_of(&geom::offset(&c, seam)))
+}
+
+/// 外枠 `a` と `b` が、どちらの向きにも間 1 mm 未満で重なる・触れるか。
+fn boxes_touch(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+    a.0 - b.2 < 1.0 && b.0 - a.2 < 1.0 && a.1 - b.3 < 1.0 && b.1 - a.3 < 1.0
+}
+
+/// 製図の並び（仮の決め M-06）: ジャケット・コート以外のアイテムで、パーツの裁ち線が重なる・触れるときだけ直す
+/// （形は変えない。重なっていなければ何もしないので、既定の値の出力は変わらない）。
+/// - スタンドカラーの衿: 身頃の裾（腰丈で伸ばした裾）の裁ち線にかかるときは、裾の `COLUMN_CLEAR` 下へ下げる。
+///   そこでほかのパーツにかかるなら、すべてのパーツの下へ
+/// - 袖つきの身頃: 袖・衿の列が後ろ身頃の列にかかるときは右へ（J-66 と同じ決まり）
+/// - フレアスカート: 後ろスカート・前後の裏地の列（そのパーツと、その右のパーツ）が左の列にかかるときは右へ
+///   （裾の折り代が大きいと、カーブした裾の折り代が横へ出る）
+/// - ベルト通しの布: ほかのパーツにかかるときは、すべてのパーツの右（100 mm 空ける）へ
+fn tidy_layout(id: &str, pieces: &mut [Piece], seam: f64) {
+    if id == "bodice_sleeve_collar"
+        && let Some(i) = pieces.iter().position(|p| p.name == "Collar")
+        && let Some(c) = cut_bbox(&pieces[i], seam)
+    {
+        let others: Vec<(bool, (f64, f64, f64, f64))> = pieces
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .filter_map(|(_, p)| {
+                cut_bbox(p, seam).map(|b| (p.name == "FrontBodice" || p.name == "BackBodice", b))
+            })
+            .collect();
+        if others.iter().any(|(body, b)| *body && boxes_touch(c, *b)) {
+            let hem = others
+                .iter()
+                .filter(|(body, _)| *body)
+                .map(|(_, b)| b.1)
+                .fold(f64::MAX, f64::min);
+            let mut dy = hem - COLUMN_CLEAR - c.3;
+            let moved = (c.0, c.1 + dy, c.2, c.3 + dy);
+            if others.iter().any(|(_, b)| boxes_touch(moved, *b)) {
+                let low = others.iter().map(|(_, b)| b.1).fold(f64::MAX, f64::min);
+                dy = low - COLUMN_CLEAR - c.3;
             }
+            shift_y(&mut pieces[i], dy);
+        }
+    }
+    let left_of = |pieces: &[Piece], name: &str| {
+        pieces
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| bbox_of(&geom::contour(p, Role::AllowanceBase, geom::PER)).0)
+    };
+    if BODICE_ITEMS.contains(&id) && pieces.iter().any(|p| p.name == "Sleeve") {
+        // 後ろヨークで分けた後ろ身頃は脇の上（袖ぐりの底）が取れないので、袖の左端から右を右の列にする
+        let under = pieces
+            .iter()
+            .find(|p| p.name == "BackBodice")
+            .and_then(|back| outline::body_outline(back, Role::Stitch))
+            .and_then(|o| geom::control_points(o.side).first().map(|q| q.0))
+            .or_else(|| left_of(pieces, "Sleeve"));
+        if let Some(under) = under {
+            clear_columns(pieces, seam, |p, left| in_right_column(p, left, under));
+        }
+    }
+    if id == "flare" {
+        // 左から 前・後ろ・前の裏地・後ろの裏地 の順に並ぶ。左の列から順に見る
+        for name in ["BackFlare", "FrontFlareLining", "BackFlareLining"] {
+            if let Some(x) = left_of(pieces, name) {
+                clear_columns(pieces, seam, |_, left| left >= x - 1.0);
+            }
+        }
+    }
+    if let Some(i) = pieces.iter().position(|p| p.name == "BeltLoop")
+        && let Some(c) = cut_bbox(&pieces[i], seam)
+    {
+        let others: Vec<(f64, f64, f64, f64)> = pieces
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .filter_map(|(_, p)| cut_bbox(p, seam))
+            .collect();
+        if others.iter().any(|b| boxes_touch(c, *b)) {
+            let right = others.iter().map(|b| b.2).fold(f64::MIN, f64::max);
+            shift_x(&mut pieces[i], right + 100.0 - c.0);
         }
     }
 }
@@ -6982,7 +7092,17 @@ fn draft(v: &Value) -> Res {
         // ジャケット・コート（J-66）: 2 枚袖に分けたあとで袖の列が身頃の列に重なるときは、もう一度右へずらす
         // （1 枚袖のときは、分ける前の所でずらしてある）
         if jacket_like(id) && pieces.iter().any(|p| p.name == "UpperSleeve") {
-            clear_right_column(&mut pieces, seam);
+            let dx = clear_right_column(&mut pieces, seam);
+            // 柄合わせの基準点（外袖の袖山の頂点の x）も一緒に動かす
+            if dx != 0.0
+                && let Some(x) = fitv["match"]["UpperSleeve"][0].as_f64()
+            {
+                fitv["match"]["UpperSleeve"][0] = json!(x + dx);
+            }
+        }
+        // ジャケット・コート以外: パーツが重なるときだけ並びを直す（M-06）
+        if !jacket_like(id) {
+            tidy_layout(id, &mut pieces, seam);
         }
         (pieces, warns)
     };

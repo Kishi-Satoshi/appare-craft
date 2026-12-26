@@ -12409,3 +12409,186 @@ fn jacket_columns_move_apart_only_when_cut_lines_would_overlap() {
     assert!(dx > 1.0, "{dx}");
     assert!((left(&wide, "TailoredCollar") - left(&a, "TailoredCollar") - dx).abs() < 1e-3);
 }
+
+/// 206: パーツの（名前, 仕上がり線, 裁ち線）。
+type Part206 = (String, Vec<(f64, f64)>, Vec<(f64, f64)>);
+
+/// 206: 号の値に `extra` を重ねて製図し、パーツごとの（名前, 仕上がり線, 裁ち線）を返す。
+fn cuts_206(id: &str, size: &str, extra: Value) -> Vec<Part206> {
+    let mut v = size_values(id, size);
+    for (k, x) in extra.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    render_of(&draft_with(id, v))["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap().to_string(),
+                pts(&p["stitch"]),
+                pts(&p["cut"]),
+            )
+        })
+        .collect()
+}
+
+/// 点列の x か y（`axis` 0・1）の最小と最大。
+fn span_206(c: &[(f64, f64)], axis: usize) -> (f64, f64) {
+    c.iter()
+        .map(|q| if axis == 0 { q.0 } else { q.1 })
+        .fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
+}
+
+/// 206（M-06）: ジャケット・コート以外でも、パーツの裁ち線が重なる組み合わせでは並びを直す。重ならないときは動かさない。
+#[test]
+fn layout_moves_pieces_apart_only_when_cut_lines_would_overlap() {
+    let stand = json!({"front_extension": 15.0, "buttons": 6.0, "sleeve_length": 250.0,
+        "cuff_width": 280.0, "below_waist": 150.0});
+    // 206 より前は裁ち線が重なっていた組み合わせ（スタンドカラーシャツの完成形・子どもの号、袖の列、
+    // 後ろヨークつきのシャツ、折り代の大きいフレアと裏地、ワイドパンツのベルト通し）
+    for (id, size, extra) in [
+        ("bodice_sleeve_collar", "9", stand.clone()),
+        ("bodice_sleeve_collar", "100", json!({})),
+        (
+            "bodice_sleeve",
+            "9",
+            json!({"below_waist": 150.0, "hip_ease": 180.0}),
+        ),
+        (
+            "bodice_sleeve_shirt",
+            "5",
+            json!({"below_waist": 250.0, "dartless": 1.0, "shirt_yoke": 70.0, "hip_ease": 180.0}),
+        ),
+        ("flare", "9", json!({"hem_allowance": 115.0, "lining": 1.0})),
+        (
+            "pants",
+            "5",
+            json!({"hem_width": 640.0, "front_tuck": 25.0, "belt_loops": 1.0}),
+        ),
+    ] {
+        let c = cuts_206(id, size, extra.clone());
+        for i in 0..c.len() {
+            for j in i + 1..c.len() {
+                let (xi, xj, yi, yj) = (
+                    span_206(&c[i].2, 0),
+                    span_206(&c[j].2, 0),
+                    span_206(&c[i].2, 1),
+                    span_206(&c[j].2, 1),
+                );
+                // 外枠が離れていれば交わらない（交わりの計算は近い組だけ）
+                let apart = xi.1 < xj.0 || xj.1 < xi.0 || yi.1 < yj.0 || yj.1 < yi.0;
+                assert!(
+                    apart || !cuts_cross(&c[i].2, &c[j].2),
+                    "{id} {size} {extra}: {} x {}",
+                    c[i].0,
+                    c[j].0
+                );
+            }
+        }
+    }
+    let part = |c: &[Part206], name: &str| c.iter().find(|p| p.0 == name).unwrap().clone();
+    // スタンドカラー: ウエスト丈（重ならない）では今までの高さ（付け線の後ろ中心が −(150 + 衿の高さ 35 + 反り 15)）。
+    // 腰丈では、裾の裁ち線の 2 cm 下に衿の裁ち線の上の端が来る
+    let c = cuts_206("bodice_sleeve_collar", "9", json!({}));
+    assert!((span_206(&part(&c, "Collar").1, 1).0 + 200.0).abs() < 1e-6);
+    let c = cuts_206("bodice_sleeve_collar", "9", stand);
+    let hem = span_206(&part(&c, "FrontBodice").2, 1)
+        .0
+        .min(span_206(&part(&c, "BackBodice").2, 1).0);
+    assert!((hem - span_206(&part(&c, "Collar").2, 1).1 - 20.0).abs() < 1e-3);
+    // 袖の列: 重ならないとき（腰のゆとりは号の値）は袖の位置は今までどおり（後ろ身頃の脇の上 + 10 cm ではなく
+    // 胸囲で決まる）。腰のゆとりを広げて重なるときだけ、裁ち線の間が 2 cm になるまで右へ
+    let (a, b, wide) = (
+        cuts_206("bodice_sleeve", "9", json!({"below_waist": 150.0})),
+        cuts_206(
+            "bodice_sleeve",
+            "9",
+            json!({"below_waist": 150.0, "buttons": 6.0}),
+        ),
+        cuts_206(
+            "bodice_sleeve",
+            "9",
+            json!({"below_waist": 150.0, "hip_ease": 180.0}),
+        ),
+    );
+    let left = |c: &[Part206]| span_206(&part(c, "Sleeve").2, 0).0;
+    assert_eq!(left(&a), left(&b));
+    assert!(left(&wide) > left(&a) + 1.0);
+    // ベルト通しの布: 重ならないストレートのパンツではベルトの右 10 cm（裁ち線の間は縫い代を引いた 9 cm）のまま、
+    // ワイドパンツ（5 号）ではすべてのパーツの裁ち線の右 10 cm
+    let c = cuts_206("pants", "9", json!({"belt_loops": 1.0}));
+    let band = span_206(&part(&c, "Waistband").2, 0).1;
+    assert!((span_206(&part(&c, "BeltLoop").2, 0).0 - band - 90.0).abs() < 1e-3);
+    let c = cuts_206(
+        "pants",
+        "5",
+        json!({"hem_width": 640.0, "front_tuck": 25.0, "belt_loops": 1.0}),
+    );
+    let right = c
+        .iter()
+        .filter(|p| p.0 != "BeltLoop")
+        .map(|p| span_206(&p.2, 0).1)
+        .fold(f64::MIN, f64::max);
+    assert!((span_206(&part(&c, "BeltLoop").2, 0).0 - right - 100.0).abs() < 1e-3);
+}
+
+/// 206（K-12・B-36）: 縫い代が大きくてもベルト通しの布がつぶれない。収まらない胸ポケットも幅 5 cm より小さくならない。
+#[test]
+fn belt_loop_strip_and_unfitted_chest_pocket_keep_a_drawable_shape() {
+    for (seam, width) in [(10.0, 30.0), (12.5, 30.0), (15.0, 35.0), (20.0, 45.0)] {
+        for (id, extra) in [
+            ("pants", json!({})),
+            ("tight", json!({})),
+            ("flare", json!({"hem_allowance": 20.0})),
+        ] {
+            let mut v = extra;
+            v["belt_loops"] = json!(1.0);
+            v["seam_allowance"] = json!(seam);
+            let c = cuts_206(id, "9", v);
+            let p = c.iter().find(|p| p.0 == "BeltLoop").unwrap();
+            let (s, x) = (span_206(&p.1, 0), span_206(&p.2, 0));
+            assert!(p.2.len() >= 4, "{id} {seam}");
+            assert!((x.1 - x.0 - width).abs() < 1e-3, "{id} {seam}: {x:?}");
+            assert!(
+                (s.1 - s.0 - (width - 2.0 * seam)).abs() < 1e-3,
+                "{id} {seam}"
+            );
+        }
+    }
+    // 子ども 100 の号・持ち出し 3 cm: 胸ポケットは収まらない（注意が出る）。丸い底でも線が交わらない幅 5 cm で作る
+    let mut v = size_values("bodice_sleeve_shirt", "100");
+    for (k, x) in [
+        ("chest_pocket", 1.0),
+        ("pocket_round", 1.0),
+        ("front_extension", 30.0),
+    ] {
+        v[k] = json!(x);
+    }
+    let d = draft_with("bodice_sleeve_shirt", v);
+    assert!(
+        d["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["field"] == "chest_pocket"),
+        "{}",
+        d["warnings"]
+    );
+    let r = render_of(&d);
+    let p = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "ChestPocket")
+        .unwrap();
+    let (s, cut) = (pts(&p["stitch"]), pts(&p["cut"]));
+    let x = span_206(&s, 0);
+    assert!((x.1 - x.0 - 50.0).abs() < 1e-6, "{x:?}");
+    // 裁ち線は仕上がり線を囲む（つぶれていない）
+    let (cx, cy, sy) = (span_206(&cut, 0), span_206(&cut, 1), span_206(&s, 1));
+    assert!(
+        cx.0 < x.0 && cx.1 > x.1 && cy.0 < sy.0 && cy.1 >= sy.1,
+        "{cx:?} {cy:?}"
+    );
+}

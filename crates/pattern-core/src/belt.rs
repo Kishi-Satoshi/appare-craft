@@ -123,12 +123,18 @@ pub fn even_waistband(w: f64, belt_h: f64, y0: f64, n: usize) -> Piece {
     b
 }
 
+/// ベルト通しの布で、出来上がり線の四角に残す幅のいちばん小さい値（mm、仮の決め K-12）。
+pub const LOOP_INNER_MIN: f64 = 5.0;
+
 /// ベルト通しの布: 裁ち切りで幅 30 mm × 長さ 本数 ×（ベルト幅 + 25 mm）、三つ折りの点線 2 本と切る位置の合印。
 /// 縫い代を足すと裁ち切りの寸法になるよう、出来上がり線は縫い代の分だけ小さく描く。
+/// 縫い代が大きくて出来上がり線の幅が `LOOP_INNER_MIN` より狭くなるとき（縫い代 12.5 mm 超）は、
+/// 裁ち切りの幅を 2 × 縫い代 + `LOOP_INNER_MIN` に広げる（仮の決め K-12。幅 30 mm のままでは四角がつぶれて描けない）。
 pub fn belt_loop_strip(belt_width: f64, seam: f64, x0: f64, y0: f64) -> Piece {
     let one = belt_width + 25.0;
     let l = LOOPS as f64 * one;
-    let (w, h) = (LOOP_STRIP - 2.0 * seam, l - 2.0 * seam);
+    let strip = LOOP_STRIP.max(2.0 * seam + LOOP_INNER_MIN);
+    let (w, h) = (strip - 2.0 * seam, l - 2.0 * seam);
     let (xa, ya) = (x0 + seam, y0 + seam);
     let rect = [(xa, ya), (xa + w, ya), (xa + w, ya + h), (xa, ya + h)];
     let mut paths = vec![
@@ -136,7 +142,7 @@ pub fn belt_loop_strip(belt_width: f64, seam: f64, x0: f64, y0: f64) -> Piece {
         poly(Role::AllowanceBase, &rect, true),
     ];
     for k in [1.0, 2.0] {
-        let x = x0 + k * LOOP_STRIP / 3.0;
+        let x = x0 + k * strip / 3.0;
         paths.push(poly(Role::Dart, &[(x, y0), (x, y0 + l)], false));
     }
     for k in 1..LOOPS {
@@ -146,8 +152,8 @@ pub fn belt_loop_strip(belt_width: f64, seam: f64, x0: f64, y0: f64) -> Piece {
     paths.push(poly(
         Role::Grain,
         &[
-            (x0 + LOOP_STRIP / 2.0, y0 + 20.0),
-            (x0 + LOOP_STRIP / 2.0, y0 + l - 20.0),
+            (x0 + strip / 2.0, y0 + 20.0),
+            (x0 + strip / 2.0, y0 + l - 20.0),
         ],
         false,
     ));
@@ -155,7 +161,7 @@ pub fn belt_loop_strip(belt_width: f64, seam: f64, x0: f64, y0: f64) -> Piece {
         name: "BeltLoop".into(),
         paths,
         labels: vec![Label {
-            at: mk((x0 + LOOP_STRIP + 25.0, y0 + 0.5 * l)),
+            at: mk((x0 + strip + 25.0, y0 + 0.5 * l)),
             text_en: "BELT LOOPS".into(),
             text_ja: "ベルト通し（5 本分）".into(),
             height: 4.0,
