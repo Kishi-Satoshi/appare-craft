@@ -1478,6 +1478,28 @@ function gradeFinished(cur) {
   }
   return h + `</table><p class="hint">サイズ展開: 各号の型紙から測った値（cm）。かっこはゆとり。* は点の編集を移せなかった号、— は製図できなかった号です。</p>`;
 }
+// きつめのゆとりを標準に戻す（仮の決め V-09）: 行 → ゆとりの欄、戻す値は今の号の行か欄の既定。今より大きくなるものだけ
+function easeFixes(rows) {
+  const g = G(), cur = state.values[g.id] || {}, row = sizeRow(g.id), out = [];
+  const fieldOf = (r) => (r.label === "ヒップ" ? "hip_ease" : r.label === "バスト" ? "bust_ease" : r.label === "裾回り" && g.id === "tee" ? "hip_ease" : null);
+  for (const r of rows) {
+    if (r.fit !== "tight") continue;
+    const k = fieldOf(r), f = k && g.fields.find((x) => x.name === k), el = k && $("f-" + k);
+    if (!f || !el || el.readOnly || out.some((x) => x.k === k)) continue;
+    const t = row && Number.isFinite(row.values[k]) ? row.values[k] : f.default;
+    if (Number.isFinite(cur[k]) && t > cur[k] + 0.01) out.push({ k, f, t, label: r.label });
+  }
+  return out;
+}
+function easeFix() {
+  const fx = easeFixes(finishedSizes(state.garment, state.geo, toSend(state.values[state.garment] || {})));
+  if (!fx.length) return;
+  snapshot();
+  for (const x of fx) $("f-" + x.k).value = +(x.t / per(x.f)).toFixed(2);
+  if (redraft()) msg(`${fx.map((x) => `${x.label}のゆとりを ${cm1(x.t)} cm`).join("、")}にしました。元に戻すで戻せます。`);
+  else { applyDoc(JSON.parse(state.undo.pop())); }
+  if ($("easefix")) $("easefix").focus(); else if ($("finbox")) $("finbox").querySelector("summary").focus();
+}
 const FIT_JA = { tight: "きつめ", normal: "ふつう", loose: "ゆったり" };
 function finishedTable(rows, cls) {
   const c = (mm) => (Math.round(mm / 5) / 2).toFixed(1);
@@ -1564,7 +1586,7 @@ function propPane() {
     {
       const fr = finishedSizes(state.garment, state.geo, toSend(state.values[state.garment] || {}));
       if (state.garment === "pleat") h += `<p class="hint" id="finnote">仕上がり寸法: プリーツの裾はひだを含む長さで、着たときの幅はひだの開き方で変わるので出しません。</p>`;
-      if (fr.length) h += `<details id="finbox" class="sew"${state.finOpen !== false ? " open" : ""}><summary>仕上がり寸法（目安）</summary>${finishedTable(fr)}${state.grade && state.grades ? gradeFinished(fr) : ""}<p class="hint">描いた仕上がり線から測った値です（点の編集も入ります）。ゆとり = 仕上がり − 採寸。縫い代・ひだ・ギャザー・布の伸びは含みません。</p></details>`;
+      if (fr.length) h += `<details id="finbox" class="sew"${state.finOpen !== false ? " open" : ""}><summary>仕上がり寸法（目安）</summary>${finishedTable(fr)}${easeFixes(fr).length ? `<button type="button" class="tb" id="easefix" style="border-color:var(--line)">ゆとりを標準に戻す</button>` : ""}${state.grade && state.grades ? gradeFinished(fr) : ""}<p class="hint">描いた仕上がり線から測った値です（点の編集も入ります）。ゆとり = 仕上がり − 採寸。縫い代・ひだ・ギャザー・布の伸びは含みません。</p></details>`;
     }
     h += cutList(g.parts);
     const sw = sewSteps(g.parts, state.garment, state.values[state.garment] || {});
@@ -1581,6 +1603,7 @@ function propPane() {
   if ($("sewsteps")) $("sewsteps").addEventListener("toggle", (e) => { state.sewOpen = e.target.open; });
   if ($("silbox")) $("silbox").addEventListener("toggle", (e) => { state.silOpen = e.target.open; });
   if ($("finbox")) $("finbox").addEventListener("toggle", (e) => { state.finOpen = e.target.open; });
+  if ($("easefix")) $("easefix").addEventListener("click", easeFix);
   for (const b of el.querySelectorAll("[data-silb]")) b.addEventListener("click", () => { state.silBack = b.dataset.silb === "1"; propPane(); const f = el.querySelector(`[data-silb="${b.dataset.silb}"]`); if (f) f.focus(); });
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   if ($("seamv")) $("seamv").addEventListener("change", () => {

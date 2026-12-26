@@ -168,6 +168,13 @@ await showPat();
     await p.fill("#f-hip_ease", "1"); await p.dispatchEvent("#f-hip_ease", "change"); await p.waitForTimeout(300);
     const t1 = await p.textContent("#finbox");
     check(/ふつう/.test(t0) && !/きつめ/.test(t0) && /きつめ/.test(t1) && /窮屈/.test(t1), "ゆとりの目安", t1.slice(0, 120));
+    // 標準に戻す（V-09）: ボタンでヒップのゆとり 4 cm、きつめが消える、元に戻すで 1 cm
+    const b0 = !!(await p.$("#easefix"));
+    await p.$eval("#easefix", (e) => e.click()); await p.waitForTimeout(300); // プロパティタブは裏にあるので直接押す
+    const v1 = await p.inputValue("#f-hip_ease"), t2 = await p.textContent("#finbox"), b1 = !!(await p.$("#easefix"));
+    await p.click("#undo"); await p.waitForTimeout(300);
+    const v2 = await p.inputValue("#f-hip_ease");
+    check(b0 && v1 === "4" && !/きつめ/.test(t2) && !b1 && v2 === "1", "ゆとりを標準に戻す", JSON.stringify([b0, v1, b1, v2]));
     await p.fill("#f-hip_ease", "4"); await p.dispatchEvent("#f-hip_ease", "change"); await p.waitForTimeout(300);
   }
   // サイズ展開の仕上がり寸法（V-08）: 号の数だけ行、タイトのヒップのゆとりはどの号も +4.0、袖つきでも表が出る
