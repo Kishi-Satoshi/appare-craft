@@ -152,6 +152,8 @@ const UNUSED = [
   ["turn_up", (v) => v !== 0, ["hem_elastic"], "ダブル裾には裾ゴムを使いません"],
   ["hem_slit", (v) => v !== 0, ["hem_elastic"], "裾スリットがあるので裾ゴムは使いません"],
   ["pocket_width", (v) => v === 0, ["pocket_depth"], "ポケット幅が 0 なのでポケットを作りません"],
+  // 腰のポケットのフラップ（仮の決め J-63）: ジャケット・コートの腰のポケットを付けるときだけ
+  ["pocket_width", (v) => v === 0, ["hip_flap"], "腰のポケット（ポケット幅）を付けるときに使えます"],
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
@@ -1312,7 +1314,15 @@ function silhouette(id, v, h, back, noPocket) {
       if (B && bv > 0) { line.push(D([[0, NY - cd], [0, hemY + bv]], false), D([[0, hemY + bv], [12, hemY + bv - 12], [12, hemY]], false), D([[0, hemY + bv], [0, hemY]], false)); }
       notes.push(`後ろのベンツ ${(n("back_vent", 0) / 10).toFixed(1)} cm`);
     }
-    if (!B && jacketLike(id) && below > 0) lowerPockets(pts.slice(pts.findIndex((q) => q[1] === 0 && q[0] === wx), -1), id === "coat" ? 100 : 60, 0.5, hemY + 25, undefined, undefined, "腰のパッチポケット", (db ? 68 : 20) * PK);
+    if (!B && jacketLike(id) && below > 0) {
+      const hp = lowerPockets(pts.slice(pts.findIndex((q) => q[1] === 0 && q[0] === wx), -1), id === "coat" ? 100 : 60, 0.5, hemY + 25, undefined, undefined, "腰のパッチポケット", (db ? 68 : 20) * PK);
+      // 腰のポケットのフラップ（J-63）: 口の 1.5 cm 上から、口をまたいで下へ（倍率はポケット幅 ÷ 13 cm、0.8〜1.2）。目安
+      if (hp && on("hip_flap")) {
+        const [x0, y, w] = hp, k = Math.min(1.2, Math.max(0.8, n("pocket_width", 0) / 130)) * PK, yt = y + 15 * k, yb = yt - 55 * k;
+        for (const s of [1, -1]) line.push(D([[x0 - 2, yt], [x0 + w + 2, yt], [x0 + w + 2, yb + 15 * k], [x0 + w / 2, yb], [x0 - 2, yb + 15 * k]].map(([a, b]) => [s * a, b])));
+        notes[notes.lastIndexOf("腰のパッチポケット")] = "腰のパッチポケット（フラップつき）";
+      }
+    }
     // 胸ポケット: 着る人の左胸（図の右）。口は背丈 − 胸囲/4 + 80、前中心（口が衿ぐりより上なら衿ぐり）と脇の間に収まらなければ描かない
     if (!B && on("chest_pocket") && !tee) {
       // 胸囲 77 cm 未満は比例して小さく（仮の決め B-26、型紙と同じ 5 mm 単位）
@@ -1618,6 +1628,24 @@ function finishedSizes(id, geo, v) {
     }
     const df = by("DressFrontSkirt"), db = by("DressBackSkirt");
     if (df && db) row("裾回り", mult(df) * hem0(df) + mult(db) * hem0(db), null, "スカートの裾線の長さ");
+    // ジャケット・コートの裾回り（仮の決め J-65）: 前は前中心（x = 0）から脇、後ろは後ろ中心（ベンツの持ち出しは除く）から脇までの
+    // 裾線（下端から 4 cm 以内の横向きの辺。裾広がりのカーブも入る）の長さ × 2。ボタンを掛けた 1 周（持ち出しの重なりは数えない）
+    if (jacketLike(id) && fb && bb) {
+      const hemFrom = (p, lo) => {
+        const q = p.stitch || [], y0 = Math.min(...ys(p));
+        let t = 0;
+        for (let i = 0; i < q.length; i++) {
+          let a = q[i], b = q[(i + 1) % q.length];
+          if (!(a[1] < y0 + 40 && b[1] < y0 + 40) || Math.abs(b[0] - a[0]) <= Math.abs(b[1] - a[1]) || Math.max(a[0], b[0]) <= lo) continue;
+          const cut = (u, w) => { const f = (lo - u[0]) / (w[0] - u[0]); return [lo, u[1] + f * (w[1] - u[1])]; };
+          if (a[0] < lo) a = cut(a, b); else if (b[0] < lo) b = cut(b, a);
+          t += Math.hypot(b[0] - a[0], b[1] - a[1]);
+        }
+        return t;
+      };
+      const hf = hemFrom(fb, 0), hb = hemFrom(bb, xmin(bb) + ((v.back_vent || 0) > 0 ? 40 : 0));
+      if (hf > 0 && hb > 0) row("裾回り", 2 * (hf + hb), null, "裾線の長さ（前中心〜後ろ中心 × 2。持ち出しの重なりは除く）");
+    }
     const sl = by("Sleeve") || by("TeeSleeve");
     const us = by("UpperSleeve"), ns = by("UnderSleeve");
     if (us && ns) {
@@ -2597,7 +2625,7 @@ function sewSteps(parts, garment, vals) {
     if (darts) st.push("ダーツを縫う。");
     if (vent) st.push(`後ろ中心を、衿ぐりからベンツ止まりの合印（裾から ${+(v("back_vent") / 10).toFixed(1)} cm）まで縫い、続けて持ち出しの上の斜めの辺を端まで縫う。縫い代は着る人の左へ倒す（右後ろの縫い代だけ、ベンツ止まりの角に切り込みを入れる）。左後ろの持ち出しは後ろ中心の折り山の線で裏へ折って見返しにし、右後ろの持ち出しは伸ばしたまま左後ろの下に重ねる（左が上）。`);
     else if (jacketLike(garment)) st.push("後ろ中心を縫う（縫い代は割る）。");
-    if (jacketLike(garment) && has("Pocket")) st.push("腰のポケットを作り（口を折って縫い、まわりの縫い代を折る）、ダーツを縫ったあとの前身頃の印に左右とも付ける（裾を上げる前に）。");
+    if (jacketLike(garment) && has("Pocket")) st.push("腰のポケットを作り（口を折って縫い、まわりの縫い代を折る）、ダーツを縫ったあとの前身頃の印に左右とも付ける（裾を上げる前に）。" + (has("HipFlap") ? "腰のポケットのフラップは、表（芯を貼った 2 枚）と裏を中表に合わせ、付け側（上の辺）を残して縫って表に返し、アイロンで整える（裏は裏地で裁ってもよい）。ポケットの口の上の付け線の印（両端）に、フラップを上へ向けて中表に置いて縫い、縫い代を 5 mm に切りそろえてから下へ倒し、付け線から 5 mm の所を押さえる。" : ""));
     if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
     // 胸の箱ポケット（仮の決め J-54）
     if (has("ChestWelt")) st.push("胸の箱ポケットを作る（左前身頃だけ。前身頃に芯を貼り、ダーツを縫ったあと）。口布は芯を貼り、合印の線で中表に二つ折りにして両端を縫い、表に返す。前身頃の表の口の印に、口布の付け側（下の辺、わを下へ向ける）と袋布の 1 枚を重ねて、口の線を端から端まで縫う。その 1 cm 上に、もう 1 枚の袋布を口の線と平行に縫う（両端は口の端の 3 mm 内で止める）。2 本の縫い目のまん中を切り、両端は縫い止まりへ三角に切り込む。縫い代を 5 mm に切りそろえ、袋布を裏へ引き出して、口布を上へ起こす。口布の両端を身頃に押さえ（ミシンか、まつる）、裏で袋布 2 枚の底をそろえてまわりを縫い合わせる。");

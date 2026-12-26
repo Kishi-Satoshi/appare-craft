@@ -295,6 +295,31 @@ fn jacket_pocket_spot(
     jacket_pocket_spot_at(front, w, h, cf_min, JACKET_POCKET_DROP)
 }
 
+/// 前身頃のダーツの線の、いちばん下の点（腰丈の魚形ダーツの下の先）と、いちばん脇の側の点。
+fn front_dart_tip(front: &Piece) -> (Option<P>, Option<P>) {
+    let dart: Vec<P> = front
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Dart)
+        .flat_map(geom::control_points)
+        .collect();
+    (
+        dart.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1)),
+        dart.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)),
+    )
+}
+
+/// 高さ y での、前身頃のダーツの幅（下の先より下は 0）。
+fn front_dart_width(front: &Piece) -> impl Fn(f64) -> f64 {
+    let (tip, wide) = front_dart_tip(front);
+    move |y: f64| match (tip, wide) {
+        (Some(t), Some(m)) if y > t.1 && m.1 > t.1 => {
+            2.0 * (m.0 - t.0) * ((y - t.1) / (m.1 - t.1)).min(1.0)
+        }
+        _ => 0.0,
+    }
+}
+
 /// `jacket_pocket_spot` の、口の高さ（ウエストから下へ `drop`）を決められる形（コートは C-09）。
 fn jacket_pocket_spot_at(
     front: &Piece,
@@ -305,20 +330,8 @@ fn jacket_pocket_spot_at(
 ) -> Option<(f64, f64, f64)> {
     let poly = geom::contour(front, Role::Stitch, geom::PER);
     let mouth = -drop;
-    let dart: Vec<P> = front
-        .paths
-        .iter()
-        .filter(|p| p.role == Role::Dart)
-        .flat_map(geom::control_points)
-        .collect();
-    let tip = dart.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1));
-    let wide = dart.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0));
-    let dw = |y: f64| match (tip, wide) {
-        (Some(t), Some(m)) if y > t.1 && m.1 > t.1 => {
-            2.0 * (m.0 - t.0) * ((y - t.1) / (m.1 - t.1)).min(1.0)
-        }
-        _ => 0.0,
-    };
+    let tip = front_dart_tip(front).0;
+    let dw = front_dart_width(front);
     let side = |y: f64| chord(&poly, y).map(|c| c.1);
     let x0 = (side(mouth)? - dw(mouth)) / 2.0 - w / 2.0;
     let x0 = cf_min.map_or(x0, |c| x0.max(c));
@@ -345,6 +358,42 @@ fn jacket_pocket_spot_at(
     Some((x0, mouth, dw(mouth - 3.0)))
 }
 
+/// 腰のポケットのフラップ（仮の決め J-63・J-64）: 両端はポケットの口の端から 3 mm 外。大きさの倍率は
+/// ポケット幅 ÷ 13 cm（0.8〜1.2 倍。高さ 5.5 cm・山の深さ 1.5 cm・付け線は口から 1.5 cm 上が 1 倍）。
+const HIP_FLAP_OUT: f64 = 3.0;
+const HIP_FLAP_SCALE: (f64, f64, f64) = (130.0, 0.8, 1.2);
+/// 腰のポケットのフラップの端から脇の縫い目まで空ける長さ（mm、J-64。付け線の高さで、ダーツを縫ったあと）。
+const HIP_FLAP_SIDE_MIN: f64 = 8.0;
+
+/// 腰のポケットのフラップの倍率（J-63）。
+fn hip_flap_scale(w: f64) -> f64 {
+    (w / HIP_FLAP_SCALE.0).clamp(HIP_FLAP_SCALE.1, HIP_FLAP_SCALE.2)
+}
+
+/// フラップつきの腰のポケットの付け位置（J-64）: `jacket_pocket_spot_at` と同じ位置で、フラップの付け線
+/// （口から 1.5 cm × 倍率 上）の高さでも、フラップの端（口の端から 3 mm 外）が脇の縫い目から 8 mm 以上離れること。
+/// ダブルの前合わせでは、フラップの端が重なりの外になるように 3 mm 脇へ寄せる。
+/// 返すのは (口の左端 x0, 口の高さ, 口でのダーツの幅, 付け線の高さ, 付け線でのダーツの幅)。
+fn jacket_flap_spot_at(
+    front: &Piece,
+    w: f64,
+    h: f64,
+    cf_min: Option<f64>,
+    drop: f64,
+) -> Option<(f64, f64, f64, f64, f64)> {
+    let (x0, mouth, dw) =
+        jacket_pocket_spot_at(front, w, h, cf_min.map(|c| c + HIP_FLAP_OUT), drop)?;
+    let fy = mouth + FLAP_ABOVE * hip_flap_scale(w);
+    // 付け線はウエストより下（腰丈の魚形ダーツのいちばん広い所より下）にあること
+    if fy > -5.0 {
+        return None;
+    }
+    let poly = geom::contour(front, Role::Stitch, geom::PER);
+    let dwf = front_dart_width(front)(fy);
+    let side = chord(&poly, fy)?.1;
+    (side - dwf - (x0 + w + HIP_FLAP_OUT) >= HIP_FLAP_SIDE_MIN).then_some((x0, mouth, dw, fy, dwf))
+}
+
 /// ポケットのパーツと、前のパーツに付け位置の印を足す。
 fn add_pockets(
     id: &str,
@@ -356,7 +405,19 @@ fn add_pockets(
     let (mut w, mut h) = (0.0, POCKET_DEPTH);
     read_into(values, [("pocket_width", &mut w), ("pocket_depth", &mut h)]);
     validate_pocket(w, h)?;
+    // 腰のポケットのフラップ（J-63）はジャケットとコートだけ。ほかのアイテムでは欄を読まない
+    let mut fl = 0.0;
+    if jacket_like(id) {
+        read_into(values, [("hip_flap", &mut fl)]);
+    }
+    let flap = fl >= 0.5;
     if w == 0.0 {
+        if flap {
+            return Err(fail(
+                "hip_flap",
+                "フラップは腰のポケットと一緒に使ってください（「ポケット幅」を入れてください）",
+            ));
+        }
         return Ok(());
     }
     let (front_name, centers): (&str, &[f64]) = match id {
@@ -375,15 +436,45 @@ fn add_pockets(
         } else {
             JACKET_POCKET_DROP
         };
-        let jacket_pocket_spot =
-            |f: &Piece, w: f64, h: f64| jacket_pocket_spot_at(f, w, h, cf_min, drop);
+        // フラップ（J-64）があれば、付け線の高さでも脇から離れる所を探す（付け線の高さと、そこでのダーツの幅も返す）
+        let jacket_pocket_spot = |f: &Piece, w: f64, h: f64| {
+            if flap {
+                jacket_flap_spot_at(f, w, h, cf_min, drop)
+                    .map(|(x0, mouth, dw, fy, dwf)| (x0, mouth, dw, Some((fy, dwf))))
+            } else {
+                jacket_pocket_spot_at(f, w, h, cf_min, drop)
+                    .map(|(x0, mouth, dw)| (x0, mouth, dw, None))
+            }
+        };
         if let Some(front) = front {
             match jacket_pocket_spot(front, w, h) {
-                Some((x0, mouth, dw)) => {
+                Some((x0, mouth, dw, flap_line)) => {
                     let mut a = placement_marks(x0, mouth, w, h);
                     let b = placement_marks(x0 + dw, mouth, w, h);
                     a[1] = b[1].clone();
                     front.paths.extend(a);
+                    if let Some((fy, dwf)) = flap_line {
+                        // フラップの付け線: 両端（口の端の 3 mm 外。脇の側はダーツの幅だけ脇へ）に短い印
+                        // （まん中はダーツにかかるので付けない。ポケットの印の後に足す）
+                        for fx in [x0 - HIP_FLAP_OUT, x0 + w + HIP_FLAP_OUT + dwf] {
+                            front.paths.push(Path {
+                                role: Role::Notch,
+                                curve: Curve::Polyline {
+                                    pts: vec![
+                                        Pt {
+                                            x: Expr::mm(fx),
+                                            y: Expr::mm(fy),
+                                        },
+                                        Pt {
+                                            x: Expr::mm(fx),
+                                            y: Expr::mm(fy - 6.0),
+                                        },
+                                    ],
+                                    closed: false,
+                                },
+                            });
+                        }
+                    }
                 }
                 None => {
                     let mut d = ((h - 5.0) / 5.0).floor() * 5.0;
@@ -404,9 +495,16 @@ fn add_pockets(
                         (false, true) => format!("。幅を {} cm 以下にすると収まります", x / 10.0),
                         _ => "。幅か深さを小さくするか、丈を長くしてください".into(),
                     };
+                    let what = if flap {
+                        "腰のポケットとフラップ"
+                    } else {
+                        "腰のポケット"
+                    };
                     warns.push(fail(
                         "pocket_width",
-                        format!("腰のポケットが前身頃に収まらないので、付け位置の印を付けていません{hint}"),
+                        format!(
+                            "{what}が前身頃に収まらないので、付け位置の印を付けていません{hint}"
+                        ),
                     ));
                 }
             }
@@ -511,13 +609,32 @@ fn add_pockets(
         .map(|q| q.1)
         .fold(0.0, f64::min);
     let fold = (pattern_core::pocket::TOP_FOLD - seam).max(0.0);
-    pieces.push(pocket_piece(
-        w,
-        h,
-        seam,
-        0.0,
-        low - seam - 150.0 - h - fold - seam,
-    ));
+    let pc = pocket_piece(w, h, seam, 0.0, low - seam - 150.0 - h - fold - seam);
+    // 腰のポケットのフラップ（J-63）: ポケットのパーツの右に、底をそろえて置く（印が付かないときも作る）
+    let fp = flap.then(|| {
+        let r = geom::contour(&pc, Role::AllowanceBase, geom::PER)
+            .iter()
+            .map(|q| q.0)
+            .fold(f64::MIN, f64::max);
+        let y0 = geom::contour(&pc, Role::Stitch, geom::PER)
+            .iter()
+            .map(|q| q.1)
+            .fold(f64::MAX, f64::min);
+        let mut fp = flap_piece_scaled(
+            w + 2.0 * HIP_FLAP_OUT,
+            r + 100.0 + seam,
+            y0,
+            hip_flap_scale(w),
+        );
+        fp.name = "HipFlap".into();
+        for l in &mut fp.labels {
+            l.text_en = "HIP FLAP".into();
+            l.text_ja = "腰のフラップ（4 枚、上が付け側）".into();
+        }
+        fp
+    });
+    pieces.push(pc);
+    pieces.extend(fp);
     Ok(())
 }
 
@@ -3120,7 +3237,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
                 | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked"
-                | "chest_welt" | "double_breasted" => "flag",
+                | "chest_welt" | "double_breasted" | "hip_flap" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -3368,6 +3485,24 @@ fn garment_fields(id: &str) -> Vec<Value> {
             ],
             "pocket",
         ));
+    }
+    // 腰のポケットのフラップ（J-63）はジャケットとコートだけ、ポケット深さの欄のすぐ下に
+    if jacket_like(id) {
+        let at = f
+            .iter()
+            .position(|x| x["name"] == "pocket_depth")
+            .map_or(f.len(), |i| i + 1);
+        f.splice(
+            at..at,
+            fields_json(
+                &[(
+                    "hip_flap",
+                    0.0,
+                    "腰のポケットにフラップ（ふた）を付ける（口の 1.5 cm 上に付けて下へ倒す）",
+                )],
+                "pocket",
+            ),
+        );
     }
     // 胸の箱ポケット（J-51）はジャケットだけ、胸ポケットのフラップの欄のすぐ下に
     if jacket_like(id) {

@@ -11477,3 +11477,329 @@ fn coat_hem_flare_does_not_add_overlaps_in_the_draft_layout() {
         }
     }
 }
+
+/// 腰のポケットのフラップ（J-63・J-64）を試す作り: (アイテム, 足す値, ダブルか)。
+fn hip_flap_cases() -> Vec<(&'static str, Value, bool)> {
+    let full =
+        json!({"lining": 1.0, "shoulder_pad": 10.0, "two_piece_sleeve": 1.0, "sleeve_vent": 90.0});
+    let with = |extra: Value| {
+        let mut v = full.clone();
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    vec![
+        (
+            "jacket",
+            json!({"pocket_width": 130.0, "pocket_depth": 140.0}),
+            false,
+        ),
+        (
+            "jacket",
+            with(
+                json!({"pocket_width": 130.0, "pocket_depth": 140.0, "back_vent": 180.0,
+                "tailored_collar": 1.0, "lapel_buttons": 2.0, "pocket_round": 1.0, "chest_pocket": 1.0}),
+            ),
+            false,
+        ),
+        (
+            "jacket",
+            with(
+                json!({"pocket_width": 100.0, "pocket_depth": 140.0, "back_vent": 180.0,
+                "tailored_collar": 1.0, "lapel_peaked": 1.0, "double_breasted": 1.0}),
+            ),
+            true,
+        ),
+        ("coat", json!({"pocket_width": 130.0}), false),
+        (
+            "coat",
+            with(json!({"pocket_width": 160.0, "chest_pocket": 1.0, "chest_welt": 1.0})),
+            false,
+        ),
+        (
+            "coat",
+            with(json!({"pocket_width": 160.0, "hem_flare": 60.0, "pocket_round": 1.0})),
+            false,
+        ),
+        (
+            "coat",
+            with(json!({"pocket_width": 130.0, "double_breasted": 1.0, "hem_flare": 100.0})),
+            true,
+        ),
+    ]
+}
+
+#[test]
+fn hip_flap_default_is_unchanged_and_needs_the_pocket() {
+    // 腰のポケットのフラップ（J-63）: 欄はジャケットとコートだけ（ポケット深さのすぐ下、既定 0）。0 は送らないときと同じ。
+    // ポケット幅が 0 のままでは使えない。ほかのアイテムは値を送っても変わらない
+    let m = call_json(json!({"op": "meta"}));
+    for g in m["garments"].as_array().unwrap() {
+        let id = g["id"].as_str().unwrap();
+        let names: Vec<&str> = g["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        let at = names.iter().position(|n| *n == "hip_flap");
+        if id == "jacket" || id == "coat" {
+            let at = at.unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(names[at - 1], "pocket_depth", "{id}");
+            let f = &g["fields"][at];
+            assert_eq!(f["default"], 0.0, "{id}");
+            assert_eq!(f["unit"], "flag", "{id}");
+            assert_eq!(f["group"], "pocket", "{id}");
+        } else {
+            assert!(at.is_none(), "{id}");
+            let d = call_json(json!({"op": "draft", "garment": id, "values": {}}));
+            let d1 = call_json(json!({"op": "draft", "garment": id, "values": {"hip_flap": 1.0}}));
+            assert_eq!(d, d1, "{id}");
+        }
+    }
+    for (id, extra, _) in hip_flap_cases() {
+        let mut zero = extra.clone();
+        zero["hip_flap"] = json!(0.0);
+        assert_eq!(
+            draft_with(id, extra.clone()),
+            draft_with(id, zero),
+            "{id} {extra}"
+        );
+    }
+    for id in ["jacket", "coat"] {
+        let d = call_json(json!({"op": "draft", "garment": id, "values": {"hip_flap": 1.0}}));
+        assert_eq!(d["ok"], false, "{id}");
+        assert_eq!(d["field"], "hip_flap", "{id}");
+    }
+    assert_eq!(pattern_core::marker::cut_counts("HipFlap"), (4, false));
+    assert_eq!(
+        pattern_core::marker::fusible_counts("HipFlap"),
+        Some((2, false))
+    );
+}
+
+#[test]
+fn hip_flap_every_size() {
+    // 腰のポケットのフラップ（J-63・J-64）を婦人・紳士の全号 × ジャケットとコートの作り（完成形の値・ダブル・裾広がり）で:
+    // - 警告なし（フラップなしでも、ありでも）
+    // - フラップのパーツは 1 つ（裁つのは 4 枚、芯は 2 枚）で、幅 = ポケット幅 + 6 mm、高さ = 5.5 cm × 倍率
+    // - 前身頃には付け線の印が 2 本だけ増える（ポケットの印のすぐ後）。高さは口から 1.5 cm × 倍率 上、
+    //   端はポケットの口の端の 3 mm 外（脇の側は、付け線でのダーツの幅の分だけ脇へ）で、脇の縫い目から 8 mm 以上
+    // - ほかのパーツと、シングルの前身頃のほかの線は変わらない（ダブルはポケットが 3 mm まで脇へ寄る）
+    // - 製図・ネスト図（表地・芯）まで通る
+    let (coat, jacket) = coat_meta();
+    let mut n = 0;
+    for (id, extra, double) in hip_flap_cases() {
+        let g = if id == "coat" { &coat } else { &jacket };
+        for row in g["sizes"].as_array().unwrap() {
+            let tag = format!("{id} {} {} {extra}", row["table"], row["name"]);
+            let v0 = coat_row_values(g, row, &extra);
+            let w = v0["pocket_width"].as_f64().unwrap();
+            let k = (w / 130.0).clamp(0.8, 1.2);
+            let d0 = draft_with(id, v0.clone());
+            assert!(
+                d0["warnings"].as_array().unwrap().is_empty(),
+                "{tag} {}",
+                d0["warnings"]
+            );
+            let mut v = v0.clone();
+            v["hip_flap"] = json!(1.0);
+            let d = draft_with(id, v);
+            assert!(
+                d["warnings"].as_array().unwrap().is_empty(),
+                "{tag} {}",
+                d["warnings"]
+            );
+            let (p0, p) = (
+                d0["pieces"].as_array().unwrap(),
+                d["pieces"].as_array().unwrap(),
+            );
+            assert_eq!(p.len(), p0.len() + 1, "{tag}");
+            // フラップのパーツ
+            let fs = piece_paths(&d, "HipFlap", "Stitch");
+            assert_eq!(fs.len(), 1, "{tag}");
+            let span = |v: &[(f64, f64)], i: usize| {
+                let c = |q: &(f64, f64)| if i == 0 { q.0 } else { q.1 };
+                v.iter().map(c).fold(f64::MIN, f64::max) - v.iter().map(c).fold(f64::MAX, f64::min)
+            };
+            assert!((span(&fs[0], 0) - (w + 6.0)).abs() < 1e-6, "{tag}");
+            assert!((span(&fs[0], 1) - 55.0 * k).abs() < 1e-6, "{tag}");
+            // ポケットのパーツの出来上がりの幅はポケット幅のまま
+            let pk: Vec<(f64, f64)> = piece_paths(&d, "Pocket", "Stitch")
+                .into_iter()
+                .flatten()
+                .collect();
+            assert!((span(&pk, 0) - w).abs() < 1e-6, "{tag}");
+            // ほかのパーツは同じ（前身頃は別に見る）
+            for q0 in p0 {
+                let name = q0["name"].as_str().unwrap();
+                let q = p.iter().find(|q| q["name"] == name).unwrap();
+                if name != "FrontBodice" {
+                    assert_eq!(q, q0, "{tag} {name}");
+                }
+            }
+            // 前身頃: 合印が 2 本増える
+            let (m0, m1) = (
+                piece_paths(&d0, "FrontBodice", "Notch"),
+                piece_paths(&d, "FrontBodice", "Notch"),
+            );
+            assert_eq!(m1.len(), m0.len() + 2, "{tag}");
+            let front = |d: &Value| {
+                d["pieces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|q| q["name"] == "FrontBodice")
+                    .unwrap()
+                    .clone()
+            };
+            let (f0, f1) = (front(&d0), front(&d));
+            let (a0, a1) = (
+                f0["paths"].as_array().unwrap(),
+                f1["paths"].as_array().unwrap(),
+            );
+            // ポケットの印（口の左の角・右の角・底のまん中の 3 本）は、ポケットなしの前身頃と違い始める所から
+            let mut nv = v0.clone();
+            nv["pocket_width"] = json!(0.0);
+            let base = front(&draft_with(id, nv));
+            let b0 = base["paths"].as_array().unwrap();
+            assert_eq!(a0.len(), b0.len() + 3, "{tag}");
+            let first = (0..b0.len()).find(|&i| a0[i] != b0[i]).unwrap_or(b0.len());
+            let chest = b0.len() - first;
+            let line = |a: &Vec<Value>, i: usize| pts(&a[i]["pts"]);
+            let (pl, pr) = (line(a1, first), line(a1, first + 1));
+            let (fl, fr) = (line(a1, first + 3), line(a1, first + 4));
+            // その後の線（胸ポケットの印）はそのまま後ろへ
+            for i in 0..chest {
+                assert_eq!(a1[first + 5 + i], a0[first + 3 + i], "{tag}");
+            }
+            if double {
+                // ダブル: ポケットは 3 mm まで脇へ寄る
+                let dx = pl[1].0 - line(a0, first)[1].0;
+                assert!((-1e-9..=3.0 + 1e-9).contains(&dx), "{tag} {dx}");
+                // フラップの前中心の側の端は重なり（前中心から 6 cm）の外
+                assert!(fl[0].0 >= 60.0 - 1e-9, "{tag} {}", fl[0].0);
+            } else {
+                for i in 0..first + 3 {
+                    assert_eq!(a1[i], a0[i], "{tag} {i}");
+                }
+            }
+            // 印の形: 付け線の高さから下へ 6 mm の縦の線
+            let mouth = pl[1].1 + 3.0;
+            for t in [&fl, &fr] {
+                assert_eq!(t.len(), 2, "{tag}");
+                assert!((t[0].1 - (mouth + 15.0 * k)).abs() < 1e-6, "{tag}");
+                assert!(
+                    (t[0].0 - t[1].0).abs() < 1e-9 && (t[0].1 - t[1].1 - 6.0).abs() < 1e-9,
+                    "{tag}"
+                );
+            }
+            // 端: 左はポケットの口の左端の 3 mm 外、右は口の右端の 3 mm 外（付け線のほうがダーツが広い分、3 mm まで脇へ）
+            assert!((fl[0].0 - (pl[1].0 - 3.0 - 3.0)).abs() < 1e-6, "{tag}");
+            let over = fr[0].0 - (pr[1].0 + 3.0 + 3.0);
+            assert!((-1e-6..=15.0).contains(&over), "{tag} {over}");
+            // 縫ったあとのフラップの幅（印の間 − 付け線でのダーツの幅）= フラップのパーツの幅 = ポケット幅 + 6 mm
+            let dart: Vec<(f64, f64)> = piece_paths(&d, "FrontBodice", "Dart")
+                .into_iter()
+                .flatten()
+                .collect();
+            let tip = dart.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1));
+            let wide = dart.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0));
+            let dwf = match (tip, wide) {
+                (Some(t), Some(m)) if fr[0].1 > t.1 && m.1 > t.1 => {
+                    2.0 * (m.0 - t.0) * ((fr[0].1 - t.1) / (m.1 - t.1)).min(1.0)
+                }
+                _ => 0.0,
+            };
+            let gap = fr[0].0 - fl[0].0;
+            assert!((gap - dwf - (w + 6.0)).abs() < 1e-6, "{tag} {gap} {dwf}");
+            assert!((gap - dwf - span(&fs[0], 0)).abs() < 1e-6, "{tag}");
+            // 脇の縫い目から 8 mm 以上（付け線の高さの、出来上がり線のいちばん脇の側）
+            let st: Vec<(f64, f64)> = pts(&render_of(&d)["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|q| q["name"] == "FrontBodice")
+                .unwrap()["stitch"]);
+            let fy = fr[0].1;
+            let side = (0..st.len())
+                .filter_map(|i| {
+                    let (a, b) = (st[i], st[(i + 1) % st.len()]);
+                    ((a.1 > fy) != (b.1 > fy)).then(|| a.0 + (fy - a.1) / (b.1 - a.1) * (b.0 - a.0))
+                })
+                .fold(f64::MIN, f64::max);
+            assert!(side - fr[0].0 >= 8.0 - 1e-6, "{tag} {}", side - fr[0].0);
+            // ネスト図（表地 4 枚・芯 2 枚）
+            if n % 4 == 0 {
+                let r = call_json(
+                    json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+                );
+                assert_eq!(r["ok"], true, "{tag}");
+                for (fus, count) in [(false, 4), (true, 2)] {
+                    let mk = call_json(
+                        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1400.0,
+                        "one_way": false, "lining": false, "fusible": fus}),
+                    );
+                    assert_eq!(mk["ok"], true, "{tag} {fus} {}", mk["reason"]);
+                    let c = mk["placed"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|q| q["name"] == "HipFlap")
+                        .count();
+                    assert_eq!(c, count, "{tag} {fus}");
+                }
+            }
+            n += 1;
+        }
+    }
+    assert!(n >= 7 * 11, "{n}");
+}
+
+#[test]
+fn hip_flap_that_does_not_fit_warns_with_a_width_hint() {
+    // フラップ（J-64）で収まらなくなる所: ダブルで幅 13 cm の婦人 11 号は、フラップなしなら収まり、フラップつきは
+    // 印を付けずに収まる幅を知らせる（フラップのパーツは作る）
+    let (_, jacket) = coat_meta();
+    let row = jacket["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "11")
+        .unwrap();
+    let extra = json!({"pocket_width": 130.0, "pocket_depth": 140.0, "tailored_collar": 1.0, "double_breasted": 1.0});
+    let v0 = coat_row_values(&jacket, row, &extra);
+    let d0 = draft_with("jacket", v0.clone());
+    assert!(
+        d0["warnings"].as_array().unwrap().is_empty(),
+        "{}",
+        d0["warnings"]
+    );
+    let mut v = v0.clone();
+    v["hip_flap"] = json!(1.0);
+    let d = draft_with("jacket", v.clone());
+    let w = d["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0]["field"], "pocket_width");
+    let reason = w[0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("腰のポケットとフラップ") && reason.contains("幅を 12 cm 以下"),
+        "{reason}"
+    );
+    assert_eq!(marks(&d, "FrontBodice"), marks(&d0, "FrontBodice") - 3);
+    assert!(
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "HipFlap")
+    );
+    v["pocket_width"] = json!(120.0);
+    assert!(
+        draft_with("jacket", v)["warnings"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
