@@ -6687,7 +6687,7 @@ fn front_pocket_clears_fly_stitch() {
 
 #[test]
 fn jacket_drafts_every_size_without_warnings() {
-    // ジャケット（衿なし）: 既定（J-01〜J-05）で婦人の全号、警告なし。空の値でも既定が当たる
+    // ジャケット: 既定（J-01〜J-05）で婦人の全号、警告なし。空の値でも既定が当たる
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"]
         .as_array()
@@ -8746,5 +8746,413 @@ fn jacket_consumers_ignore_front_edge_and_neck_point_counts() {
             let tol = if neck && i == 1 { 1.0 } else { 1e-3 };
             assert!((a - b).abs() < tol, "{what}: curve {i} {a} {b}");
         }
+    }
+}
+
+/// ジャケットの全号（婦人 6・紳士 5）の値: 欄の既定に号の値を重ねたもの。
+fn jacket_rows() -> Vec<(String, Value)> {
+    let (g, defaults) = jacket_meta();
+    g["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let mut v = Value::Object(defaults.clone());
+            for (k, x) in row["values"].as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            (
+                format!("{} {}", row["table"].as_str().unwrap(), row["name"]),
+                v,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn jacket_tailored_collar_every_size() {
+    // テーラードカラー（J-32〜J-37）: 欄は既定 0（オフでは今までと同じ）。オンでは婦人・紳士の全号で警告なし、
+    // 衿が 1 枚増え、前端・衿ぐり・見返し・衿の付け線の長さが合う
+    let (g, _) = jacket_meta();
+    let fields = g["fields"].as_array().unwrap();
+    let at = fields
+        .iter()
+        .position(|f| f["name"] == "tailored_collar")
+        .unwrap();
+    assert_eq!(fields[at]["default"], json!(0.0));
+    assert_eq!(fields[at]["unit"], "flag");
+    assert_eq!(fields[at]["group"], "collar");
+    assert_eq!(fields[at + 1]["name"], "front_extension");
+    // ほかのアイテムには出ない
+    let m = call_json(json!({"op": "meta"}));
+    for x in m["garments"].as_array().unwrap() {
+        let has = x["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "tailored_collar");
+        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+    }
+    let find = |d: &Value, n: &str| -> Piece {
+        piece_of(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("{n} がありません")),
+        )
+        .unwrap()
+    };
+    let dist = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
+    let rows = jacket_rows();
+    assert_eq!(rows.len(), 11);
+    for (name, v) in rows {
+        let mut v = v;
+        let off = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        v["tailored_collar"] = json!(0.0);
+        let zero = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        assert_eq!(off, zero, "{name}");
+        v["tailored_collar"] = json!(1.0);
+        let d = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        assert_eq!(d["ok"], true, "{name} {d}");
+        assert!(
+            d["warnings"].as_array().unwrap().is_empty(),
+            "{name} {}",
+            d["warnings"]
+        );
+        let names = |d: &Value| -> Vec<String> {
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(
+            names(&d),
+            [
+                "FrontBodice",
+                "BackBodice",
+                "Sleeve",
+                "TailoredCollar",
+                "BackFacing",
+                "FrontFacingLong"
+            ],
+            "{name}"
+        );
+        // 後ろ身頃・袖・後ろ見返しはオフと同じ
+        for n in ["BackBodice", "Sleeve", "BackFacing"] {
+            assert_eq!(find(&d, n), find(&off, n), "{name} {n}");
+        }
+        let (front, plain, back) = (
+            find(&d, "FrontBodice"),
+            find(&off, "FrontBodice"),
+            find(&d, "BackBodice"),
+        );
+        let (collar, fac, fac0) = (
+            find(&d, "TailoredCollar"),
+            find(&d, "FrontFacingLong"),
+            find(&off, "FrontFacingLong"),
+        );
+        // 前身頃: 輪郭の 6 本の並びのまま。前端線の終わり = 衿ぐりの始まり、衿ぐりは 衿の終わり → ゴージの角 → 首の横
+        let (o, p) = (
+            outline::body_outline(&front, Role::Stitch).unwrap(),
+            outline::body_outline(&plain, Role::Stitch).unwrap(),
+        );
+        assert_eq!(
+            front
+                .paths
+                .iter()
+                .filter(|q| q.role == Role::Stitch)
+                .count(),
+            6,
+            "{name}"
+        );
+        let (edge, neck) = (geom::control_points(o.center), geom::control_points(o.neck));
+        let (edge0, neck0) = (geom::control_points(p.center), geom::control_points(p.neck));
+        assert_eq!(neck.len(), 3, "{name}");
+        assert_eq!(edge[edge.len() - 1], neck[0], "{name}");
+        assert_eq!(neck[2], neck0[2], "{name}: 首の横は動かない");
+        assert_eq!(edge[0], edge0[0], "{name}: 前端の裾は動かない");
+        for (a, b) in [
+            (o.shoulder, p.shoulder),
+            (o.armhole, p.armhole),
+            (o.side, p.side),
+            (o.hem, p.hem),
+        ] {
+            assert_eq!(a, b, "{name}");
+        }
+        // 折り返り止まり: 前端の上、胸の線の高さ。1 個目のボタンはその 1.5 cm 下で、ボタンの間は 4〜15 cm
+        let brk = edge[1];
+        let bust_y = v["back_length"].as_f64().unwrap() - v["bust"].as_f64().unwrap() / 4.0;
+        assert!(
+            (brk.0 - edge[0].0).abs() < 1e-9 && (brk.1 - bust_y).abs() < 1e-6,
+            "{name}"
+        );
+        let buttons = |f: &Piece| -> Vec<f64> {
+            let mut ys: Vec<f64> = f
+                .paths
+                .iter()
+                .filter(|q| q.role == Role::Notch)
+                .map(geom::control_points)
+                .filter(|c| {
+                    c.len() == 2 && (c[0].0 + 2.0).abs() < 1e-6 && (c[1].0 - 10.0).abs() < 1e-6
+                })
+                .map(|c| c[0].1)
+                .collect();
+            ys.sort_by(|a, b| b.total_cmp(a));
+            ys
+        };
+        let (ys, ys0) = (buttons(&front), buttons(&plain));
+        assert_eq!(ys.len(), ys0.len(), "{name}");
+        assert!((ys[0] - (brk.1 - 15.0)).abs() < 1e-6, "{name}");
+        assert!(
+            (ys[ys.len() - 1] - ys0[ys0.len() - 1]).abs() < 1e-9,
+            "{name}"
+        );
+        for w in ys.windows(2) {
+            assert!(
+                (40.0..=JACKET_BUTTON_GAP).contains(&(w[0] - w[1])),
+                "{name} {ys:?}"
+            );
+        }
+        // 折り返り線: 折り返り止まりからゴージ線の上の点へ。身頃と見返しの両方に描く
+        let roll = |f: &Piece| -> Vec<P> {
+            f.paths
+                .iter()
+                .filter(|q| q.role == Role::Notch)
+                .map(geom::control_points)
+                .find(|c| c.len() == 2 && dist(c[0], c[1]) > 100.0)
+                .unwrap_or_else(|| panic!("{name}: 折り返り線がありません"))
+        };
+        let r = roll(&front);
+        assert_eq!(r[0], brk, "{name}");
+        let peak = edge[edge.len() - 2];
+        let cross = |a: P, b: P, c: P| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        assert!(cross(peak, neck[1], r[1]).abs() < 1e-6, "{name}");
+        assert!(
+            (cross(r[0], r[1], peak).abs() / dist(r[0], r[1]) - lapel::LAPEL_WIDTH).abs() < 1e-6,
+            "{name}"
+        );
+        // 衿の付け線と衿ぐり: 衿の終わり → ゴージの角 → 首の横 → 後ろ中心 が 1 mm 以内（辺ごとにも）
+        let bn = geom::length(&geom::sample(
+            outline::body_outline(&back, Role::Stitch).unwrap().neck,
+            200,
+        ));
+        let (cb, sg, gn) = lapel::collar_attach_lengths(&collar).unwrap();
+        assert!((cb - bn).abs() < 1.0, "{name}: 後ろ {cb} {bn}");
+        assert!((sg - dist(neck[2], neck[1])).abs() < 1e-6, "{name}");
+        assert!((gn - dist(neck[1], neck[0])).abs() < 1e-6, "{name}");
+        let neckline = bn + geom::length(&neck);
+        assert!((cb + sg + gn - neckline).abs() < 1.0, "{name}");
+        assert!(d["fit"].get("collar_residual").is_none());
+        // 前見返し: 前端線（ラペルの外回り・刻みまで）と衿ぐり（ゴージ線）は身頃と同じ点。内側・縦線・裾はオフと同じ
+        let (fo, fo0) = (
+            outline::long_facing_outline(&fac, Role::Stitch).unwrap(),
+            outline::long_facing_outline(&fac0, Role::Stitch).unwrap(),
+        );
+        let dy = geom::control_points(fo.shoulder)[0].1 - neck[2].1;
+        let moved = |v: &[P]| -> Vec<P> { v.iter().map(|q| (q.0, q.1 + dy)).collect() };
+        let same = |a: &[P], b: &[P]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(p, q)| dist(*p, *q) < 1e-6)
+        };
+        assert!(
+            same(&moved(&edge), &geom::control_points(fo.edge)),
+            "{name}"
+        );
+        assert!(
+            same(&moved(&neck), &geom::control_points(fo.neck)),
+            "{name}"
+        );
+        assert!(matches!(fo.neck.curve, Curve::Polyline { .. }), "{name}");
+        assert_eq!(fo.shoulder, fo0.shoulder, "{name}");
+        assert_eq!(fo.drop, fo0.drop, "{name}");
+        assert_eq!(fo.hem, fo0.hem, "{name}");
+        let fr = roll(&fac);
+        assert!(same(&moved(&r), &fr), "{name}");
+        // 見返しの内側の線は衿ぐり（ゴージ線）から 0.7 × 見返し幅 以上離れる
+        let fw = v["facing_width"].as_f64().unwrap();
+        let fneck = geom::control_points(fo.neck);
+        for q in geom::sample(fo.inner, 24) {
+            assert!(geom::nearest_on(&fneck, q).0 > 0.7 * fw - 1e-6, "{name}");
+        }
+        // 描画: 輪郭は交わらず、縫い代も付く。裁断は衿 2 枚（表衿・裏衿）、芯も 2 枚。用尺も並ぶ
+        let rd = call_json(
+            json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+        );
+        assert_eq!(rd["ok"], true, "{name} {rd}");
+        let parts = rd["parts"].as_array().unwrap();
+        let part = |n: &str| parts.iter().find(|p| p["name"] == n).unwrap();
+        assert_eq!(part("TailoredCollar")["cutn"][0], json!(2), "{name}");
+        assert_eq!(part("TailoredCollar")["fusn"][0], json!(2), "{name}");
+        assert_eq!(part("FrontBodice")["fusn"][0], json!(2), "{name}");
+        assert_eq!(part("FrontFacingLong")["fusn"][0], json!(2), "{name}");
+        for p in [&front, &fac, &collar] {
+            let ring = geom::contour(p, Role::Stitch, geom::PER);
+            assert!(!geom::self_intersects(&ring), "{name} {}", p.name);
+        }
+        for (lining, fus) in [(false, false), (false, true)] {
+            let mk = call_json(
+                json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "one_way": false, "lining": lining, "fusible": fus}),
+            );
+            assert_eq!(mk["ok"], true, "{name} {fus}: {}", mk["reason"]);
+        }
+    }
+}
+
+#[test]
+fn jacket_tailored_collar_with_lining_and_options() {
+    // テーラードカラーと、裏地・2 枚袖・袖口のあき・ベンツ・肩パッド・ポケットの組み合わせ: 全号で警告なし。
+    // 裏地・袖・後ろ身頃・ポケットはテーラードカラーなしと同じ形。前の裏地と見返しの縫い合わせる辺の長さも同じ
+    let find = |d: &Value, n: &str| -> Piece {
+        piece_of(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("{n} がありません")),
+        )
+        .unwrap()
+    };
+    for (name, v) in jacket_rows() {
+        let mut v = v;
+        for (k, x) in [
+            ("lining", 1.0),
+            ("pocket_width", 130.0),
+            ("pocket_depth", 140.0),
+            ("back_vent", 180.0),
+            ("shoulder_pad", 10.0),
+            ("two_piece_sleeve", 1.0),
+            ("sleeve_vent", 90.0),
+        ] {
+            v[k] = json!(x);
+        }
+        let off = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        v["tailored_collar"] = json!(1.0);
+        let d = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        assert_eq!(d["ok"], true, "{name} {d}");
+        assert!(
+            d["warnings"].as_array().unwrap().is_empty(),
+            "{name} {}",
+            d["warnings"]
+        );
+        let (a, b) = (
+            off["pieces"].as_array().unwrap(),
+            d["pieces"].as_array().unwrap(),
+        );
+        assert_eq!(b.len(), a.len() + 1, "{name}");
+        for p in a {
+            let n = p["name"].as_str().unwrap();
+            // 前の裏地は見返しの内側の線から作るので、見返しと一緒に変わる（下で長さを確かめる）
+            if n == "FrontBodice" || n == "FrontFacingLong" || n == "FrontJacketLining" {
+                continue;
+            }
+            // 衿が右に入った分だけ、あとから置くパーツ（見返し・裏地）は下へずれるので、形（線の長さ）で比べる
+            let (pa, pb) = (find(&off, n), find(&d, n));
+            assert_eq!(pa.paths.len(), pb.paths.len(), "{name} {n}");
+            for (qa, qb) in pa.paths.iter().zip(&pb.paths) {
+                let (la, lb) = (
+                    geom::length(&geom::sample(qa, 24)),
+                    geom::length(&geom::sample(qb, 24)),
+                );
+                assert!((la - lb).abs() < 1e-6, "{name} {n}: {la} {lb}");
+            }
+        }
+        // 前の裏地と前見返し: 縫い合わせる辺（内側の曲線 + 縦線）の長さが同じ
+        let (fl, fac) = (find(&d, "FrontJacketLining"), find(&d, "FrontFacingLong"));
+        let fo = outline::long_facing_outline(&fac, Role::Stitch).unwrap();
+        let seam = d["seam"].as_f64().unwrap();
+        let st: Vec<&Path> = fl.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+        let len = |q: &Path| geom::length(&geom::sample(q, 24));
+        assert!((len(st[1]) - len(fo.inner)).abs() < 1e-6, "{name}");
+        // 裏地の縦線は裾の縫い代の分だけ短い（見返しは裾まで）
+        assert!(
+            (len(st[0]) + seam - len(fo.drop)).abs() < 1e-6,
+            "{name}: {} {}",
+            len(st[0]),
+            len(fo.drop)
+        );
+        // 腰のポケットの印と芯の印はテーラードカラーなしと同じ
+        let (fa, fb) = (find(&off, "FrontBodice"), find(&d, "FrontBodice"));
+        assert_eq!(
+            jacket_pocket_spot(&fa, 130.0, 140.0),
+            jacket_pocket_spot(&fb, 130.0, 140.0),
+            "{name}"
+        );
+        assert!(
+            fb.labels.iter().any(|l| l.text_en == FUSE_ALL_TAG),
+            "{name}"
+        );
+        assert_eq!(fb.labels[0], fa.labels[0], "{name}");
+        let rd = call_json(
+            json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+        );
+        assert_eq!(rd["ok"], true, "{name} {rd}");
+        for (lining, fus) in [(false, false), (true, false), (false, true)] {
+            let mk = call_json(
+                json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "one_way": false, "lining": lining, "fusible": fus}),
+            );
+            assert_eq!(mk["ok"], true, "{name} {lining} {fus}: {}", mk["reason"]);
+        }
+    }
+}
+
+#[test]
+fn jacket_tailored_collar_limits() {
+    let (_, defaults) = jacket_meta();
+    let draft = |extra: &[(&str, f64)]| {
+        let mut v = Value::Object(defaults.clone());
+        v["tailored_collar"] = json!(1.0);
+        for (k, x) in extra {
+            v[k] = json!(x);
+        }
+        call_json(json!({"op": "draft", "garment": "jacket", "values": v}))
+    };
+    // 前あきと見返しが要る
+    let e = draft(&[("front_extension", 0.0)]);
+    assert_eq!(
+        (e["ok"].clone(), e["field"].clone()),
+        (json!(false), json!("tailored_collar")),
+        "{e}"
+    );
+    let e = draft(&[("facing_width", 0.0)]);
+    assert_eq!(
+        (e["ok"].clone(), e["field"].clone()),
+        (json!(false), json!("facing_width")),
+        "{e}"
+    );
+    // ボタンは 2〜8 個。1 個目が胸の高さまで下がるので、少ないと間が 15 cm を超えて知らせが出る
+    for n in 2..=8 {
+        let r = draft(&[("buttons", n as f64)]);
+        assert_eq!(r["ok"], true, "{n} {r}");
+        let w = r["warnings"].as_array().unwrap();
+        assert_eq!(w.len(), usize::from(n <= 3), "{n} {w:?}");
+        assert!(w.iter().all(|x| x["field"] == "buttons"), "{n} {w:?}");
+    }
+    // 持ち出し 1〜3 cm、見返し幅 3〜8 cm（ダーツにかからない幅まで）、ウエスト丈でも作れる
+    for (k, x) in [
+        ("front_extension", 10.0),
+        ("front_extension", 30.0),
+        ("facing_width", 30.0),
+        ("dartless", 1.0),
+        ("shoulder_pad", 20.0),
+    ] {
+        let r = draft(&[(k, x)]);
+        assert_eq!(r["ok"], true, "{k} {x} {r}");
+    }
+    // ほかのアイテムでは欄を送っても何も変わらない
+    for id in [
+        "bodice_sleeve",
+        "bodice_sleeve_shirt",
+        "bodice_sleeve_collar",
+    ] {
+        let a =
+            call_json(json!({"op": "draft", "garment": id, "values": {"front_extension": 20.0}}));
+        let b = call_json(
+            json!({"op": "draft", "garment": id, "values": {"front_extension": 20.0, "tailored_collar": 1.0}}),
+        );
+        assert_eq!(a, b, "{id}");
     }
 }

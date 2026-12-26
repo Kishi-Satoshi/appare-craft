@@ -67,6 +67,8 @@ impl FrontEdge {
 }
 
 /// 前あきの前身頃の前端。前あきでない（中心の線が 2 点、または前端が前中心の外に出ていない）なら None。
+/// ラペルつきの前身頃（`lapel::tailored_front`）は前端線の終わりが前中心ではなく衿の終わりなので、
+/// 見返し（`facing::front_long_facing_lapel`）は `Lapel` を受け取って前端を自分で組む。
 pub fn front_edge(o: &BodyOutline<'_>) -> Option<FrontEdge> {
     let pts = geom::control_points(o.center);
     let hem = geom::control_points(o.hem);
