@@ -7,7 +7,8 @@ use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 
 /// あきの長さの上限・下限（mm）。
 pub const FLY_MAX: f64 = 180.0;
-pub const FLY_MIN: f64 = 140.0;
+/// 下限は子どもの号（100・110）でも付くように 10 cm（子ども用ファスナー 10 cm、仮の決め B-34）。
+pub const FLY_MIN: f64 = 100.0;
 
 fn mk(p: P) -> Pt {
     Pt {
