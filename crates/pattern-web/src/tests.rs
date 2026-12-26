@@ -8712,8 +8712,8 @@ fn jacket_consumers_ignore_front_edge_and_neck_point_counts() {
         assert_eq!(na[1].len(), 2, "{what}");
         assert_eq!(na, nb, "{what}");
         // 裏地 3 枚（前は見返しの内側の線・肩・袖ぐり・脇・裾から作る）
-        let la = jacket_linings(&base, -900.0, seam).unwrap();
-        let lb = jacket_linings(&odd, -900.0, seam).unwrap();
+        let la = jacket_linings(&base, -900.0, seam, 0.0).unwrap();
+        let lb = jacket_linings(&odd, -900.0, seam, 0.0).unwrap();
         assert_eq!(la.len(), 3);
         assert_eq!(la, lb, "{what}");
         // そのままにした所: 腰のポケットの位置、柄合わせの基準点、芯の印、ボタンの線
@@ -8727,7 +8727,7 @@ fn jacket_consumers_ignore_front_edge_and_neck_point_counts() {
         assert_eq!(sleeve_match(&base), sleeve_match(&odd), "{what}");
         let tags = |ps: &[Piece]| -> Vec<Vec<Label>> {
             let mut w = ps.to_vec();
-            jacket_fuse_tags(&mut w, seam, 180.0, 0.0, 0.0);
+            jacket_fuse_tags(&mut w, seam, 180.0, 0.0, 0.0, 0.0);
             w.into_iter().map(|p| p.labels).collect()
         };
         assert_eq!(tags(&base), tags(&odd), "{what}");
@@ -10807,7 +10807,7 @@ fn coat_meta_is_the_jacket_with_coat_defaults() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|f| f["name"] != "hem_flare")
+        .filter(|f| f["name"] != "hem_flare" && f["name"] != "coat_side_slit")
         .cloned()
         .collect();
     let (cf, jf) = (&cf, j["fields"].as_array().unwrap());
@@ -11802,4 +11802,452 @@ fn hip_flap_that_does_not_fit_warns_with_a_width_hint() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn coat_side_slit_default_is_unchanged_and_the_rules_refuse_bad_values() {
+    // 脇のスリット（C-21）: コートだけの欄で、裾広がりのすぐ下・既定は 0。0 は送らないときと同じで、
+    // ジャケットには欄がなく、送っても何も変わらない
+    let (c, j) = coat_meta();
+    let fields = c["fields"].as_array().unwrap();
+    let at = fields
+        .iter()
+        .position(|f| f["name"] == "coat_side_slit")
+        .unwrap();
+    assert_eq!(fields[at - 1]["name"], "hem_flare");
+    assert_eq!(
+        (
+            &fields[at]["default"],
+            &fields[at]["group"],
+            &fields[at]["unit"]
+        ),
+        (&json!(0.0), &json!("length"), &json!("mm"))
+    );
+    assert!(
+        j["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["name"] != "coat_side_slit")
+    );
+    let chester = json!({"pocket_width": 160.0, "chest_pocket": 1.0, "chest_welt": 1.0, "lining": 1.0,
+        "shoulder_pad": 10.0, "two_piece_sleeve": 1.0, "sleeve_vent": 90.0});
+    for base in [json!({}), chester] {
+        let mut zero = base.clone();
+        zero["coat_side_slit"] = json!(0.0);
+        assert_eq!(draft_with("coat", base.clone()), draft_with("coat", zero));
+        let mut jv = base.clone();
+        jv["coat_side_slit"] = json!(250.0);
+        assert_eq!(draft_with("jacket", base), draft_with("jacket", jv));
+    }
+    // 範囲は 10〜40 cm で、見返しの上の端（止まりの 4 cm 上）は腰の高さの 5 cm 下まで（丈 60 cm なら 31 cm まで）。
+    // 裾広がりとは一緒に使えない。腰のポケット（口は 10 cm 下、深さ 18 cm）の底の 2 cm 下まで（26 cm まで）
+    for v in [
+        json!({"coat_side_slit": 90.0}),
+        json!({"coat_side_slit": 311.0}),
+        json!({"coat_side_slit": -100.0}),
+        json!({"coat_side_slit": 401.0, "below_waist": 900.0}),
+        json!({"coat_side_slit": 200.0, "hem_flare": 60.0}),
+        json!({"coat_side_slit": 100.0, "below_waist": 380.0, "back_vent": 0.0}),
+        json!({"coat_side_slit": 261.0, "pocket_width": 160.0}),
+        json!({"coat_side_slit": 150.0, "pocket_width": 130.0, "pocket_depth": 300.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "coat", "values": v}));
+        assert_eq!(d["ok"], false, "{v}");
+        assert_eq!(d["field"], "coat_side_slit", "{v} {d}");
+    }
+    for v in [
+        json!({"coat_side_slit": 100.0}),
+        json!({"coat_side_slit": 310.0}),
+        json!({"coat_side_slit": 400.0, "below_waist": 900.0}),
+        json!({"coat_side_slit": 100.0, "below_waist": 390.0, "back_vent": 0.0}),
+        json!({"coat_side_slit": 260.0, "pocket_width": 160.0, "hip_flap": 1.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "coat", "values": v}));
+        assert_eq!(d["ok"], true, "{v} {d}");
+        assert!(d["warnings"].as_array().unwrap().is_empty(), "{v} {d}");
+    }
+}
+
+#[test]
+fn coat_side_slit_every_size_matches_front_and_back_and_the_lining_clears_it() {
+    // 脇のスリット（C-21〜C-25）を婦人・紳士の全号 × 10・20・26 cm（ポケットなしは 31 cm も）で、
+    // 既定の作りと「チェスターコート」の作り（腰のポケット・フラップ・裏地・ベンツつき）:
+    // - 警告なし。出来上がり線はどのパーツも変わらない（製図の並びで右へずれるだけ）
+    // - スリット止まりの合印は前後とも裾から同じ長さ（1 mm 以内。実際は同じ値）
+    // - 見返しは縫い代の元線だけに付き、脇線で折り返すと自分の身頃の裾の折り代に重なる（前後・左右で鏡の形）
+    // - 裏地の脇は、見返しを折り返した形に切り欠いてあり、スリット止まりより下では脇から 4 cm 以上内にある
+    // - 見返しは腰のポケットの底の 2 cm 下より下、ベンツの持ち出しから 10 cm 以上離れる
+    // - 後ろ身頃に芯の印（FUSE SLIT）が付き、芯の配置図も作れる
+    const E: f64 = SIDE_SLIT_EXT;
+    let (g, _) = coat_meta();
+    let chester = json!({"pocket_width": 160.0, "hip_flap": 1.0, "chest_pocket": 1.0, "chest_welt": 1.0,
+        "lining": 1.0, "shoulder_pad": 10.0, "two_piece_sleeve": 1.0, "sleeve_vent": 90.0});
+    let rel = |d: &Value, name: &str| -> Vec<Vec<(i64, i64)>> {
+        let all = piece_paths(d, name, "Stitch");
+        let x0 = all.iter().flatten().map(|q| q.0).fold(f64::MAX, f64::min);
+        let y0 = all.iter().flatten().map(|q| q.1).fold(f64::MAX, f64::min);
+        all.iter()
+            .map(|v| {
+                v.iter()
+                    .map(|q| {
+                        (
+                            ((q.0 - x0) * 1e4).round() as i64,
+                            ((q.1 - y0) * 1e4).round() as i64,
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let area = |v: &[(f64, f64)]| -> f64 {
+        (0..v.len())
+            .map(|i| {
+                let (a, b) = (v[i], v[(i + 1) % v.len()]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    let mut drafted = 0;
+    for row in g["sizes"].as_array().unwrap() {
+        for (i, extra) in [json!({}), chester.clone()].iter().enumerate() {
+            let v0 = coat_row_values(&g, row, extra);
+            let seam = v0["seam_allowance"].as_f64().unwrap();
+            let top_hem = v0["top_hem"].as_f64().unwrap();
+            let below = v0["below_waist"].as_f64().unwrap();
+            let d0 = draft_with("coat", v0.clone());
+            let lens: &[f64] = if i == 0 {
+                &[100.0, 200.0, 260.0, 310.0]
+            } else {
+                &[100.0, 200.0, 260.0]
+            };
+            for &slit in lens {
+                let tag = format!("{} {i} {slit}", row["name"]);
+                let mut v = v0.clone();
+                v["coat_side_slit"] = json!(slit);
+                let d = call_json(json!({"op": "draft", "garment": "coat", "values": v}));
+                assert_eq!(d["ok"], true, "{tag} {d}");
+                assert!(
+                    d["warnings"].as_array().unwrap().is_empty(),
+                    "{tag} {}",
+                    d["warnings"]
+                );
+                drafted += 1;
+                // 出来上がり線は、裏地の前後を除いてどのパーツも同じ形
+                let names = |d: &Value| -> Vec<String> {
+                    d["pieces"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| p["name"].as_str().unwrap().to_string())
+                        .collect()
+                };
+                assert_eq!(names(&d), names(&d0), "{tag}");
+                for n in names(&d) {
+                    if n != "FrontJacketLining" && n != "BackJacketLining" {
+                        assert_eq!(rel(&d, &n), rel(&d0, &n), "{tag} {n}");
+                    }
+                }
+                let stop_y = -below + slit;
+                let mut measured = Vec::new();
+                for name in ["FrontBodice", "BackBodice"] {
+                    let (st, ab) = (
+                        piece_paths(&d, name, "Stitch"),
+                        piece_paths(&d, name, "AllowanceBase"),
+                    );
+                    let ab0 = piece_paths(&d0, name, "AllowanceBase");
+                    let side = &st[4];
+                    let end = side[side.len() - 1];
+                    // スリット止まりの合印（最後の合印。脇線から内へ 5 mm）
+                    let found: Vec<Vec<(f64, f64)>> = piece_paths(&d, name, "Notch")
+                        .into_iter()
+                        .filter(|q| {
+                            q.len() == 2 && (q[0].0 - (end.0 - 0.1)).abs() < 1e-6 && q[0].1 < -200.0
+                        })
+                        .collect();
+                    assert_eq!(found.len(), 1, "{tag} {name}");
+                    let notch = &found[0];
+                    assert!((notch[1].0 - (end.0 - 5.1)).abs() < 1e-6, "{tag} {name}");
+                    assert!((notch[0].1 - stop_y).abs() < 1e-6, "{tag} {name}");
+                    measured.push(notch[0].1 - end.1);
+                    // 見返し: 止まりの 4 cm 上で脇線を離れ、45° で 4 cm 外へ出て、裾の折り代の下端まで
+                    let (a, a0) = (&ab[4], &ab0[4]);
+                    let n = a.len();
+                    assert_eq!(n, a0.len() + 3, "{tag} {name}");
+                    let low = a[n - 1];
+                    assert!((low.0 - end.0).abs() < 1e-6, "{tag} {name}");
+                    assert!((low.1 - (end.1 - (top_hem - seam))).abs() < 1e-6);
+                    let want = [(end.0, stop_y + E), (end.0 + E, stop_y)];
+                    for (p, q) in a[n - 4..n - 2].iter().zip(want) {
+                        assert!(
+                            (p.0 - q.0).abs() < 1e-6 && (p.1 - q.1).abs() < 1e-6,
+                            "{tag} {name}"
+                        );
+                    }
+                    // 下の角は、裾の折り代の線（縫い代の元線の裾）を脇線で折り返した所
+                    let hem = &ab[5];
+                    let shift = end.0 - a0[a0.len() - 1].0;
+                    assert_eq!(hem.len(), ab0[5].len(), "{tag} {name}");
+                    for (p, q) in hem.iter().zip(&ab0[5]) {
+                        assert!(
+                            (p.0 - q.0 - shift).abs() < 1e-6 && (p.1 - q.1).abs() < 1e-6,
+                            "{tag} {name}"
+                        );
+                    }
+                    let t = E / (hem[0].0 - hem[1].0);
+                    let on_hem = hem[0].1 + t * (hem[1].1 - hem[0].1);
+                    let corner = a[n - 2];
+                    assert!((corner.0 - (end.0 + E)).abs() < 1e-6, "{tag} {name}");
+                    assert!((corner.1 - on_hem).abs() < 1e-6, "{tag} {name}");
+                    // 見返しの上の端は腰の高さ（−200）の 5 cm 下より下（脇がまっすぐな所）
+                    assert!(stop_y + E <= -250.0 + 1e-6, "{tag}");
+                    assert!((side[side.len() - 2].0 - end.0).abs() < 1e-6, "{tag}");
+                }
+                assert!(
+                    (measured[0] - measured[1]).abs() < 1.0,
+                    "{tag} {measured:?}"
+                );
+                assert!((measured[0] - slit).abs() < 1e-6, "{tag} {measured:?}");
+                // 腰のポケットの底（口は 10 cm 下）の 2 cm 下より下
+                let (pw, pd) = (
+                    v0["pocket_width"].as_f64().unwrap(),
+                    v0["pocket_depth"].as_f64().unwrap(),
+                );
+                if pw > 0.0 {
+                    assert!(stop_y + E <= -100.0 - pd - 20.0 + 1e-6, "{tag}");
+                }
+                // ベンツの持ち出し（後ろ中心から外へ）と、折り返した見返し（脇から 4 cm + 縫い代 内）は 10 cm 以上離れる
+                let back = piece_paths(&d, "BackBodice", "Stitch");
+                let (cbx, sx) = (back[0][back[0].len() - 1].0, back[4][back[4].len() - 1].0);
+                assert!(sx - E - seam - cbx > 100.0, "{tag}");
+                // 後ろ身頃の芯の印（幅は見返し + 縫い代 + 1 cm、高さは折り代 + 長さ + 見返し + 1 cm）
+                let labels: Vec<String> = d["pieces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|p| p["name"] == "BackBodice")
+                    .flat_map(|p| p["labels"].as_array().cloned().unwrap_or_default())
+                    .map(|l| l["en"].as_str().unwrap_or("").to_string())
+                    .collect();
+                let want = format!(
+                    "FUSE SLIT {:.0} {:.0} MM",
+                    E + seam + 10.0,
+                    top_hem + slit + E + 10.0
+                );
+                assert!(labels.contains(&want), "{tag} {labels:?}");
+                // 裏地: 脇を見返しの形に切り欠く
+                if i == 1 {
+                    for (shell, lin) in [
+                        ("FrontBodice", "FrontJacketLining"),
+                        ("BackBodice", "BackJacketLining"),
+                    ] {
+                        let (l, l0, s) = (
+                            piece_paths(&d, lin, "Stitch"),
+                            piece_paths(&d0, lin, "Stitch"),
+                            piece_paths(&d, shell, "Stitch"),
+                        );
+                        let (side, side0) = (&l[4], &l0[4]);
+                        let n = side.len();
+                        assert_eq!(n, side0.len() + 2, "{tag} {lin}");
+                        let dy = side[1].1 - s[4][1].1; // ウエストの脇の点どうしの差（裏地は下に置く）
+                        let x = side[n - 4].0;
+                        assert!(
+                            (x - side0[side0.len() - 1].0 - (side[1].0 - side0[1].0)).abs() < 1e-6
+                        );
+                        let want = [(x, stop_y + E + dy), (x - E, stop_y + dy)];
+                        for (p, q) in side[n - 3..n - 1].iter().zip(want) {
+                            assert!(
+                                (p.0 - q.0).abs() < 1e-6 && (p.1 - q.1).abs() < 1e-6,
+                                "{tag} {lin} {p:?} {q:?}"
+                            );
+                        }
+                        // 裾の線は表の出来上がりの裾の 1 cm（縫い代）上のまま、脇の端だけ 4 cm 内から始まる
+                        let (hem, hem0) = (&l[5], &l0[5]);
+                        assert_eq!(hem[0], side[n - 1], "{tag} {lin}");
+                        assert!((hem[0].0 - (x - E)).abs() < 1e-6, "{tag} {lin}");
+                        let (p, q) = (hem0[0], hem0[1]);
+                        let k = (q.1 - p.1) / (q.0 - p.0);
+                        let dx = side[1].0 - side0[1].0;
+                        assert!(
+                            (hem[0].1 - (p.1 + k * (hem[0].0 - dx - p.0))).abs() < 1e-6,
+                            "{tag} {lin}"
+                        );
+                        // スリット止まりより下では、裏地の出来上がり線はどこも脇から 4 cm 以上内
+                        for q in l.iter().flatten() {
+                            assert!(
+                                q.1 >= stop_y + dy - 1e-6 || q.0 <= x - E + 1e-6,
+                                "{tag} {lin} {q:?}"
+                            );
+                        }
+                        // 切り欠いた分だけ裏地は小さくなる（三角 + 帯）
+                        let r = render_of(&d);
+                        let r0 = render_of(&d0);
+                        let cut = |r: &Value| {
+                            let p = r["parts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .find(|p| p["name"] == lin)
+                                .unwrap();
+                            pts(&p["cut"])
+                        };
+                        let (c, c0) = (cut(&r), cut(&r0));
+                        let less = area(&c0) - area(&c);
+                        let band = E * (slit - seam);
+                        assert!(
+                            less > band && less < band + E * E + 400.0,
+                            "{tag} {lin} {less} {band}"
+                        );
+                        // 裁ち線も、スリット止まりより下では脇から 3 cm（4 cm − 縫い代）以上内
+                        let cx = c.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+                        let cx0 = c0.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+                        assert!((cx - cx0 - dx).abs() < 1e-3 || cx - dx < cx0, "{tag} {lin}");
+                        for q in &c {
+                            assert!(
+                                q.1 >= stop_y + dy - 1e-6 || q.0 <= x - E + seam + 1e-3,
+                                "{tag} {lin} cut {q:?}"
+                            );
+                        }
+                    }
+                }
+                // 芯・裏地・表の配置図が作れる（幅 26 cm のいちばん長いスリットと、既定の作りの 1 つで）
+                if slit == 260.0 {
+                    let r = call_json(
+                        json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+                    );
+                    assert_eq!(r["ok"], true, "{tag}");
+                    for (w, lining, fus) in [
+                        (1400.0, false, false),
+                        (1100.0, true, false),
+                        (900.0, false, true),
+                    ] {
+                        if lining && i == 0 {
+                            continue;
+                        }
+                        let mk = call_json(
+                            json!({"op": "marker", "parts": r["parts"], "fabric_width": w,
+                            "one_way": true, "lining": lining, "fusible": fus}),
+                        );
+                        assert_eq!(mk["ok"], true, "{tag} {w} {mk}");
+                        if fus {
+                            // 後ろ身頃の芯: 裾の帯 + ベンツの四角 + 脇の見返しの四角（裁ち線の全体よりずっと小さい）
+                            let whole = r["parts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .find(|p| p["name"] == "BackBodice")
+                                .map(|p| area(&pts(&p["cut"])))
+                                .unwrap();
+                            for pl in mk["placed"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .filter(|p| p["name"] == "BackBodice")
+                            {
+                                let a = area(&pts(&pl["outline"]));
+                                let col = (E + seam + 10.0) * (slit + E + 10.0);
+                                assert!(a > col && a < whole * 0.45, "{tag} {a} {whole}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 11 号 ×（既定 4 通り + チェスター 3 通り）
+    assert_eq!(drafted, 11 * 7);
+}
+
+#[test]
+fn coat_side_slit_does_not_add_overlaps_in_the_draft_layout() {
+    // 脇のスリット（C-25）: 見返しの分、後ろ身頃の列と袖・衿の列を右へずらすので、裁ち線の外枠どうしの重なりは増えない
+    let (g, _) = coat_meta();
+    let overlaps = |v: &Value| -> f64 {
+        let d = draft_with("coat", v.clone());
+        let r = render_of(&d);
+        let bb: Vec<[f64; 4]> = r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let c = pts(&p["cut"]);
+                let lo = |f: fn(&(f64, f64)) -> f64| c.iter().map(f).fold(f64::MAX, f64::min);
+                let hi = |f: fn(&(f64, f64)) -> f64| c.iter().map(f).fold(f64::MIN, f64::max);
+                [lo(|q| q.0), lo(|q| q.1), hi(|q| q.0), hi(|q| q.1)]
+            })
+            .collect();
+        let mut total = 0.0;
+        for i in 0..bb.len() {
+            for j in i + 1..bb.len() {
+                let (a, b) = (bb[i], bb[j]);
+                let (w, h) = (
+                    a[2].min(b[2]) - a[0].max(b[0]),
+                    a[3].min(b[3]) - a[1].max(b[1]),
+                );
+                if w > 0.0 && h > 0.0 {
+                    total += w;
+                }
+            }
+        }
+        total
+    };
+    let rows = g["sizes"].as_array().unwrap();
+    for row in [&rows[0], &rows[5], &rows[6], &rows[10]] {
+        for extra in [
+            json!({}),
+            json!({"pocket_width": 160.0, "chest_pocket": 1.0, "lining": 1.0,
+                "two_piece_sleeve": 1.0, "sleeve_vent": 90.0}),
+        ] {
+            let v0 = coat_row_values(&g, row, &extra);
+            let mut v = v0.clone();
+            v["coat_side_slit"] = json!(260.0);
+            let (a, b) = (overlaps(&v0), overlaps(&v));
+            assert!(b <= a + 3.0, "{} {extra} {a} {b}", row["name"]);
+        }
+    }
+}
+
+#[test]
+fn clip_out_notch_cuts_a_u_shape_and_matches_the_quadrant_clip() {
+    let area = |v: &[P]| -> f64 {
+        (0..v.len())
+            .map(|i| {
+                let (a, b) = (v[i], v[(i + 1) % v.len()]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    let rect = vec![(0.0, 0.0), (300.0, 0.0), (300.0, 500.0), (0.0, 500.0)];
+    for start in 0..4 {
+        for rev in [false, true] {
+            let mut r = rect.clone();
+            r.rotate_left(start);
+            if rev {
+                r.reverse();
+            }
+            // 帯 60 + 左の柱 50 × 140 + 右の柱 60 × 140
+            let u = clip_out_notch(&clip_below(&r, 200.0), 50.0, 240.0, 60.0);
+            assert!((area(&u) - 33_400.0).abs() < 1e-6, "{start} {rev} {u:?}");
+            assert_eq!(u.len(), 8, "{u:?}");
+            // 右の柱を 120 に下げる（とげは残らない）
+            let v = clip_out_notch(&u, 240.0, f64::INFINITY, 120.0);
+            assert!((area(&v) - (33_400.0 - 60.0 * 80.0)).abs() < 1e-6, "{v:?}");
+            assert_eq!(v.len(), 8, "{v:?}");
+            // 左の柱を 100 に下げる
+            let w = clip_out_notch(&u, f64::NEG_INFINITY, 50.0, 100.0);
+            assert!((area(&w) - (33_400.0 - 50.0 * 100.0)).abs() < 1e-6, "{w:?}");
+            // 右上の四半分は clip_out_quadrant と同じ面積
+            let (q, n) = (
+                clip_out_quadrant(&r, 50.0, 60.0),
+                clip_out_notch(&r, 50.0, f64::INFINITY, 60.0),
+            );
+            assert!((area(&q) - area(&n)).abs() < 1e-6, "{q:?} {n:?}");
+        }
+    }
+    // 切り欠きにかからない輪郭はそのまま
+    assert_eq!(clip_out_notch(&rect, 400.0, 500.0, 0.0), rect);
 }

@@ -154,6 +154,8 @@ const UNUSED = [
   ["pocket_width", (v) => v === 0, ["pocket_depth"], "ポケット幅が 0 なのでポケットを作りません"],
   // 腰のポケットのフラップ（仮の決め J-63）: ジャケット・コートの腰のポケットを付けるときだけ
   ["pocket_width", (v) => v === 0, ["hip_flap"], "腰のポケット（ポケット幅）を付けるときに使えます"],
+  // コートの脇のスリット（仮の決め C-21）: 裾広がりとは一緒に使えない
+  ["hem_flare", (v) => v !== 0, ["coat_side_slit"], "裾広がりとは一緒に使えません（裾広がりを 0 にすると使えます）"],
   ["sleeve_flare", (v) => v !== 0, ["cuff_width", "sleeve_hem_allowance"], "袖口を広げると袖口幅と袖口の折り代は使いません"],
   ["cuff_height", (v) => v !== 0, ["sleeve_hem_allowance"], "カフスを付けると袖口の折り代はカフスから決めます"],
   ["cuff_height", (v) => v !== 0, ["sleeve_elastic"], "カフスを付けると袖口ゴムは使いません"],
@@ -512,6 +514,7 @@ const SHAPE_TOGGLES = [
   ["slit_length", ["BackSkirt"], "後ろ中心"],
   ["back_vent", ["BackBodice", "BackJacketLining"], "後ろ中心"],
   ["hem_flare", ["FrontBodice", "BackBodice", "FrontJacketLining", "BackJacketLining"], "脇と裾"],
+  ["coat_side_slit", ["FrontBodice", "BackBodice", "FrontJacketLining", "BackJacketLining"], "脇の裾"],
   ["yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり"],
   ["cuff_height", ["Sleeve"], "袖口"],
   ["sleeve_vent", ["UpperSleeve", "UnderSleeve"], "袖口"],
@@ -1277,6 +1280,9 @@ function silhouette(id, v, h, back, noPocket) {
       if (fl > 0) { pts.push([hx, -hd], [hx + fl, flY], [hx + fl * 0.4, -below + (flY + below) * 0.3], [hx - fl, -below]); notes.push(`裾広がり ${(fl / 10).toFixed(1)} cm（脇ごと）`); }
       else if (below > hd) pts.push([hx, -hd], [hx, -below]); else pts.push([wx + (hx - wx) * (below / hd), -below]);
       hemY = -below;
+      // コートの脇のスリット（C-21）: 両脇の裾から止まりまで（前姿・後ろ姿とも。裾広がりがあるときは作らない）
+      const ss = id === "coat" && fl === 0 ? Math.min(n("coat_side_slit", 0), below - hd - 90) : 0;
+      if (ss >= 100) { for (const s of [1, -1]) line.push(slitAt(s * hx, -below, ss, s)); notes.push(`脇のスリット ${(ss / 10).toFixed(1)} cm（両脇）`); }
       // シャツの裾のカーブ: 脇で r 上げ、中心へなだらかに下げる
       const tail = id === "bodice_sleeve_shirt" ? n("shirttail", 0) : 0;
       if (tail > 0) { const e = pts[pts.length - 1]; e[1] += tail; pts.push([e[0] * 0.85, -below + tail * 0.8], [e[0] * 0.6, -below + tail * 0.25], [e[0] * 0.35, -below]); }
@@ -1645,6 +1651,8 @@ function finishedSizes(id, geo, v) {
       };
       const hf = hemFrom(fb, 0), hb = hemFrom(bb, xmin(bb) + ((v.back_vent || 0) > 0 ? 40 : 0));
       if (hf > 0 && hb > 0) row("裾回り", 2 * (hf + hb), null, "裾線の長さ（前中心〜後ろ中心 × 2。持ち出しの重なりは除く）");
+      // コートの脇のスリット（C-25）: 後ろ身頃に芯の印（FUSE SLIT）があるとき、裾から止まりの合印まで
+      if (id === "coat" && (v.coat_side_slit || 0) > 0 && (bb.labels || []).some((l) => /^FUSE SLIT /.test(l.en || ""))) row("脇のスリット", v.coat_side_slit, null, "両脇の裾からスリット止まりの合印まで（前後で同じ）");
     }
     const sl = by("Sleeve") || by("TeeSleeve");
     const us = by("UpperSleeve"), ns = by("UnderSleeve");
@@ -2531,8 +2539,10 @@ function sewSteps(parts, garment, vals) {
   // 後ろのベンツ（J-16〜J-19）
   // 袖口のあき（J-28〜J-31。2 枚袖の外袖・内袖に持ち出しがあるとき）
   const sleeveVent = jacketLike(garment) && v("sleeve_vent") > 0 && has("UpperSleeve") && has("UnderSleeve");
+  // コートの脇のスリット（C-21〜C-25。後ろ身頃に芯の印があるとき）
+  const sideSlit = garment === "coat" && v("coat_side_slit") > 0 && any((p) => (p.labels || []).some((l) => /^FUSE SLIT /.test(l.en || "")));
   const vent = jacketLike(garment) && v("back_vent") > 0, fuseVent = any((p) => (p.labels || []).some((l) => /^FUSE VENT /.test(l.en || "")));
-  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (jacketLike(garment) ? "前身頃は全体に、見返しにも貼る。" + (has("TailoredCollar") ? "衿は表衿・裏衿の両方に貼る（表衿の芯は半身を左右 2 枚、後ろ中心で突き合わせる。裏衿の芯は裏衿と同じバイアスで 2 枚）。" : "") + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" + (sleeveVent ? "袖口のあきがあるので、外袖・内袖の袖口の帯は持ち出しも入れて、あき止まりの 1 cm 上まで貼る。" : "") : "") + (fuseVent ? "後ろ身頃のベンツの持ち出しにも、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで貼る（左右とも）。" : "") : ""));
+  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (jacketLike(garment) ? "前身頃は全体に、見返しにも貼る。" + (has("TailoredCollar") ? "衿は表衿・裏衿の両方に貼る（表衿の芯は半身を左右 2 枚、後ろ中心で突き合わせる。裏衿の芯は裏衿と同じバイアスで 2 枚）。" : "") + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" + (sleeveVent ? "袖口のあきがあるので、外袖・内袖の袖口の帯は持ち出しも入れて、あき止まりの 1 cm 上まで貼る。" : "") : "") + (fuseVent ? "後ろ身頃のベンツの持ち出しにも、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで貼る（左右とも）。" : "") + (sideSlit ? "後ろ身頃の脇のスリットの見返しにも、脇線の 1 cm 内・見返しの上の端の 1 cm 上まで貼る（左右とも。前身頃は全体に貼るので見返しも入る）。" : "") : ""));
   const bodLin = has("FrontBodiceLining");
   // ジャケットの裏地（身頃と袖、見返しつき。J-07〜）
   const jl = has("FrontJacketLining");
@@ -2667,7 +2677,8 @@ function sewSteps(parts, garment, vals) {
     if (sleeve && !two) st.push(puff ? "袖山の合印の間に粗ミシンを 2 本かけてギャザーを寄せ、袖ぐりに合わせて付ける。" : "袖山にいせを入れて、袖を袖ぐりに付ける。");
     if (has("PlacketOver")) st.push("袖口のあきの後ろ側に短冊、前側に剣ボロを付け、剣ボロの先をあき止まりの上で押さえる。タックをたたむ（袖下を縫う前に）。カフスのボタン穴は剣ボロ側の端に。");
     else if (has("Cuff")) st.push("袖口のあきとタックを作る（袖下を縫う前に）。");
-    st.push(sleeve && !two ? "脇と袖下を続けて縫う。" : "脇を縫う。");
+    st.push((sleeve && !two ? "脇と袖下を続けて縫う。" : "脇を縫う。") + (sideSlit ? `脇は、裾の側をスリット止まりの合印（裾から ${+(v("coat_side_slit") / 10).toFixed(1)} cm）まで縫い残し、止まりは返し縫いをする。止まりから上の縫い代は割る（見返しの上の斜めの辺の付け根で、縫い代に止まりのきわまで切り込みを入れると割りやすい）。` : ""));
+    if (sideSlit) st.push("脇のスリットの見返し: 前後とも、見返し（脇線の外へ出た幅 4 cm + 縫い代）を脇線で裏へ折ってアイロンで押さえる。脇線が折り山で、スリットの端になる（前後・左右とも同じ作り）。裏地なしのときは、裾を折り上げてから見返しを折り、見返しの端の縫い代を折ってまつる。");
     if (two) {
       st.push("外袖と内袖を中表に合わせ、後ろの縫い目（ひじの合印 2 本）と前の縫い目（ひじの合印 1 本）を縫って筒にする。縫い目の長さは同じなので、ひじの合印と上下の端を合わせて平らに縫う。縫い代は割る（前の縫い目は、ひじのあたりの縫い代をアイロンで少し伸ばすと落ち着く）。");
       if (sleeveVent) st.push(`袖口のあき（あきみせ＝開かない飾りのあき）: 後ろの縫い目は、袖山からあき止まりの合印（袖口から ${+(v("sleeve_vent") / 10).toFixed(1)} cm）まで縫い、続けて持ち出しの上の斜めの辺と外の端を、袖口の折り代の端まで縫う（外袖と内袖の持ち出しは同じ形）。あき止まりの角で内袖の縫い代だけに切り込みを入れ、あき止まりから上の縫い代は割り、持ち出しは 2 枚重ねたまま折り山の線（袖口とあき止まりを結ぶ線）で外袖の側へ倒す。外袖の持ち出しが見返しに、内袖の持ち出しがその下に重なる。`);
@@ -2688,6 +2699,7 @@ function sewSteps(parts, garment, vals) {
       st.push("裏地の前の端と後ろの上の端を、見返しの内側の端と中表に縫う（後ろ中心のきせはたたんだまま。縫い代は裏地側へ倒す）。");
       st.push(has("TailoredCollar") ? "裏地の付いた見返し（表衿つき）を表（裏衿つき）と合わせる: 表衿と裏衿、見返しと身頃を中表に合わせ、衿の後ろ中心 → 衿の外回り → 衿先 → 衿の終わり（刻みの奥）まで縫って止め、続けてラペルの上の辺 → ラペルの先 → ラペルの外回り → 折り返り止まり → 前端 → 見返しの裾 と縫う（左右とも）。刻みの奥は縫い代をよけて 1 針も重ねない。角の縫い代を切り、カーブに切り込みを入れて表に返す。折り返り止まりから上は縫い目を身頃・裏衿の側へ 1 mm 控え、下は見返しの側へ控える。衿ぐりの縫い代どうしを糸で留め、折り返り線で折って形を付ける。" : "裏地の付いた見返しを表と中表に合わせ、前端・衿ぐり・見返しの裾を縫い、カーブの縫い代に切り込みを入れて表に返す。");
       st.push("表の裾を折り代の線で折り上げて奥をまつる（三つ折りにしない）。" + flareHem + "裏地の裾は縫い代 1 cm を折り、表の裾から 2 cm 上（表の折り代に 2 cm 重なる位置）にまつる。裏地が 1 cm ほどたるむのが、動きのゆとり（きせ）。");
+      if (sideSlit) st.push("脇のスリットの裏地: 前後の裏地の脇は、見返しを折り返した形に切り欠いてある（裏地の脇はスリット止まりの 4 cm 上まで縫う）。表の裾を折り上げてから見返しを脇線で折り、見返しの下の端は裾の折り代に重ねてまつる。裏地の切り欠きの辺（斜めと縦）は、縫い代 1 cm を折って見返しの端（裁ち端から 1 cm）にまつる。斜めの辺の上の角は、裏地の縫い代に切り込みを入れる。");
       if (vent) st.push("ベンツの裏地: 後ろの裏地は左右同じ形（持ち出しの端まで出る形）で裁ってある。左後ろの裏地だけ、点線（折り返した見返しの端に合う縫い線）の外に縫い代 1 cm を付けて切り落とす。右後ろは裏地の端を持ち出しの端に、左後ろは点線を見返しの端に、それぞれ縫い代を折ってまつる（ベンツ止まりの上は、きせをたたんだまま斜めの辺に留める）。裾は表の持ち出し・見返しとも折り上げてから、裏地を重ねる。");
       st.push("裏地の袖口も同じように、表の袖口から 2 cm 上にまつる。肩先と袖ぐりの底で、表と裏地の縫い代どうしを糸で 1 cm ほどゆるく留める。");
     } else if (garment === "dress") {

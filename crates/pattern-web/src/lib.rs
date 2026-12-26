@@ -1450,6 +1450,9 @@ const JACKET_FUSE_OVER: f64 = 10.0;
 /// ベンツの芯の印（仮の決め J-19）: 裁ち線の左下の角から、幅・高さ（mm）の四角の中に貼る。
 /// 幅は持ち出し + 縫い代 + 後ろ中心の折り山を越える 1 cm、高さはベンツ止まりの 1 cm 上まで
 const FUSE_VENT_TAG: &str = "FUSE VENT ";
+/// 脇のスリットの芯の印（仮の決め C-24）: 裁ち線の右下の角から、幅・高さ（mm）の四角の中に貼る。
+/// 幅は見返し + 縫い代 + 脇の折り山を越える 1 cm、高さは見返しの上の端（スリット止まりの 4 cm 上）の 1 cm 上まで
+const FUSE_SLIT_TAG: &str = "FUSE SLIT ";
 
 /// ジャケットの接着芯の印（仮の決め J-14）を、名前のラベルの 30 mm 下に足す。
 /// - 前身頃: 全体に貼る（裾の折り代も入る）
@@ -1457,7 +1460,15 @@ const FUSE_VENT_TAG: &str = "FUSE VENT ";
 /// - ベンツ（`vent` は長さ、0 でなし。J-19）: 後ろ身頃の持ち出しに、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで
 /// - 袖口のあき（`sleeve_vent` は長さ、0 でなし。J-31）: 袖口の帯を、あき止まりの 1 cm 上まで高くする
 /// - 裾広がり（`rise` は脇で裾が上がる量、0 でなし。C-17）: 後ろ身頃の裾の帯を、その分（mm に切り上げ）高くする
-fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64, sleeve_vent: f64, rise: f64) {
+/// - コートの脇のスリット（`slit` は長さ、0 でなし。C-24）: 後ろ身頃の脇の見返しに、脇の 1 cm 内・見返しの上の端の 1 cm 上まで
+fn jacket_fuse_tags(
+    pieces: &mut [Piece],
+    seam: f64,
+    vent: f64,
+    sleeve_vent: f64,
+    rise: f64,
+    slit: f64,
+) {
     for p in pieces.iter_mut() {
         let Some(l0) = p.labels.first().cloned() else {
             continue;
@@ -1491,7 +1502,7 @@ fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64, sleeve_vent: f64
                     format!("芯: {what}の端から {:.1} cm", h / 10.0),
                 )
             }
-            "BackBodice" if vent != 0.0 => (String::new(), String::new()),
+            "BackBodice" if vent != 0.0 || slit != 0.0 => (String::new(), String::new()),
             _ => continue,
         };
         let mut dy = 30.0;
@@ -1509,17 +1520,39 @@ fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64, sleeve_vent: f64
                 format!("{FUSE_VENT_TAG}{w:.0} {h:.0} MM"),
                 "芯: ベンツの持ち出し".to_string(),
             ));
+            dy += 12.0;
+        }
+        if p.name == "BackBodice" && slit != 0.0 && hem.is_finite() {
+            let (w, h) = (
+                SIDE_SLIT_EXT + seam + JACKET_FUSE_OVER,
+                hem + slit + SIDE_SLIT_EXT + JACKET_FUSE_OVER,
+            );
+            p.labels.push(tag(
+                dy,
+                format!("{FUSE_SLIT_TAG}{w:.0} {h:.0} MM"),
+                "芯: 脇のスリットの見返し".to_string(),
+            ));
         }
     }
 }
 
 /// ベンツの芯の印があれば、裁ち線の左下の角からの幅と高さ（mm）。
-fn fuse_vent_size<'a>(mut labels_en: impl Iterator<Item = &'a str>) -> Option<(f64, f64)> {
+fn fuse_vent_size<'a>(labels_en: impl Iterator<Item = &'a str>) -> Option<(f64, f64)> {
+    fuse_box_size(labels_en, FUSE_VENT_TAG)
+}
+
+/// 脇のスリットの芯の印があれば、裁ち線の右下の角からの幅と高さ（mm）。
+fn fuse_slit_size<'a>(labels_en: impl Iterator<Item = &'a str>) -> Option<(f64, f64)> {
+    fuse_box_size(labels_en, FUSE_SLIT_TAG)
+}
+
+/// 「印 幅 高さ MM」のラベルの幅と高さ。
+fn fuse_box_size<'a>(
+    mut labels_en: impl Iterator<Item = &'a str>,
+    tag: &str,
+) -> Option<(f64, f64)> {
     labels_en.find_map(|t| {
-        let mut it = t
-            .strip_prefix(FUSE_VENT_TAG)?
-            .strip_suffix(" MM")?
-            .split(' ');
+        let mut it = t.strip_prefix(tag)?.strip_suffix(" MM")?.split(' ');
         let w: f64 = it.next()?.parse().ok()?;
         let h: f64 = it.next()?.parse().ok()?;
         (it.next().is_none() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
@@ -1587,6 +1620,94 @@ fn clip_out_quadrant(poly: &[P], xl: f64, yb: f64) -> Vec<P> {
     out
 }
 
+/// 閉じた輪郭から、上があいた切り欠き（`a` < x < `b` かつ y > `yb`）を除いた部分（脇のスリットの芯の形、C-24）。
+/// `a` が −∞ なら左上の四半分、`b` が +∞ なら右上の四半分を除く。切り欠きへ入る辺と出る辺が別の境界なら、
+/// その間の角（(a, yb)・(b, yb)）を足す。両端とも残る辺が切り欠きを横切るとき（上の辺など）も切る。
+fn clip_out_notch(poly: &[P], a: f64, b: f64, yb: f64) -> Vec<P> {
+    // 辺 p → q のうち切り欠きの中にある区間 (t0, 入る境界, t1, 出る境界)。境界は 0 = 左の縦、1 = 底、2 = 右の縦
+    let inside = |p: P, q: P| -> Option<(f64, usize, f64, usize)> {
+        let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+        let (mut t0, mut s0, mut t1, mut s1) = (0.0f64, 3usize, 1.0f64, 3usize);
+        // 条件 c + d·t > 0
+        for (c, d, side) in [(p.0 - a, dx, 0), (p.1 - yb, dy, 1), (b - p.0, -dx, 2)] {
+            if c == f64::INFINITY {
+                continue;
+            }
+            if d.abs() < 1e-12 {
+                if c <= 1e-9 {
+                    return None;
+                }
+            } else if d > 0.0 {
+                // p がこの境界の外か上にある（中へ入る）
+                if c <= 1e-9 && (-c / d).max(0.0) >= t0 {
+                    (t0, s0) = ((-c / d).max(0.0), side);
+                }
+            } else if c + d <= 1e-9 && (-c / d).min(1.0) <= t1 {
+                // q がこの境界の外か上にある（外へ出る）
+                (t1, s1) = ((-c / d).min(1.0), side);
+            }
+        }
+        (t1 - t0 > 1e-9).then_some((t0, s0, t1, s1))
+    };
+    let at = |p: P, q: P, t: f64, side: usize| -> P {
+        let (x, y) = (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1));
+        match side {
+            0 => (a, y),
+            1 => (x, yb),
+            _ => (b, y),
+        }
+    };
+    // 境界 i から j へ、切り欠きのふちを回るときに通る角
+    let corners = |i: usize, j: usize| -> Vec<P> {
+        let c = [(a, yb), (b, yb)];
+        if i < j {
+            c[i..j].to_vec()
+        } else {
+            c[j..i].iter().rev().copied().collect()
+        }
+    };
+    let mut out = Vec::new();
+    let mut entered: Option<usize> = None;
+    let mut first_exit: Option<usize> = None;
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        let Some((t0, s0, t1, s1)) = inside(p, q) else {
+            out.push(p);
+            continue;
+        };
+        if s0 < 3 {
+            out.push(p);
+            out.push(at(p, q, t0, s0));
+            entered = Some(s0);
+        }
+        if s1 < 3 {
+            match entered.take() {
+                Some(e) => out.extend(corners(e, s1)),
+                None => first_exit = Some(s1),
+            }
+            out.push(at(p, q, t1, s1));
+        }
+    }
+    if let (Some(e), Some(x)) = (entered, first_exit) {
+        out.extend(corners(e, x));
+    }
+    out.dedup_by(|p, q| (p.0 - q.0).hypot(p.1 - q.1) < 1e-9);
+    // 切り欠きの縦の境界が輪郭の辺に重なると、行って戻るだけの辺（面積のないとげ）が残るので取る
+    let mut i = 0;
+    while out.len() > 3 && i < out.len() {
+        let n = out.len();
+        let (p, q, r) = (out[(i + n - 1) % n], out[i], out[(i + 1) % n]);
+        let (u, v) = ((q.0 - p.0, q.1 - p.1), (r.0 - q.0, r.1 - q.1));
+        if (u.0 * v.1 - u.1 * v.0).abs() < 1e-9 && u.0 * v.0 + u.1 * v.1 < 0.0 {
+            out.remove(i);
+            i = i.saturating_sub(1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 /// 裾（袖口）の帯に芯を貼る印があれば、その高さ（裁ち端から、mm）。
 fn fuse_hem_height<'a>(mut labels_en: impl Iterator<Item = &'a str>) -> Option<f64> {
     labels_en.find_map(|t| {
@@ -1624,10 +1745,15 @@ fn clip_below(poly: &[P], level: f64) -> Vec<P> {
 /// - ダーツはタックの印（短い縦線 2 本）にする。ポケット・ボタンなどの印は写さない
 ///
 /// 上端を `top_to` に置く。裾（袖口）の折り代は `2 × 縫い代 + 10` 以上が要る。
+///
+/// コートの脇のスリット（`slit` は長さ、0 でなし。仮の決め C-23）: 前後の裏地の脇を、表の見返しを脇線で折り返した形に
+/// 切り欠く（スリット止まりの `SIDE_SLIT_EXT` 上まで表の脇線と同じ → 45° で内へ → 脇から `SIDE_SLIT_EXT` 内を裾まで）。
+/// 切り欠いた辺は見返しの端と縫い合わせる（縫い代は両方に付く）。
 fn jacket_linings(
     pieces: &[Piece],
     top_to: f64,
     seam: f64,
+    slit: f64,
 ) -> Result<Vec<Piece>, (String, String)> {
     let get = |n: &str, why: &str| {
         pieces
@@ -1748,6 +1874,29 @@ fn jacket_linings(
         v[0].1 += up;
         Some(v)
     };
+    // 脇のスリット（C-23）: 裏地の脇線（上 → 裾。`side_of` で裾を縫い代の分だけ上げたもの）の裾の側を切り欠く。
+    // `side0`・`hem0` は表の脇線（上 → 裾）と裾の線（脇 → 中心）
+    let slit_cut = |side: &mut Vec<P>, side0: &[P], hem0: &[P]| -> Option<()> {
+        if slit == 0.0 {
+            return Some(());
+        }
+        let e = SIDE_SLIT_EXT;
+        let (s, h1) = (*side0.last()?, *hem0.get(1)?);
+        let n = side.len();
+        let stop = s.1 + slit;
+        if n < 2
+            || (side[n - 1].0 - s.0).abs() > 1e-6
+            || (side[n - 2].0 - s.0).abs() > 1e-6
+            || side[n - 2].1 < stop + e - 1e-6
+            || h1.0 > s.0 - e
+        {
+            return None;
+        }
+        let ym = s.1 + (h1.1 - s.1) * e / (s.0 - h1.0) + seam;
+        side.truncate(n - 1);
+        side.extend([(s.0, stop + e), (s.0 - e, stop), (s.0 - e, ym)]);
+        Some(())
+    };
     // ダーツ → タックの印: いちばん広い 2 点の x に、その高さから上下 20 mm の縦線
     let tucks = |p: &Piece, floor: f64| -> Vec<Path> {
         let mut out = Vec::new();
@@ -1823,7 +1972,8 @@ fn jacket_linings(
     let wy = g_drop[1].1 + dyf; // 見返しの内側の線が裾に当たる高さ
     let mut arm = f_arm;
     arm.last_mut().ok_or_else(bad)?.1 += ub;
-    let side = side_of(&f_side, ub).ok_or_else(bad)?;
+    let mut side = side_of(&f_side, ub).ok_or_else(bad)?;
+    slit_cut(&mut side, &f_side, &f_hem).ok_or_else(bad)?;
     let side_end = *side.last().ok_or_else(bad)?;
     let mut hem = vec![side_end];
     hem.extend(
@@ -1899,7 +2049,8 @@ fn jacket_linings(
     let sp = *bs[2].last().ok_or_else(bad)?;
     let mut arm = bs[3].clone();
     arm.last_mut().ok_or_else(bad)?.1 += ub;
-    let side = side_of(&bs[4], ub).ok_or_else(bad)?;
+    let mut side = side_of(&bs[4], ub).ok_or_else(bad)?;
+    slit_cut(&mut side, &bs[4], &bs[5]).ok_or_else(bad)?;
     let side_end = *side.last().ok_or_else(bad)?;
     let px = cbx - JACKET_LINING_PLEAT;
     let hem_cb = bs[5].last().ok_or_else(bad)?.1 + seam;
@@ -3330,6 +3481,84 @@ fn spread_for_flare(pieces: &mut [Piece], flare: f64) {
     }
 }
 
+/// コートの脇のスリット（仮の決め C-21）: 見返しの上の端（スリット止まりの `SIDE_SLIT_EXT` 上）から腰の高さまでに残す長さと、
+/// 腰のポケットの底までに残す長さ（mm）。
+const SIDE_SLIT_HIP: f64 = 50.0;
+const SIDE_SLIT_POCKET: f64 = 20.0;
+
+/// コートの脇のスリット（仮の決め C-21・C-22）: 値を確かめて、前後の身頃の脇に見返しとスリット止まりの合印を付ける。
+/// - 長さは 10〜40 cm で、見返しの上の端が腰の高さ（ウエストから 20 cm 下）の 5 cm 下より下（脇がまっすぐな所）
+/// - 裾広がり（C-14）とは一緒に使えない（傾いた脇とカーブの裾では、見返しを折り返した形が裾に重ならない）
+/// - 腰のポケットがあれば、見返しの上の端はポケットの底（口はウエストから 10 cm 下、C-09）の 2 cm 下より下
+///   （フラップは口より上なので、ポケットに当たらなければ当たらない）
+///
+/// 後ろのベンツは後ろ中心、スリットは脇なので重ならない（どちらも腰の高さより下）。
+fn coat_side_slit(
+    pieces: &mut [Piece],
+    values: &Value,
+    m: &BodiceMeasurements,
+    slit: f64,
+) -> Result<(), (String, String)> {
+    const F: &str = "coat_side_slit";
+    if m.hem_flare != 0.0 {
+        return Err(fail(
+            F,
+            "脇のスリットと裾広がりは一緒に使えません（どちらかを 0 にしてください）",
+        ));
+    }
+    let (min, hi) = SIDE_SLIT_RANGE;
+    let max = (m.below_waist - HIP_DEPTH - SIDE_SLIT_HIP - SIDE_SLIT_EXT).min(hi);
+    if max < min {
+        return Err(fail(
+            F,
+            format!(
+                "丈が短いので脇のスリットを作れません（0 にするか、ウエストから下の丈を {:.0} cm 以上にしてください）",
+                (min + HIP_DEPTH + SIDE_SLIT_HIP + SIDE_SLIT_EXT) / 10.0
+            ),
+        ));
+    }
+    if !slit.is_finite() || !(min..=max).contains(&slit) {
+        return Err(fail(
+            F,
+            format!(
+                "脇のスリットの長さは 0（なし）か {:.0}〜{:.1} cm（腰の高さの {:.0} cm 下まで）にしてください",
+                min / 10.0,
+                max / 10.0,
+                (SIDE_SLIT_HIP + SIDE_SLIT_EXT) / 10.0
+            ),
+        ));
+    }
+    let (mut pw, mut ph) = (0.0, POCKET_DEPTH);
+    read_into(
+        values,
+        [("pocket_width", &mut pw), ("pocket_depth", &mut ph)],
+    );
+    if pw != 0.0 {
+        let fit = m.below_waist - SIDE_SLIT_EXT - COAT_POCKET_DROP - ph - SIDE_SLIT_POCKET;
+        if slit > fit + 1e-9 {
+            return Err(fail(
+                F,
+                if fit >= min {
+                    format!(
+                        "脇のスリットの見返しが腰のポケットの底に近すぎます。スリットを {:.1} cm 以下にするか、ポケットを浅くしてください",
+                        (fit / 5.0).floor() * 5.0 / 10.0
+                    )
+                } else {
+                    "脇のスリットの見返しが腰のポケットにかかります。ポケットを浅くするか、丈を長くしてください".to_string()
+                },
+            ));
+        }
+    }
+    for name in ["FrontBodice", "BackBodice"] {
+        let p = pieces
+            .iter_mut()
+            .find(|p| p.name == name)
+            .ok_or_else(|| fail(F, "身頃がありません"))?;
+        side_slit(p, slit)?;
+    }
+    Ok(())
+}
+
 /// ベンツ止まりからウエストまでに残す長さ（mm、仮の決め J-16）
 const JACKET_VENT_WAIST: f64 = 20.0;
 /// ジャケットのボタンの間隔の目安（mm、仮の決め J-03）。シャツ・ブラウスは 12 cm
@@ -3607,6 +3836,18 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
                         "hem_flare",
                         0.0,
                         "裾広がり（腰から下の脇を、裾で外へ出す量。前後の脇それぞれ。1〜10 cm、0 でまっすぐ）",
+                    )],
+                    "length",
+                ),
+            );
+            // コートの脇のスリット（C-21）は裾広がりの欄のすぐ下に
+            f.splice(
+                at + 1..at + 1,
+                fields_json(
+                    &[(
+                        "coat_side_slit",
+                        0.0,
+                        "脇のスリットの長さ（両脇の裾から。10〜40 cm、0 でなし。裾広がりとは一緒に使えません）",
                     )],
                     "length",
                 ),
@@ -5995,6 +6236,14 @@ fn draft(v: &Value) -> Res {
                 }
                 back_vent(back, vent)?;
             }
+            // コートの脇のスリット（C-21〜C-25）: 前後の脇の裾から決まった長さを縫い残し、折り返す見返しを付ける
+            let mut slit = 0.0;
+            if id == "coat" {
+                read_into(values, [("coat_side_slit", &mut slit)]);
+            }
+            if slit != 0.0 {
+                coat_side_slit(&mut pieces, values, &m, slit)?;
+            }
             // 2 枚袖（J-24〜）と袖口のあき（J-28〜。2 枚袖の後ろの縫い目に付けるので、2 枚袖のときだけ）
             let (mut two, mut sleeve_vent) = (0.0, 0.0);
             if jacket_like(id) {
@@ -6011,7 +6260,7 @@ fn draft(v: &Value) -> Res {
                         "袖口のあきは 2 枚袖のときだけ作れます（2 枚袖にするか、袖口のあきの長さを 0 にしてください）",
                     ));
                 }
-                jacket_fuse_tags(&mut pieces, seam, vent, sleeve_vent, flare_rise(&m));
+                jacket_fuse_tags(&mut pieces, seam, vent, sleeve_vent, flare_rise(&m), slit);
             }
             // ジャケットの裏地（J-07〜）: 見返しを作ったあとで、すべてのパーツの下に置く
             if jacket_like(id) {
@@ -6041,13 +6290,17 @@ fn draft(v: &Value) -> Res {
                         .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
                         .map(|q| q.1)
                         .fold(0.0, f64::min);
-                    let lin = jacket_linings(&pieces, low - seam - 150.0, seam)?;
+                    let lin = jacket_linings(&pieces, low - seam - 150.0, seam, slit)?;
                     pieces.extend(lin);
                 }
             }
             // コートの裾広がり（C-18）: 広がった裾が隣のパーツに重ならないように、後ろ身頃の列と、その右の列を右へずらす
             if m.hem_flare > 0.0 {
                 spread_for_flare(&mut pieces, m.hem_flare);
+            }
+            // コートの脇のスリット（C-25）: 脇の見返し（幅 + 縫い代）が隣の列にかからないように、同じ決まりでずらす
+            if slit != 0.0 {
+                spread_for_flare(&mut pieces, SIDE_SLIT_EXT + seam);
             }
             // ジャケットの 2 枚袖（J-24〜）: 芯の印・裏地・合印まで作った 1 枚袖（と袖の裏地）を、最後に外袖と内袖に分ける
             if jacket_like(id) && two >= 0.5 {
@@ -6913,7 +7166,7 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_seam_at};
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::{
-    armhole_points, bodice_block_opening, flare_rise, hip_out, validate_long,
+    HIP_DEPTH, armhole_points, bodice_block_opening, flare_rise, hip_out, validate_long,
 };
 use pattern_core::dress::{DressSkirt, dress_linings, dress_skirts};
 use pattern_core::facing::{all_in_one_facings, front_long_facing_lapel};
@@ -6932,7 +7185,8 @@ use pattern_core::sleeve::{
     placket_pieces, sleeve_sizes,
 };
 use pattern_core::slit::{
-    SLIT_EXT, SLIT_MIN, VENT_EXT, VENT_MIN, back_slit, back_vent, shift_x, zip_stop,
+    SIDE_SLIT_EXT, SIDE_SLIT_RANGE, SLIT_EXT, SLIT_MIN, VENT_EXT, VENT_MIN, back_slit, back_vent,
+    shift_x, side_slit, zip_stop,
 };
 use pattern_core::tee::{TeeMeasurements, tee_pieces, warnings_tee};
 use pattern_core::tuck::{TUCK_RANGE, front_tuck};
@@ -7045,10 +7299,12 @@ fn fusible_of<'a>(name: &str, labels_en: impl Iterator<Item = &'a str>) -> Optio
     if name == "Waistband" && labels.iter().any(|t| t.contains("ELASTIC")) {
         return None;
     }
-    if labels
-        .iter()
-        .any(|t| *t == FUSE_ALL_TAG || t.starts_with(FUSE_HEM_TAG) || t.starts_with(FUSE_VENT_TAG))
-    {
+    if labels.iter().any(|t| {
+        *t == FUSE_ALL_TAG
+            || t.starts_with(FUSE_HEM_TAG)
+            || t.starts_with(FUSE_VENT_TAG)
+            || t.starts_with(FUSE_SLIT_TAG)
+    }) {
         return Some(marker::cut_counts(name));
     }
     marker::fusible_counts(name)
@@ -7433,7 +7689,32 @@ fn marker_op(v: &Value) -> Res {
         // ベンツの芯（J-19）があれば、帯と持ち出しの四角を合わせた L 字
         let hem_h = fuse_hem_height(p.labels.iter().map(|l| l.1.as_str()));
         let vent_wh = fuse_vent_size(p.labels.iter().map(|l| l.1.as_str()));
+        let slit_wh = fuse_slit_size(p.labels.iter().map(|l| l.1.as_str()));
         let outline = match (hem_h, vent_wh) {
+            // 脇のスリットの芯（C-24）: 帯と、右下の見返しの四角（ベンツがあれば左下の四角も）を合わせた形
+            (h, vent) if fusible && slit_wh.is_some() => {
+                let (sw, sh) = slit_wh.unwrap_or((0.0, 0.0));
+                let lo = outline.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
+                let left = outline.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
+                let h = h.unwrap_or(0.0);
+                // 右の端は、見返しの高さまでの裁ち線のいちばん右（胸まわりのほうが広い号でも見返しの端から測る）
+                let right = outline
+                    .iter()
+                    .filter(|q| q.1 <= lo + sh)
+                    .map(|q| q.0)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let (xl, hl) =
+                    vent.map_or((f64::NEG_INFINITY, h), |(vw, vh)| (left + vw, vh.max(h)));
+                let (xr, hr) = (right - sw, sh.max(h));
+                let mut shape =
+                    clip_out_notch(&clip_below(&outline, lo + hl.max(hr)), xl, xr, lo + h);
+                if hl < hr {
+                    shape = clip_out_notch(&shape, f64::NEG_INFINITY, xl, lo + hl);
+                } else if hr < hl {
+                    shape = clip_out_notch(&shape, xr, f64::INFINITY, lo + hr);
+                }
+                if shape.len() >= 3 { shape } else { outline }
+            }
             (h, Some((vw, vh))) if fusible => {
                 let lo = outline.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
                 let left = outline.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
