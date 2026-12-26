@@ -7807,3 +7807,425 @@ fn jacket_men_rows() {
         }
     }
 }
+
+/// 2 枚袖の確かめ（J-24〜J-27）: `off`（1 枚袖）と `on`（2 枚袖）の製図を比べる。
+/// 袖山の長さ・縫い目の長さ・幅・合印・芯の印・ほかのパーツが同じこと。
+fn check_two_piece(off: &Value, on: &Value, what: &str) {
+    let piece = |d: &Value, n: &str| -> Option<Piece> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .map(|p| piece_of(p).unwrap())
+    };
+    let roles = |p: &Piece, r: Role| -> Vec<Vec<(f64, f64)>> {
+        p.paths
+            .iter()
+            .filter(|q| q.role == r)
+            .map(|q| geom::sample(q, geom::PER))
+            .collect()
+    };
+    let xs = |v: &[(f64, f64)]| {
+        (
+            v.iter().map(|q| q.0).fold(f64::MAX, f64::min),
+            v.iter().map(|q| q.0).fold(f64::MIN, f64::max),
+        )
+    };
+    // ほかのパーツと、いせ・袖幅などの値は 1 枚袖と同じ
+    let rest = |d: &Value| -> Vec<Value> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| !p["name"].as_str().unwrap().contains("Sleeve"))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(rest(off), rest(on), "{what}");
+    let mut fit = (off["fit"].clone(), on["fit"].clone());
+    assert_eq!(
+        fit.0["match"]["Sleeve"], fit.1["match"]["UpperSleeve"],
+        "{what}"
+    );
+    for f in [&mut fit.0, &mut fit.1] {
+        f.as_object_mut().unwrap().remove("match");
+    }
+    assert_eq!(fit.0, fit.1, "{what}");
+    for (one, up, un, hem_up) in [
+        ("Sleeve", "UpperSleeve", "UnderSleeve", 0.0),
+        (
+            "SleeveLining",
+            "UpperSleeveLining",
+            "UnderSleeveLining",
+            1.0,
+        ),
+    ] {
+        let Some(one_p) = piece(off, one) else {
+            assert!(
+                piece(on, up).is_none() && piece(on, un).is_none(),
+                "{what} {one}"
+            );
+            continue;
+        };
+        assert!(piece(on, one).is_none(), "{what} {one}");
+        let (up_p, un_p) = (piece(on, up).unwrap(), piece(on, un).unwrap());
+        let (s1, su, sn) = (
+            roles(&one_p, Role::Stitch),
+            roles(&up_p, Role::Stitch),
+            roles(&un_p, Role::Stitch),
+        );
+        assert_eq!((s1.len(), su.len(), sn.len()), (4, 4, 5), "{what} {one}");
+        // 袖山の長さ（いせ）: 外袖の袖山 + 内袖の上の線 2 本 = 1 枚袖の袖山
+        let cap = geom::length(&s1[1]);
+        let split = geom::length(&su[1]) + geom::length(&sn[1]) + geom::length(&sn[2]);
+        assert!((cap - split).abs() < 0.2, "{what} {one}: {cap} {split}");
+        // 縫い目: 前（線 0）・後ろ（外袖は線 2、内袖は線 3）の長さが外袖と内袖で同じ
+        let (f, b) = (
+            geom::length(&su[0]) - geom::length(&sn[0]),
+            geom::length(&su[2]) - geom::length(&sn[3]),
+        );
+        assert!(f.abs() < 1e-6 && b.abs() < 1e-6, "{what} {one}: {f} {b}");
+        // 線がつながり、交わらない（出来上がり線・縫い代の元線）
+        for p in [&up_p, &un_p] {
+            for r in [Role::Stitch, Role::AllowanceBase] {
+                let v = roles(p, r);
+                for i in 0..v.len() {
+                    let (a, z) = (*v[i].last().unwrap(), v[(i + 1) % v.len()][0]);
+                    assert!(
+                        (a.0 - z.0).hypot(a.1 - z.1) < 1e-6,
+                        "{what} {} {r:?} {i}",
+                        p.name
+                    );
+                }
+                assert!(
+                    !geom::self_intersects(&geom::contour(p, r, geom::PER)),
+                    "{what} {}",
+                    p.name
+                );
+            }
+            // 通過点の数はどの号・寸法でも同じ（グレーディングで同じ点どうしを結ぶ）
+            let counts: Vec<usize> = p
+                .paths
+                .iter()
+                .filter(|q| q.role == Role::Stitch)
+                .map(|q| geom::control_points(q).len())
+                .collect();
+            let want: &[usize] = if p.name.starts_with("Upper") {
+                &[6, 17, 6, 2]
+            } else {
+                &[6, 6, 6, 6, 2]
+            };
+            assert_eq!(counts, want, "{what} {}", p.name);
+            // 点の数で探す線（袖ぐり 4 点・袖山 7 点）と取り違えない
+            for q in p.paths.iter().filter(|q| q.role == Role::Stitch) {
+                if let Curve::Spline { pts } = &q.curve {
+                    assert!(!matches!(pts.len(), 4 | 7), "{what} {}", p.name);
+                }
+            }
+        }
+        // 幅: 袖口は 外袖 + 内袖 = 1 枚袖（外袖が 4 cm 広い）、袖下の高さでも同じ
+        let w = |v: &[(f64, f64)]| {
+            let (a, z) = xs(v);
+            z - a
+        };
+        let (c1, cu, cn) = (w(&s1[3]), w(&su[3]), w(&sn[4]));
+        assert!((cu + cn - c1).abs() < 1e-6, "{what} {one}: {cu} {cn} {c1}");
+        assert!(
+            (cu - cn - 80.0).abs() < 1e-6 && cn >= 40.0 - 1e-6,
+            "{what} {one}: {cu} {cn}"
+        );
+        let (fu, bu) = (s1[1][0], *s1[1].last().unwrap());
+        let at = |v: &[(f64, f64)], y: f64| -> f64 {
+            v.windows(2)
+                .find(|w| (w[0].1 - y) * (w[1].1 - y) <= 0.0 && w[0].1 != w[1].1)
+                .map(|w| w[0].0 + (w[1].0 - w[0].0) * (y - w[0].1) / (w[1].1 - w[0].1))
+                .unwrap_or_else(|| panic!("{what} {one} y = {y}"))
+        };
+        let hem = s1[3][0].1;
+        // 袖口（と下のひじの高さ）ではぴったり、その間は曲線の通り方の分だけ（5 mm 以内）
+        for k in [0.0, 0.25, 0.5, 0.75, 0.999] {
+            let y = hem + (fu.1 - hem) * k;
+            let one_w = at(&s1[2], y) - at(&s1[0], y);
+            let two_w = at(&su[2], y) - at(&su[0], y) + at(&sn[3], y) - at(&sn[0], y);
+            assert!(
+                (one_w - two_w).abs() < if k == 0.0 { 1e-6 } else { 5.0 },
+                "{what} {one} {k}: {one_w} {two_w}"
+            );
+        }
+        assert!(
+            (bu.0 - fu.0 - w(&su[1]) - (xs(&sn[2]).1 - xs(&sn[1]).0)).abs() < 1e-6,
+            "{what}"
+        );
+        // ひじ: 前後の縫い目が、袖下と袖口を結ぶ線より 1 cm 後ろ（+x）へ出る
+        let ye = up_p
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Notch)
+            .map(geom::control_points)
+            .find(|c| (c[0].1 - c[1].1).abs() < 1e-9)
+            .unwrap()[0]
+            .1;
+        let elbow = ye - hem + hem_up * off["seam"].as_f64().unwrap();
+        let shell = piece(off, "Sleeve").unwrap();
+        let ss = roles(&shell, Role::Stitch);
+        let len = ss[1][3 * geom::PER].1 - ss[3][0].1;
+        let under = ss[1][0].1 - ss[3][0].1;
+        let want = (len / 2.0 - 25.0).clamp(0.3 * under, 0.7 * under);
+        assert!((elbow - want).abs() < 1e-6, "{what} {one}: {elbow} {want}");
+        let one_w = at(&s1[2], ye) - at(&s1[0], ye);
+        let two_w = at(&su[2], ye) - at(&su[0], ye) + at(&sn[3], ye) - at(&sn[0], ye);
+        assert!(
+            (one_w - two_w).abs() < 1e-6,
+            "{what} {one}: {one_w} {two_w}"
+        );
+        for (v, top) in [(&su[0], su[0].last().unwrap().0), (&su[2], su[2][0].0)] {
+            let (h, k) = (at(v, hem), (fu.1 - ye) / (fu.1 - hem));
+            assert!(
+                (at(v, ye) - (top + (h - top) * k) - 10.0).abs() < 1e-6,
+                "{what} {one}"
+            );
+        }
+        // 合印: もとの 4 本（頂点・前 1・後ろ 2）+ 内袖の袖下 1 + ひじ（前 1・後ろ 2）× 2 枚
+        let notches = |p: &Piece| roles(p, Role::Notch);
+        let (n1, nu, nn) = (notches(&one_p), notches(&up_p), notches(&un_p));
+        assert_eq!((n1.len(), nu.len() + nn.len()), (4, 11), "{what} {one}");
+        // 合印はどれも出来上がり線の 0.2 mm 内から始まり、5 mm
+        for (p, ns) in [(&up_p, &nu), (&un_p, &nn)] {
+            let c = geom::contour(p, Role::Stitch, geom::PER);
+            let mut closed = c.clone();
+            closed.push(c[0]);
+            for n in ns {
+                assert!(geom::nearest_on(&closed, n[0]).0 < 0.3, "{what} {}", p.name);
+                assert!((geom::length(n) - 5.0).abs() < 1e-6, "{what} {}", p.name);
+            }
+        }
+        // 袖山の合印は袖下からの道のりが 1 枚袖と同じ（前 = 1 枚袖の前の合印、後ろ = 下の合印）
+        let along = |line: &[(f64, f64)], q: (f64, f64)| -> f64 {
+            let mut best = (f64::MAX, 0.0);
+            let mut s = 0.0;
+            for w in line.windows(2) {
+                let l = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+                let t = (((q.0 - w[0].0) * (w[1].0 - w[0].0) + (q.1 - w[0].1) * (w[1].1 - w[0].1))
+                    / (l * l).max(1e-12))
+                .clamp(0.0, 1.0);
+                let d = (w[0].0 + t * (w[1].0 - w[0].0) - q.0)
+                    .hypot(w[0].1 + t * (w[1].1 - w[0].1) - q.1);
+                if d < best.0 {
+                    best = (d, s + t * l);
+                }
+                s += l;
+            }
+            best.1
+        };
+        let rev = |v: &[(f64, f64)]| -> Vec<(f64, f64)> { v.iter().rev().copied().collect() };
+        let cap_notch = |ns: &[Vec<(f64, f64)>], line: &[(f64, f64)]| -> Vec<f64> {
+            ns.iter()
+                .filter(|n| (n[0].1 - n[1].1).abs() > 1e-9 && (n[0].0 - n[1].0).abs() > 1e-9)
+                .filter(|n| geom::nearest_on(line, n[0]).0 < 0.3)
+                .map(|n| along(line, n[0]))
+                .collect()
+        };
+        let front1 = cap_notch(&n1[1..2], &s1[1]);
+        let front2 = cap_notch(&nn, &rev(&sn[1]));
+        assert_eq!((front1.len(), front2.len()), (1, 1), "{what} {one}");
+        assert!(
+            (front1[0] - front2[0]).abs() < 0.3,
+            "{what} {one}: {front1:?} {front2:?}"
+        );
+        let back1 = cap_notch(&n1[2..3], &rev(&s1[1]));
+        let back2 = cap_notch(&nn, &sn[2]);
+        assert_eq!((back1.len(), back2.len()), (1, 1), "{what} {one}");
+        assert!(
+            (back1[0] - back2[0]).abs() < 0.3,
+            "{what} {one}: {back1:?} {back2:?}"
+        );
+        // ラベル: 名前を替え、芯の印（袖口の帯）は表の 2 枚に同じものが付く
+        let tags = |p: &Piece| -> Vec<String> {
+            p.labels.iter().skip(1).map(|l| l.text_en.clone()).collect()
+        };
+        assert_eq!(tags(&one_p), tags(&up_p), "{what} {one}");
+        assert_eq!(tags(&one_p), tags(&un_p), "{what} {one}");
+        // 地の目線は縦で、パーツの中
+        for p in [&up_p, &un_p] {
+            let g = roles(p, Role::Grain);
+            assert_eq!(g.len(), 1, "{what} {}", p.name);
+            assert!((g[0][0].0 - g[0][1].0).abs() < 1e-9, "{what} {}", p.name);
+            let s = roles(p, Role::Stitch);
+            let (l, r) = (&s[0], &s[s.len() - 2]);
+            // 縫い目より上（袖山の中）へ出る所は、縫い目の上端の高さで見る
+            let top = l.last().unwrap().1.min(r[0].1) - 1.0;
+            for q in &g[0] {
+                let y = q.1.min(top);
+                assert!(
+                    at(l, y) + 10.0 < q.0 && q.0 < at(r, y) - 10.0,
+                    "{what} {}",
+                    p.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn jacket_two_piece_sleeve() {
+    // ジャケットの 2 枚袖（J-24〜J-27）: 欄は既定 0。婦人・紳士の全号、既定と完成形（ポケット・裏地・肩パッド・ベンツ）で
+    // 警告なし。0 のときは欄がないときと同じ。用尺（表地・裏地・芯）は外袖・内袖を 2 枚ずつ並べる
+    let (g, defaults) = jacket_meta();
+    assert_eq!(defaults["two_piece_sleeve"], 0.0);
+    let f = g["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "two_piece_sleeve")
+        .unwrap();
+    assert_eq!(
+        (f["unit"].as_str(), f["group"].as_str()),
+        (Some("flag"), Some("sleeve"))
+    );
+    let rows = g["sizes"].as_array().unwrap();
+    assert_eq!(rows.len(), 11);
+    let full = json!({"pocket_width": 130.0, "pocket_depth": 140.0, "lining": 1.0, "shoulder_pad": 10.0, "back_vent": 180.0});
+    for r in rows {
+        for (vi, extra) in [json!({}), full.clone()].iter().enumerate() {
+            let name = format!("{} {vi}", r["label"]);
+            let mut v = r["values"].clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let base = call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+            assert_eq!(base["ok"], true, "{name}");
+            v["two_piece_sleeve"] = json!(0.0);
+            let off = call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+            assert_eq!(base, off, "{name}");
+            v["two_piece_sleeve"] = json!(1.0);
+            let on = draft_with("jacket", v);
+            assert_eq!(on["warnings"], json!([]), "{name}");
+            check_two_piece(&off, &on, &name);
+            let rn = call_json(
+                json!({"op": "render", "seam": on["seam"], "pieces": on["pieces"], "counts": true}),
+            );
+            assert_eq!(rn["ok"], true, "{name} {rn}");
+            for p in rn["parts"].as_array().unwrap() {
+                let n = p["name"].as_str().unwrap();
+                if n.contains("Sleeve") {
+                    assert!(!geom::self_intersects(&pts(&p["cut"])), "{name} {n}");
+                }
+            }
+            let ro = call_json(
+                json!({"op": "render", "seam": off["seam"], "pieces": off["pieces"], "counts": true}),
+            );
+            for (lining, fusible) in [(false, false), (true, false), (false, true)] {
+                if lining && vi == 0 {
+                    continue;
+                }
+                let mk = |r: &Value| {
+                    call_json(json!({
+                        "op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+                        "one_way": false, "lining": lining, "fusible": fusible,
+                    }))
+                };
+                let (m1, m2) = (mk(&ro), mk(&rn));
+                assert_eq!(m2["ok"], true, "{name} {lining} {fusible} {m2}");
+                let count = |m: &Value, n: &str| {
+                    m["placed"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|q| q["name"] == n)
+                        .count()
+                };
+                let (a, b) = if lining {
+                    ("UpperSleeveLining", "UnderSleeveLining")
+                } else {
+                    ("UpperSleeve", "UnderSleeve")
+                };
+                assert_eq!(
+                    (count(&m2, a), count(&m2, b)),
+                    (2, 2),
+                    "{name} {lining} {fusible}"
+                );
+                // ほかのパーツの枚数は 1 枚袖のときと同じ（袖 2 枚 → 外袖 2 + 内袖 2）
+                assert_eq!(
+                    m2["placed"].as_array().unwrap().len(),
+                    m1["placed"].as_array().unwrap().len() + 2,
+                    "{name} {lining} {fusible}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn jacket_two_piece_sleeve_limits() {
+    // 2 枚袖はふつうの袖だけ。細い袖口は欄の名前つきで断る。袖丈・袖口・折り代・いせ・肩パッドを振っても、
+    // できた形は 1 枚袖と同じ袖山の長さ・幅で、縫い目の長さが合う
+    for (k, x) in [
+        ("sleeve_flare", 40.0),
+        ("cuff_height", 50.0),
+        ("puff_sleeve", 1.0),
+        ("sleeve_elastic", 1.0),
+    ] {
+        let r = call_json(
+            json!({"op": "draft", "garment": "jacket", "values": {"two_piece_sleeve": 1.0, k: x}}),
+        );
+        assert_eq!(
+            (r["ok"].as_bool(), r["field"].as_str()),
+            (Some(false), Some("two_piece_sleeve")),
+            "{k} {r}"
+        );
+    }
+    let r = call_json(
+        json!({"op": "draft", "garment": "jacket", "values": {"two_piece_sleeve": 1.0, "cuff_width": 150.0}}),
+    );
+    assert_eq!(
+        (r["ok"].as_bool(), r["field"].as_str()),
+        (Some(false), Some("two_piece_sleeve")),
+        "{r}"
+    );
+    assert!(r["reason"].as_str().unwrap().contains("16.0 cm"), "{r}");
+    let (mut ok, mut ng) = (0, 0);
+    for bust in [770.0, 830.0, 950.0, 1020.0] {
+        for len in [215.0, 260.0, 450.0, 580.0, 700.0] {
+            for cuff in [160.0, 200.0, 260.0, 330.0] {
+                for (hem, lining) in [(15.0, 0.0), (30.0, 1.0), (60.0, 1.0)] {
+                    for (ease, pad) in [(0.0, 0.0), (25.0, 10.0), (30.0, 20.0)] {
+                        let v = json!({
+                            "bust": bust, "sleeve_length": len, "cuff_width": cuff,
+                            "sleeve_hem_allowance": hem, "lining": lining, "cap_ease": ease,
+                            "shoulder_pad": pad, "two_piece_sleeve": 0.0,
+                        });
+                        let what = v.to_string();
+                        let off =
+                            call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+                        let mut v = v;
+                        v["two_piece_sleeve"] = json!(1.0);
+                        let on =
+                            call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+                        if off["ok"] != true {
+                            // 1 枚袖で断られる値は、2 枚袖でも同じ理由で断られる
+                            assert_eq!(off, on, "{what}");
+                            continue;
+                        }
+                        if on["ok"] == true {
+                            assert_eq!(off["warnings"], on["warnings"], "{what}");
+                            check_two_piece(&off, &on, &what);
+                            ok += 1;
+                        } else {
+                            assert_eq!(on["field"], "two_piece_sleeve", "{what} {on}");
+                            ng += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(ok > 200 && ng < ok / 4, "{ok} {ng}");
+    // ほかのアイテムには効かない（欄がない）
+    for id in ["bodice_sleeve", "bodice_sleeve_shirt", "dress"] {
+        let a = call_json(json!({"op": "draft", "garment": id, "values": {}}));
+        let b =
+            call_json(json!({"op": "draft", "garment": id, "values": {"two_piece_sleeve": 1.0}}));
+        assert_eq!(a, b, "{id}");
+    }
+}
