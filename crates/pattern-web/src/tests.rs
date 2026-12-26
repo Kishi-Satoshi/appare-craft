@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 13] = [
+const ALL: [&str; 14] = [
+    "jacket",
     "tight",
     "flare",
     "gather",
@@ -36,7 +37,7 @@ const ALL: [&str; 13] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 13);
+    assert_eq!(g.len(), 14);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if ["tee", "pants", "bodice_sleeve_shirt"].contains(&x["id"].as_str().unwrap()) {
@@ -6679,4 +6680,63 @@ fn front_pocket_clears_fly_stitch() {
     assert_eq!(seen.get("k100 {}"), Some(&"warn"), "{seen:?}");
     assert_eq!(seen.get("k110 {}"), Some(&"warn"), "{seen:?}");
     assert_eq!(seen.get("k120 {}"), Some(&"shift"), "{seen:?}");
+}
+
+#[test]
+fn jacket_drafts_every_size_without_warnings() {
+    // ジャケット（衿なし）: 既定（J-01〜J-05）で婦人の全号、警告なし。空の値でも既定が当たる
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "jacket")
+        .unwrap()
+        .clone();
+    let defaults: serde_json::Map<String, Value> = g["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap().to_string(),
+                f["default"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(defaults["bust_ease"], json!(140.0));
+    assert!(!defaults.contains_key("peplum"));
+    for row in g["sizes"].as_array().unwrap() {
+        let mut v = Value::Object(defaults.clone());
+        for (k, x) in row["values"].as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let d = call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+        assert_eq!(d["ok"], true, "{} {d}", row["name"]);
+        assert!(
+            d["warnings"].as_array().unwrap().is_empty(),
+            "{} {}",
+            row["name"],
+            d["warnings"]
+        );
+        let names: Vec<&str> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        for n in [
+            "FrontBodice",
+            "BackBodice",
+            "Sleeve",
+            "BackFacing",
+            "FrontFacingLong",
+        ] {
+            assert!(names.contains(&n), "{} {names:?}", row["name"]);
+        }
+    }
+    let e = call_json(json!({"op": "draft", "garment": "jacket", "values": {}}));
+    let b =
+        call_json(json!({"op": "draft", "garment": "jacket", "values": Value::Object(defaults)}));
+    assert_eq!(e["pieces"], b["pieces"]);
 }
