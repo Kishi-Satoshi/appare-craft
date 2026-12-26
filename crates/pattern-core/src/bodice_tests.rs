@@ -584,3 +584,91 @@ fn dartless_keeps_the_dart_excess_in_the_waist() {
     };
     assert!(!warnings_bodice(&wide).iter().any(|w| w.0 == "waist"));
 }
+
+#[test]
+fn flare_hem_keeps_the_seam_length_and_squares_the_corner() {
+    // 裾広がり（C-14・C-15）: 脇の腰から下は長さがそのまま、裾は脇で直角に出て、まっすぐな裾の線に戻る
+    for (center, base) in [
+        ((0.0f64, -600.0f64), (300.0f64, -600.0f64)),
+        ((0.0, -620.0), (280.0, -600.0)),
+    ] {
+        for flare in [10.0, 30.0, 60.0, 100.0] {
+            let hip = (base.0, -200.0);
+            let v = flare_hem(hip, 400.0, flare, center, base);
+            assert_eq!(v.len(), HEM_FLARE_STEPS + 1);
+            let s = v[0];
+            assert!((s.0 - hip.0 - flare).abs() < 1e-9);
+            assert!(((s.0 - hip.0).hypot(s.1 - hip.1) - 400.0).abs() < 1e-9);
+            // 終わりは、まっすぐなときの脇の角から裾の線に沿って flare 入った点
+            let e = v[HEM_FLARE_STEPS];
+            let l = f64::hypot(center.0 - base.0, center.1 - base.1);
+            let want = (
+                base.0 + flare * (center.0 - base.0) / l,
+                base.1 + flare * (center.1 - base.1) / l,
+            );
+            assert!((e.0 - want.0).abs() < 1e-9 && (e.1 - want.1).abs() < 1e-9);
+            // 中心へ向かって、上がらずに進む
+            assert!(
+                v.windows(2)
+                    .all(|w| w[1].0 < w[0].0 && w[1].1 <= w[0].1 + 1e-9)
+            );
+            // 脇で直角（最初の折れ線の向きで ±3°）
+            let (ux, uy) = ((s.0 - hip.0) / 400.0, (s.1 - hip.1) / 400.0);
+            let (hx, hy) = (v[1].0 - s.0, v[1].1 - s.1);
+            assert!(((ux * hx + uy * hy) / hx.hypot(hy)).abs() < 3f64.to_radians().sin());
+        }
+    }
+}
+
+#[test]
+fn hem_flare_is_for_the_coat_with_enough_length() {
+    let mut m = BodiceMeasurements {
+        below_waist: 600.0,
+        hip_ease: 180.0,
+        bust_ease: 200.0,
+        waist_ease: 160.0,
+        top_hem: 50.0,
+        hem_flare: 60.0,
+        ..Default::default()
+    };
+    // コートでなければ断る（丈とゆとりがふつうの範囲でも）
+    let plain = BodiceMeasurements {
+        below_waist: 300.0,
+        ..m.clone()
+    };
+    assert_eq!(validate_long(&plain).unwrap_err().0, "hem_flare");
+    assert_eq!(
+        flare_rise(&BodiceMeasurements {
+            hem_flare: 0.0,
+            ..m.clone()
+        }),
+        0.0
+    );
+    m.coat = 1.0;
+    assert!(validate_long(&m).is_ok());
+    assert!((flare_rise(&m) - (400.0 - (400.0f64 * 400.0 - 3600.0).sqrt())).abs() < 1e-12);
+    for bad in [5.0, 100.5, -10.0, f64::NAN] {
+        m.hem_flare = bad;
+        assert_eq!(validate_long(&m).unwrap_err().0, "hem_flare", "{bad}");
+    }
+    m.hem_flare = 60.0;
+    m.below_waist = 449.0;
+    assert_eq!(validate_long(&m).unwrap_err().0, "hem_flare");
+    m.below_waist = 450.0;
+    assert!(validate_long(&m).is_ok());
+    // 既定（0）の型紙は、コートの印だけのときと同じ
+    m.hem_flare = 0.0;
+    let a = bodice_block(&m).unwrap();
+    let b = bodice_block(&BodiceMeasurements {
+        hem_flare: 60.0,
+        ..m.clone()
+    })
+    .unwrap();
+    assert_ne!(format!("{a:?}"), format!("{b:?}"));
+    let c = bodice_block(&BodiceMeasurements {
+        hem_flare: 0.0,
+        ..m.clone()
+    })
+    .unwrap();
+    assert_eq!(format!("{a:?}"), format!("{c:?}"));
+}

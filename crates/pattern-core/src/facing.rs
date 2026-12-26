@@ -617,7 +617,7 @@ pub fn front_long_facing_lapel(
             outline::FrontEdge {
                 pts,
                 hem_center: hem[hem.len() - 2],
-                hem_side: hem[0],
+                hem_side: outline::hem_side_of(&hem),
             }
         }
         None => match outline::front_edge(&ol) {

@@ -8727,7 +8727,7 @@ fn jacket_consumers_ignore_front_edge_and_neck_point_counts() {
         assert_eq!(sleeve_match(&base), sleeve_match(&odd), "{what}");
         let tags = |ps: &[Piece]| -> Vec<Vec<Label>> {
             let mut w = ps.to_vec();
-            jacket_fuse_tags(&mut w, seam, 180.0, 0.0);
+            jacket_fuse_tags(&mut w, seam, 180.0, 0.0, 0.0);
             w.into_iter().map(|p| p.labels).collect()
         };
         assert_eq!(tags(&base), tags(&odd), "{what}");
@@ -10781,12 +10781,36 @@ fn piece_pts(d: &Value, name: &str, role: &str) -> Vec<(f64, f64)> {
 
 #[test]
 fn coat_meta_is_the_jacket_with_coat_defaults() {
-    // コート（C-01・C-03〜）: 欄はジャケットと同じ（名前・順・グループ）で、既定だけコートの値。号は婦人 6 + 紳士 5
+    // コート（C-01・C-03〜）: 欄はジャケットと同じ（名前・順・グループ）で、既定だけコートの値。号は婦人 6 + 紳士 5。
+    // コートだけの欄は裾広がり（C-14）で、後ろのベンツのすぐ下・既定は 0
     let (c, j) = coat_meta();
-    let (cf, jf) = (
-        c["fields"].as_array().unwrap(),
-        j["fields"].as_array().unwrap(),
+    let at = c["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|f| f["name"] == "hem_flare")
+        .unwrap();
+    let own = &c["fields"][at];
+    assert_eq!(c["fields"][at - 1]["name"], "back_vent");
+    assert_eq!(
+        (&own["default"], &own["group"], &own["unit"]),
+        (&json!(0.0), &json!("length"), &json!("mm"))
     );
+    assert!(
+        j["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["name"] != "hem_flare")
+    );
+    let cf: Vec<Value> = c["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["name"] != "hem_flare")
+        .cloned()
+        .collect();
+    let (cf, jf) = (&cf, j["fields"].as_array().unwrap());
     assert_eq!(cf.len(), jf.len());
     let mut changed = Vec::new();
     for (a, b) in cf.iter().zip(jf) {
@@ -11082,5 +11106,374 @@ fn coat_lining_and_fusing_follow_the_long_hem() {
             "{} {labels:?}",
             row["name"]
         );
+    }
+}
+
+/// パーツ `name` の役割 `role` の線を、線ごとの点の並びで。
+fn piece_paths(d: &Value, name: &str, role: &str) -> Vec<Vec<(f64, f64)>> {
+    d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap_or_else(|| panic!("no piece {name}"))["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["role"] == role)
+        .map(|p| pts(&p["pts"]))
+        .collect()
+}
+
+fn poly_len(v: &[(f64, f64)]) -> f64 {
+    v.windows(2)
+        .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+        .sum()
+}
+
+#[test]
+fn coat_hem_flare_default_is_unchanged_and_jacket_refuses_it() {
+    // 裾広がり（C-14）: 0（既定）は送らないときと同じ。ジャケットには欄がなく、送っても何も変わらない。
+    // 範囲は 1〜10 cm、ウエストから下の丈は 45 cm 以上
+    let chester = json!({"pocket_width": 160.0, "chest_pocket": 1.0, "chest_welt": 1.0, "lining": 1.0,
+        "shoulder_pad": 10.0, "two_piece_sleeve": 1.0, "sleeve_vent": 90.0});
+    for base in [json!({}), chester] {
+        let mut zero = base.clone();
+        zero["hem_flare"] = json!(0.0);
+        assert_eq!(draft_with("coat", base.clone()), draft_with("coat", zero));
+        let mut j = base.clone();
+        j["hem_flare"] = json!(60.0);
+        assert_eq!(draft_with("jacket", base), draft_with("jacket", j));
+    }
+    for (v, field) in [
+        (json!({"hem_flare": 5.0}), "hem_flare"),
+        (json!({"hem_flare": 101.0}), "hem_flare"),
+        (json!({"hem_flare": -20.0}), "hem_flare"),
+        (
+            json!({"hem_flare": 50.0, "below_waist": 440.0, "back_vent": 0.0}),
+            "hem_flare",
+        ),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "coat", "values": v}));
+        assert_eq!(d["ok"], false, "{v}");
+        assert_eq!(d["field"], field, "{v}");
+    }
+    let d = call_json(
+        json!({"op": "draft", "garment": "coat", "values": {"hem_flare": 100.0, "below_waist": 450.0, "back_vent": 0.0}}),
+    );
+    assert_eq!(d["ok"], true, "{d}");
+}
+
+#[test]
+fn coat_hem_flare_every_size_keeps_the_side_seams_matched() {
+    // 裾広がり（C-14〜C-18）を婦人・紳士の全号 × 1・3・6・10 cm で、既定の作りと「チェスターコート」の作り（裏地つき）:
+    // - 警告なし
+    // - 前後の脇線は腰の高さまで元のまま、腰から下は「腰から裾まで」と同じ長さで外へ傾き、前後で 1 mm 以内に合う
+    //   （出来上がり線も縫い代の元線も）
+    // - 裾は脇で脇線に直角（±3°）に出て、中心へ向かって上がらず、後ろでは裾の高さより下がらない
+    // - 裏地の脇・裾も付いてくる（脇は同じ傾き、裾は表の裾の 1 cm 上）。後ろの裾の芯の帯は脇の上がりの分だけ高い
+    // - 腰のポケット・ベンツ・見返し・衿・袖は形が変わらない（製図の並びで右へずれるだけ）
+    const N: usize = pattern_core::bodice::HEM_FLARE_STEPS;
+    let (g, _) = coat_meta();
+    let chester = json!({"pocket_width": 160.0, "chest_pocket": 1.0, "chest_welt": 1.0, "lining": 1.0,
+        "shoulder_pad": 10.0, "two_piece_sleeve": 1.0, "sleeve_vent": 90.0});
+    // 線の形（左下の角を原点にした点の並び）
+    let shape = |d: &Value, name: &str| -> Vec<Vec<(i64, i64)>> {
+        let p = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap();
+        let all: Vec<Vec<(f64, f64)>> = p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| pts(&q["pts"]))
+            .collect();
+        let x0 = all.iter().flatten().map(|q| q.0).fold(f64::MAX, f64::min);
+        let y0 = all.iter().flatten().map(|q| q.1).fold(f64::MAX, f64::min);
+        all.iter()
+            .map(|v| {
+                v.iter()
+                    .map(|q| {
+                        (
+                            ((q.0 - x0) * 1e4).round() as i64,
+                            ((q.1 - y0) * 1e4).round() as i64,
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    for row in g["sizes"].as_array().unwrap() {
+        for (i, extra) in [json!({}), chester.clone()].iter().enumerate() {
+            let v0 = coat_row_values(&g, row, extra);
+            let below = v0["below_waist"].as_f64().unwrap();
+            let seam = v0["seam_allowance"].as_f64().unwrap();
+            let d0 = draft_with("coat", v0.clone());
+            for flare in [10.0, 30.0, 60.0, 100.0] {
+                let tag = format!("{} {i} {flare}", row["name"]);
+                let mut v = v0.clone();
+                v["hem_flare"] = json!(flare);
+                let d = call_json(json!({"op": "draft", "garment": "coat", "values": v}));
+                assert_eq!(d["ok"], true, "{tag} {d}");
+                assert!(
+                    d["warnings"].as_array().unwrap().is_empty(),
+                    "{tag} {}",
+                    d["warnings"]
+                );
+                let drop = below - 200.0;
+                let mut lens = Vec::new();
+                for role in ["Stitch", "AllowanceBase"] {
+                    for name in ["FrontBodice", "BackBodice"] {
+                        let (a, b) = (piece_paths(&d, name, role), piece_paths(&d0, name, role));
+                        let (side, side0) = (&a[4], &b[4]);
+                        let n = side.len();
+                        assert_eq!(n, side0.len(), "{tag}");
+                        // 腰の高さまでは同じ形（後ろは右へずれているので、脇の上からの差で比べる）
+                        for k in 0..n - 1 {
+                            let (p, q) = (side[k], side0[k]);
+                            assert!(
+                                ((p.0 - side[0].0) - (q.0 - side0[0].0)).abs() < 1e-6
+                                    && (p.1 - q.1).abs() < 1e-6,
+                                "{tag} {name} {k}"
+                            );
+                        }
+                        let (hip, end) = (side[n - 2], side[n - 1]);
+                        assert!((hip.1 + 200.0).abs() < 1e-6, "{tag}");
+                        assert!((end.0 - hip.0 - flare).abs() < 1e-6, "{tag} {name}");
+                        let e = if role == "Stitch" {
+                            0.0
+                        } else {
+                            v0["top_hem"].as_f64().unwrap() - seam
+                        };
+                        let l = (end.0 - hip.0).hypot(end.1 - hip.1);
+                        assert!((l - (drop + e)).abs() < 1e-6, "{tag} {name} {l}");
+                        assert!(
+                            (poly_len(side) - poly_len(side0)).abs() < 1e-6,
+                            "{tag} {name}"
+                        );
+                        lens.push(poly_len(side));
+                        // 裾: 脇で直角、中心へ向かって上がらない
+                        let hem = &a[5];
+                        assert!((hem[0].0 - end.0).abs() < 1e-9 && (hem[0].1 - end.1).abs() < 1e-9);
+                        if role == "Stitch" {
+                            let (ux, uy) = ((end.0 - hip.0) / l, (end.1 - hip.1) / l);
+                            let (hx, hy) = (hem[1].0 - hem[0].0, hem[1].1 - hem[0].1);
+                            let cos = (ux * hx + uy * hy) / hx.hypot(hy);
+                            assert!(cos.abs() < 3f64.to_radians().sin(), "{tag} {name} {cos}");
+                            // カーブは脇から裾広がりの 2 倍ほどの幅で終わる
+                            let back_to = hem.iter().rposition(|q| q.0 > end.0 - 2.0 * flare - 1.0);
+                            assert!(back_to.is_some_and(|k| k >= N), "{tag} {name}");
+                        }
+                        let curve = &hem[..=N];
+                        assert!(
+                            curve
+                                .windows(2)
+                                .all(|w| w[1].0 < w[0].0 && w[1].1 <= w[0].1 + 1e-9),
+                            "{tag} {name} {curve:?}"
+                        );
+                        if name == "BackBodice" {
+                            let floor = -(below + e);
+                            assert!(hem.iter().all(|q| q.1 >= floor - 1e-6), "{tag} {hem:?}");
+                            assert!((curve[N].1 - floor).abs() < 1e-6, "{tag}");
+                        }
+                    }
+                }
+                assert!((lens[0] - lens[1]).abs() < 1.0, "{tag} {lens:?}");
+                assert!((lens[2] - lens[3]).abs() < 1.0, "{tag} {lens:?}");
+                // 形が変わるのは前後の身頃（と裏地）だけ
+                for p in d["pieces"].as_array().unwrap() {
+                    let name = p["name"].as_str().unwrap();
+                    let same = shape(&d, name) == shape(&d0, name);
+                    let body = matches!(
+                        name,
+                        "FrontBodice" | "BackBodice" | "FrontJacketLining" | "BackJacketLining"
+                    );
+                    assert_eq!(same, !body, "{tag} {name}");
+                }
+                // 前身頃のポケット・ダーツ・ボタン・合印と、後ろ中心（ベンツ）は元のまま
+                for name in ["FrontBodice", "BackBodice"] {
+                    for role in ["Dart", "Notch", "Grain"] {
+                        let (a, b) = (piece_paths(&d, name, role), piece_paths(&d0, name, role));
+                        let dx = if name == "BackBodice" { flare } else { 0.0 };
+                        assert_eq!(a.len(), b.len(), "{tag} {name} {role}");
+                        for (p, q) in a.iter().flatten().zip(b.iter().flatten()) {
+                            assert!(
+                                (p.0 - dx - q.0).abs() < 1e-6 && (p.1 - q.1).abs() < 1e-6,
+                                "{tag} {name} {role}"
+                            );
+                        }
+                    }
+                    for k in 0..4 {
+                        let (a, b) = (
+                            &piece_paths(&d, name, "Stitch")[k],
+                            &piece_paths(&d0, name, "Stitch")[k],
+                        );
+                        let dx = if name == "BackBodice" { flare } else { 0.0 };
+                        assert!(
+                            a.len() == b.len()
+                                && a.iter().zip(b).all(|(p, q)| (p.0 - dx - q.0).abs() < 1e-6
+                                    && (p.1 - q.1).abs() < 1e-6),
+                            "{tag} {name} {k}"
+                        );
+                    }
+                }
+                let labels = |d: &Value, name: &str| -> Vec<String> {
+                    d["pieces"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|p| p["name"] == name)
+                        .unwrap()["labels"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|l| l["en"].as_str().unwrap_or("").to_string())
+                        .collect()
+                };
+                // 後ろの裾の芯の帯: 脇の上がり（mm に切り上げ）の分だけ高い
+                let rise = (drop - (drop * drop - flare * flare).sqrt()).ceil();
+                let band = |d: &Value| -> f64 {
+                    labels(d, "BackBodice")
+                        .iter()
+                        .find_map(|l| {
+                            l.strip_prefix("FUSE HEM ")?
+                                .strip_suffix(" MM")?
+                                .parse()
+                                .ok()
+                        })
+                        .unwrap()
+                };
+                assert_eq!(band(&d), band(&d0) + rise, "{tag}");
+                if i == 0 {
+                    continue;
+                }
+                // 裏地: 脇は表と同じ傾きで、裾は表の出来上がりの裾の 1 cm（縫い代）上。前後の脇の長さも合う
+                let mut lin_len = Vec::new();
+                for (shell, lin) in [
+                    ("FrontBodice", "FrontJacketLining"),
+                    ("BackBodice", "BackJacketLining"),
+                ] {
+                    let (s, l) = (
+                        piece_paths(&d, shell, "Stitch"),
+                        piece_paths(&d, lin, "Stitch"),
+                    );
+                    let (ss, ls) = (&s[4], &l[4]);
+                    let (n, k) = (ss.len(), ls.len());
+                    let slope = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0) / (b.1 - a.1);
+                    assert!(
+                        (slope(ss[n - 2], ss[n - 1]) - slope(ls[k - 2], ls[k - 1])).abs() < 1e-6,
+                        "{tag} {lin}"
+                    );
+                    assert!(
+                        ((ss[n - 1].1 - ss[n - 2].1) - (ls[k - 1].1 - ls[k - 2].1) + seam).abs()
+                            < 1e-6,
+                        "{tag} {lin}"
+                    );
+                    lin_len.push(poly_len(ls));
+                    // 裾のカーブの点は表の裾の点を縫い代の分だけ上げたもの（脇の端だけ脇線の上へ寄る）
+                    let (sh, lh) = (&s[5], &l[5]);
+                    let dy = lh[1].1 - sh[1].1;
+                    for j in 1..=N {
+                        assert!(
+                            (lh[j].0 - sh[j].0).abs() < 1e-6
+                                && (lh[j].1 - sh[j].1 - dy).abs() < 1e-6,
+                            "{tag} {lin} {j}"
+                        );
+                    }
+                    assert!(lh[0].0 > lh[1].0 && lh[0].1 >= lh[1].1, "{tag} {lin}");
+                }
+                assert!((lin_len[0] - lin_len[1]).abs() < 1.0, "{tag} {lin_len:?}");
+                // 配置図（布幅 110・140 cm、裏地、芯）は 10 cm だけ確かめる
+                if flare < 100.0 {
+                    continue;
+                }
+                let r = call_json(
+                    json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+                );
+                assert_eq!(r["ok"], true);
+                for (w, lining, fus) in [
+                    (1100.0, false, false),
+                    (1400.0, false, false),
+                    (1100.0, true, false),
+                    (900.0, false, true),
+                ] {
+                    let mk = call_json(
+                        json!({"op": "marker", "parts": r["parts"], "fabric_width": w,
+                        "one_way": true, "lining": lining, "fusible": fus}),
+                    );
+                    assert_eq!(mk["ok"], true, "{tag} {w} {mk}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn coat_hem_flare_does_not_add_overlaps_in_the_draft_layout() {
+    // 裾広がり（C-18）: 製図の並びで、後ろ身頃の列を裾広がりの分、袖・衿の列をその 2 倍だけ右へずらすので、
+    // 裁ち線の外枠どうしの重なりは、まっすぐなときより増えない（3 mm まで）
+    let (g, _) = coat_meta();
+    let overlaps = |v: &Value| -> Vec<(String, String, f64)> {
+        let d = draft_with("coat", v.clone());
+        let r = render_of(&d);
+        let bb: Vec<(String, [f64; 4])> = r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let c = pts(&p["cut"]);
+                let f = |i: usize, lo: bool| {
+                    c.iter().map(|q| if i == 0 { q.0 } else { q.1 }).fold(
+                        if lo { f64::MAX } else { f64::MIN },
+                        |a, b| {
+                            if lo { a.min(b) } else { a.max(b) }
+                        },
+                    )
+                };
+                (
+                    p["name"].as_str().unwrap().to_string(),
+                    [f(0, true), f(1, true), f(0, false), f(1, false)],
+                )
+            })
+            .collect();
+        let mut out = Vec::new();
+        for i in 0..bb.len() {
+            for j in i + 1..bb.len() {
+                let (a, b) = (bb[i].1, bb[j].1);
+                let (w, h) = (
+                    a[2].min(b[2]) - a[0].max(b[0]),
+                    a[3].min(b[3]) - a[1].max(b[1]),
+                );
+                if w > 0.0 && h > 0.0 {
+                    out.push((bb[i].0.clone(), bb[j].0.clone(), w));
+                }
+            }
+        }
+        out
+    };
+    let rows = g["sizes"].as_array().unwrap();
+    for row in [&rows[0], &rows[2], &rows[5], &rows[6], &rows[10]] {
+        for extra in [
+            json!({}),
+            json!({"pocket_width": 160.0, "chest_pocket": 1.0, "chest_welt": 1.0, "lining": 1.0,
+                "two_piece_sleeve": 1.0, "sleeve_vent": 90.0}),
+            json!({"tailored_collar": 0.0, "lapel_buttons": 0.0, "pocket_width": 160.0, "pocket_flap": 1.0, "lining": 1.0}),
+            json!({"double_breasted": 1.0, "lining": 1.0, "hip_ease": 300.0, "below_waist": 900.0}),
+        ] {
+            let v0 = coat_row_values(&g, row, &extra);
+            let base = overlaps(&v0);
+            let mut v = v0.clone();
+            v["hem_flare"] = json!(100.0);
+            for (a, b, w) in overlaps(&v) {
+                let was = base
+                    .iter()
+                    .find(|x| x.0 == a && x.1 == b)
+                    .map_or(0.0, |x| x.2);
+                assert!(w <= was + 3.0, "{} {extra}: {a} {b} {w} {was}", row["name"]);
+            }
+        }
     }
 }

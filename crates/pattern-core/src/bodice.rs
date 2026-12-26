@@ -4,6 +4,7 @@
 //! `docs/superpowers/plans/2026-12-15-bodice-block.md` の「製図式」のとおり。特定の原型の係数は使わない。
 
 use crate::expr::Expr;
+use crate::geom::P;
 use crate::model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
 use crate::sizes::{BUST_SIZES, SIZES};
 
@@ -40,6 +41,9 @@ pub struct BodiceMeasurements {
     /// コートの範囲（0.5 以上で、ウエストから下の丈と腰囲のゆとりの上限をコートの値に広げる。形は変えない）。
     /// 欄の一覧には入れない（ブラウザ版のコートだけが入れる）。
     pub coat: f64,
+    /// 裾広がり（仮の決め C-14）: 腰の高さから下で、前後それぞれの脇を裾で外へ出す量（mm。0 でまっすぐ）。
+    /// 欄の一覧には入れない（ブラウザ版のコートだけが入れる）。
+    pub hem_flare: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -60,6 +64,7 @@ impl Default for BodiceMeasurements {
             dartless: 0.0,
             shoulder_pad: 0.0,
             coat: 0.0,
+            hem_flare: 0.0,
             below_waist: 0.0,
             hip: 910.0,
             hip_ease: 60.0,
@@ -77,6 +82,56 @@ pub const COAT_BELOW_MAX: f64 = 900.0;
 /// 腰囲のゆとりの上限（mm）と、コートの上限（仮の決め C-02。上着の上に重ねる分）。
 pub const HIP_EASE_MAX: f64 = 200.0;
 pub const COAT_HIP_EASE_MAX: f64 = 300.0;
+/// 裾広がり（仮の決め C-14）の範囲（mm、片方の脇で）と、要る「腰の高さから裾まで」の長さ（mm）。
+pub const HEM_FLARE_RANGE: (f64, f64) = (10.0, 100.0);
+pub const HEM_FLARE_MIN_DROP: f64 = 250.0;
+/// 裾広がりの裾のカーブを折れ線にするときの区切りの数。
+pub const HEM_FLARE_STEPS: usize = 12;
+
+/// 裾広がりのある脇の、裾の点と裾のカーブ（仮の決め C-14・C-15）。
+///
+/// `hip` は腰の高さの脇の点、`drop` は腰の高さから裾まで脇線に沿った長さ、`flare` は裾で外へ出す量、
+/// `center` は裾の中心の点（前は前中心、後ろは後ろ中心）、`base` はまっすぐなときの脇の裾の点。
+/// 脇線の腰から下の長さは `drop` のまま（前後で同じ・まっすぐなときとも同じ）にして、外へ傾ける
+/// （裾の点は √(drop² − flare²) だけ下。まっすぐなときより少し上がる）。
+/// 裾は、脇の裾の点で脇線に直角に出て、まっすぐなときの裾の線（`base` → `center`）の、`base` から中心へ
+/// `flare` 入った点になだらかにつなぐ（3 次のベジェ曲線。両端の腕の長さは端から端までの 1/4。
+/// 後ろの水平な裾でも裾の線より下へはふくらまない）。
+/// 戻り値は、脇の裾の点から、裾の線に戻る点までの折れ線（脇 → 中心の向き）。
+pub fn flare_hem(hip: P, drop: f64, flare: f64, center: P, base: P) -> Vec<P> {
+    let s = (drop * drop - flare * flare).max(0.0).sqrt();
+    let side = (hip.0 + flare, hip.1 - s);
+    // 脇線に直角な向き（中心の側へ）
+    let t = (-s / drop, -flare / drop);
+    // まっすぐなときの裾の線（base → center）の向き
+    let l = (center.0 - base.0).hypot(center.1 - base.1).max(1e-9);
+    let d = ((center.0 - base.0) / l, (center.1 - base.1) / l);
+    let end = (base.0 + flare * d.0, base.1 + flare * d.1);
+    let k = (end.0 - side.0).hypot(end.1 - side.1) / 4.0;
+    let c1 = (side.0 + k * t.0, side.1 + k * t.1);
+    let c2 = (end.0 - k * d.0, end.1 - k * d.1);
+    (0..=HEM_FLARE_STEPS)
+        .map(|i| {
+            let u = i as f64 / HEM_FLARE_STEPS as f64;
+            let w = 1.0 - u;
+            let b = [w * w * w, 3.0 * w * w * u, 3.0 * w * u * u, u * u * u];
+            (
+                b[0] * side.0 + b[1] * c1.0 + b[2] * c2.0 + b[3] * end.0,
+                b[0] * side.1 + b[1] * c1.1 + b[2] * c2.1 + b[3] * end.1,
+            )
+        })
+        .collect()
+}
+
+/// 裾広がりで、脇の裾の点がまっすぐなときより上がる量（mm。裾広がりなし・腰丈までなら 0）。
+pub fn flare_rise(m: &BodiceMeasurements) -> f64 {
+    let drop = m.below_waist - HIP_DEPTH;
+    if m.hem_flare > 0.0 && drop > 0.0 {
+        drop - (drop * drop - m.hem_flare * m.hem_flare).max(0.0).sqrt()
+    } else {
+        0.0
+    }
+}
 
 /// 丈を伸ばしたときの前後それぞれの脇の出し（腰の高さで、ウエストの脇の点から外へ）。
 pub fn hip_out(m: &BodiceMeasurements) -> f64 {
@@ -142,6 +197,32 @@ pub fn validate_long(m: &BodiceMeasurements) -> Result<(), (String, String)> {
             "top_hem",
             "裾の折り代はウエストから下の丈より短くしてください",
         ));
+    }
+    // 裾広がり（C-14）: コートだけ。腰の高さから裾までが十分長いこと
+    let f = m.hem_flare;
+    if f != 0.0 {
+        if !coat {
+            return Err(err("hem_flare", "裾広がりはコートだけに付けられます"));
+        }
+        if !f.is_finite() || !(HEM_FLARE_RANGE.0..=HEM_FLARE_RANGE.1).contains(&f) {
+            return Err(err(
+                "hem_flare",
+                format!(
+                    "裾広がりは 0（まっすぐ）か {:.0}〜{:.0} cm にしてください",
+                    HEM_FLARE_RANGE.0 / 10.0,
+                    HEM_FLARE_RANGE.1 / 10.0
+                ),
+            ));
+        }
+        if l < HIP_DEPTH + HEM_FLARE_MIN_DROP {
+            return Err(err(
+                "hem_flare",
+                format!(
+                    "裾広がりは、ウエストから下の丈が {:.0} cm 以上のときに付けられます（0 にするか、丈を長くしてください）",
+                    (HIP_DEPTH + HEM_FLARE_MIN_DROP) / 10.0
+                ),
+            ));
+        }
     }
     // 脇が内へ入りすぎてダーツの下の先の高さで外側の足に 1 cm より近づくと、ダーツが脇にかかる
     let v = Vars::new(m);
@@ -462,6 +543,8 @@ struct Vars {
     dartless: bool,
     /// コート（最後のボタンを腰の高さで止める）
     coat: bool,
+    /// 裾広がり（0 でまっすぐ）
+    flare: f64,
 }
 
 impl Vars {
@@ -493,6 +576,7 @@ impl Vars {
             hem_extra: m.top_hem - m.seam_allowance,
             dartless: m.dartless >= 0.5,
             coat: m.coat >= 0.5,
+            flare: m.hem_flare,
             pad: m.shoulder_pad,
         }
     }
@@ -725,7 +809,25 @@ fn piece(v: &Vars, front: bool, dx: &Expr) -> Piece {
             side_waist_x.clone() + Expr::mm(hip_out_at(v.below_d, lo)),
             Expr::mm(-lo),
         );
-        let mut waist = if long {
+        // 裾広がり（C-14・C-15）: 腰から下の脇を外へ傾け、裾は脇で直角に出るカーブ。
+        // 縫い代の元線は、同じ脇線を折り代の分だけ先へ伸ばした形（折り上げると脇線に重なる）
+        let flare_pts = (long && v.flare > 0.0 && lo > HIP_DEPTH).then(|| {
+            flare_hem(
+                (side_waist_x.value + v.below_d, -HIP_DEPTH),
+                lo - HIP_DEPTH,
+                v.flare,
+                (0.0, center_bottom.value),
+                (side_hem.0.value, side_hem.1.value),
+            )
+        });
+        let fl = |q: &P| at(Expr::mm(q.0), Expr::mm(q.1));
+        let side_hem = match &flare_pts {
+            Some(f) => (Expr::mm(f[0].0), Expr::mm(f[0].1)),
+            None => side_hem,
+        };
+        let mut waist = if let Some(f) = &flare_pts {
+            f.iter().map(fl).collect()
+        } else if long {
             vec![at(side_hem.0.clone(), side_hem.1.clone())]
         } else {
             vec![at(side_waist_x.clone(), zero())]

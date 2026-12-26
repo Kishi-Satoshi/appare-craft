@@ -178,3 +178,29 @@ fn front_edge_needs_an_extension() {
     assert_eq!(e.0, "facing_width");
     assert!(e.1.contains("前あきの身頃ではありません"), "{}", e.1);
 }
+
+#[test]
+fn hem_side_is_the_far_end_unless_the_hem_curves_up_at_the_side() {
+    // まっすぐな裾（途中の点も同じ直線の上）: 脇側の端
+    let straight = [
+        (300.0, 0.0),
+        (200.0, -5.0),
+        (100.0, -10.0),
+        (0.0, -15.0),
+        (-20.0, -15.0),
+    ];
+    assert_eq!(hem_side_of(&straight), (300.0, 0.0));
+    assert_eq!(
+        hem_side_of(&[(300.0, 0.0), (0.0, -15.0), (-20.0, -15.0)]),
+        (300.0, 0.0)
+    );
+    // 脇でカーブして上がる裾（コートの裾広がり）: 前中心のとなりの点
+    let curved = [
+        (360.0, 8.0),
+        (300.0, 1.0),
+        (240.0, -3.0),
+        (0.0, -15.0),
+        (-20.0, -15.0),
+    ];
+    assert_eq!(hem_side_of(&curved), (240.0, -3.0));
+}
