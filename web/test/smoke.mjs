@@ -966,6 +966,17 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
 }
 {
+  // ジャケットの裏地（J-07〜）: 前・後ろ・袖の 3 枚、見返しは残る、裏地にも編集点、作り方メモに裏地の手順、裏地の用尺
+  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
+  const before = await p.evaluate(() => __cad.state.geo.parts.length);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate((n) => { const ps = __cad.state.geo.parts; return ps.length === n + 3 && ["FrontJacketLining", "BackJacketLining", "SleeveLining"].every((k) => { const l = ps.find((q) => q.name === k); return !!l && l.handles.length > 0 && l.darts.length === 0; }) && ps.some((q) => q.name === "FrontFacingLong") && ps.some((q) => q.name === "BackFacing"); }, before) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を縫う"), "ジャケットの裏地");
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
+  check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.lining && !m.lining.error && m.lining.length > 500; }) && /裏地の用尺/.test(await p.textContent("#mkres")), "ジャケットの裏地の用尺");
+  await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  check(await p.evaluate((n) => __cad.state.geo.parts.length === n, before), "ジャケットの裏地をやめると元のパーツ");
+}
+{
   await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
   await p.check("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts, l = ps.find((q) => q.name === "FrontBodiceLining"); return !!l && l.handles.length === 0 && !ps.some((q) => q.name.includes("Facing")); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を中表"), "身頃の裏地");
