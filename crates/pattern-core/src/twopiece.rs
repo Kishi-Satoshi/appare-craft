@@ -8,6 +8,9 @@
 //! 袖山の線は切って裏返すだけなので、袖山の長さ（いせ）と袖ぐりの合印の位置は 1 枚袖と変わらない。
 //! 袖の縫い目（前・後ろ）は外袖と内袖で同じ形（平行移動）なので、長さは必ず合う。
 //! どの高さでも 外袖の幅 + 内袖の幅 = 1 枚袖の幅。
+//!
+//! 袖口のあき（あきみせ、仮の決め J-28〜J-31）: 後ろの縫い目の袖口の側に、外袖・内袖とも同じ形の持ち出しを付ける
+//! （`two_piece_sleeve_vent`）。長さ 0 では何も変わらない。
 
 use crate::expr::Expr;
 use crate::geom::{self, P};
@@ -32,7 +35,32 @@ const GAP: f64 = 100.0;
 const CAP_PARTS: usize = 8;
 const ARC_PARTS: usize = 5;
 
+/// 袖口のあき（あきみせ、仮の決め J-28〜J-31）: 長さの範囲（袖口の出来上がり線から、mm）と持ち出しの幅（mm）
+pub const VENT_RANGE: (f64, f64) = (60.0, 120.0);
+pub const VENT_EXT: f64 = 30.0;
+/// あき止まりからひじの合印（下の 1 本）までに残す長さ（mm）
+pub const VENT_ELBOW_GAP: f64 = 20.0;
+/// 飾りボタンの印: 縫い目（折り山）から内へ・1 個目の袖口からの高さ・間隔・あき止まりまでに残す長さ（mm）と、数の上限
+pub const VENT_BUTTON_IN: f64 = 15.0;
+pub const VENT_BUTTON_FIRST: f64 = 35.0;
+pub const VENT_BUTTON_PITCH: f64 = 18.0;
+pub const VENT_BUTTON_TOP: f64 = 15.0;
+pub const VENT_BUTTON_MAX: usize = 4;
+
 const FIELD: &str = "two_piece_sleeve";
+const VENT_FIELD: &str = "sleeve_vent";
+
+/// 袖口のあきの飾りボタンの数（片袖）。あきがなければ 0。
+pub fn vent_buttons(vent: f64) -> usize {
+    if !(vent.is_finite() && vent > 0.0) {
+        return 0;
+    }
+    (0..VENT_BUTTON_MAX)
+        .take_while(|&k| {
+            VENT_BUTTON_FIRST + VENT_BUTTON_PITCH * k as f64 <= vent - VENT_BUTTON_TOP + 1e-9
+        })
+        .count()
+}
 
 fn err(reason: impl Into<String>) -> (String, String) {
     (FIELD.to_string(), reason.into())
@@ -132,6 +160,20 @@ pub fn two_piece_sleeve(
     elbow: f64,
     names: &Names,
 ) -> Result<(Piece, Piece), (String, String)> {
+    two_piece_sleeve_vent(sleeve, elbow, names, 0.0)
+}
+
+/// `two_piece_sleeve` に袖口のあき（あきみせ、仮の決め J-28〜J-31）を足したもの。`vent` はあきの長さ
+/// （袖口の出来上がり線から、mm。0 でなし）。後ろの縫い目の袖口の側を、袖口とひじを結ぶ直線（折り山）にして、
+/// その外へ `VENT_EXT` の持ち出しを外袖・内袖の両方に付ける（同じ形）。持ち出しは、縫い目のすぐ内の帯を
+/// 折り山で折り返した形（下の辺は袖口の線を折り返した向き、上は 45°）。外袖は折り山で折って見返しに、
+/// 内袖は伸ばしたまま下に重ねる。あき止まりの合印・折り山の線（外袖・内袖）と、飾りボタンの印（外袖）を足す。
+pub fn two_piece_sleeve_vent(
+    sleeve: &Piece,
+    elbow: f64,
+    names: &Names,
+    vent: f64,
+) -> Result<(Piece, Piece), (String, String)> {
     const SHAPE: &str = "2 枚袖はふつうの袖のときだけ作れます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）";
     let s = stitch(sleeve).ok_or_else(|| err(SHAPE))?;
     let (cl, fu, apex, bu, cr) = (s[0][0], s[1][0], s[1][3], s[1][6], s[2][1]);
@@ -225,6 +267,67 @@ pub fn two_piece_sleeve(
     let seam_f = seam(xf, tf, top_f);
     let seam_b_up = seam(xb, -tb, top_b);
     let seam_b: Vec<P> = seam_b_up.iter().rev().copied().collect();
+    // ---- 袖口のあき: 後ろの縫い目の袖口の点 h とひじの点を結ぶ直線の上に、あき止まり t を置く。
+    // 縫い目の曲線は t から上（点の数は 6 のまま。袖口の点の代わりに t、前腕の中ほどは t とひじの中ほど）
+    struct Vent {
+        /// あき止まり・45° の角・持ち出しの下の角（出来上がり）・その折り代の角（もとの位置の外袖の座標）。
+        /// 折り代の角は、折り代がなければ下の角と同じ
+        t: P,
+        q1: P,
+        q2: P,
+        q3: P,
+        /// 折り山の向き（上へ）と、外への向き
+        u: P,
+        n: P,
+    }
+    let mut seam_b_up = seam_b_up;
+    let h_b = seam_b_up[0];
+    let vent_len = vent;
+    let vent = if vent != 0.0 {
+        let max = (elbow - ELBOW_NOTCH_GAP - VENT_ELBOW_GAP).min(VENT_RANGE.1);
+        if !vent.is_finite() || !(VENT_RANGE.0..=max).contains(&vent) {
+            return Err((
+                VENT_FIELD.to_string(),
+                if max < VENT_RANGE.0 {
+                    "袖が短いので袖口のあきを作れません（0 にするか、袖丈を長くしてください）"
+                        .to_string()
+                } else {
+                    format!(
+                        "袖口のあきの長さは 0（なし）か {:.0}〜{:.1} cm（ひじの合印の 2 cm 下まで）にしてください",
+                        VENT_RANGE.0 / 10.0,
+                        max / 10.0
+                    )
+                },
+            ));
+        }
+        let e = seam_b_up[2];
+        let l = (e.0 - h_b.0).hypot(e.1 - h_b.1);
+        let u = ((e.0 - h_b.0) / l, (e.1 - h_b.1) / l);
+        let n = (u.1, -u.0);
+        let w = VENT_EXT;
+        let along = |p: P, k: f64| (p.0 + k * u.0, p.1 + k * u.1);
+        let t = along(h_b, vent / u.1);
+        seam_b_up[0] = t;
+        seam_b_up[1] = ((t.0 + e.0) / 2.0, (t.1 + e.1) / 2.0);
+        let q1 = along((t.0 + w * n.0, t.1 + w * n.1), -w);
+        // 下の角: 縫い目から w 内の線と袖口の線の交点を、折り山で折り返した点
+        let q2 = along((h_b.0 + w * n.0, h_b.1 + w * n.1), -w * u.0 / u.1);
+        Some(Vent {
+            t,
+            q1,
+            q2,
+            q3: q2,
+            u,
+            n,
+        })
+    } else {
+        None
+    };
+    let seam_b: Vec<P> = if vent.is_some() {
+        seam_b_up.iter().rev().copied().collect()
+    } else {
+        seam_b
+    };
     let (sf, sb) = (
         geom::spline_points(&seam_f, geom::PER),
         geom::spline_points(&seam_b_up, geom::PER),
@@ -239,7 +342,12 @@ pub fn two_piece_sleeve(
         .fold(f64::MAX, f64::min);
     let drop = if low.is_finite() { hem - low } else { 0.0 };
     let ext = if drop > 1e-6 {
-        let (Some(f), Some(b)) = (x_at(&sf, hem + drop), x_at(&sb, hem + drop)) else {
+        // あきがあるとき、後ろの縫い目の袖口の側は直線（折り山）なので、その線の上で測る
+        let back_x = match &vent {
+            Some(v) => Some(h_b.0 + drop * v.u.0 / v.u.1),
+            None => x_at(&sb, hem + drop),
+        };
+        let (Some(f), Some(b)) = (x_at(&sf, hem + drop), back_x) else {
             return Err(err(
                 "袖口の折り代が長すぎて 2 枚袖を作れません（袖口の折り代を短くしてください）",
             ));
@@ -248,10 +356,17 @@ pub fn two_piece_sleeve(
     } else {
         None
     };
+    // 持ち出しの折り代: 縫い目の折り代（袖口の線で折り返した向き）と同じ向き・同じ深さで、下の角から平行に下ろす
+    let vent = vent.map(|mut v| {
+        if let Some((_, eb)) = ext {
+            v.q3 = (v.q2.0 + eb.0 - h_b.0, v.q2.1 + eb.1 - h_b.1);
+        }
+        v
+    });
     let shift = |v: &[P], dx: f64| -> Vec<P> { v.iter().map(|q| (q.0 + dx, q.1)).collect() };
     // 出来上がり線と縫い代の元線。`tops` は上の線（袖山）、`dx_b` は後ろの縫い目の寄せ、`dx` はパーツの移動
     let outline = |tops: &[Vec<P>], dx_b: f64, dx: f64| -> Vec<Path> {
-        let (hf, hb) = (seam_f[0], (seam_b_up[0].0 + dx_b, hem));
+        let (hf, hb) = (seam_f[0], (h_b.0 + dx_b, hem));
         let mut out = Vec::new();
         for role in [Role::Stitch, Role::AllowanceBase] {
             let e = ext.filter(|_| role == Role::AllowanceBase);
@@ -266,6 +381,19 @@ pub fn two_piece_sleeve(
                 out.push(spline(role, &shift(top, dx)));
             }
             out.push(spline(role, &shift(&seam_b, dx_b + dx)));
+            // 袖口のあきの持ち出し（あき止まり → 45° の角 → 下の角 → …）
+            if let Some(v) = &vent {
+                let mut ring = vec![v.t, v.q1, v.q2];
+                match e {
+                    Some((_, eb)) => ring.extend([v.q3, eb]),
+                    None => ring.push(h_b),
+                }
+                out.push(poly(role, &shift(&ring, dx_b + dx)));
+                if e.is_none() {
+                    out.push(poly(role, &shift(&[hb, hf], dx)));
+                }
+                continue;
+            }
             match e {
                 Some((_, eb)) => out.push(poly(role, &shift(&[hb, (eb.0 + dx_b, eb.1)], dx))),
                 None => out.push(poly(role, &shift(&[hb, hf], dx))),
@@ -275,10 +403,12 @@ pub fn two_piece_sleeve(
     };
     let mut upper = outline(std::slice::from_ref(&cap), 0.0, 0.0);
     // 内袖はもとの位置（外袖に重ねた形）で作ってから右へ
+    let vent_pts: Vec<P> = vent.iter().flat_map(|v| [v.q1, v.q2, v.q3]).collect();
     let max_x = sf
         .iter()
         .chain(&sb)
         .chain(&geom::spline_points(&cap, geom::PER))
+        .chain(&vent_pts)
         .map(|q| q.0)
         .fold(f64::MIN, f64::max);
     let min_x = sf.iter().map(|q| q.0).fold(xf, f64::min);
@@ -317,6 +447,23 @@ pub fn two_piece_sleeve(
         upper.push(notch((e.0 - 0.1, e.1), (e.0 - 5.1, e.1), 0.0));
         under.push(notch((e.0 - 0.1, e.1), (e.0 - 5.1, e.1), dx + t));
     }
+    // ---- 袖口のあき: あき止まりの合印（内へ 5 mm）と折り山の線（外袖・内袖）、飾りボタンの印（外袖、十字 6 mm）
+    if let Some(v) = &vent {
+        let at = |p: P, a: f64, b: f64| (p.0 + a * v.u.0 + b * v.n.0, p.1 + a * v.u.1 + b * v.n.1);
+        for (paths, d) in [(&mut upper, 0.0), (&mut under, dx + t)] {
+            paths.push(notch(at(v.t, 0.0, -0.1), at(v.t, 0.0, -5.1), d));
+            paths.push(poly(Role::Dart, &shift(&[v.t, h_b], d)));
+        }
+        for k in 0..vent_buttons(vent_len) {
+            let c = at(
+                h_b,
+                (VENT_BUTTON_FIRST + VENT_BUTTON_PITCH * k as f64) / v.u.1,
+                -VENT_BUTTON_IN,
+            );
+            upper.push(notch(at(c, -3.0, 0.0), at(c, 3.0, 0.0), 0.0));
+            upper.push(notch(at(c, 0.0, -3.0), at(c, 0.0, 3.0), 0.0));
+        }
+    }
     // ---- 地の目線: 外袖はもとの線、内袖は袖口の中央と袖下の点の間を縦に
     let grain: Vec<P> = sleeve
         .paths
@@ -325,7 +472,7 @@ pub fn two_piece_sleeve(
         .map(geom::control_points)
         .unwrap_or_else(|| vec![(apex.0, hem + 50.0), (apex.0, apex.1 - 50.0)]);
     upper.push(poly(Role::Grain, &grain));
-    let gx = ((seam_f[0].0 + seam_b_up[0].0 + t) / 2.0 + v.0) / 2.0;
+    let gx = ((seam_f[0].0 + h_b.0 + t) / 2.0 + v.0) / 2.0;
     let g0 = grain.iter().map(|q| q.1).fold(f64::MAX, f64::min);
     let g1 = (yb - 30.0).max(g0 + 50.0);
     under.push(notch((gx, g0), (gx, g1), dx));
@@ -363,9 +510,15 @@ pub fn two_piece_sleeve(
         if geom::self_intersects(&geom::contour(p, Role::Stitch, geom::PER))
             || geom::self_intersects(&geom::contour(p, Role::AllowanceBase, geom::PER))
         {
-            return Err(err(
-                "2 枚袖の線が交わります（袖口幅を広くするか、袖口の折り代を短くしてください）",
-            ));
+            return Err(if vent.is_some() {
+                (
+                    VENT_FIELD.to_string(),
+                    "袖口のあきの線が交わります（袖口のあきを短くするか、袖口幅を広くしてください）"
+                        .to_string(),
+                )
+            } else {
+                err("2 枚袖の線が交わります（袖口幅を広くするか、袖口の折り代を短くしてください）")
+            });
         }
     }
     Ok((up, un))
