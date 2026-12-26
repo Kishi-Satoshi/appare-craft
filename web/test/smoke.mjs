@@ -154,6 +154,13 @@ await showPat();
     if (["tight", "pants", "bodice", "tee", "gather"].includes(id) && r.length && !(await p.$("#finbox"))) bad.push(id + " no box");
   }
   check(!bad.length, "仕上がり寸法の表", bad.join(", "));
+  // 丈（V-10）: スカート丈 = 丈、着丈 = 背丈（腰丈は + 丈）、袖丈 = 袖丈、パンツの脇丈は脇線の長さ
+  {
+    const L = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, v = __cad.toSend(c.values[id] || {}), r = __cad.finishedSizes(id, c.geo, v), g = (l) => (r.find((x) => x.label === l) || {}).finished; return { sk: g("スカート丈"), ki: g("着丈"), so: g("袖丈"), wa: g("脇丈"), side: id === "pants" ? c.geo.parts.find((q) => q.name === "FrontPants").curves[1].len : 0, v }; }, id); };
+    const t = await L("tight"), bs = await L("bodice_sleeve"), te = await L("tee"), pa = await L("pants"), dr = await L("dress");
+    const near = (a, b) => a != null && Math.abs(a - b) < 5;
+    check(near(t.sk, t.v.length) && near(bs.ki, bs.v.back_length) && near(bs.so, bs.v.sleeve_length) && near(te.ki, te.v.back_length + te.v.below_waist) && near(pa.wa, pa.side) && near(dr.ki, dr.v.back_length + dr.v.skirt_length), "仕上がり寸法の丈", JSON.stringify([t.sk, bs.ki, bs.so, te.ki, pa.wa, dr.ki]));
+  }
   // 裾回り（フレア・ワンピース）と、プリーツのひとこと
   const hemOf = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), L = (n) => by(n).curves[0].segs[0].len; const r = __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})); return { r: r.map((x) => [x.label, x.finished]), f: id === "flare" ? 2 * L("FrontFlare") : id === "dress" ? L("DressFrontSkirt") + 2 * L("DressBackSkirt") : 0, note: !!document.getElementById("finnote") }; }, id); };
   const fl = await hemOf("flare"), dr = await hemOf("dress"), pl = await hemOf("pleat");

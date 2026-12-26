@@ -1403,6 +1403,16 @@ function finishedSizes(id, geo, v) {
     return xs.length < 2 ? 0 : Math.max(...xs) - Math.min(...xs);
   };
   const ys = (p) => (p.stitch || []).map((a) => a[1]);
+  // 縦の線 x と輪郭の交点の上端 − 下端（丈、V-10）
+  const vchord = (p, x) => {
+    const ys2 = [], q = p.stitch || [];
+    for (let i = 0; i < q.length; i++) {
+      const a = q[i], b = q[(i + 1) % q.length];
+      if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) ys2.push(a[1] + ((x - a[0]) / (b[0] - a[0])) * (b[1] - a[1]));
+    }
+    return ys2.length < 2 ? 0 : Math.max(...ys2) - Math.min(...ys2);
+  };
+  const xmin = (p) => Math.min(...(p.stitch || []).map((a) => a[0])), xmax = (p) => Math.max(...(p.stitch || []).map((a) => a[0]));
   // 裾線: いちばん下の辺（両端が下端から 2 cm 以内で横向き）の長さの和
   const hemLen = (p) => {
     const y0 = Math.min(...ys(p));
@@ -1417,6 +1427,7 @@ function finishedSizes(id, geo, v) {
     if (f && b) {
       if (!v.yoke_depth) { const y = v.length - v.hip_depth; row("ヒップ", 2 * (chord(f, y, 0) + chord(b, y)), v.hip, "腰丈の高さ"); }
       if (!v.slit_length && !v.wrap_overlap) row("裾回り", 2 * (hemLen(f) + hemLen(b)), null, "裾線の長さ");
+      if (!v.yoke_depth) row("スカート丈", vchord(f, 0.3), null, "前中心");
     }
   } else if (id === "flare") {
     // 扇の外側の弧（線 0）。バイアスの落ちで短くなった分も入る
@@ -1434,6 +1445,7 @@ function finishedSizes(id, geo, v) {
       const tip = (p) => { const pts = p.stitch; const t = pts.reduce((m, a) => (a[0] < m[0] ? a : m), pts[0]); return t[1] - 3; };
       row("わたり（片脚）", chord(f, tip(f)) + chord(b, tip(b)), null, "股の高さ");
       row("裾回り（片脚）", hemLen(f) + hemLen(b), null, "裾線の長さ");
+      if (!v.side_pocket && f.curves[1]) row("脇丈", f.curves[1].len, null, "前の脇線");
     }
   } else {
     // 身頃: 胴の上（y 30 以上）でいちばん広い所 = 袖ぐりの底の高さ
@@ -1448,6 +1460,9 @@ function finishedSizes(id, geo, v) {
       }
       row("バスト", best, v.bust, "袖ぐりの底の高さ");
       if (tee) { const yf = Math.min(...ys(fb)) + 3, yb = Math.min(...ys(bb)) + 3; row("裾回り", chord(fb, yf) + chord(bb, yb), v.hip, "裾"); }
+      // 着丈: 後ろ中心（身頃は左端、T シャツは真ん中）。ワンピースは後ろスカートの左の辺（後ろ中心）を足す
+      const ds = by("DressBackSkirt");
+      if (!by("ShirtYoke") && !by("PeplumBack")) row("着丈", vchord(bb, tee ? (xmin(bb) + xmax(bb)) / 2 : xmin(bb) + 0.3) + (ds ? vchord(ds, xmin(ds) + 0.3) : 0), null, "後ろ中心");
     }
     const df = by("DressFrontSkirt"), db = by("DressBackSkirt");
     if (df && db) row("裾回り", mult(df) * hem0(df) + mult(db) * hem0(db), null, "スカートの裾線の長さ");
@@ -1457,6 +1472,8 @@ function finishedSizes(id, geo, v) {
       const ps = stp(sl), cap = ps.reduce((m, q) => (Math.max(...q.pts.map((a) => a[1])) > Math.max(...m.pts.map((a) => a[1])) ? q : m), ps[0]);
       const y = Math.min(cap.pts[0][1], cap.pts[cap.pts.length - 1][1]) - 2;
       row("袖幅", chord(sl, y), null, "袖山の下");
+      const top = (sl.stitch || []).reduce((m, a) => (a[1] > m[1] ? a : m), sl.stitch[0]);
+      row("袖丈", vchord(sl, top[0]) + (v.cuff_height || 0), null, v.cuff_height ? "袖山から（カフスを含む）" : "袖山から");
     }
   }
   // ゆとりの目安（V-07）: 表に出す 0.5 cm 単位の値で分ける（mm）。織物の身頃・スカート・パンツと編み物の T シャツで別
