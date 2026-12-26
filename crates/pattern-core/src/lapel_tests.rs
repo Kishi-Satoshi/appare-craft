@@ -419,3 +419,117 @@ fn lapel_width_and_low_break_keep_the_collar_matching() {
         assert_eq!(g, plain);
     }
 }
+
+#[test]
+fn gorge_height_and_peaked_lapel_keep_the_collar_matching() {
+    // ゴージの高さ（J-48）3〜5 cm × 刻みつき／ピークド（J-47）× 幅 × 折り返り止まり:
+    // 既定（4 cm・刻みつき）は `tailored_front` と同じ。ゴージの角は首の横から折り返り線に平行にその長さ、
+    // 衿の付け線は身頃の衿ぐりと同じ長さ。ピークドは衿の終わりとゴージ線はそのまま、ラペルの先だけ肩の側へ上がり、
+    // 衿先はラペルの先より下で、衿はラペルの上の辺にかからない。見返しも作れる
+    let mut m = BodiceMeasurements::default();
+    jacket(&mut m);
+    let (plain, back, by) = front_back(&m);
+    let hem =
+        geom::control_points(outline::body_outline(&plain, Role::Stitch).unwrap().center)[0].1;
+    let bn = back_neck(&back);
+    let (mut a, mut b) = (plain.clone(), plain.clone());
+    let la = tailored_front(&mut a, by, LAPEL_WIDTH).unwrap();
+    let lb = tailored_front_spec(&mut b, by, LapelSpec::default()).unwrap();
+    assert_eq!((&a, &la), (&b, &lb));
+    assert_eq!(la.collar_end(), (NOTCH_ANGLE_DEG, COLLAR_END));
+    let mut breaks = vec![by];
+    for k in 1..=STYLE_BUTTONS_MAX {
+        breaks.push(style_button_heights(k, hem + m.below_waist)[0] + BREAK_ABOVE_BUTTON);
+    }
+    for &y in &breaks {
+        for width in [55.0, 75.0, 95.0] {
+            for gorge_depth in [GORGE_DEPTH_RANGE.0, GORGE_DEPTH, GORGE_DEPTH_RANGE.1] {
+                let tag = format!("{y} {width} {gorge_depth}");
+                let spec = |peaked| LapelSpec {
+                    width,
+                    gorge_depth,
+                    peaked,
+                };
+                let (mut fn_, mut fp) = (plain.clone(), plain.clone());
+                let ln = tailored_front_spec(&mut fn_, y, spec(false))
+                    .unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+                let lp = tailored_front_spec(&mut fp, y, spec(true))
+                    .unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+                // ゴージの角・衿の終わり・折り返り線は型で変わらない
+                assert_eq!(
+                    (ln.gorge, ln.notch, ln.roll_top, ln.brk),
+                    (lp.gorge, lp.notch, lp.roll_top, lp.brk),
+                    "{tag}"
+                );
+                let (s, g) = (ln.frame(ln.snp), ln.frame(ln.gorge));
+                assert!(
+                    (g.0 - s.0 - gorge_depth).abs() < 1e-9 && (g.1 - s.1).abs() < 1e-9,
+                    "{tag}"
+                );
+                for (l, f) in [(&ln, &fn_), (&lp, &fp)] {
+                    assert!((l.frame(l.peak).1 - width).abs() < 1e-9, "{tag}");
+                    for (c, turn) in [
+                        (tailored_collar(l, bn, 0.0, 0.0).unwrap(), TURN_COLLAR),
+                        (tailored_under_collar(l, bn, 0.0, 0.0).unwrap(), 0.0),
+                    ] {
+                        let (cb, sg, gn) = collar_attach_lengths(&c).unwrap();
+                        assert!((cb - bn).abs() < 1.0, "{tag}: {cb} {bn}");
+                        assert!((sg - gorge_depth).abs() < 1e-6, "{tag}");
+                        assert!(
+                            (cb + sg + gn - bn - l.front_neck_length()).abs() < 1.0,
+                            "{tag}"
+                        );
+                        if l.peaked {
+                            assert!(
+                                collar_lapel_clearance(l, bn, turn) >= PEAK_CLEAR,
+                                "{tag}: {}",
+                                collar_lapel_clearance(l, bn, turn)
+                            );
+                        }
+                    }
+                    front_long_facing_lapel(&m, 60.0, 0.0, f, 0.0, Some(l))
+                        .unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+                }
+                // ピークド: ラペルの先は衿の終わりより肩の側、衿先はそれより下、衿の前の端は 1.5〜2.5 cm
+                let (nt, tip, pk) = collar_tip_frame(&lp);
+                let (_, end) = lp.collar_end();
+                assert!(
+                    pk.0 < nt.0 - 15.0 && pk.0 + PEAK_ABOVE_TIP <= tip.0 + 1e-9,
+                    "{tag}"
+                );
+                assert!(
+                    (PEAK_COLLAR_END_MIN..=PEAK_COLLAR_END).contains(&end),
+                    "{tag}"
+                );
+                assert!((pk.0 - nt.0).hypot(pk.1 - nt.1) > end + 8.0, "{tag}");
+                // 折り返したラペルの先は肩線より下
+                let sh = lp.frame(
+                    geom::control_points(
+                        outline::body_outline(&fp, Role::Stitch).unwrap().shoulder,
+                    )[1],
+                );
+                let k = ((-width - s.1) / (sh.1 - s.1)).clamp(0.0, 1.0);
+                assert!(
+                    pk.0 >= s.0 + (sh.0 - s.0) * k + PEAK_BELOW_SHOULDER - 1e-9,
+                    "{tag}"
+                );
+            }
+        }
+    }
+    for x in [
+        GORGE_DEPTH_RANGE.0 - 1.0,
+        GORGE_DEPTH_RANGE.1 + 1.0,
+        f64::NAN,
+    ] {
+        let mut g = plain.clone();
+        let spec = LapelSpec {
+            gorge_depth: x,
+            ..LapelSpec::default()
+        };
+        assert_eq!(
+            tailored_front_spec(&mut g, by, spec).unwrap_err().0,
+            "gorge_depth"
+        );
+        assert_eq!(g, plain);
+    }
+}

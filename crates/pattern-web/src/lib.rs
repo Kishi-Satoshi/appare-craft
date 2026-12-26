@@ -2863,7 +2863,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
-                | "kangaroo" | "two_piece_sleeve" | "tailored_collar" => "flag",
+                | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -3111,6 +3111,16 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
                         "テーラードカラーのボタンの型（1〜3 個をウエストのまわりに並べ、その上から折り返す。0 で胸の高さから折り返し、ボタンは「ボタンの数」）",
                     ),
                     ("lapel_width", lapel::LAPEL_WIDTH, "ラペルの幅（5.5〜9.5 cm）"),
+                    (
+                        "lapel_peaked",
+                        0.0,
+                        "ピークドラペル（剣衿。ラペルの先が衿先より上へ出る。切ると刻みつきのラペル）",
+                    ),
+                    (
+                        "gorge_depth",
+                        lapel::GORGE_DEPTH,
+                        "ゴージの高さ（首の横から衿とラペルの縫い目の角まで、3〜5 cm。小さいほど高い）",
+                    ),
                 ],
                 "collar",
             ),
@@ -4770,6 +4780,8 @@ fn draft(v: &Value) -> Res {
             // テーラードカラー（J-32〜）: 折り返り止まりは胸の線の高さ、1 個目のボタンはその 1.5 cm 下。
             // ボタンの型（J-43、1〜3 個）では、ボタンをウエストのまわりに並べ、折り返り止まりは 1 個目の 1.5 cm 上
             let (mut tailored, mut style, mut lapel_w) = (0.0, 0.0, lapel::LAPEL_WIDTH);
+            // ラペルの型（J-47）とゴージの高さ（J-48）
+            let (mut peaked, mut gorge) = (0.0, lapel::GORGE_DEPTH);
             if id == "jacket" {
                 read_into(values, [("tailored_collar", &mut tailored)]);
             }
@@ -4777,7 +4789,12 @@ fn draft(v: &Value) -> Res {
             if tailored {
                 read_into(
                     values,
-                    [("lapel_buttons", &mut style), ("lapel_width", &mut lapel_w)],
+                    [
+                        ("lapel_buttons", &mut style),
+                        ("lapel_width", &mut lapel_w),
+                        ("lapel_peaked", &mut peaked),
+                        ("gorge_depth", &mut gorge),
+                    ],
                 );
             }
             let mut break_y = m.back_length - m.bust / 4.0;
@@ -4836,7 +4853,15 @@ fn draft(v: &Value) -> Res {
                     }
                     break_y = ys[0] + lapel::BREAK_ABOVE_BUTTON;
                 }
-                Some(lapel::tailored_front(front, break_y, lapel_w)?)
+                Some(lapel::tailored_front_spec(
+                    front,
+                    break_y,
+                    lapel::LapelSpec {
+                        width: lapel_w,
+                        gorge_depth: gorge,
+                        peaked: peaked >= 0.5,
+                    },
+                )?)
             } else {
                 None
             };

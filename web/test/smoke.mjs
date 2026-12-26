@@ -1151,7 +1151,11 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   {
     const setF = async (k, x) => { await p.fill("#f-" + k, String(x)); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
     const btn = () => p.evaluate(() => { const f = __cad.state.draft.pieces.find((q) => q.name === "FrontBodice"); return f.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && Math.abs(q.pts[0][0] + 2) < 1e-6 && Math.abs(q.pts[1][0] - 10) < 1e-6).map((q) => q.pts[0][1]); });
-    check(await p.evaluate(() => ["lapel_buttons", "lapel_width"].every((k) => document.querySelector("#f-" + k).closest("details").dataset.grp === "collar") && document.querySelector("#f-lapel_buttons").value === "0" && document.querySelector("#f-lapel_width").value === "7.5" && !document.querySelector("#un-buttons")), "ボタンの型・ラペルの幅の欄は衿のグループで、既定は 0・7.5 cm");
+    check(await p.evaluate(() => ["lapel_buttons", "lapel_width"].every((k) => document.querySelector("#f-" + k).closest("details").dataset.grp === "collar") && document.querySelector("#f-lapel_buttons").value === "2" && document.querySelector("#f-lapel_width").value === "7.5" && !!document.querySelector("#un-buttons")), "ボタンの型・ラペルの幅の欄は衿のグループで、完成形は 2 つボタン・7.5 cm（J-49）");
+    // 完成形の 2 つボタン: ボタンの印は 2 個（10 cm おき）。ここから下はボタンの型 0（胸の高さから折り返す）を元にして確かめる
+    { const ys = await btn(); check(ys.length === 2 && Math.abs(ys[0] - ys[1] - 100) < 1e-6, "完成形「テーラードジャケット」は 2 つボタン", String(ys)); }
+    await setF("lapel_buttons", 0);
+    check(await p.evaluate(() => !document.querySelector("#un-buttons")), "ボタンの型を 0 にすると「ボタンの数」が使える");
     const bad = [];
     for (const sz of ["9", "XL"]) {
       await p.selectOption("#size", sz); await p.waitForTimeout(350);
@@ -1169,6 +1173,33 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
       if ((await all()) !== d0 || String(await btn()) !== String(b0) || (await p.evaluate(() => !!document.querySelector("#un-buttons")))) bad.push(`${sz}: 既定に戻らない`);
     }
     check(bad.length === 0, "ボタンの型 1〜3 × ラペルの幅 5.5・9.5 cm: 警告なし・衿付けの差 0.1 cm 以内・ボタンの印とイメージ図・メモ、0・7.5 cm で元の形", bad.join(" / "));
+    // ラペルの型・ゴージの高さ（J-47・J-48）: ピークドラペル × ゴージ 3・5 cm × 型 0・2 で警告なし、衿付けの差 0.1 cm 以内、イメージ図・メモ、既定に戻すと元の形
+    {
+      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+      check(await p.evaluate(() => ["lapel_peaked", "gorge_depth"].every((k) => document.querySelector("#f-" + k).closest("details").dataset.grp === "collar") && !document.querySelector("#f-lapel_peaked").checked && document.querySelector("#f-gorge_depth").value === "4" && !document.querySelector("#un-lapel_peaked") && !document.querySelector("#un-gorge_depth")), "ピークドラペル・ゴージの高さの欄は衿のグループで、既定はオフ・4 cm");
+      const bad = [];
+      const edge = () => p.evaluate(() => { const f = __cad.state.draft.pieces.find((q) => q.name === "FrontBodice").paths.filter((q) => q.role === "Stitch"), e = f[0].pts, n = f[1].pts; return { pk: e[e.length - 2], nt: e[e.length - 1], g: n[1], s: n[2] }; });
+      for (const sz of ["9", "XL"]) {
+        await p.selectOption("#size", sz); await p.waitForTimeout(350);
+        const d0 = await all(), e0 = await edge();
+        for (const pk of [0, 1]) for (const gd of ["3", "5"]) for (const k of [0, 2]) {
+          await setC("lapel_peaked", pk); await setF("gorge_depth", gd); await setF("lapel_buttons", k);
+          const d = await tcRow(), er = (await p.textContent("#perr")).trim(), wn = await p.evaluate(() => __cad.state.draft ? __cad.state.draft.warnings.length : -1), e = er ? null : await edge();
+          const sil = await p.evaluate(() => { const a = __cad.silhouette("jacket", __cad.toSend(__cad.state.values.jacket)); return { note: a.notes.join(), n: a.garm.length, bad: /NaN/.test(a.garm.join() + a.line.join()) }; });
+          const memo = await p.evaluate(() => __cad.specHtml());
+          const gl = e && Math.hypot(e.g[0] - e.s[0], e.g[1] - e.s[1]), tl = e && Math.hypot(e.pk[0] - e.nt[0], e.pk[1] - e.nt[1]);
+          if (!(er === "" && wn === 0 && d != null && Math.abs(d) < 1 && Math.abs(gl - gd * 10) < 1e-6 && (pk ? tl > 38 && e.pk[1] > e.nt[1] : Math.abs(tl - 35) < 1e-6) && sil.note.includes(`ゴージの高さ ${gd}.0 cm`) && sil.note.includes("ピークドラペル") === !!pk && !sil.bad && memo.includes("ピークドラペルは") === !!pk && !/NaN|undefined/.test(memo))) bad.push(`${sz} ${pk} ${gd} ${k}: ${er} ${wn} ${d} ${gl} ${tl} ${sil.note}`);
+        }
+        await setC("lapel_peaked", 0); await setF("gorge_depth", "4"); await setF("lapel_buttons", 0);
+        const e1 = await edge();
+        if ((await all()) !== d0 || JSON.stringify(e1) !== JSON.stringify(e0)) bad.push(`${sz}: 既定に戻らない`);
+      }
+      check(bad.length === 0, "ピークドラペル × ゴージの高さ 3・5 cm × 型 0・2: 警告なし・衿付けの差 0.1 cm 以内・ラペルの先が上がる・イメージ図・メモ、既定で元の形", bad.join(" / "));
+      await setF("gorge_depth", "6");
+      check(/ゴージの高さ.*3〜5 cm/.test(await p.textContent("#perr")), "ゴージの高さは 3〜5 cm", (await p.textContent("#perr")).slice(0, 80));
+      await setF("gorge_depth", "4");
+      check((await p.textContent("#perr")).trim() === "", "ゴージの高さを既定に戻すと知らせが消える");
+    }
     // 範囲の外は知らせが出る
     await setF("lapel_width", "12");
     check(/ラペルの幅は 5.5〜9.5 cm/.test(await p.textContent("#perr")), "ラペルの幅は 5.5〜9.5 cm", (await p.textContent("#perr")).slice(0, 80));
@@ -1193,6 +1224,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   await p.fill("#f-front_extension", "2"); await p.dispatchEvent("#f-front_extension", "change"); await p.waitForTimeout(300);
   await p.uncheck("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await p.waitForTimeout(400);
   check((await all()) === w0 && (await p.textContent("#perr")).trim() === "", "テーラードカラーを外して元に戻る");
+  check(await p.evaluate(() => ["lapel_buttons", "lapel_width", "lapel_peaked", "gorge_depth"].every((k) => !!document.querySelector("#un-" + k))), "テーラードカラーでないとき、ラペルの欄（ボタンの型・幅・ピークド・ゴージ）は使わない欄として知らせる");
 }
 {
   await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);

@@ -8785,7 +8785,10 @@ fn jacket_tailored_collar_every_size() {
     // ボタンの型とラペルの幅（J-43・J-44）がすぐ下、その下が前あき
     assert_eq!(fields[at + 1]["name"], "lapel_buttons");
     assert_eq!(fields[at + 2]["name"], "lapel_width");
-    assert_eq!(fields[at + 3]["name"], "front_extension");
+    // その下にラペルの型とゴージの高さ（J-47・J-48）
+    assert_eq!(fields[at + 3]["name"], "lapel_peaked");
+    assert_eq!(fields[at + 4]["name"], "gorge_depth");
+    assert_eq!(fields[at + 5]["name"], "front_extension");
     // ほかのアイテムには出ない
     let m = call_json(json!({"op": "meta"}));
     for x in m["garments"].as_array().unwrap() {
@@ -9438,6 +9441,399 @@ fn jacket_tailored_button_style_and_lapel_width() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn jacket_lapel_style_and_gorge_height() {
+    // ラペルの型・ゴージの高さ（J-47・J-48）: 既定（刻みつき・4 cm）は欄を送らないときと同じ、オフでは欄を変えても同じ。
+    // 婦人・紳士の全号 × 刻みつき／ピークド × ゴージ 3〜5 cm × 型 0〜3 × 幅 5.5〜9.5 cm で警告なし、
+    // 衿の付け線と衿ぐりは 1 mm 以内、ピークドラペルは衿とラペルが重ならず、ラペルの先が衿先より上、見返しの返りの分は保つ
+    let (g, _) = jacket_meta();
+    let fields = g["fields"].as_array().unwrap();
+    let field = |n: &str| fields.iter().find(|f| f["name"] == n).unwrap();
+    let (fp, fg) = (field("lapel_peaked"), field("gorge_depth"));
+    assert_eq!(
+        (&fp["default"], &fp["unit"], &fp["group"]),
+        (&json!(0.0), &json!("flag"), &json!("collar"))
+    );
+    assert_eq!(
+        (&fg["default"], &fg["unit"], &fg["group"]),
+        (&json!(lapel::GORGE_DEPTH), &json!("mm"), &json!("collar"))
+    );
+    let m = call_json(json!({"op": "meta"}));
+    for x in m["garments"].as_array().unwrap() {
+        for n in ["lapel_peaked", "gorge_depth"] {
+            let has = x["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == n);
+            assert_eq!(has, x["id"] == "jacket", "{} {n}", x["id"]);
+        }
+    }
+    let find = |d: &Value, n: &str| -> Piece {
+        piece_of(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("{n} がありません")),
+        )
+        .unwrap()
+    };
+    let dist = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
+    let cross = |a: P, b: P, c: P| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let draft = |v: &Value| call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+    let inside = |ring: &[P], q: P| -> bool {
+        let mut c = false;
+        for k in 0..ring.len() {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+            if (a.1 > q.1) != (b.1 > q.1) && q.0 < a.0 + (b.0 - a.0) * (q.1 - a.1) / (b.1 - a.1) {
+                c = !c;
+            }
+        }
+        c
+    };
+    let full = [
+        ("lining", 1.0),
+        ("pocket_width", 130.0),
+        ("pocket_depth", 140.0),
+        ("back_vent", 180.0),
+        ("shoulder_pad", 10.0),
+        ("two_piece_sleeve", 1.0),
+        ("sleeve_vent", 90.0),
+    ];
+    let (g0, g1) = lapel::GORGE_DEPTH_RANGE;
+    assert!(g0 < lapel::GORGE_DEPTH && lapel::GORGE_DEPTH < g1);
+    let mut shortest = f64::MAX;
+    for (name, row) in jacket_rows() {
+        // オフ: 欄を変えても同じ
+        let mut v = row.clone();
+        v["tailored_collar"] = json!(0.0);
+        let off = draft(&v);
+        v["lapel_peaked"] = json!(1.0);
+        v["gorge_depth"] = json!(999.0);
+        assert_eq!(draft(&v), off, "{name}");
+        // オン: 既定の値を送っても、欄を送らなくても同じ
+        let mut v = row.clone();
+        v["tailored_collar"] = json!(1.0);
+        let base = draft(&v);
+        let o = v.as_object_mut().unwrap();
+        o.remove("lapel_peaked");
+        o.remove("gorge_depth");
+        assert_eq!(draft(&v), base, "{name}");
+        for peaked in [false, true] {
+            for gorge in [g0, lapel::GORGE_DEPTH, g1] {
+                for style in 0..=lapel::STYLE_BUTTONS_MAX {
+                    for (width, opts) in [(55.0, false), (75.0, false), (75.0, true), (95.0, false)]
+                    {
+                        let mut v = row.clone();
+                        v["tailored_collar"] = json!(1.0);
+                        v["lapel_peaked"] = json!(if peaked { 1.0 } else { 0.0 });
+                        v["gorge_depth"] = json!(gorge);
+                        v["lapel_buttons"] = json!(style as f64);
+                        v["lapel_width"] = json!(width);
+                        if opts {
+                            for (k, x) in full {
+                                v[k] = json!(x);
+                            }
+                        }
+                        let tag = format!(
+                            "{name} ピークド {peaked} ゴージ {gorge} 型 {style} 幅 {width} {opts}"
+                        );
+                        let d = draft(&v);
+                        assert_eq!(d["ok"], true, "{tag} {d}");
+                        assert!(
+                            d["warnings"].as_array().unwrap().is_empty(),
+                            "{tag} {}",
+                            d["warnings"]
+                        );
+                        let (front, back, fac) = (
+                            find(&d, "FrontBodice"),
+                            find(&d, "BackBodice"),
+                            find(&d, "FrontFacingLong"),
+                        );
+                        let o = outline::body_outline(&front, Role::Stitch).unwrap();
+                        let (edge, neck) =
+                            (geom::control_points(o.center), geom::control_points(o.neck));
+                        let n = edge.len();
+                        let (brk, peak, notch, gorge_pt, snp) =
+                            (edge[1], edge[n - 2], neck[0], neck[1], neck[2]);
+                        assert_eq!(edge[n - 1], notch, "{tag}");
+                        // ゴージの高さ: 首の横からゴージの角まで（折り返り線に平行）
+                        assert!((dist(snp, gorge_pt) - gorge).abs() < 1e-6, "{tag}");
+                        let r = front
+                            .paths
+                            .iter()
+                            .filter(|q| q.role == Role::Notch)
+                            .map(geom::control_points)
+                            .find(|c| c.len() == 2 && dist(c[0], c[1]) > 100.0)
+                            .unwrap_or_else(|| panic!("{tag}: 折り返り線がありません"));
+                        assert_eq!(r[0], brk, "{tag}");
+                        let rl = dist(r[0], r[1]);
+                        // 折り返り線に沿って（肩の側が正）
+                        let up = ((r[1].0 - r[0].0) / rl, (r[1].1 - r[0].1) / rl);
+                        let along = |q: P| (q.0 - r[0].0) * up.0 + (q.1 - r[0].1) * up.1;
+                        assert!(
+                            (cross(r[0], r[1], peak).abs() / rl - width).abs() < 1e-6,
+                            "{tag}"
+                        );
+                        assert!(
+                            ((along(gorge_pt) - along(snp)).abs() - gorge).abs() < 1e-6,
+                            "{tag}: ゴージの角は折り返り線に平行に下がる"
+                        );
+                        // 衿の終わりはゴージ線（ゴージの角 → 折り返り線の上の端）の先にある
+                        assert!(
+                            cross(gorge_pt, r[1], notch).abs() / dist(gorge_pt, r[1]) < 1e-6,
+                            "{tag}"
+                        );
+                        // 刻みつきはラペルの先もゴージ線の上（衿の終わりから 3.5 cm）。ピークドは肩の側へ上がる
+                        let off_gorge = cross(gorge_pt, notch, peak).abs() / dist(gorge_pt, notch);
+                        if peaked {
+                            assert!(off_gorge > 20.0, "{tag}: {off_gorge}");
+                            assert!(along(peak) > along(notch) + 15.0, "{tag}");
+                        } else {
+                            assert!(off_gorge < 1e-6, "{tag}");
+                            assert!((dist(notch, peak) - lapel::NOTCH).abs() < 1e-6, "{tag}");
+                        }
+                        // 折り返したラペルは前身頃の中（肩や袖ぐりにかからない）
+                        let ring = geom::contour(&front, Role::Stitch, geom::PER);
+                        let fl = lapel::folded_lapel(&front).unwrap();
+                        for q in &fl[1..fl.len() - 1] {
+                            assert!(
+                                inside(&ring, *q) && geom::nearest_on(&ring, *q).0 > 8.0,
+                                "{tag}: 折り返したラペルが身頃の外 {q:?}"
+                            );
+                        }
+                        // 衿の付け線と衿ぐり: 1 mm 以内（表衿・裏衿とも、辺ごとにも）
+                        let bn = geom::length(&geom::sample(
+                            outline::body_outline(&back, Role::Stitch).unwrap().neck,
+                            200,
+                        ));
+                        let neckline = bn + geom::length(&neck);
+                        for c in ["TailoredCollar", "TailoredUnderCollar"] {
+                            let collar = find(&d, c);
+                            let (cb, sg, gn) = lapel::collar_attach_lengths(&collar).unwrap();
+                            assert!((cb - bn).abs() < 1.0, "{tag}: 後ろ {cb} {bn}");
+                            assert!((sg - dist(snp, gorge_pt)).abs() < 1e-6, "{tag}");
+                            assert!((gn - dist(gorge_pt, notch)).abs() < 1e-6, "{tag}");
+                            assert!((cb + sg + gn - neckline).abs() < 1.0, "{tag}");
+                            // 衿とラペルの重なり: 身頃のラペルの上の辺を衿の型紙の上へ写す（ゴージの角と衿の終わりを合わせる）。
+                            // 衿の型紙は身頃と裏返しの向きなので、ゴージ線に沿った成分はそのまま、直角の成分の符号を変える
+                            let st: Vec<&Path> = collar
+                                .paths
+                                .iter()
+                                .filter(|q| q.role == Role::Stitch)
+                                .collect();
+                            let cf = geom::control_points(st[2]);
+                            let (cg, cn, tip) = (cf[1], cf[2], cf[3]);
+                            let gl = dist(gorge_pt, notch);
+                            let eb = ((notch.0 - gorge_pt.0) / gl, (notch.1 - gorge_pt.1) / gl);
+                            let ec = ((cn.0 - cg.0) / gl, (cn.1 - cg.1) / gl);
+                            let to = |q: P| {
+                                let (x, y) = (q.0 - notch.0, q.1 - notch.1);
+                                let (s, t) = (x * eb.0 + y * eb.1, -x * eb.1 + y * eb.0);
+                                (cn.0 + s * ec.0 + t * ec.1, cn.1 + s * ec.1 - t * ec.0)
+                            };
+                            assert!(dist(to(gorge_pt), cg) < 1e-6, "{tag}");
+                            assert!(dist(to(snp), cf[0]) < 1e-6, "{tag}");
+                            let pk = to(peak);
+                            let len = dist(cn, pk);
+                            let e = ((pk.0 - cn.0) / len, (pk.1 - cn.1) / len);
+                            // 衿の側が正
+                            let sgn = cross(cn, pk, tip).signum();
+                            let end = dist(cn, tip);
+                            let angle = cross(cn, pk, tip)
+                                .abs()
+                                .atan2(
+                                    (pk.0 - cn.0) * (tip.0 - cn.0) + (pk.1 - cn.1) * (tip.1 - cn.1),
+                                )
+                                .to_degrees();
+                            if peaked {
+                                // 衿の前の端はラペルの上の辺より短く、細いすき間で並ぶ。ラペルの先は衿先より肩の側
+                                assert!(end + 8.0 < len, "{tag} {c}: {end} {len}");
+                                assert!(
+                                    (lapel::PEAK_COLLAR_END_MIN..=lapel::PEAK_COLLAR_END + 3.5)
+                                        .contains(&end),
+                                    "{tag} {c}: {end}"
+                                );
+                                shortest = shortest.min(end);
+                                assert!((8.0..35.0).contains(&angle), "{tag} {c}: {angle}");
+                                let (top, bot) = (to(r[1]), to(r[0]));
+                                let rd = dist(top, bot);
+                                let down = ((bot.0 - top.0) / rd, (bot.1 - top.1) / rd);
+                                let t = |q: P| q.0 * down.0 + q.1 * down.1;
+                                // 裏衿（返りの分なし）で 6 mm 以上、表衿（衿先が返りの分だけ外）でも 2 mm 以上
+                                let need = if c == "TailoredCollar" {
+                                    2.0
+                                } else {
+                                    lapel::PEAK_ABOVE_TIP - 1e-6
+                                };
+                                assert!(
+                                    t(pk) + need <= t(tip),
+                                    "{tag} {c}: ラペルの先が衿先より下 {} {}",
+                                    t(pk),
+                                    t(tip)
+                                );
+                                let ring = geom::contour(&collar, Role::Stitch, geom::PER);
+                                let mut seen = 0;
+                                for q in &ring {
+                                    let s = (q.0 - cn.0) * e.0 + (q.1 - cn.1) * e.1;
+                                    if s > 8.0 && s <= len {
+                                        seen += 1;
+                                        let gap = sgn * cross(cn, pk, *q) / len;
+                                        assert!(
+                                            gap >= lapel::PEAK_CLEAR - 1e-6,
+                                            "{tag} {c}: 衿がラペルにかかる {gap}"
+                                        );
+                                    }
+                                }
+                                assert!(seen > 0, "{tag} {c}");
+                            } else {
+                                assert!((end - lapel::COLLAR_END).abs() < 3.5, "{tag} {c}: {end}");
+                                assert!(angle > 60.0, "{tag} {c}: {angle}");
+                            }
+                        }
+                        // 見返し: 裾・折り返り止まり・衿の終わり・衿ぐりは身頃と同じ点、ラペルの外回りは返りの分 2 mm 外
+                        let fo = outline::long_facing_outline(&fac, Role::Stitch).unwrap();
+                        let dy = geom::control_points(fo.shoulder)[0].1 - snp.1;
+                        let moved =
+                            |v: &[P]| -> Vec<P> { v.iter().map(|q| (q.0, q.1 + dy)).collect() };
+                        let (be, fe) = (moved(&edge), geom::control_points(fo.edge));
+                        assert_eq!(fe.len(), n, "{tag}");
+                        for i in [0, 1, n - 1] {
+                            assert!(dist(be[i], fe[i]) < 1e-6, "{tag} {i}");
+                        }
+                        let mut most: f64 = 0.0;
+                        for (i, q) in fe.iter().enumerate().take(n - 1).skip(2) {
+                            let off = geom::nearest_on(&be[1..n - 1], *q).0;
+                            // ラペルの先はラペルの上の辺の向きに延ばす（外回りを返りの分だけ外へ出した線と、上の辺を延ばした線の角）。
+                            // 外回りの線からは返りの分のまま、点どうしで測ると少し長い（ピークドは角がとがるので 3.4 倍まで）
+                            if i == n - 2 {
+                                let line = cross(be[n - 3], be[n - 2], *q).abs()
+                                    / dist(be[n - 3], be[n - 2]);
+                                assert!(
+                                    (line - lapel::TURN_LAPEL).abs() < 0.25,
+                                    "{tag}: ラペルの先の返りの分 {line}"
+                                );
+                            }
+                            let k = match (i == n - 2, peaked) {
+                                (true, true) => 3.4,
+                                (true, false) => 1.2,
+                                _ => 1.01,
+                            };
+                            assert!(off <= k * lapel::TURN_LAPEL, "{tag} {i}: {off}");
+                            most = most.max(off);
+                        }
+                        assert!(most >= lapel::TURN_LAPEL - 0.02, "{tag}: 返りの分 {most}");
+                        // 見返しのラペルの先は、身頃のラペルの上の辺（衿の終わり → ラペルの先）を延ばした線の上
+                        let fpk = fe[n - 2];
+                        assert!(
+                            cross(be[n - 1], be[n - 2], fpk).abs() / dist(be[n - 1], be[n - 2])
+                                < 1e-6
+                                && dist(be[n - 1], fpk) > dist(be[n - 1], be[n - 2]),
+                            "{tag}"
+                        );
+                        for (a, b) in moved(&neck).iter().zip(geom::control_points(fo.neck)) {
+                            assert!(dist(*a, b) < 1e-6, "{tag}");
+                        }
+                        // 前の裏地と前見返しの縫い合わせる辺（内側の曲線）の長さが同じ
+                        if opts {
+                            let fl = find(&d, "FrontJacketLining");
+                            let st: Vec<&Path> =
+                                fl.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+                            let len = |q: &Path| geom::length(&geom::sample(q, 24));
+                            assert!((len(st[1]) - len(fo.inner)).abs() < 1e-6, "{tag}");
+                        }
+                        // 既定の組み合わせは、欄を送らないときと同じ
+                        if !peaked
+                            && gorge == lapel::GORGE_DEPTH
+                            && style == 0
+                            && width == 75.0
+                            && !opts
+                        {
+                            assert_eq!(d, base, "{tag}");
+                        }
+                        // 描画と用尺（表・裏地・芯）。芯の枚数は型・ゴージで変わらない
+                        if !(width == 75.0 && style == 2) {
+                            continue;
+                        }
+                        let rd = call_json(
+                            json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+                        );
+                        assert_eq!(rd["ok"], true, "{tag} {rd}");
+                        let part = |n: &str| {
+                            rd["parts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .find(|p| p["name"] == n)
+                                .unwrap()
+                                .clone()
+                        };
+                        assert_eq!(part("TailoredCollar")["cutn"][0], json!(1), "{tag}");
+                        assert_eq!(part("TailoredCollar")["fusn"], json!([2, true]), "{tag}");
+                        assert_eq!(part("TailoredUnderCollar")["cutn"][0], json!(2), "{tag}");
+                        assert!(
+                            front.labels.iter().any(|l| l.text_en == FUSE_ALL_TAG),
+                            "{tag}"
+                        );
+                        for (lining, fus) in [(false, false), (true, false), (false, true)] {
+                            if lining && !opts {
+                                continue;
+                            }
+                            let mk = call_json(
+                                json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "one_way": false, "lining": lining, "fusible": fus}),
+                            );
+                            assert_eq!(mk["ok"], true, "{tag} {lining} {fus}: {}", mk["reason"]);
+                        }
+                    }
+                }
+            }
+        }
+        // 胸ポケット（J-45）: ピークドラペルで、かぶる知らせが刻みつきより増えない
+        for style in 0..=lapel::STYLE_BUTTONS_MAX {
+            let warns = |peaked: f64| {
+                let mut v = row.clone();
+                v["tailored_collar"] = json!(1.0);
+                v["chest_pocket"] = json!(1.0);
+                v["lapel_buttons"] = json!(style as f64);
+                v["lapel_peaked"] = json!(peaked);
+                let d = draft(&v);
+                assert_eq!(d["ok"], true, "{name} {style} {d}");
+                d["warnings"].as_array().unwrap().len()
+            };
+            assert!(warns(1.0) <= warns(0.0), "{name} 型 {style}");
+        }
+    }
+    // 衿の前の端は 1.5 cm より短くならない（どこかの組み合わせでは 2.5 cm より短くしている）
+    assert!((lapel::PEAK_COLLAR_END_MIN..lapel::PEAK_COLLAR_END).contains(&shortest));
+    // 完成形「テーラードジャケット」（197 で 2 つボタンにした）の値は全号で警告なし
+    for (name, row) in jacket_rows() {
+        let mut v = row.clone();
+        v["tailored_collar"] = json!(1.0);
+        v["lapel_buttons"] = json!(2.0);
+        for (k, x) in full {
+            v[k] = json!(x);
+        }
+        let d = draft(&v);
+        assert_eq!(d["ok"], true, "{name} {d}");
+        assert!(d["warnings"].as_array().unwrap().is_empty(), "{name}");
+    }
+    // 範囲の外は知らせる（テーラードカラーのときだけ）
+    let (_, defaults) = jacket_meta();
+    for x in [g0 - 1.0, g1 + 1.0] {
+        let mut v = Value::Object(defaults.clone());
+        v["tailored_collar"] = json!(1.0);
+        v["gorge_depth"] = json!(x);
+        let e = draft(&v);
+        assert_eq!(
+            (e["ok"].clone(), e["field"].clone()),
+            (json!(false), json!("gorge_depth")),
+            "{x} {e}"
+        );
     }
 }
 
