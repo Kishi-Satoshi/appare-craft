@@ -7,6 +7,7 @@
 use crate::bodice::{BodiceMeasurements, armhole_points, neck_points};
 use crate::expr::Expr;
 use crate::geom::{self, P};
+use crate::lapel::Lapel;
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 use crate::outline;
 
@@ -578,6 +579,20 @@ pub fn front_long_facing(
     body: &Piece,
     top: f64,
 ) -> Result<Piece, (String, String)> {
+    front_long_facing_lapel(m, w, narrow, body, top, None)
+}
+
+/// ラペルつきの前身頃（`lapel::tailored_front`）にも使える前見返し。`lapel` があれば:
+/// 前端線（ラペルの外回り・刻みまで）と衿ぐり（ゴージ線の折れ線）は身頃をそのまま写し、内側の縦線の上の高さは
+/// 元の衿ぐりの前中心から測り、衿ぐりの前中心の合印の代わりに折り返り線を描く。
+pub fn front_long_facing_lapel(
+    m: &BodiceMeasurements,
+    w: f64,
+    narrow: f64,
+    body: &Piece,
+    top: f64,
+    lapel: Option<&Lapel>,
+) -> Result<Piece, (String, String)> {
     validate_facing(m, w, narrow)?;
     let fail = |r: String| Err(("facing_width".to_string(), r));
     // 前端・衿ぐり・肩・裾は輪郭の名前で引く（前端の点の数は決めない）
@@ -586,10 +601,29 @@ pub fn front_long_facing(
     };
     let neck_c = geom::control_points(ol.neck);
     let sh = geom::control_points(ol.shoulder);
-    let Some(fe) = outline::front_edge(&ol) else {
-        return fail("前あきの身頃ではありません".into());
+    let fe = match lapel {
+        // ラペルつき: 前端線の終わりは衿の終わり（刻みの奥）で、前中心ではない
+        Some(_) => {
+            let (pts, hem) = (
+                geom::control_points(ol.center),
+                geom::control_points(ol.hem),
+            );
+            if pts.len() < 3 || hem.len() < 3 {
+                return fail("前あきの身頃ではありません".into());
+            }
+            outline::FrontEdge {
+                pts,
+                hem_center: hem[hem.len() - 2],
+                hem_side: hem[0],
+            }
+        }
+        None => match outline::front_edge(&ol) {
+            Some(fe) => fe,
+            None => return fail("前あきの身頃ではありません".into()),
+        },
     };
-    let ct = fe.neck_center();
+    let ct = lapel.map_or(fe.neck_center(), |l| l.cf_neck);
+    let neck_is_spline = matches!(ol.neck.curve, Curve::Spline { .. });
     let eb = fe.bottom();
     let cb = fe.hem_center; // ウエスト（丈を伸ばしたときは裾）の前中心
     // ダーツの口の内側の点（ダーツの線の 2 番目の点）より 10 mm 以上前中心側
@@ -660,7 +694,14 @@ pub fn front_long_facing(
         edge[0] = dn(eb);
         vec![
             path(role, poly(&edge)),
-            path(role, spl(&neck_c)),
+            path(
+                role,
+                if neck_is_spline {
+                    spl(&neck_c)
+                } else {
+                    poly(&neck_c)
+                },
+            ),
             path(role, poly(&[snp, s1])),
             path(role, spl(&inner)),
             path(role, poly(&[j, dn((j.0, wy))])),
@@ -701,7 +742,10 @@ pub fn front_long_facing(
         Role::Notch,
         poly(&[hm, (hm.0 + 5.0 * down.0, hm.1 + 5.0 * down.1)]),
     ));
-    paths.push(path(Role::Notch, poly(&[ct, (ct.0, ct.1 - 5.0)])));
+    match lapel {
+        Some(l) => paths.push(path(Role::Notch, poly(&[l.brk, l.roll_top]))),
+        None => paths.push(path(Role::Notch, poly(&[ct, (ct.0, ct.1 - 5.0)]))),
+    }
     paths.push(path(Role::Notch, poly(&[cb, (cb.0, cb.1 + 5.0)])));
     if m.below_waist > 0.0 {
         // ウエストの位置（前中心のウエストは −胸囲/40）の合印を前端に

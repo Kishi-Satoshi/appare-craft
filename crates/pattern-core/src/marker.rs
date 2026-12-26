@@ -72,7 +72,7 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "PocketBag" | "SeamPocketBag" | "ShirtYoke" => (4, true),
         "PocketFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
-        | "Cuff" | "Tie" | "ChestFlap" | "Sash" | "PlacketUnder" => (2, false),
+        | "TailoredCollar" | "Cuff" | "Tie" | "ChestFlap" | "Sash" | "PlacketUnder" => (2, false),
         _ => (1, false),
     }
 }
@@ -131,6 +131,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "Cuff" | "PocketFlap" => Some((2, false)),
         "PlacketOver" => Some((2, true)),
         "ChestFlap" => Some((1, false)),
+        // テーラードカラーの衿は表衿・裏衿の両方に貼る（仮の決め J-36）
+        "TailoredCollar" => Some((2, false)),
         _ => None,
     }
 }

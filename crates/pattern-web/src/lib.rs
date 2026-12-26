@@ -56,7 +56,7 @@ const GARMENTS: [(&str, &str); 14] = [
     ("pants", "ストレートパンツ"),
     ("dress", "ワンピース（身頃＋袖＋ギャザースカート）"),
     ("tee", "Tシャツ・カットソー（ニット）"),
-    ("jacket", "ジャケット（衿なし）"),
+    ("jacket", "ジャケット"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -2832,7 +2832,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
-                | "kangaroo" | "two_piece_sleeve" => "flag",
+                | "kangaroo" | "two_piece_sleeve" | "tailored_collar" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -2840,7 +2840,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
         .collect()
 }
 
-/// ジャケット（衿なし）の既定（仮の決め J-01〜J-05）: 身頃原型＋袖の作りに、ゆとり・丈・前あき・見返し・袖を
+/// ジャケットの既定（仮の決め J-01〜J-05）: 身頃原型＋袖の作りに、ゆとり・丈・前あき・見返し・袖を
 /// ジャケットの値にしたもの。meta の既定に出し、draft では送られなかった欄にだけ当てる
 const JACKET_DEFAULTS: [(&str, f64); 11] = [
     ("bust_ease", 140.0),
@@ -3058,6 +3058,22 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
                     "後ろのベンツの長さ（後ろ中心の裾から、0 でなし）",
                 )],
                 "length",
+            ),
+        );
+        // テーラードカラー（J-32）は前あきの欄のすぐ上に（衿のグループ）
+        let at = f
+            .iter()
+            .position(|x| x["name"] == "front_extension")
+            .unwrap_or(f.len());
+        f.splice(
+            at..at,
+            fields_json(
+                &[(
+                    "tailored_collar",
+                    0.0,
+                    "テーラードカラー（ラペルと上衿。胸の高さから折り返す）",
+                )],
+                "collar",
             ),
         );
         // 肩パッドの厚さ（J-13）はダーツなしの欄のすぐ下に
@@ -4711,8 +4727,34 @@ fn draft(v: &Value) -> Res {
                 ));
             }
             // シャツは一番上のボタンが台衿にあるので、身頃の 1 個目は衿ぐりから 6 cm 下げる
-            let first = if shirt { 60.0 } else { 0.0 };
+            let mut first = if shirt { 60.0 } else { 0.0 };
+            // テーラードカラー（J-32〜）: 折り返り止まりは胸の線の高さ、1 個目のボタンはその 1.5 cm 下
+            let mut tailored = 0.0;
+            if id == "jacket" {
+                read_into(values, [("tailored_collar", &mut tailored)]);
+            }
+            let tailored = tailored >= 0.5;
+            let break_y = m.back_length - m.bust / 4.0;
+            if tailored {
+                if ext <= 0.0 {
+                    return Err(fail(
+                        "tailored_collar",
+                        "テーラードカラーには前あきの持ち出しが要ります（持ち出しを入れてください）",
+                    ));
+                }
+                first = pattern_core::bodice::neck_points(&m, true)[0].1.value - break_y
+                    + lapel::BREAK_ABOVE_BUTTON;
+            }
             let mut pieces = bodice_block_opening(&m, raise, narrow, ext, buttons, first)?;
+            let lap = if tailored {
+                let front = pieces
+                    .iter_mut()
+                    .find(|p| p.name == "FrontBodice")
+                    .ok_or_else(|| fail("", "前身頃がありません"))?;
+                Some(lapel::tailored_front(front, break_y)?)
+            } else {
+                None
+            };
             let mut w = warnings_bodice(&m);
             if m.below_waist > 0.0 {
                 if hip_out(&m) < 0.0 {
@@ -5028,9 +5070,33 @@ fn draft(v: &Value) -> Res {
                     m.back_length,
                 )?);
             }
+            // テーラードカラーの衿（J-34）: 全パーツの右に置く。付け線は 衿の終わり → ゴージの角 → 首の横 → 後ろ中心
+            if let Some(l) = &lap {
+                let bn = outline::body_outline(&back, Role::Stitch)
+                    .map(|o| geom::length(&geom::sample(o.neck, 200)))
+                    .ok_or_else(|| fail("", "後ろの衿ぐりが見つかりません"))?;
+                let right = pieces
+                    .iter()
+                    .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+                    .map(|q| q.0)
+                    .fold(f64::MIN, f64::max);
+                let half_w = bn + l.front_neck_length() + lapel::COLLAR_END;
+                pieces.push(lapel::tailored_collar(
+                    l,
+                    bn,
+                    right + 100.0 + half_w,
+                    m.back_length - lapel::STAND - lapel::FALL,
+                )?);
+            }
             // 見返しは最後に、全パーツの裁ち線より下に置く
             let mut fw = FACING_WIDTH;
             read_into(values, [("facing_width", &mut fw)]);
+            if lap.is_some() && fw <= 0.0 {
+                return Err(fail(
+                    "facing_width",
+                    "テーラードカラーには前見返しが要ります（見返し幅を入れてください）",
+                ));
+            }
             let seam = values
                 .get("seam_allowance")
                 .and_then(Value::as_f64)
@@ -5134,12 +5200,13 @@ fn draft(v: &Value) -> Res {
                             p.name != "FrontFacing" && !(shirt && p.name == "BackFacing")
                         }),
                     );
-                    pieces.push(front_long_facing(
+                    pieces.push(front_long_facing_lapel(
                         &m,
                         fw,
                         narrow,
                         &front_now,
                         low - seam - 150.0,
+                        lap.as_ref(),
                     )?);
                 } else {
                     pieces.extend(nf);
@@ -5291,6 +5358,23 @@ fn draft(v: &Value) -> Res {
                     fitv["match"] = json!({"UpperSleeve": [m.0, m.1]});
                 }
                 split_jacket_sleeves(&mut pieces, seam, sleeve_vent)?;
+                // 内袖は外袖の右に置かれるので、テーラードカラーの衿をその右へずらす
+                let xs = |p: &Piece| -> (f64, f64) {
+                    geom::contour(p, Role::AllowanceBase, geom::PER)
+                        .iter()
+                        .fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.0), a.1.max(q.0)))
+                };
+                let right = pieces
+                    .iter()
+                    .filter(|p| p.name == "UpperSleeve" || p.name == "UnderSleeve")
+                    .map(|p| xs(p).1)
+                    .fold(f64::MIN, f64::max);
+                if let Some(c) = pieces.iter_mut().find(|p| p.name == "TailoredCollar") {
+                    let dx = right + 100.0 - xs(c).0;
+                    if dx > 0.0 {
+                        shift_x(c, dx);
+                    }
+                }
             }
             (pieces, w)
         }
@@ -6108,9 +6192,10 @@ use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_s
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
 use pattern_core::bodice::{armhole_points, bodice_block_opening, hip_out, validate_long};
 use pattern_core::dress::{DressSkirt, dress_linings, dress_skirts};
-use pattern_core::facing::{all_in_one_facings, front_long_facing};
+use pattern_core::facing::{all_in_one_facings, front_long_facing_lapel};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::fly::front_fly;
+use pattern_core::lapel;
 use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::pantsyoke::{BACK_YOKE_RANGE, back_yoke};
 use pattern_core::peplum::{PEPLUM_SWEEP, peplum_pieces, validate_peplum};
