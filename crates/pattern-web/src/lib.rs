@@ -102,6 +102,10 @@ fn chest_pocket_scale(bust: f64) -> f64 {
 const POCKET_ITEMS: [&str; 6] = ["tight", "aline", "gather", "pants", "dress", "flare"];
 /// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
 const POCKET_DEPTH: f64 = 150.0;
+/// 前あきがあるとき、パッチポケットの前中心側の端は前立てのステッチから 10 mm 以上離す（仮の決め B-35）。
+const FLY_POCKET_GAP: f64 = 10.0;
+/// ずらしたポケットの端から脇の縫い目まで（mm）。
+const POCKET_SIDE_MIN: f64 = 15.0;
 
 /// 輪郭（閉じた折れ線）を高さ y で横切る区間（左端, 右端）。いちばん長い区間。
 fn chord(poly: &[P], y: f64) -> Option<(f64, f64)> {
@@ -151,7 +155,7 @@ fn pocket_spots(
     centers: &[f64],
     crotch: bool,
     (chord_drop, drop): (f64, f64),
-    wrap: bool,
+    (wrap, cf_min): (bool, f64),
 ) -> Option<Vec<P>> {
     let poly = geom::contour(front, Role::Stitch, geom::PER);
     let top = poly.iter().map(|q| q.1).fold(f64::MIN, f64::max);
@@ -172,12 +176,33 @@ fn pocket_spots(
     let l = if wrap { l.max(0.0) } else { l };
     let mut out = Vec::new();
     for &f in centers {
-        let cx = l + f * (r - l);
-        let x0 = cx - w / 2.0;
-        let mut mouth = top_at(&poly, cx)? - drop;
-        for d in &darts {
-            if d.0 > x0 - 15.0 && d.0 < x0 + w + 15.0 {
-                mouth = mouth.min(d.1 - 20.0);
+        let mut cx = l + f * (r - l);
+        let mut x0 = cx - w / 2.0;
+        let mouth_at = |cx: f64, x0: f64| -> Option<f64> {
+            let mut mouth = top_at(&poly, cx)? - drop;
+            for d in &darts {
+                if d.0 > x0 - 15.0 && d.0 < x0 + w + 15.0 {
+                    mouth = mouth.min(d.1 - 20.0);
+                }
+            }
+            Some(mouth)
+        };
+        let mut mouth = mouth_at(cx, x0)?;
+        // 前あき: 前中心は下へ行くほどポケットから離れるので、口の高さで前中心から cf_min 以上離す。
+        // 足りなければ脇へずらす（脇の縫い目まで 15 mm は残す）
+        if cf_min > 0.0 {
+            let need = chord(&poly, mouth)?.0 + cf_min;
+            if x0 < need {
+                x0 = need;
+                cx = x0 + w / 2.0;
+                mouth = mouth_at(cx, x0)?;
+                let side = |y: f64| chord(&poly, y).map(|c| c.1 - (x0 + w));
+                if x0 < chord(&poly, mouth)?.0 + cf_min - 1e-6
+                    || side(mouth)? < POCKET_SIDE_MIN
+                    || side(mouth - h)? < POCKET_SIDE_MIN
+                {
+                    return None;
+                }
             }
         }
         let m = 15.0;
@@ -251,27 +276,69 @@ fn add_pockets(
         if id == "aline" {
             read_into(values, [("wrap_overlap", &mut ov)]);
         }
-        let spots =
-            |h: f64| pocket_spots(front, w, h, centers, id == "pants", (drop, drop), ov != 0.0);
+        let mut fly = 0.0;
+        if id == "pants" {
+            read_into(values, [("front_fly", &mut fly)]);
+        }
+        let cf_min = if fly >= 0.5 {
+            pattern_core::fly::FLY_STITCH + FLY_POCKET_GAP
+        } else {
+            0.0
+        };
+        let spots_w = |w: f64, h: f64, cf_min: f64| {
+            pocket_spots(
+                front,
+                w,
+                h,
+                centers,
+                id == "pants",
+                (drop, drop),
+                (ov != 0.0, cf_min),
+            )
+        };
+        let spots = |h: f64| spots_w(w, h, cf_min);
         match spots(h) {
             Some(spots) => {
                 for (x, y) in spots {
                     front.paths.extend(placement_marks(x, y, w, h));
                 }
             }
+            // 前あきがなければ収まる: 前あきのステッチに重なる。収まる幅を 5 mm ずつ探す（幅の最小 80 mm まで）
+            None if cf_min > 0.0 && spots_w(w, h, 0.0).is_some() => {
+                let mut x = ((w - 5.0) / 5.0).floor() * 5.0;
+                while x >= 80.0 && spots_w(x, h, cf_min).is_none() {
+                    x -= 5.0;
+                }
+                warns.push(fail(
+                    "pocket_width",
+                    if x >= 80.0 {
+                        format!(
+                            "ポケットが前あきのステッチに重なるので、付け位置の印を付けていません。幅を {} cm 以下にすると収まります",
+                            x / 10.0
+                        )
+                    } else {
+                        "ポケットが前あきのステッチに重なるので、付け位置の印を付けていません。幅を小さくするか、前あきを外してください".into()
+                    },
+                ))
+            }
             None => {
-                // 深さを 5 mm ずつ浅くして（深さの最小まで）収まる深さを探し、あれば注意に書く
+                // 深さを 5 mm ずつ浅くして（深さの最小まで）収まる深さを探し、あれば注意に書く（前あきの決めは後で）
                 let lo = 80.0; // 深さの最小（validate_pocket）
                 let mut d = ((h - 5.0) / 5.0).floor() * 5.0;
-                while d >= lo && spots(d).is_none() {
+                while d >= lo && spots_w(w, d, 0.0).is_none() {
                     d -= 5.0;
                 }
                 warns.push(fail(
                     "pocket_width",
                     if d >= lo {
                         format!(
-                            "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。この幅なら深さを {} cm 以下にすると収まります",
-                            d / 10.0
+                            "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。この幅なら深さを {} cm 以下にすると収まります{}",
+                            d / 10.0,
+                            if spots_w(w, d, cf_min).is_none() {
+                                "（前あきのステッチにも重なるので、幅も小さくしてください）"
+                            } else {
+                                ""
+                            }
                         )
                     } else {
                         "ポケットが前のパーツに収まらないので、付け位置の印を付けていません。幅か深さを小さくしてください".into()
@@ -1148,7 +1215,7 @@ fn add_back_pocket(
             (true, false) => (80.0 * k, 35.0 * k),
             _ => (80.0 * k, 80.0 * k),
         };
-        match pocket_spots(&probe, w, h, &[0.5], true, drop, false) {
+        match pocket_spots(&probe, w, h, &[0.5], true, drop, (false, 0.0)) {
             Some(spots) => {
                 for (x, y) in spots {
                     back.paths.extend(placement_marks(x, y, w, h));

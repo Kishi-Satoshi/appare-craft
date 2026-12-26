@@ -6578,3 +6578,105 @@ fn front_fly_fits_every_kids_row() {
         );
     }
 }
+
+#[test]
+fn front_pocket_clears_fly_stitch() {
+    // 前あき + 前のパッチポケット: 付け位置の印があればポケットの端はステッチから 10 mm 以上、
+    // なければ前あきの注意。大人の号は前あきなしと同じ位置（B-35）
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "pants")
+        .unwrap()
+        .clone();
+    let marks = |d: &Value| -> Vec<Vec<(f64, f64)>> {
+        let f = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "FrontPants")
+            .unwrap();
+        f["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["role"] == "Notch" && p["pts"].as_array().unwrap().len() == 3)
+            .map(|p| {
+                p["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+                    .collect()
+            })
+            .collect()
+    };
+    let mut seen = std::collections::BTreeMap::new();
+    for extra in [
+        json!({}),
+        json!({"side_pocket": 1}),
+        json!({"seam_pocket": 1}),
+    ] {
+        for row in g["sizes"].as_array().unwrap() {
+            let name = format!(
+                "{}{} {extra}",
+                row["table"].as_str().unwrap(),
+                row["name"].as_str().unwrap()
+            );
+            let mut v = row["values"].clone();
+            v["elastic_waist"] = json!(0);
+            v["pocket_width"] = json!(100.0);
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let off = call_json(json!({"op": "draft", "garment": "pants", "values": v.clone()}));
+            v["front_fly"] = json!(1);
+            let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+            assert_eq!(d["ok"], true, "{name} {d}");
+            let w = d["warnings"].to_string();
+            if w.contains("前あきのステッチ") {
+                seen.insert(name, "warn");
+                continue;
+            }
+            assert!(d["warnings"].as_array().unwrap().is_empty(), "{name} {w}");
+            let (mk, mk0) = (marks(&d), marks(&off));
+            assert!(!mk.is_empty(), "{name}");
+            if row["table"] != "k" {
+                assert_eq!(mk, mk0, "{name}");
+            }
+            if mk != mk0 {
+                seen.insert(name.clone(), "shift");
+            }
+            // 角の印は端から 3 mm 内側: 端 = いちばん左の印 − 3。前中心（口の高さ）から 45 mm 以上
+            let x0 = mk.iter().flatten().map(|q| q.0).fold(f64::MAX, f64::min) - 3.0;
+            let top = mk.iter().flatten().map(|q| q.1).fold(f64::MIN, f64::max) + 3.0;
+            let r = render_of(&d);
+            let f = r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "FrontPants")
+                .unwrap();
+            let st: Vec<(f64, f64)> = f["stitch"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+                .collect();
+            let cf = st
+                .windows(2)
+                .filter_map(|s| {
+                    let ((ax, ay), (bx, by)) = (s[0], s[1]);
+                    ((ay - top) * (by - top) <= 0.0 && ay != by)
+                        .then(|| ax + (bx - ax) * (top - ay) / (by - ay))
+                })
+                .fold(f64::MAX, f64::min);
+            assert!(x0 - cf >= 45.0 - 0.5, "{name} {}", x0 - cf);
+        }
+    }
+    assert_eq!(seen.get("k100 {}"), Some(&"warn"), "{seen:?}");
+    assert_eq!(seen.get("k110 {}"), Some(&"warn"), "{seen:?}");
+    assert_eq!(seen.get("k120 {}"), Some(&"shift"), "{seen:?}");
+}
