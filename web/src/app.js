@@ -598,7 +598,7 @@ const STYLE_PRESETS = [
   ["パーカー", "tee", { raglan: 1, hood: 1, kangaroo: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・前のポケット・ゆったり"],
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
-  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180 }, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
+  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180 }, "衿なし・前あき（ボタンは婦人 4 個・紳士 5 個）・見返し・長袖・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -1488,7 +1488,7 @@ function finishedSizes(id, geo, v) {
       const ds = by("DressBackSkirt");
       // 後ろヨーク・ペプラムはパーツごとの後ろ中心（左端）の高さを足す（後ろのタックで左端はパーツごとに違う）
       const sy = by("ShirtYoke"), pb = by("PeplumBack"), cb = (p) => vchord(p, xmin(p) + 0.3);
-      row("着丈", vchord(bb, tee ? (xmin(bb) + xmax(bb)) / 2 : xmin(bb) + 0.3) + (sy ? cb(sy) : 0) + (pb ? cb(pb) : 0) + (ds ? cb(ds) : 0), null, sy ? "後ろ中心（ヨークを含む）" : pb ? "後ろ中心（ペプラムを含む）" : "後ろ中心");
+      row("着丈", vchord(bb, tee ? (xmin(bb) + xmax(bb)) / 2 : xmin(bb) + (id === "jacket" && (v.back_vent || 0) > 0 ? 40.3 : 0.3)) + (sy ? cb(sy) : 0) + (pb ? cb(pb) : 0) + (ds ? cb(ds) : 0), null, sy ? "後ろ中心（ヨークを含む）" : pb ? "後ろ中心（ペプラムを含む）" : "後ろ中心");
     }
     const df = by("DressFrontSkirt"), db = by("DressBackSkirt");
     if (df && db) row("裾回り", mult(df) * hem0(df) + mult(db) * hem0(db), null, "スカートの裾線の長さ");
@@ -2385,6 +2385,8 @@ function sewSteps(parts, garment, vals) {
   const has = (n) => parts.some((p) => p.name === n), pre = (n) => parts.some((p) => p.name.startsWith(n));
   const longFacing = () => has("FrontFacingLong") || has("FrontFacingRight");
   const any = (f) => parts.some(f), on = (k) => (vals[k] || 0) >= 0.5, v = (k) => vals[k] || 0;
+  // ジャケットの前の合わせ（仮の決め J-23）: 型紙は同じで、ボタンホールを作る側だけ号の表（婦人・紳士）で変わる
+  const jacketLap = garment === "jacket" ? (sizeRow(garment) || {}).table : undefined;
   const st = [];
   const fuseHem = any((p) => (p.labels || []).some((l) => /^FUSE HEM /.test(l.en || "")));
   // 後ろのベンツ（J-16〜J-19）
@@ -2539,7 +2541,7 @@ function sewSteps(parts, garment, vals) {
     if (plk) {
       st.push("左前（型紙の向きのまま裁った方）は、前立て線の内側の細い破線で前端を裁ち落としてある。表前立てを芯を貼ってから中表に左前の前端へ縫い、折り山で折り返して内側をくるみ、両端にステッチをかける。");
       st.push("表前立てにボタンホール（縦、印の位置）を作り、右前（見返しのある方）のボタン付けの印にボタンを付ける。");
-    } else if (longFacing()) st.push("前あきにボタンホールを作り、ボタンを付ける。");
+    } else if (longFacing()) st.push("前あきにボタンホールを作り、ボタンを付ける。" + (garment === "jacket" ? jacketLap === "m" ? "紳士の合わせ（着る人の左が上）: ボタンホールは着る人の左の前身頃に、ボタンは右の前身頃に付ける（左右の前身頃は同じ形）。" : jacketLap === "w" ? "婦人の合わせ（着る人の右が上）: ボタンホールは着る人の右の前身頃に、ボタンは左の前身頃に付ける（左右の前身頃は同じ形）。" : "" : ""));
     else if (on("back_opening")) st.push("後ろ中心をあき止まりから下を縫う。あきは見返しのある所は見返しと一緒に、その下は縫い代を折ってステッチで始末し、衿ぐりの上にループとボタンを付ける。");
     else if (garment !== "dress") st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
   }
