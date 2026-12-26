@@ -1045,14 +1045,27 @@ const FUSE_ALL_TAG: &str = "FUSE ALL";
 const FUSE_HEM_TAG: &str = "FUSE HEM ";
 /// 裾・袖口の芯が折り山を越える幅（mm、仮の決め J-14）
 const JACKET_FUSE_OVER: f64 = 10.0;
+/// ベンツの芯の印（仮の決め J-19）: 裁ち線の左下の角から、幅・高さ（mm）の四角の中に貼る。
+/// 幅は持ち出し + 縫い代 + 後ろ中心の折り山を越える 1 cm、高さはベンツ止まりの 1 cm 上まで
+const FUSE_VENT_TAG: &str = "FUSE VENT ";
 
 /// ジャケットの接着芯の印（仮の決め J-14）を、名前のラベルの 30 mm 下に足す。
 /// - 前身頃: 全体に貼る（裾の折り代も入る）
 /// - 後ろ身頃・袖: 裾（袖口）の折り代 + 1 cm の帯。折り代が 2 cm より短い（ウエスト丈・カフスつきなど）ときは貼らない
-fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64) {
+/// - ベンツ（`vent` は長さ、0 でなし。J-19）: 後ろ身頃の持ち出しに、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで
+fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64) {
     for p in pieces.iter_mut() {
         let Some(l0) = p.labels.first().cloned() else {
             continue;
+        };
+        let tag = |dy: f64, en: String, ja: String| Label {
+            at: Pt {
+                x: l0.at.x.clone(),
+                y: Expr::mm(l0.at.y.value - dy),
+            },
+            text_en: en,
+            text_ja: ja,
+            height: 5.0,
         };
         let low = |role: Role| {
             p.paths
@@ -1073,18 +1086,100 @@ fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64) {
                     format!("芯: {what}の端から {:.1} cm", h / 10.0),
                 )
             }
+            "BackBodice" if vent != 0.0 => (String::new(), String::new()),
             _ => continue,
         };
-        p.labels.push(Label {
-            at: Pt {
-                x: l0.at.x.clone(),
-                y: Expr::mm(l0.at.y.value - 30.0),
-            },
-            text_en: en,
-            text_ja: ja,
-            height: 5.0,
-        });
+        let mut dy = 30.0;
+        if !en.is_empty() {
+            p.labels.push(tag(dy, en, ja));
+            dy += 12.0;
+        }
+        if p.name == "BackBodice" && vent != 0.0 && hem.is_finite() {
+            let (w, h) = (
+                VENT_EXT + seam + JACKET_FUSE_OVER,
+                hem + vent + JACKET_FUSE_OVER,
+            );
+            p.labels.push(tag(
+                dy,
+                format!("{FUSE_VENT_TAG}{w:.0} {h:.0} MM"),
+                "芯: ベンツの持ち出し".to_string(),
+            ));
+        }
     }
+}
+
+/// ベンツの芯の印があれば、裁ち線の左下の角からの幅と高さ（mm）。
+fn fuse_vent_size<'a>(mut labels_en: impl Iterator<Item = &'a str>) -> Option<(f64, f64)> {
+    labels_en.find_map(|t| {
+        let mut it = t
+            .strip_prefix(FUSE_VENT_TAG)?
+            .strip_suffix(" MM")?
+            .split(' ');
+        let w: f64 = it.next()?.parse().ok()?;
+        let h: f64 = it.next()?.parse().ok()?;
+        (it.next().is_none() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
+            .then_some((w, h))
+    })
+}
+
+/// 閉じた輪郭から、右上の四半分（x > `xl` かつ y > `yb`）を除いた部分（L 字の芯の形）。
+/// 四半分へ出る辺と戻る辺が別の境界（縦と横）なら、角 (xl, yb) を足す。
+fn clip_out_quadrant(poly: &[P], xl: f64, yb: f64) -> Vec<P> {
+    let gone = |q: P| q.0 > xl + 1e-9 && q.1 > yb + 1e-9;
+    // 残る点 a から除く点 b への辺が境界を越える点と、越えた境界（true = 縦の x = xl）
+    let cross = |a: P, b: P| -> (P, bool) {
+        let tx = if b.0 > a.0 {
+            ((xl - a.0) / (b.0 - a.0)).max(0.0)
+        } else {
+            0.0
+        };
+        let ty = if b.1 > a.1 {
+            ((yb - a.1) / (b.1 - a.1)).max(0.0)
+        } else {
+            0.0
+        };
+        // 四半分に入るのは両方の境界を越えたとき（遅い方）
+        if tx >= ty {
+            ((xl, a.1 + tx * (b.1 - a.1)), true)
+        } else {
+            ((a.0 + ty * (b.0 - a.0), yb), false)
+        }
+    };
+    let mut out = Vec::new();
+    let mut left_by: Option<bool> = None;
+    // 最初の点が四半分の中のとき: 先に戻る辺が来るので、最後に出る辺と合わせて角を足す
+    let mut first_back: Option<bool> = None;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        match (gone(a), gone(b)) {
+            (false, false) => out.push(a),
+            (false, true) => {
+                out.push(a);
+                let (q, vertical) = cross(a, b);
+                out.push(q);
+                left_by = Some(vertical);
+            }
+            (true, false) => {
+                let (q, vertical) = cross(b, a);
+                if left_by.is_some_and(|v| v != vertical) {
+                    out.push((xl, yb));
+                }
+                if left_by.is_none() {
+                    first_back = Some(vertical);
+                }
+                out.push(q);
+                left_by = None;
+            }
+            (true, true) => {}
+        }
+    }
+    if let (Some(v), Some(w)) = (left_by, first_back)
+        && v != w
+    {
+        out.push((xl, yb));
+    }
+    out.dedup_by(|p, q| (p.0 - q.0).hypot(p.1 - q.1) < 1e-9);
+    out
 }
 
 /// 裾（袖口）の帯に芯を貼る印があれば、その高さ（裁ち端から、mm）。
@@ -1357,11 +1452,20 @@ fn jacket_linings(
 
     // ---- 後ろ
     let (bs, hs) = (st(back), st(bfac));
-    if bs.len() < 6 || hs.len() < 4 || hs[3].len() < 2 || bs[0].len() != 2 || bs[4].len() < 2 {
+    // 後ろ中心は縦の 2 点か、ベンツつきの 5 点（裾 → 持ち出しの下 → 持ち出しの上 → ベンツ止まり → 衿ぐり）
+    if bs.len() < 6
+        || hs.len() < 4
+        || hs[3].len() < 2
+        || !matches!(bs[0].len(), 2 | 5)
+        || bs[4].len() < 2
+    {
         return Err(bad());
     }
     let cbx = bs[0][0].0;
-    if (bs[0][1].0 - cbx).abs() > 1e-6 {
+    let vent = (bs[0].len() == 5).then(|| (bs[0][2], bs[0][3]));
+    if (bs[0][bs[0].len() - 1].0 - cbx).abs() > 1e-6
+        || vent.is_some_and(|(_, stop)| (stop.0 - cbx).abs() > 1e-6)
+    {
         return Err(fail(
             "lining",
             "後ろ中心が縦の直線ではないので、裏地を作れません（後ろ中心の点の編集を取り消してください）",
@@ -1382,9 +1486,16 @@ fn jacket_linings(
     let mut hem = vec![side_end];
     let n5 = bs[5].len();
     hem.extend(bs[5][1..n5 - 1].iter().map(|q| up(q, seam)));
-    hem.push((px, hem_cb));
+    // ベンツ（J-18）: 左右同じ形で裁つ。後ろ中心の線は、ベンツ止まりの高さまできせ、そこから持ち出しの端へ下りる
+    // （持ち出しの側 = 右後ろの形）。見返しの側（左後ろ）は、折り返した持ち出しの端に合う線（点線）で切り落とす
+    let hx = vent.map_or(px, |(out, _)| out.0);
+    hem.push((hx, hem_cb));
+    let cb_line = match vent {
+        Some((out, stop)) => vec![(out.0, hem_cb), out, (px, stop.1), (px, top.1), top],
+        None => vec![(px, hem_cb), (px, top.1), top],
+    };
     let mut paths = outline(&[
-        (false, vec![(px, hem_cb), (px, top.1), top]),
+        (false, cb_line),
         (true, inner),
         (false, vec![s1, sp]),
         (true, arm),
@@ -1410,15 +1521,19 @@ fn jacket_linings(
     if side.len() >= 3 {
         paths.push(notch(side[1], (side[1].0 - 5.0, side[1].1)));
     }
+    if let Some((out, stop)) = vent {
+        let fx = 2.0 * cbx - out.0;
+        paths.push(poly(Role::Dart, &[(px, stop.1), (fx, out.1), (fx, hem_cb)]));
+    }
+    let back_ja = if vent.is_some() {
+        "後ろ身頃 裏地（後ろ中心にきせ 1 cm・ダーツはタック・左は点線が縫い線）"
+    } else {
+        "後ろ身頃 裏地（後ろ中心にきせ 1 cm・ダーツはタック）"
+    };
     let back_l = Piece {
         name: "BackBodice".into(),
         paths,
-        labels: label(
-            back,
-            0.0,
-            "BACK LINING",
-            "後ろ身頃 裏地（後ろ中心にきせ 1 cm・ダーツはタック）",
-        ),
+        labels: label(back, 0.0, "BACK LINING", back_ja),
         outside: (back.outside.0, back.outside.1),
     };
 
@@ -2679,6 +2794,8 @@ const JACKET_DEFAULTS: [(&str, f64); 11] = [
     ("cap_ease", 25.0),
     ("sleeve_hem_allowance", 40.0),
 ];
+/// ベンツ止まりからウエストまでに残す長さ（mm、仮の決め J-16）
+const JACKET_VENT_WAIST: f64 = 20.0;
 /// ジャケットのボタンの間隔の目安（mm、仮の決め J-03）。シャツ・ブラウスは 12 cm
 const JACKET_BUTTON_GAP: f64 = 150.0;
 
@@ -2835,6 +2952,22 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
             fields_json(
                 &[("lining", 0.0, "裏地を付ける（身頃と袖。見返しはそのまま）")],
                 "facing",
+            ),
+        );
+        // 後ろのベンツ（J-16）は裾の折り代の欄のすぐ下に
+        let at = f
+            .iter()
+            .position(|x| x["name"] == "top_hem")
+            .map_or(f.len(), |i| i + 1);
+        f.splice(
+            at..at,
+            fields_json(
+                &[(
+                    "back_vent",
+                    0.0,
+                    "後ろのベンツの長さ（後ろ中心の裾から、0 でなし）",
+                )],
+                "length",
             ),
         );
         // 肩パッドの厚さ（J-13）はダーツなしの欄のすぐ下に
@@ -4919,8 +5052,44 @@ fn draft(v: &Value) -> Res {
                 }
             }
             // ジャケットの接着芯（J-14）: 前身頃は全体、後ろ身頃の裾と袖口は折り代 + 1 cm の帯
+            // ジャケットの後ろのベンツ（J-16・J-17）: 後ろ中心の裾から決まった長さに持ち出しを付ける
+            let mut vent = 0.0;
             if id == "jacket" {
-                jacket_fuse_tags(&mut pieces, seam);
+                read_into(values, [("back_vent", &mut vent)]);
+            }
+            if vent != 0.0 {
+                let back = pieces
+                    .iter_mut()
+                    .find(|p| p.name == "BackBodice")
+                    .ok_or_else(|| fail("back_vent", "後ろ身頃がありません"))?;
+                // 後ろ中心の裾の高さ（ウエストが 0）。ベンツ止まりはウエストの 2 cm 下まで
+                let hem_y = back
+                    .paths
+                    .iter()
+                    .find(|q| q.role == Role::Stitch)
+                    .and_then(|q| geom::control_points(q).first().map(|c| c.1))
+                    .ok_or_else(|| fail("back_vent", "後ろ中心の線が見つかりません"))?;
+                let max = -hem_y - JACKET_VENT_WAIST;
+                if max < VENT_MIN {
+                    return Err(fail(
+                        "back_vent",
+                        "丈が短いのでベンツを作れません（0 にするか、ウエストから下の丈を長くしてください）",
+                    ));
+                }
+                if !vent.is_finite() || !(VENT_MIN..=max).contains(&vent) {
+                    return Err(fail(
+                        "back_vent",
+                        format!(
+                            "ベンツの長さは 0（なし）か {:.0}〜{:.1} cm（ウエストの 2 cm 下まで）にしてください",
+                            VENT_MIN / 10.0,
+                            max / 10.0
+                        ),
+                    ));
+                }
+                back_vent(back, vent)?;
+            }
+            if id == "jacket" {
+                jacket_fuse_tags(&mut pieces, seam, vent);
             }
             // ジャケットの裏地（J-07〜）: 見返しを作ったあとで、すべてのパーツの下に置く
             if id == "jacket" {
@@ -5784,7 +5953,9 @@ use pattern_core::sleeve::{
     CUFF_RANGE, CUFF_TUCKS, MIN_UNDERARM, cuff_piece, cuff_sleeve_slit, flare_sleeve,
     placket_pieces, sleeve_sizes,
 };
-use pattern_core::slit::{SLIT_EXT, SLIT_MIN, back_slit, shift_x, zip_stop};
+use pattern_core::slit::{
+    SLIT_EXT, SLIT_MIN, VENT_EXT, VENT_MIN, back_slit, back_vent, shift_x, zip_stop,
+};
 use pattern_core::tee::{TeeMeasurements, tee_pieces, warnings_tee};
 use pattern_core::tuck::{TUCK_RANGE, front_tuck};
 use pattern_core::yoke::{YOKE_MIN, split_yoke};
@@ -5897,7 +6068,7 @@ fn fusible_of<'a>(name: &str, labels_en: impl Iterator<Item = &'a str>) -> Optio
     }
     if labels
         .iter()
-        .any(|t| *t == FUSE_ALL_TAG || t.starts_with(FUSE_HEM_TAG))
+        .any(|t| *t == FUSE_ALL_TAG || t.starts_with(FUSE_HEM_TAG) || t.starts_with(FUSE_VENT_TAG))
     {
         return Some(marker::cut_counts(name));
     }
@@ -6280,8 +6451,19 @@ fn marker_op(v: &Value) -> Res {
             _ => p.cut.clone(),
         };
         // 裾（袖口）だけに貼る芯（J-14）: 裁ち線の下から印の高さまでの帯を並べる
-        let outline = match fuse_hem_height(p.labels.iter().map(|l| l.1.as_str())) {
-            Some(h) if fusible => {
+        // ベンツの芯（J-19）があれば、帯と持ち出しの四角を合わせた L 字
+        let hem_h = fuse_hem_height(p.labels.iter().map(|l| l.1.as_str()));
+        let vent_wh = fuse_vent_size(p.labels.iter().map(|l| l.1.as_str()));
+        let outline = match (hem_h, vent_wh) {
+            (h, Some((vw, vh))) if fusible => {
+                let lo = outline.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
+                let left = outline.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
+                let h = h.unwrap_or(0.0);
+                let shape =
+                    clip_out_quadrant(&clip_below(&outline, lo + vh.max(h)), left + vw, lo + h);
+                if shape.len() >= 3 { shape } else { outline }
+            }
+            (Some(h), None) if fusible => {
                 let lo = outline.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
                 let strip = clip_below(&outline, lo + h);
                 if strip.len() >= 3 { strip } else { outline }

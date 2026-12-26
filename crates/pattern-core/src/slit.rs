@@ -68,6 +68,48 @@ pub fn back_slit(piece: &mut Piece, length: f64) -> Result<(), (String, String)>
     Ok(())
 }
 
+/// ジャケットの後ろのベンツ（仮の決め J-16・J-17）の持ち出しの幅と、長さの下限（mm）。
+pub const VENT_EXT: f64 = 40.0;
+pub const VENT_MIN: f64 = 100.0;
+
+/// ジャケットの後ろ中心のベンツ: 後ろ身頃の後ろ中心（出来上がり線・縫い代の元線とも 1 本目で、裾 → 衿ぐりの縦の 2 点）に、
+/// 裾から `length` の高さまで外（−x 側）へ VENT_EXT の持ち出しを付ける（上は 45° で後ろ中心へ戻る）。
+/// 左右同じ形で 2 枚裁ち、片方は後ろ中心で折って見返しに、もう片方は伸ばしたまま持ち出しにする。
+/// ベンツ止まりの合印（内側 5 mm）と、後ろ中心の折り山の線を最後に足す。
+pub fn back_vent(piece: &mut Piece, length: f64) -> Result<(), (String, String)> {
+    let bad = || {
+        (
+            "back_vent".to_string(),
+            "後ろ中心が縦の直線ではないので、ベンツを作れません（後ろ中心の点の編集を取り消してください）"
+                .to_string(),
+        )
+    };
+    let first = |piece: &Piece, role: Role| piece.paths.iter().position(|p| p.role == role);
+    let i = first(piece, Role::Stitch).ok_or_else(bad)?;
+    let v = geom::control_points(&piece.paths[i]);
+    if v.len() != 2 || (v[0].0 - v[1].0).abs() > 1e-6 || v[0].1 >= v[1].1 {
+        return Err(bad());
+    }
+    let (hem, top) = (v[0], v[1]);
+    let x = hem.0;
+    let l = hem.1 + length;
+    let e = VENT_EXT;
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let i = first(piece, role).ok_or_else(bad)?;
+        let v = geom::control_points(&piece.paths[i]);
+        if v.len() != 2 || (v[0].0 - x).abs() > 1e-6 || (v[1].0 - x).abs() > 1e-6 {
+            return Err(bad());
+        }
+        let h = v[0].1;
+        piece.paths[i] = poly(role, &[(x, h), (x - e, h), (x - e, l - e), (x, l), top]);
+    }
+    piece
+        .paths
+        .push(poly(Role::Notch, &[(x + 0.1, l), (x + 5.1, l)]));
+    piece.paths.push(poly(Role::Dart, &[(x, l), hem]));
+    Ok(())
+}
+
 /// 後ろ中心の線上、高さ `y`（上端から 10 mm 以内なら 10 mm 下げる）にあき止まりの合印（内側 5 mm）。
 pub fn zip_stop(piece: &mut Piece, y: f64) {
     if let Some((top, _)) = center(piece) {

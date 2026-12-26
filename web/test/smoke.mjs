@@ -992,6 +992,27 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(Math.abs((await top()) - y0) < 1e-9, "肩パッドを 0 に戻すと元の肩先");
 }
 {
+  // ジャケットの後ろのベンツ（J-16〜J-19）: 後ろ身頃に持ち出し 4 cm、メモに手順、裏地に左後ろの点線、芯の用尺、0 で元に戻る
+  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+  const backOf = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces.find((q) => q.name === "BackBodice")));
+  const cb = () => p.evaluate(() => __cad.state.draft.pieces.find((q) => q.name === "BackBodice").paths.find((q) => q.role === "Stitch").pts);
+  const b0 = await backOf(), c0 = await cb();
+  check(c0.length === 2 && !(await p.evaluate(() => __cad.specHtml())).includes("ベンツ止まり"), "ジャケットのベンツは既定でなし");
+  await p.fill("#f-back_vent", "18"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(500);
+  const c1 = await cb(), memo = await p.evaluate(() => __cad.specHtml());
+  check(c1.length === 5 && Math.abs(c1[1][0] - (c0[0][0] - 40)) < 1e-6 && Math.abs(c1[3][1] - (c0[0][1] + 180)) < 1e-6 && (await p.textContent("#perr")).trim() === "" && memo.includes("ベンツ止まりの合印（裾から 18 cm）") && memo.includes("ベンツの持ち出しにも") && !/NaN|undefined/.test(memo), "ジャケットのベンツ 18 cm（持ち出し 4 cm・メモ）", JSON.stringify(c1));
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => { const l = __cad.state.geo.parts.find((q) => q.name === "BackJacketLining"); return !!l && l.darts.length === 1; }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("ベンツの裏地"), "ベンツの裏地（左後ろの点線）");
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
+  check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && m.fusible.placed.length === 10 && !!m.lining && !m.lining.error; }), "ベンツつきの用尺（表地・裏地・芯）");
+  await showPat(); await p.fill("#f-back_vent", "30"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(400);
+  check(/ベンツの長さは/.test(await p.textContent("#perr")), "長すぎるベンツは止める", (await p.textContent("#perr")).slice(0, 80));
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await p.fill("#f-back_vent", "0"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(400);
+  check((await backOf()) === b0 && (await p.textContent("#perr")).trim() === "", "ベンツを 0 に戻すと元の後ろ身頃");
+}
+{
   await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
   await p.check("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts, l = ps.find((q) => q.name === "FrontBodiceLining"); return !!l && l.handles.length === 0 && !ps.some((q) => q.name.includes("Facing")); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を中表"), "身頃の裏地");
