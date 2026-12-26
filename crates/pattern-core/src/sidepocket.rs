@@ -155,8 +155,16 @@ pub fn side_pocket(front: &mut Piece, k: f64, mouth_cap: f64) -> Result<(Piece, 
         }
         (None, None) => (f64::INFINITY, 0.0),
     };
-    let w2 = ww2.min(leg - 10.0);
-    let w3 = if ww3 > leg - 10.0 { ww3 + dw } else { ww3 };
+    // 細いウエスト（婦人 5 号など、B-33）: 向こう布の端 w2 はダーツ・タックの脚の 5 mm 手前まで寄せて
+    // 口 + 1.5 cm を残し、袋布の端 w3 は前中心から 1.5 cm まで縮める（ダーツ・タックをまたぐときは脚 + 1 cm より内側に）
+    let w2 = ww2.min(leg - 10.0).max((mw + 15.0).min(leg - 5.0));
+    let cross = ww3 > leg - 10.0;
+    let w3_full = if cross { ww3 + dw } else { ww3 };
+    let w3 = w3_full.min(wlen - 15.0);
+    let w3_min = if cross { leg + dw + 10.0 } else { w2 + 20.0 };
+    if w3 < w3_full && w3 < w3_min {
+        return Err(bad("ウエストが狭くて脇ポケットを付けられません"));
+    }
     if w2 < mw + 15.0 || w3 > wlen - 15.0 {
         return Err(bad("ウエストが狭くて脇ポケットを付けられません"));
     }
