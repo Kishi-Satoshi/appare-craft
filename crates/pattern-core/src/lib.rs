@@ -31,6 +31,7 @@ pub mod sleeve;
 pub mod slit;
 pub mod tee;
 pub mod tuck;
+pub mod twopiece;
 pub mod yoke;
 
 pub use aline::{ALineOptions, a_line_params, a_line_skirt, max_flare, validate_a_line};

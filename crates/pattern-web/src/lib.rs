@@ -1603,6 +1603,42 @@ fn jacket_linings(
     Ok(lin)
 }
 
+/// ジャケットの 2 枚袖（仮の決め J-24〜J-27）: 袖（`Sleeve`）と袖の裏地（`SleeveLining`、あれば）を、
+/// 同じ高さのひじで外袖と内袖に分けて入れ替える。裏地の袖口の出来上がり線は表より縫い代の分だけ上にある。
+fn split_jacket_sleeves(pieces: &mut Vec<Piece>, seam: f64) -> Result<(), (String, String)> {
+    let i = pieces
+        .iter()
+        .position(|p| p.name == "Sleeve")
+        .ok_or_else(|| fail("two_piece_sleeve", "袖がありません"))?;
+    let elbow = pattern_core::twopiece::elbow_height(&pieces[i]).ok_or_else(|| {
+        fail(
+            "two_piece_sleeve",
+            "2 枚袖はふつうの袖のときだけ作れます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）",
+        )
+    })?;
+    let (up, un) = two_piece_sleeve(
+        &pieces[i],
+        elbow,
+        &TwoPieceNames {
+            upper: ("UpperSleeve", "UPPER SLEEVE", "外袖"),
+            under: ("UnderSleeve", "UNDER SLEEVE", "内袖"),
+        },
+    )?;
+    pieces.splice(i..=i, [up, un]);
+    if let Some(i) = pieces.iter().position(|p| p.name == "SleeveLining") {
+        let (up, un) = two_piece_sleeve(
+            &pieces[i],
+            elbow - seam,
+            &TwoPieceNames {
+                upper: ("UpperSleeveLining", "UPPER SLEEVE LINING", "外袖 裏地"),
+                under: ("UnderSleeveLining", "UNDER SLEEVE LINING", "内袖 裏地"),
+            },
+        )?;
+        pieces.splice(i..=i, [up, un]);
+    }
+    Ok(())
+}
+
 /// 巻きスカートの前（表・裏地）: 前中心の線を重なり `ov` の分だけ外へ出し、前中心のウエストと裾に合印を付ける。
 fn wrap_front(front: &mut Piece, ov: f64) {
     let pt = |x: f64, y: f64| Pt {
@@ -2771,7 +2807,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
-                | "kangaroo" => "flag",
+                | "kangaroo" | "two_piece_sleeve" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -2957,6 +2993,22 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
             fields_json(
                 &[("lining", 0.0, "裏地を付ける（身頃と袖。見返しはそのまま）")],
                 "facing",
+            ),
+        );
+        // 2 枚袖（J-24）は袖口の折り代の欄のすぐ下に
+        let at = f
+            .iter()
+            .position(|x| x["name"] == "sleeve_hem_allowance")
+            .map_or(f.len(), |i| i + 1);
+        f.splice(
+            at..at,
+            fields_json(
+                &[(
+                    "two_piece_sleeve",
+                    0.0,
+                    "2 枚袖（外袖と内袖に分け、ひじで前へ曲げる）",
+                )],
+                "sleeve",
             ),
         );
         // 後ろのベンツ（J-16）は裾の折り代の欄のすぐ下に
@@ -5157,6 +5209,36 @@ fn draft(v: &Value) -> Res {
                     pieces.extend(lin);
                 }
             }
+            // ジャケットの 2 枚袖（J-24〜）: 芯の印・裏地・合印まで作った 1 枚袖（と袖の裏地）を、最後に外袖と内袖に分ける
+            if id == "jacket" {
+                let mut two = 0.0;
+                read_into(values, [("two_piece_sleeve", &mut two)]);
+                if two >= 0.5 {
+                    // ふつうの袖だけ（袖口の形が変わる作りとは一緒に使えない）
+                    let mut sv = [0.0; 4];
+                    let [a, b, c, d] = &mut sv;
+                    read_into(
+                        values,
+                        [
+                            ("sleeve_flare", a),
+                            ("cuff_height", b),
+                            ("puff_sleeve", c),
+                            ("sleeve_elastic", d),
+                        ],
+                    );
+                    if sv.iter().any(|&x| x != 0.0) {
+                        return Err(fail(
+                            "two_piece_sleeve",
+                            "2 枚袖はふつうの袖のときだけ作れます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）",
+                        ));
+                    }
+                    // 柄合わせの基準点は 1 枚袖で求めて外袖に付ける（外袖は 1 枚袖と同じ位置に残る）
+                    if let Some(m) = sleeve_match(&pieces) {
+                        fitv["match"] = json!({"UpperSleeve": [m.0, m.1]});
+                    }
+                    split_jacket_sleeves(&mut pieces, seam)?;
+                }
+            }
             (pieces, w)
         }
         "tee" => {
@@ -5675,7 +5757,7 @@ fn draft(v: &Value) -> Res {
         (pieces, warns)
     };
     // 柄合わせの袖の基準点（袖下を身頃の脇の上と同じ横の柄に、袖山の頂点を縦の柄に）
-    let mut matches = serde_json::Map::new();
+    let mut matches = fitv["match"].as_object().cloned().unwrap_or_default();
     if let Some(m) = sleeve_match(&pieces) {
         matches.insert("Sleeve".into(), json!([m.0, m.1]));
     }
@@ -5992,6 +6074,7 @@ use pattern_core::slit::{
 };
 use pattern_core::tee::{TeeMeasurements, tee_pieces, warnings_tee};
 use pattern_core::tuck::{TUCK_RANGE, front_tuck};
+use pattern_core::twopiece::{Names as TwoPieceNames, two_piece_sleeve};
 use pattern_core::yoke::{YOKE_MIN, split_yoke};
 
 fn sample_op(v: &Value) -> Res {
