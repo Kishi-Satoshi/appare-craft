@@ -3481,6 +3481,114 @@ fn spread_for_flare(pieces: &mut [Piece], flare: f64) {
     }
 }
 
+/// 製図の並びで、裁ち線どうしの間に空ける幅（mm、仮の決め J-66）。
+const COLUMN_CLEAR: f64 = 20.0;
+
+/// 右の列（`spread_for_flare` と同じ分け方）のパーツか。
+fn in_right_column(p: &Piece, left: f64, under: f64) -> bool {
+    p.name.contains("Sleeve") || p.name.contains("Collar") || left >= under - 1.0
+}
+
+/// 多角形 `c` の、高さ `y0`〜`y1` の帯にかかる部分の x の範囲。
+fn band_x(c: &[P], y0: f64, y1: f64) -> Option<(f64, f64)> {
+    let mut r: Option<(f64, f64)> = None;
+    let mut put = |x: f64| r = Some(r.map_or((x, x), |(a, b): (f64, f64)| (a.min(x), b.max(x))));
+    for i in 0..c.len() {
+        let (a, b) = (c[i], c[(i + 1) % c.len()]);
+        let (lo, hi) = (a.1.min(b.1), a.1.max(b.1));
+        if hi < y0 || lo > y1 {
+            continue;
+        }
+        // 辺を帯で切った両端
+        for y in [y0.max(lo), y1.min(hi)] {
+            let t = if hi - lo < 1e-9 {
+                0.0
+            } else {
+                (y - a.1) / (b.1 - a.1)
+            };
+            put(a.0 + (b.0 - a.0) * t);
+        }
+        if hi - lo < 1e-9 {
+            put(b.0);
+        }
+    }
+    r
+}
+
+/// ジャケット・コートの製図の並び（仮の決め J-66）: 右の列（袖・衿と、その下の裏地など）の裁ち線が、
+/// 左の列（後ろ身頃とその下）の裁ち線に重なる・触れる（間が 1 mm 未満）ときだけ、間が `COLUMN_CLEAR` になるまで
+/// 右の列を右へずらす。
+/// 形は変えない。完成形・既定の値では離れているので何もしない。
+fn clear_right_column(pieces: &mut [Piece], seam: f64) {
+    let Some(back) = pieces.iter().find(|p| p.name == "BackBodice") else {
+        return;
+    };
+    let Some(under) = outline::body_outline(back, Role::Stitch)
+        .and_then(|o| geom::control_points(o.side).first().map(|q| q.0))
+    else {
+        return;
+    };
+    // (x0, y0, x1, y1)
+    let bbox = |c: &[P]| {
+        c.iter()
+            .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, q| {
+                (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1))
+            })
+    };
+    let shapes: Vec<(bool, Vec<P>)> = pieces
+        .iter()
+        .map(|p| {
+            let c = geom::contour(p, Role::AllowanceBase, geom::PER);
+            (in_right_column(p, bbox(&c).0, under), c)
+        })
+        .collect();
+    // 裁ち線（辺ごとの縫い代の指定は見ない。`render` の指定なしと同じ）は、近い組のパーツだけ作る
+    let mut cuts: Vec<Option<Vec<P>>> = vec![None; shapes.len()];
+    // 裁ち線どうしの横の間のいちばん狭い所（高さ 2 mm の帯ごとに測る）
+    let mut gap = f64::MAX;
+    for (i, (_, l)) in shapes.iter().enumerate() {
+        for (j, (_, r)) in shapes.iter().enumerate() {
+            if shapes[i].0 || !shapes[j].0 || l.len() < 3 || r.len() < 3 {
+                continue;
+            }
+            // 左のパーツが右のパーツより左にあり、元線の外枠が縫い代の角の長さ（4 倍まで）より近い組だけ
+            let (lb, rb, far) = (bbox(l), bbox(r), 8.0 * seam + 1.0);
+            if lb.0 >= rb.0 || rb.0 - lb.2 > far || rb.1 - lb.3 > far || lb.1 - rb.3 > far {
+                continue;
+            }
+            for k in [i, j] {
+                if cuts[k].is_none() {
+                    cuts[k] = Some(geom::offset(&shapes[k].1, seam));
+                }
+            }
+            let (Some(lc), Some(rc)) = (&cuts[i], &cuts[j]) else {
+                continue;
+            };
+            let (lb, rb) = (bbox(lc), bbox(rc));
+            if rb.0 - lb.2 >= 1.0 {
+                continue;
+            }
+            let mut y = lb.1.max(rb.1) - 1.0;
+            while y <= lb.3.min(rb.3) + 1.0 {
+                if let (Some(a), Some(b)) =
+                    (band_x(lc, y - 1.0, y + 1.0), band_x(rc, y - 1.0, y + 1.0))
+                {
+                    gap = gap.min(b.0 - a.1);
+                }
+                y += 2.0;
+            }
+        }
+    }
+    if gap < 1.0 {
+        let dx = COLUMN_CLEAR - gap;
+        for (p, (right, _)) in pieces.iter_mut().zip(&shapes) {
+            if *right {
+                shift_x(p, dx);
+            }
+        }
+    }
+}
+
 /// コートの脇のスリット（仮の決め C-21）: 見返しの上の端（スリット止まりの `SIDE_SLIT_EXT` 上）から腰の高さまでに残す長さと、
 /// 腰のポケットの底までに残す長さ（mm）。
 const SIDE_SLIT_HIP: f64 = 50.0;
@@ -6302,6 +6410,11 @@ fn draft(v: &Value) -> Res {
             if slit != 0.0 {
                 spread_for_flare(&mut pieces, SIDE_SLIT_EXT + seam);
             }
+            // 袖の列が身頃の列に重なるときは右へずらす（J-66）。2 枚袖に分ける前の 1 枚袖で測るので、
+            // 2 枚袖にしてもほかのパーツの位置は 1 枚袖のときと同じ（分けたあとに重なる場合だけ、最後にもう一度ずらす）
+            if jacket_like(id) {
+                clear_right_column(&mut pieces, seam);
+            }
             // ジャケットの 2 枚袖（J-24〜）: 芯の印・裏地・合印まで作った 1 枚袖（と袖の裏地）を、最後に外袖と内袖に分ける
             if jacket_like(id) && two >= 0.5 {
                 // ふつうの袖だけ（袖口の形が変わる作りとは一緒に使えない）
@@ -6866,6 +6979,11 @@ fn draft(v: &Value) -> Res {
                 }
             }
         }
+        // ジャケット・コート（J-66）: 2 枚袖に分けたあとで袖の列が身頃の列に重なるときは、もう一度右へずらす
+        // （1 枚袖のときは、分ける前の所でずらしてある）
+        if jacket_like(id) && pieces.iter().any(|p| p.name == "UpperSleeve") {
+            clear_right_column(&mut pieces, seam);
+        }
         (pieces, warns)
     };
     // 柄合わせの袖の基準点（袖下を身頃の脇の上と同じ横の柄に、袖山の頂点を縦の柄に）
@@ -7107,7 +7225,50 @@ fn assign_edges(p: &Piece) -> (Elements, Vec<(usize, f64)>) {
             best.map_or((0, 0.0), |(_, d, j)| (j, if touches(j) { 0.0 } else { d }))
         })
         .collect();
+    let pick = keep_fold_backs(&segs, &base, pick);
     (segs, pick)
+}
+
+/// 縫い代の元線だけにある折り返し（コートの脇のスリットの見返し、仮の決め C-26）: 元線の折れ線が、まっすぐな
+/// 仕上がり線の辺に重なって進んだあと、その辺の直線を離れて同じ直線へ戻るまでの辺は、その仕上がり線の辺のもの
+/// （距離 0）として扱う。辺ごとの縫い代は、見返しの形を保ったまま、まわりの縫い代の幅だけを変える
+/// （そうしないと、脇の縫い代を変えたときに見返しが消える）。
+/// 離れている間の辺がどれも仕上がり線に重ならないときだけ（仕上がり線と同じ形の元線では何もしない）。
+fn keep_fold_backs(
+    segs: &Elements,
+    base: &Elements,
+    mut pick: Vec<(usize, f64)>,
+) -> Vec<(usize, f64)> {
+    const EPS: f64 = 1e-6;
+    let mut a = 0;
+    while a < base.len() {
+        let (path, _, pts) = &base[a];
+        let (j, e) = pick[a];
+        let line = &segs[j].2;
+        let straight = pts.len() == 2 && line.len() == 2 && e <= EPS;
+        let (p0, p1) = (line[0], line[line.len() - 1]);
+        let len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+        // 仕上がり線の辺 j の直線からの距離
+        let off = |q: P| ((p1.0 - p0.0) * (q.1 - p0.1) - (p1.1 - p0.1) * (q.0 - p0.0)).abs() / len;
+        if !straight || len < EPS || off(pts[0]) > EPS || off(pts[1]) > EPS {
+            a += 1;
+            continue;
+        }
+        // 同じ折れ線の中で、直線を離れてから戻る所
+        let run = |k: usize| base[k].0 == *path && base[k].2.len() == 2 && pick[k].1 > EPS;
+        let mut b = a + 1;
+        while b < base.len() && run(b) && off(base[b].2[1]) > EPS {
+            b += 1;
+        }
+        if b > a + 1 && b < base.len() && run(b) {
+            for p in &mut pick[a + 1..=b] {
+                *p = (j, 0.0);
+            }
+            a = b;
+        }
+        a += 1;
+    }
+    pick
 }
 
 /// 裁ち線と、仕上がり線の区間ごとの実際の縫い代（`allow[(ci, si)]`）。
