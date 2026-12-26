@@ -262,6 +262,47 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     return out;
   });
   check(bad.length === 0, "完成形のプリセットが全号数で警告なし", bad.join(" | "));
+  // 完成形「ダブルのジャケット」（J-62）: 婦人・紳士の全号で警告なし、ダブルの前合わせ・ピークドラペル・裏地・2 枚袖・腰のポケット
+  {
+    const r = await p.evaluate(() => {
+      const [, id, values] = __cad.STYLE_PRESETS.find((x) => x[0] === "ダブルのジャケット");
+      const g = __cad.state.meta.garments.find((x) => x.id === id), out = [];
+      for (const s of g.sizes) {
+        const d = __cad.call({ op: "draft", garment: id, values: { ...s.values, ...values } });
+        const ps = d.ok ? d.pieces.map((q) => q.name) : [];
+        if (!d.ok || d.warnings.length || !["TailoredCollar", "TailoredUnderCollar", "FrontFacingLong", "FrontJacketLining", "BackJacketLining", "UpperSleeve", "UnderSleeve", "Pocket"].every((n) => ps.includes(n))) out.push(`${s.name}: ${d.reason || d.warnings.map((w) => w.reason).join("/")} ${ps}`);
+      }
+      return { n: g.sizes.length, on: values.double_breasted === 1 && values.lapel_peaked === 1 && values.tailored_collar === 1, out };
+    });
+    check(r.n === 11 && r.on && r.out.length === 0, "完成形「ダブルのジャケット」は全号（婦人 6・紳士 5）で警告なし", r.out.join(" | "));
+  }
+  // 形が変わる欄の表（SHAPE_TOGGLES）: ジャケットの欄を入れ切りして、実際に形が変わるパーツ（線の点の数か、置き場所を除いた点の位置）が
+  // 表のパーツに入っている（入っていないと、形が変わったあとに前の点の編集が残る）
+  {
+    const r = await p.evaluate(() => {
+      const g = __cad.state.meta.garments.find((x) => x.id === "jacket"), out = [];
+      const ON = { below_waist: [150, 250], back_vent: [180], sleeve_vent: [90], sleeve_flare: [40], cuff_height: [50], puff_amount: [30], lapel_buttons: [1, 2, 3], front_extension: [20] };
+      const CTX = [{}, { tailored_collar: 1 }, { tailored_collar: 1, double_breasted: 1 },
+        { tailored_collar: 1, lapel_peaked: 1, lining: 1, two_piece_sleeve: 1, sleeve_vent: 90, pocket_width: 100, pocket_depth: 140, chest_pocket: 1, back_vent: 180, shoulder_pad: 10 },
+        { tailored_collar: 1, double_breasted: 1, lining: 1, two_piece_sleeve: 1, pocket_width: 100, pocket_depth: 140 }];
+      const shape = (q) => { const [ox, oy] = q.paths[0].pts[0]; return JSON.stringify(q.paths.map((t) => [t.role, t.kind, t.pts.map((c) => [Math.round((c[0] - ox) * 1e4), Math.round((c[1] - oy) * 1e4)])])); };
+      let seen = 0, pairs = 0;
+      for (const [f, pieces] of __cad.SHAPE_TOGGLES) {
+        const fl = g.fields.find((x) => x.name === f);
+        if (!fl) continue;
+        seen++;
+        for (const s of g.sizes.filter((x) => x.name === "9" || x.name === "L")) for (const c of CTX) for (const on of ON[f] || [1]) {
+          const a = __cad.call({ op: "draft", garment: "jacket", values: { ...s.values, ...c, [f]: 0 } });
+          const b = __cad.call({ op: "draft", garment: "jacket", values: { ...s.values, ...c, [f]: on } });
+          if (!a.ok || !b.ok) continue;
+          pairs++;
+          for (const q of a.pieces) { const t = b.pieces.find((x) => x.name === q.name); if (t && shape(q) !== shape(t) && !pieces.includes(q.name)) out.push(`${f}: ${q.name}`); }
+        }
+      }
+      return { seen, pairs, out: [...new Set(out)] };
+    });
+    check(r.seen >= 14 && r.pairs > 100 && r.out.length === 0, "形が変わる欄の表（ジャケット）に、入れ切りで形が変わるパーツが入っている", JSON.stringify(r));
+  }
   const before = await st(() => __cad.state.garment);
   const n = await p.evaluate(() => __cad.STYLE_PRESETS.length);
   let okAll = true, info = "";

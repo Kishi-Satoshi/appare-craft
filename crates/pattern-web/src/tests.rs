@@ -9712,21 +9712,25 @@ fn jacket_lapel_style_and_gorge_height() {
                         let mut most: f64 = 0.0;
                         for (i, q) in fe.iter().enumerate().take(n - 1).skip(2) {
                             let off = geom::nearest_on(&be[1..n - 1], *q).0;
-                            // ラペルの先はラペルの上の辺の向きに延ばす（外回りを返りの分だけ外へ出した線と、上の辺を延ばした線の角）。
-                            // 外回りの線からは返りの分のまま、点どうしで測ると少し長い（ピークドは角がとがるので 3.4 倍まで）
+                            // ラペルの先はラペルの上の辺の向きに延ばす。刻みつきは、外回りを返りの分だけ外へ出した線と上の辺を
+                            // 延ばした線の角（外回りの線からは返りの分のまま、点どうしで測ると少し長い。2 割まで）。
+                            // ピークド（J-61）は先がとがっているので手前で止める（外回りの線からは 0.3 mm 以上、返りの分まで）
                             if i == n - 2 {
                                 let line = cross(be[n - 3], be[n - 2], *q).abs()
                                     / dist(be[n - 3], be[n - 2]);
-                                assert!(
-                                    (line - lapel::TURN_LAPEL).abs() < 0.25,
-                                    "{tag}: ラペルの先の返りの分 {line}"
-                                );
+                                if peaked {
+                                    assert!(
+                                        (0.3..lapel::TURN_LAPEL).contains(&line),
+                                        "{tag}: ラペルの先の返りの分 {line}"
+                                    );
+                                } else {
+                                    assert!(
+                                        (line - lapel::TURN_LAPEL).abs() < 0.25,
+                                        "{tag}: ラペルの先の返りの分 {line}"
+                                    );
+                                }
                             }
-                            let k = match (i == n - 2, peaked) {
-                                (true, true) => 3.4,
-                                (true, false) => 1.2,
-                                _ => 1.01,
-                            };
+                            let k = if i == n - 2 { 1.2 } else { 1.01 };
                             assert!(off <= k * lapel::TURN_LAPEL, "{tag} {i}: {off}");
                             most = most.max(off);
                         }
@@ -9735,10 +9739,13 @@ fn jacket_lapel_style_and_gorge_height() {
                         let fpk = fe[n - 2];
                         assert!(
                             cross(be[n - 1], be[n - 2], fpk).abs() / dist(be[n - 1], be[n - 2])
-                                < 1e-6
-                                && dist(be[n - 1], fpk) > dist(be[n - 1], be[n - 2]),
+                                < 1e-6,
                             "{tag}"
                         );
+                        assert!(dist(be[n - 1], fpk) > dist(be[n - 1], be[n - 2]), "{tag}");
+                        // 前端の縫い目（外回り + 上の辺）: 見返しは身頃より返りの分 ± 1 mm 長い（J-40・J-61）
+                        let ease = geom::length(&fe) - geom::length(&be);
+                        assert!((ease - lapel::TURN_LAPEL).abs() < 1.0, "{tag}: 前端 {ease}");
                         for (a, b) in moved(&neck).iter().zip(geom::control_points(fo.neck)) {
                             assert!(dist(*a, b) < 1e-6, "{tag}");
                         }
@@ -10472,19 +10479,13 @@ fn jacket_double_breasted_every_size() {
                         }
                         let be: Vec<P> = edge.iter().map(|&q| moved(q)).collect();
                         for (i, q) in fe.iter().enumerate().take(n - 1).skip(2) {
-                            // ラペルの先はゴージ線（ピークドは上の辺）の向きに延ばすので、少し多い
-                            let lim = if i == n - 2 {
-                                lapel::TURN_LAPEL / 0.3
-                            } else {
-                                lapel::TURN_LAPEL
-                            };
+                            // ラペルの先は外回りの終わりより先へ出るので、点どうしで測ると少し多い（2 割まで）
+                            let lim = if i == n - 2 { 1.2 } else { 1.0 } * lapel::TURN_LAPEL;
                             assert!(geom::nearest_on(&be, *q).0 <= lim + 0.02, "{tag} {i}");
                         }
-                        // 前端の縫い目: 見返しは返りの分だけ長い（J-40。いせて縫う）。刻みつきは 3 mm まで、
-                        // ピークドはラペルの先を上の辺の向きに延ばす（J-47）ので長く、シングルのいちばん大きい値（約 10 mm）まで
+                        // 前端の縫い目: 見返しは返りの分だけ長い（J-40・J-61。いせて縫う）。刻みつきもピークドも 2 ± 1 mm
                         let ease = geom::length(&fe) - geom::length(&be);
-                        let lim = if peaked > 0.5 { 10.0 } else { 3.0 };
-                        assert!((0.0..lim).contains(&ease), "{tag}: 前端 {ease}");
+                        assert!((ease - lapel::TURN_LAPEL).abs() < 1.0, "{tag}: 前端 {ease}");
                         for (a, b) in geom::control_points(fo.neck).iter().zip(&neck) {
                             assert!(dist(*a, moved(*b)) < 1e-6, "{tag}");
                         }
@@ -10570,6 +10571,73 @@ fn jacket_double_breasted_every_size() {
             }
         }
     }
+}
+
+#[test]
+fn jacket_facing_front_edge_is_turn_of_cloth_longer() {
+    // 見返しの前端の縫い目（裾 → 折り返り止まり → ラペルの外回り → ラペルの先 → 衿の終わり）は、身頃より
+    // 返りの分（2 mm）± 1 mm だけ長い（J-40・J-61）。刻みつき・ピークド、シングル・ダブル、婦人・紳士の全号 ×
+    // ボタンの型 × ラペルの幅 × ゴージの高さ。裾から折り返り止まりまでは同じ長さ
+    let draft = |v: &Value| call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+    let edge = |d: &Value, n: &str| -> Vec<P> {
+        let p = piece_of(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("{n} がありません")),
+        )
+        .unwrap();
+        geom::control_points(p.paths.iter().find(|q| q.role == Role::Stitch).unwrap())
+    };
+    let dist = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut seen = [0usize; 2];
+    for (name, row) in jacket_rows() {
+        for peaked in [0usize, 1] {
+            for double in [0.0, 1.0] {
+                for gorge in [
+                    lapel::GORGE_DEPTH_RANGE.0,
+                    lapel::GORGE_DEPTH,
+                    lapel::GORGE_DEPTH_RANGE.1,
+                ] {
+                    for style in 0..=lapel::STYLE_BUTTONS_MAX {
+                        for width in [55.0, 65.0, 75.0, 85.0, 95.0] {
+                            let mut v = row.clone();
+                            v["tailored_collar"] = json!(1.0);
+                            v["lapel_peaked"] = json!(peaked as f64);
+                            v["double_breasted"] = json!(double);
+                            v["gorge_depth"] = json!(gorge);
+                            v["lapel_buttons"] = json!(style as f64);
+                            v["lapel_width"] = json!(width);
+                            let tag = format!(
+                                "{name} ピークド {peaked} ダブル {double} ゴージ {gorge} 型 {style} 幅 {width}"
+                            );
+                            let d = draft(&v);
+                            assert_eq!(d["ok"], true, "{tag} {d}");
+                            let (be, fe) = (edge(&d, "FrontBodice"), edge(&d, "FrontFacingLong"));
+                            let n = be.len();
+                            assert_eq!(fe.len(), n, "{tag}");
+                            assert!(
+                                (dist(be[0], be[1]) - dist(fe[0], fe[1])).abs() < 1e-6,
+                                "{tag}"
+                            );
+                            let ease = geom::length(&fe) - geom::length(&be);
+                            assert!((ease - lapel::TURN_LAPEL).abs() < 1.0, "{tag}: 前端 {ease}");
+                            // ラペルの上の辺（ラペルの先 → 衿の終わり）は見返しのほうが長く、返りの分 + 0.2 mm まで
+                            let top = dist(fe[n - 2], fe[n - 1]) - dist(be[n - 2], be[n - 1]);
+                            assert!(
+                                top > 0.9 && top <= lapel::TURN_LAPEL + 0.2,
+                                "{tag}: 上の辺 {top}"
+                            );
+                            seen[peaked] += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen[0] > 1000 && seen[0] == seen[1], "{seen:?}");
 }
 
 #[test]
