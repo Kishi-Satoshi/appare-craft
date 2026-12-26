@@ -6541,3 +6541,40 @@ fn side_pocket_scales_for_kids() {
         }
     }
 }
+
+#[test]
+fn front_fly_fits_every_kids_row() {
+    // 子どもの全号で前あきが付き、警告なし。あきの長さは 10〜18 cm（B-34）
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "pants")
+        .unwrap()
+        .clone();
+    for row in g["sizes"].as_array().unwrap() {
+        let mut v = row["values"].clone();
+        v["front_fly"] = json!(1);
+        v["elastic_waist"] = json!(0);
+        let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+        assert_eq!(d["ok"], true, "{} {d}", row["name"]);
+        assert!(
+            d["warnings"].as_array().unwrap().is_empty(),
+            "{} {}",
+            row["name"],
+            d["warnings"]
+        );
+        let names: Vec<&str> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"FlyFacing") && names.contains(&"FlyShield"),
+            "{} {names:?}",
+            row["name"]
+        );
+    }
+}
