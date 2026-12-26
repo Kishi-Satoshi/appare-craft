@@ -167,6 +167,11 @@ await showPat();
     await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(250); await setf("shirt_yoke", 7); const sy = await get(); await setf("shirt_yoke", 0);
     await p.selectOption("#garment", "bodice"); await p.waitForTimeout(250); await setf("peplum", 15); const pp = await get(); await setf("peplum", 0);
     check(near(ty.sk, ty.v.length) && near(ty.hip, ty.v.hip + ty.v.hip_ease) && near(sy.ki, sy.v.back_length + sy.v.below_waist) && near(pp.ki, pp.v.back_length + pp.v.peplum), "仕上がり寸法の丈（ヨーク・ペプラム）", JSON.stringify([ty.sk, ty.hip, sy.ki, sy.v.below_waist, pp.ki, pp.v.peplum]));
+    // タック・前あき・後ろヨークのパンツのヒップ（ジーンズ風・ワイドの完成形と、タック 3 cm）
+    const ph = async () => p.evaluate(() => { const c = __cad.state, v = __cad.toSend(c.values[c.garment] || {}), r = __cad.finishedSizes(c.garment, c.geo, v).find((x) => x.label === "ヒップ"); return [r ? r.finished : null, v.hip + v.hip_ease]; });
+    await p.selectOption("#garment", "pants"); await p.waitForTimeout(250); await setf("front_tuck", 3); const pt = await ph(); await setf("front_tuck", 0);
+    await setf("front_fly", true); await setf("back_yoke", 8); const pf = await ph(); await p.uncheck("#f-front_fly"); await p.dispatchEvent("#f-front_fly", "change"); await setf("back_yoke", 0);
+    check([pt, pf].every(([a, b]) => a != null && Math.abs(a - b) < 5), "パンツのヒップ（タック・前あき・後ろヨーク）", JSON.stringify([pt, pf]));
   }
   // 裾回り（フレア・ワンピース）と、プリーツのひとこと
   const hemOf = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), L = (n) => by(n).curves[0].segs[0].len; const r = __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})); return { r: r.map((x) => [x.label, x.finished]), f: id === "flare" ? 2 * L("FrontFlare") : id === "dress" ? L("DressFrontSkirt") + 2 * L("DressBackSkirt") : 0, note: !!document.getElementById("finnote") }; }, id); };

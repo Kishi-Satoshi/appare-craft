@@ -1442,7 +1442,14 @@ function finishedSizes(id, geo, v) {
   } else if (id === "pants") {
     const f = by("FrontPants"), b = by("BackPants");
     if (f && b) {
-      if (!v.front_fly && !v.front_tuck && !v.back_yoke) { const y = v.length - v.hip_depth; row("ヒップ", 2 * (chord(f, y) + chord(b, y)), v.hip, "腰丈の高さ"); }
+      // 前あきの持ち出しは別のパーツ、後ろヨークはヒップの線より上なので、そのまま測れる。
+      // タックは折り目より脇側を (y − ひざ) / (ウエスト − ひざ) の割合で広げるので、その分を引く（ウエストは丈 + 1 cm、pants.rs）。
+      // 脇ポケットの口がヒップの線より下で終わる（子どもの小さい号）ときは、脇線が分かれて測れないので出さない
+      const y = v.length - v.hip_depth, sp = (stp(f)[1] || {}).pts;
+      if (sp && sp.length >= 2 && !(v.side_pocket && sp[sp.length - 1][1] < y)) {
+        const tk = v.front_tuck ? v.front_tuck * Math.min(1, Math.max(0, (y - sp[1][1]) / (v.length + 10 - sp[1][1]))) : 0;
+        row("ヒップ", 2 * (chord(f, y) - tk + chord(b, y)), v.hip, v.front_tuck ? "腰丈の高さ（タック分を除く）" : "腰丈の高さ");
+      }
       // わたり: 股の先（前後とも左端の点）のすぐ下で 1 本の脚
       const tip = (p) => { const pts = p.stitch; const t = pts.reduce((m, a) => (a[0] < m[0] ? a : m), pts[0]); return t[1] - 3; };
       row("わたり（片脚）", chord(f, tip(f)) + chord(b, tip(b)), null, "股の高さ");
