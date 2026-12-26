@@ -1796,6 +1796,22 @@ function easeFix() {
   else { applyDoc(JSON.parse(state.undo.pop())); }
   if ($("easefix")) $("easefix").focus(); else if ($("finbox")) $("finbox").querySelector("summary").focus();
 }
+// 寸法表の CSV（仮の決め V-11）: 行 = 項目 × 仕上がり／ゆとり、列 = 号（サイズ展開がオンなら展開の号、オフなら今の号）。
+// Excel 向けに BOM と CRLF。ゆとりに + を付けない（式として読まれる）。編集を移せなかった号・製図できなかった号は「備考」の行に
+function finishedCsv() {
+  const cur = finishedSizes(state.garment, state.geo, toSend(state.values[state.garment] || {}));
+  const cols = state.grade && state.grades ? state.grades.map((x) => ({ name: sizeLabel(x.size), rows: x.parts ? finishedSizes(state.garment, { parts: x.parts }, toSend(x.vals)) : null, note: x.error ? "製図できません" : x.mismatch ? "点の編集なし" : "" }))
+    : [{ name: sizeLabel($("size").value), rows: cur, note: "" }];
+  const c = (mm) => (Math.round(mm / 5) / 2).toFixed(1), q = (t) => (/[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
+  const lines = [["項目", "種別", ...cols.map((x) => x.name)]];
+  for (const r of cur) {
+    const cell = (k) => cols.map((x) => { const v = x.rows && x.rows.find((y) => y.label === r.label); return v && v[k] != null ? c(v[k]) : ""; });
+    lines.push([r.label, "仕上がり (cm)", ...cell("finished")]);
+    if (r.ease != null) lines.push([r.label, "ゆとり (cm)", ...cell("ease")]);
+  }
+  if (cols.some((x) => x.note)) lines.push(["備考", "", ...cols.map((x) => x.note)]);
+  return "\uFEFF" + lines.map((l) => l.map(q).join(",")).join("\r\n") + "\r\n";
+}
 const FIT_JA = { tight: "きつめ", normal: "ふつう", loose: "ゆったり" };
 function finishedTable(rows, cls) {
   const c = (mm) => (Math.round(mm / 5) / 2).toFixed(1);
@@ -1882,7 +1898,7 @@ function propPane() {
     {
       const fr = finishedSizes(state.garment, state.geo, toSend(state.values[state.garment] || {}));
       if (state.garment === "pleat") h += `<p class="hint" id="finnote">仕上がり寸法: プリーツの裾はひだを含む長さで、着たときの幅はひだの開き方で変わるので出しません。</p>`;
-      if (fr.length) h += `<details id="finbox" class="sew"${state.finOpen !== false ? " open" : ""}><summary>仕上がり寸法（目安）</summary>${finishedTable(fr)}${easeFixes(fr).length ? `<button type="button" class="tb" id="easefix" style="border-color:var(--line)">ゆとりを標準に戻す</button>` : ""}${state.grade && state.grades ? gradeFinished(fr) : ""}<p class="hint">描いた仕上がり線から測った値です（点の編集も入ります）。ゆとり = 仕上がり − 採寸。縫い代・ひだ・ギャザー・布の伸びは含みません。</p></details>`;
+      if (fr.length) h += `<details id="finbox" class="sew"${state.finOpen !== false ? " open" : ""}><summary>仕上がり寸法（目安）</summary>${finishedTable(fr)}${easeFixes(fr).length ? `<button type="button" class="tb" id="easefix" style="border-color:var(--line)">ゆとりを標準に戻す</button>` : ""}<button type="button" class="tb" id="fincsv" style="border-color:var(--line)">寸法表を保存（CSV）</button>${state.grade && state.grades ? gradeFinished(fr) : ""}<p class="hint">描いた仕上がり線から測った値です（点の編集も入ります）。ゆとり = 仕上がり − 採寸。縫い代・ひだ・ギャザー・布の伸びは含みません。</p></details>`;
     }
     h += cutList(g.parts);
     const sw = sewSteps(g.parts, state.garment, state.values[state.garment] || {});
@@ -1900,6 +1916,7 @@ function propPane() {
   if ($("silbox")) $("silbox").addEventListener("toggle", (e) => { state.silOpen = e.target.open; });
   if ($("finbox")) $("finbox").addEventListener("toggle", (e) => { state.finOpen = e.target.open; });
   if ($("easefix")) $("easefix").addEventListener("click", easeFix);
+  if ($("fincsv")) $("fincsv").addEventListener("click", () => save(baseName() + "-sizes.csv", finishedCsv(), "寸法表（CSV）"));
   for (const b of el.querySelectorAll("[data-silb]")) b.addEventListener("click", () => { state.silBack = b.dataset.silb === "1"; propPane(); const f = el.querySelector(`[data-silb="${b.dataset.silb}"]`); if (f) f.focus(); });
   if ($("nestpdf")) $("nestpdf").addEventListener("click", nestPdf);
   if ($("seamv")) $("seamv").addEventListener("change", () => {
