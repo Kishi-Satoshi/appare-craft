@@ -160,6 +160,13 @@ await showPat();
     const t = await L("tight"), bs = await L("bodice_sleeve"), te = await L("tee"), pa = await L("pants"), dr = await L("dress");
     const near = (a, b) => a != null && Math.abs(a - b) < 5;
     check(near(t.sk, t.v.length) && near(bs.ki, bs.v.back_length) && near(bs.so, bs.v.sleeve_length) && near(te.ki, te.v.back_length + te.v.below_waist) && near(pa.wa, pa.side) && near(dr.ki, dr.v.back_length + dr.v.skirt_length), "仕上がり寸法の丈", JSON.stringify([t.sk, bs.ki, bs.so, te.ki, pa.wa, dr.ki]));
+    // ヨーク・後ろヨーク・ペプラム（V-10 の続き）
+    const setf = async (n, v) => { if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); } if (v === true) await p.check("#f-" + n); else await p.fill("#f-" + n, String(v)); await p.dispatchEvent("#f-" + n, "change"); await p.waitForTimeout(300); };
+    const get = () => p.evaluate(() => { const c = __cad.state, v = __cad.toSend(c.values[c.garment] || {}), r = __cad.finishedSizes(c.garment, c.geo, v), g = (l) => (r.find((x) => x.label === l) || {}).finished; return { sk: g("スカート丈"), hip: g("ヒップ"), ki: g("着丈"), v }; });
+    await p.selectOption("#garment", "tight"); await p.waitForTimeout(250); await setf("yoke_depth", 8); const ty = await get(); await setf("yoke_depth", 0);
+    await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(250); await setf("shirt_yoke", 7); const sy = await get(); await setf("shirt_yoke", 0);
+    await p.selectOption("#garment", "bodice"); await p.waitForTimeout(250); await setf("peplum", 15); const pp = await get(); await setf("peplum", 0);
+    check(near(ty.sk, ty.v.length) && near(ty.hip, ty.v.hip + ty.v.hip_ease) && near(sy.ki, sy.v.back_length + sy.v.below_waist) && near(pp.ki, pp.v.back_length + pp.v.peplum), "仕上がり寸法の丈（ヨーク・ペプラム）", JSON.stringify([ty.sk, ty.hip, sy.ki, sy.v.below_waist, pp.ki, pp.v.peplum]));
   }
   // 裾回り（フレア・ワンピース）と、プリーツのひとこと
   const hemOf = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), L = (n) => by(n).curves[0].segs[0].len; const r = __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})); return { r: r.map((x) => [x.label, x.finished]), f: id === "flare" ? 2 * L("FrontFlare") : id === "dress" ? L("DressFrontSkirt") + 2 * L("DressBackSkirt") : 0, note: !!document.getElementById("finnote") }; }, id); };
