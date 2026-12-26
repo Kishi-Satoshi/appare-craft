@@ -1413,6 +1413,24 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check((await ts(() => __cad.state.measure.length)) === 1, "タップで計測の点を置く");
   await tc.close();
 }
+{
+  // コート（C-01〜）: ジャケットと同じ欄で既定がコートの値、完成形「チェスターコート」が注意なし、イメージ図と用尺
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  await tp.selectOption("#garment", "coat"); await tp.waitForTimeout(500);
+  const r = await tp.evaluate(() => {
+    const c = __cad.state, g = (id) => c.meta.garments.find((x) => x.id === id), v = __cad.toSend(c.values.coat || {});
+    const names = (id) => g(id).fields.map((f) => f.name).join();
+    const s = __cad.silhouette("coat", v), sb = __cad.silhouette("coat", v, undefined, true), i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === "チェスターコート");
+    return { same: names("coat") === names("jacket"), rows: g("coat").sizes.length, v: [v.below_waist, v.bust_ease, v.tailored_collar, v.lapel_buttons, v.back_vent], parts: c.geo.parts.map((q) => q.name), notes: s.notes.join() + sb.notes.join(), i, id: i >= 0 && __cad.STYLE_PRESETS[i][1] };
+  });
+  check(r.same && r.rows === 11 && r.v.join() === "600,200,1,3,350" && r.parts.includes("TailoredCollar") && /テーラードカラー/.test(r.notes) && /後ろのベンツ 35.0 cm/.test(r.notes) && (await tp.textContent("#perr")).trim() === "", "コートの既定（ジャケットと同じ欄・テーラードカラー・ベンツ）", JSON.stringify(r));
+  await tp.click(`[data-style="${r.i}"]`); await tp.waitForTimeout(500);
+  const q = await tp.evaluate(() => { const c = __cad.state; return { g: c.garment, parts: c.geo.parts.map((x) => x.name), spec: __cad.specHtml() }; });
+  check(r.id === "coat" && q.g === "coat" && ["UpperSleeve", "UnderSleeve", "FrontJacketLining", "Pocket", "ChestWelt"].every((k) => q.parts.includes(k)) && q.spec.includes("裏地を縫う") && (await tp.textContent("#perr")).trim() === "" && (await tp.textContent("#msg")).startsWith("チェスターコートにしました"), "完成形「チェスターコート」", JSON.stringify(q.parts));
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
+  check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 2000 && m.length < 4500 && !!m.lining && !m.lining.error; }), "コートの用尺（長いパーツ）");
+  await tp.close();
+}
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);

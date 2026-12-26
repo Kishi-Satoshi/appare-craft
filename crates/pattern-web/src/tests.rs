@@ -16,8 +16,9 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 14] = [
+const ALL: [&str; 15] = [
     "jacket",
+    "coat",
     "tight",
     "flare",
     "gather",
@@ -37,7 +38,7 @@ const ALL: [&str; 14] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 14);
+    assert_eq!(g.len(), 15);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if ["tee", "pants", "bodice_sleeve_shirt"].contains(&x["id"].as_str().unwrap()) {
@@ -56,7 +57,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
         .contains(&x["id"].as_str().unwrap())
         {
             12
-        } else if x["id"] == "jacket" {
+        } else if jacket_like(x["id"].as_str().unwrap()) {
             // 婦人 6 + 紳士 5（J-20）
             11
         } else {
@@ -7069,7 +7070,7 @@ fn jacket_shoulder_pad_every_size() {
             .unwrap()
             .iter()
             .any(|f| f["name"] == "shoulder_pad");
-        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+        assert_eq!(has, jacket_like(x["id"].as_str().unwrap()), "{}", x["id"]);
     }
     let find = |d: &Value, n: &str| -> Piece {
         piece_of(
@@ -7304,7 +7305,7 @@ fn jacket_back_vent_every_size() {
             .unwrap()
             .iter()
             .any(|f| f["name"] == "back_vent");
-        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+        assert_eq!(has, jacket_like(x["id"].as_str().unwrap()), "{}", x["id"]);
     }
     let fields = g["fields"].as_array().unwrap();
     let i = fields
@@ -8800,7 +8801,7 @@ fn jacket_tailored_collar_every_size() {
             .unwrap()
             .iter()
             .any(|f| f["name"] == "tailored_collar");
-        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+        assert_eq!(has, jacket_like(x["id"].as_str().unwrap()), "{}", x["id"]);
     }
     let find = |d: &Value, n: &str| -> Piece {
         piece_of(
@@ -9248,7 +9249,12 @@ fn jacket_tailored_button_style_and_lapel_width() {
                 .unwrap()
                 .iter()
                 .any(|f| f["name"] == n);
-            assert_eq!(has, x["id"] == "jacket", "{} {n}", x["id"]);
+            assert_eq!(
+                has,
+                jacket_like(x["id"].as_str().unwrap()),
+                "{} {n}",
+                x["id"]
+            );
         }
     }
     let find = |d: &Value, n: &str| -> Piece {
@@ -9472,7 +9478,12 @@ fn jacket_lapel_style_and_gorge_height() {
                 .unwrap()
                 .iter()
                 .any(|f| f["name"] == n);
-            assert_eq!(has, x["id"] == "jacket", "{} {n}", x["id"]);
+            assert_eq!(
+                has,
+                jacket_like(x["id"].as_str().unwrap()),
+                "{} {n}",
+                x["id"]
+            );
         }
     }
     let find = |d: &Value, n: &str| -> Piece {
@@ -9991,7 +10002,7 @@ fn jacket_chest_welt_every_size() {
             .unwrap()
             .iter()
             .any(|f| f["name"] == "chest_welt");
-        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+        assert_eq!(has, jacket_like(x["id"].as_str().unwrap()), "{}", x["id"]);
     }
     let find = |d: &Value, n: &str| -> Piece {
         piece_of(
@@ -10293,7 +10304,7 @@ fn jacket_double_breasted_every_size() {
             .unwrap()
             .iter()
             .any(|f| f["name"] == "double_breasted");
-        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+        assert_eq!(has, jacket_like(x["id"].as_str().unwrap()), "{}", x["id"]);
     }
     let draft = |v: &Value| call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
     let find = |d: &Value, n: &str| -> Piece {
@@ -10720,4 +10731,356 @@ fn jacket_double_breasted_pockets() {
     }
     // 婦人の小さい号（5・7・9 号）だけ、幅 13 cm の腰のポケットが収まらない
     assert_eq!(warned, 3);
+}
+
+/// コートの meta（欄と号）。
+fn coat_meta() -> (Value, Value) {
+    let m = call_json(json!({"op": "meta"}));
+    let find = |id: &str| {
+        m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    (find("coat"), find("jacket"))
+}
+
+/// 号の値に欄の既定を足した値（ブラウザ版が送る形）。
+fn coat_row_values(g: &Value, row: &Value, extra: &Value) -> Value {
+    let mut v = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        v[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    for (k, x) in row["values"].as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    for (k, x) in extra.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    v
+}
+
+fn piece_pts(d: &Value, name: &str, role: &str) -> Vec<(f64, f64)> {
+    d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap()["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["role"] == role)
+        .flat_map(|p| p["pts"].as_array().unwrap().clone())
+        .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+        .collect()
+}
+
+#[test]
+fn coat_meta_is_the_jacket_with_coat_defaults() {
+    // コート（C-01・C-03〜）: 欄はジャケットと同じ（名前・順・グループ）で、既定だけコートの値。号は婦人 6 + 紳士 5
+    let (c, j) = coat_meta();
+    let (cf, jf) = (
+        c["fields"].as_array().unwrap(),
+        j["fields"].as_array().unwrap(),
+    );
+    assert_eq!(cf.len(), jf.len());
+    let mut changed = Vec::new();
+    for (a, b) in cf.iter().zip(jf) {
+        assert_eq!(a["name"], b["name"]);
+        assert_eq!(a["group"], b["group"]);
+        assert_eq!(a["unit"], b["unit"]);
+        if a["default"] != b["default"] {
+            changed.push(a["name"].as_str().unwrap().to_string());
+        }
+    }
+    let mut want: Vec<String> = COAT_DEFAULTS.iter().map(|(k, _)| k.to_string()).collect();
+    changed.sort();
+    want.sort();
+    assert_eq!(changed, want);
+    for (k, d) in COAT_DEFAULTS {
+        let f = cf.iter().find(|f| f["name"] == k).unwrap();
+        assert_eq!(f["default"], json!(d), "{k}");
+    }
+    assert_eq!(c["sizes"].as_array().unwrap().len(), 11);
+    // 送られなかった欄には既定が当たる（空の値 = 既定をすべて送ったとき）
+    let mut all = json!({});
+    for f in cf {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("coat", json!({})), draft_with("coat", all));
+    // 紳士の号（C-11）: ゆとり 22 cm・ウエストから下 68 cm・ダーツなし。袖は紳士のジャケットより 3 cm 長く、袖口は 4 cm 広い
+    let rows = |g: &Value| -> Vec<Value> {
+        g["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["table"] == "m")
+            .cloned()
+            .collect()
+    };
+    for (a, b) in rows(&c).iter().zip(rows(&j)) {
+        let (a, b) = (&a["values"], &b["values"]);
+        assert_eq!(a["bust_ease"], json!(220.0));
+        assert_eq!(a["below_waist"], json!(680.0));
+        assert_eq!(a["dartless"], json!(1.0));
+        assert!(a.get("buttons").is_none());
+        assert!(a["hip_ease"].as_f64().unwrap() >= 180.0);
+        assert_eq!(
+            a["sleeve_length"].as_f64().unwrap(),
+            b["sleeve_length"].as_f64().unwrap() + 30.0
+        );
+        assert_eq!(
+            a["cuff_width"].as_f64().unwrap(),
+            b["cuff_width"].as_f64().unwrap() + 40.0
+        );
+        for k in [
+            "bust",
+            "waist",
+            "hip",
+            "shoulder_width",
+            "back_length",
+            "neck",
+        ] {
+            assert_eq!(a[k], b[k], "{k}");
+        }
+    }
+}
+
+#[test]
+fn coat_drafts_every_size_without_warnings() {
+    // 既定と、完成形「チェスターコート」の作り・衿なし・ダブルで、婦人・紳士の全号が警告なし。
+    // 布幅 110 cm・140 cm の配置図と、裏地・芯の配置図も作れる
+    let (g, _) = coat_meta();
+    let chester = json!({"pocket_width": 160.0, "chest_pocket": 1.0, "chest_welt": 1.0, "lining": 1.0,
+        "shoulder_pad": 10.0, "two_piece_sleeve": 1.0, "sleeve_vent": 90.0});
+    let plain =
+        json!({"tailored_collar": 0.0, "lapel_buttons": 0.0, "pocket_width": 160.0, "lining": 1.0});
+    let double =
+        json!({"double_breasted": 1.0, "lapel_peaked": 1.0, "lapel_buttons": 0.0, "lining": 1.0});
+    for row in g["sizes"].as_array().unwrap() {
+        for (i, extra) in [json!({}), chester.clone(), plain.clone(), double.clone()]
+            .iter()
+            .enumerate()
+        {
+            let v = coat_row_values(&g, row, extra);
+            let d = call_json(json!({"op": "draft", "garment": "coat", "values": v}));
+            assert_eq!(d["ok"], true, "{} {i} {d}", row["name"]);
+            assert!(
+                d["warnings"].as_array().unwrap().is_empty(),
+                "{} {i} {}",
+                row["name"],
+                d["warnings"]
+            );
+            let has = |n: &str| {
+                d["pieces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["name"] == n)
+            };
+            assert_eq!(has("TailoredCollar"), i != 2, "{} {i}", row["name"]);
+            assert_eq!(has("FrontJacketLining"), i != 0, "{} {i}", row["name"]);
+            assert_eq!(has("UpperSleeve"), i == 1, "{} {i}", row["name"]);
+            if i > 1 {
+                continue;
+            }
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true);
+            for (w, lining, fus) in [
+                (1100.0, false, false),
+                (1400.0, false, false),
+                (1100.0, true, false),
+                (900.0, false, true),
+            ] {
+                if lining && i == 0 {
+                    continue;
+                }
+                let mk = call_json(
+                    json!({"op": "marker", "parts": r["parts"], "fabric_width": w,
+                    "one_way": true, "lining": lining, "fusible": fus}),
+                );
+                assert_eq!(mk["ok"], true, "{} {i} {w} {mk}", row["name"]);
+                let len = mk["length"].as_f64().unwrap();
+                assert!(
+                    len > 1000.0 && len < 4500.0,
+                    "{} {i} {w} {len}",
+                    row["name"]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn coat_length_buttons_pocket_and_vent_rules() {
+    let (g, _) = coat_meta();
+    let row = g["sizes"].as_array().unwrap()[2].clone();
+    assert_eq!(row["name"], "9");
+    let draft = |extra: Value| {
+        call_json(
+            json!({"op": "draft", "garment": "coat", "values": coat_row_values(&g, &row, &extra)}),
+        )
+    };
+    // 丈（C-03）: 後ろ中心・脇の裾はウエストから 60 cm 下。脇は腰の高さから下がまっすぐ
+    let d = draft(json!({"pocket_width": 160.0}));
+    assert_eq!(d["ok"], true, "{d}");
+    let st = piece_pts(&d, "FrontBodice", "Stitch");
+    let side: Vec<&(f64, f64)> = st
+        .iter()
+        .filter(|q| q.1 == -200.0 || q.1 == -600.0)
+        .collect();
+    assert!(side.len() >= 3 && side.iter().all(|q| (q.0 - side[0].0).abs() < 1e-9));
+    // ボタン（C-07）: 3 つボタンはウエストの前中心をまん中に 10 cm おき
+    let ys = |d: &Value| -> Vec<f64> {
+        let mut ys: Vec<f64> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "FrontBodice")
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["role"] == "Notch" && p["pts"][0][0] == json!(-2.0))
+            .map(|p| p["pts"][0][1].as_f64().unwrap())
+            .collect();
+        ys.sort_by(f64::total_cmp);
+        ys
+    };
+    let b = ys(&d);
+    assert_eq!(b.len(), 3);
+    assert!((b[2] - b[1] - 100.0).abs() < 1e-6 && (b[1] - b[0] - 100.0).abs() < 1e-6);
+    // 衿なし・胸の高さから折り返す型（C-06）: 最後のボタンは腰の高さ（ウエストから 20 cm 下）で止まり、間隔は 15 cm 以下
+    for extra in [
+        json!({"tailored_collar": 0.0, "lapel_buttons": 0.0}),
+        json!({"lapel_buttons": 0.0}),
+    ] {
+        let d = draft(extra);
+        assert_eq!(d["ok"], true, "{d}");
+        assert!(d["warnings"].as_array().unwrap().is_empty());
+        let b = ys(&d);
+        assert_eq!(b.len(), 5);
+        assert!((b[0] + 200.0).abs() < 1e-6, "{b:?}");
+        assert!(b.windows(2).all(|w| w[1] - w[0] <= 150.0), "{b:?}");
+    }
+    // 丈が短いときは今までどおり裾の 8 cm 上
+    let d = draft(
+        json!({"tailored_collar": 0.0, "lapel_buttons": 0.0, "below_waist": 200.0, "back_vent": 0.0}),
+    );
+    assert!(ys(&d)[0] > -200.0 + 50.0);
+    // 腰のポケット（C-09）: 口はウエストから 10 cm 下（角の印は口の 3 mm 下から）
+    let d = draft(json!({"pocket_width": 160.0}));
+    let n = piece_pts(&d, "FrontBodice", "Notch");
+    assert!(n.iter().any(|q| (q.1 + 103.0).abs() < 1e-6));
+    assert!(!n.iter().any(|q| (q.1 + 63.0).abs() < 1e-6));
+    let j = draft_with(
+        "jacket",
+        json!({"pocket_width": 130.0, "pocket_depth": 140.0}),
+    );
+    assert!(
+        piece_pts(&j, "FrontBodice", "Notch")
+            .iter()
+            .any(|q| (q.1 + 63.0).abs() < 1e-6)
+    );
+    // ベンツ（C-10）: 腰の高さまで（丈 60 cm なら 40 cm まで）
+    assert_eq!(draft(json!({"back_vent": 400.0}))["ok"], true);
+    let e = draft(json!({"back_vent": 410.0}));
+    assert_eq!(e["field"], "back_vent");
+    assert!(
+        e["reason"]
+            .as_str()
+            .unwrap()
+            .contains("40.0 cm（ウエストの 20 cm 下まで）"),
+        "{e}"
+    );
+    assert_eq!(draft(json!({"below_waist": 250.0}))["field"], "back_vent");
+    // 丈と腰囲のゆとりの範囲（C-02）: コートは 90 cm・30 cm まで。ジャケットは今までどおり 40 cm・20 cm まで
+    assert_eq!(
+        draft(json!({"below_waist": 900.0, "back_vent": 700.0, "lining": 1.0}))["ok"],
+        true
+    );
+    let e = draft(json!({"below_waist": 910.0}));
+    assert_eq!(e["field"], "below_waist");
+    assert!(e["reason"].as_str().unwrap().contains("5〜90 cm"), "{e}");
+    assert_eq!(draft(json!({"hip_ease": 300.0}))["ok"], true);
+    assert_eq!(draft(json!({"hip_ease": 310.0}))["field"], "hip_ease");
+    for (k, x, msg) in [
+        ("below_waist", 410.0, "5〜40 cm"),
+        ("hip_ease", 210.0, "0〜20 cm"),
+    ] {
+        let e = call_json(json!({"op": "draft", "garment": "jacket", "values": {k: x}}));
+        assert_eq!(e["field"], k);
+        assert!(e["reason"].as_str().unwrap().contains(msg), "{e}");
+    }
+    // ジャケットのベンツの上限と理由は今までどおり
+    let e = call_json(json!({"op": "draft", "garment": "jacket", "values": {"back_vent": 210.0}}));
+    assert!(
+        e["reason"]
+            .as_str()
+            .unwrap()
+            .contains("20.0 cm（ウエストの 2 cm 下まで）"),
+        "{e}"
+    );
+}
+
+#[test]
+fn coat_lining_and_fusing_follow_the_long_hem() {
+    // 裏地（J-07〜 と同じ作り）: 前・後ろの裏地の裾は表の出来上がりの裾（ウエストから 60 cm 下）まで届き、
+    // ベンツ 35 cm の芯の印（FUSE VENT）と裾の帯の印（FUSE HEM）が付く
+    let (g, _) = coat_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let v = coat_row_values(&g, row, &json!({"lining": 1.0}));
+        let below = v["below_waist"].as_f64().unwrap();
+        let d = draft_with("coat", v);
+        let low = |n: &str, role: &str| {
+            piece_pts(&d, n, role)
+                .iter()
+                .map(|q| q.1)
+                .fold(f64::MAX, f64::min)
+        };
+        let top = |n: &str, role: &str| {
+            piece_pts(&d, n, role)
+                .iter()
+                .map(|q| q.1)
+                .fold(f64::MIN, f64::max)
+        };
+        for (shell, lin) in [
+            ("FrontBodice", "FrontJacketLining"),
+            ("BackBodice", "BackJacketLining"),
+        ] {
+            let h = top(lin, "Stitch") - low(lin, "Stitch");
+            assert!(h > below + 200.0, "{} {lin} {h}", row["name"]);
+            let hs = top(shell, "Stitch") - low(shell, "Stitch");
+            assert!(h <= hs + 1.0, "{} {lin} {h} {hs}", row["name"]);
+        }
+        let labels: Vec<String> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["labels"].as_array().cloned().unwrap_or_default())
+            .map(|l| {
+                l["en"]
+                    .as_str()
+                    .or(l["text_en"].as_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        assert!(
+            labels.iter().any(|l| l.starts_with("FUSE VENT ")),
+            "{} {labels:?}",
+            row["name"]
+        );
+        assert!(
+            labels.iter().any(|l| l.starts_with("FUSE HEM ")),
+            "{} {labels:?}",
+            row["name"]
+        );
+    }
 }

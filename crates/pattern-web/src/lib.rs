@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 14] = [
+const GARMENTS: [(&str, &str); 15] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -57,6 +57,7 @@ const GARMENTS: [(&str, &str); 14] = [
     ("dress", "ワンピース（身頃＋袖＋ギャザースカート）"),
     ("tee", "Tシャツ・カットソー（ニット）"),
     ("jacket", "ジャケット"),
+    ("coat", "コート"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -86,8 +87,9 @@ pub fn handle(req: &str) -> String {
 
 /// パッチポケットを付けられるアイテム。
 /// 身頃のあるアイテム（胸ポケットを付けられる）。
-const BODICE_ITEMS: [&str; 7] = [
+const BODICE_ITEMS: [&str; 8] = [
     "jacket",
+    "coat",
     "bodice",
     "bodice_sleeve",
     "bodice_sleeve_collar",
@@ -115,9 +117,15 @@ const CHEST_WELT_BAG_DEPTH: f64 = 110.0;
 fn chest_pocket_scale(bust: f64) -> f64 {
     ((CHEST_POCKET.0 * (bust / 770.0).min(1.0) / 5.0).round() * 5.0) / CHEST_POCKET.0
 }
-const POCKET_ITEMS: [&str; 7] = [
-    "tight", "aline", "gather", "pants", "dress", "flare", "jacket",
+const POCKET_ITEMS: [&str; 8] = [
+    "tight", "aline", "gather", "pants", "dress", "flare", "jacket", "coat",
 ];
+
+/// ジャケットの作り（身頃原型＋袖に、前あき・裏地・ベンツ・2 枚袖・テーラードカラーなど）を使うアイテム。
+/// コート（仮の決め C-01）はジャケットと同じ作りで、既定と一部の決まり（丈の範囲・腰のポケットの高さ・ベンツの上限）だけが違う
+fn jacket_like(id: &str) -> bool {
+    id == "jacket" || id == "coat"
+}
 /// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
 const POCKET_DEPTH: f64 = 150.0;
 /// 前あきがあるとき、パッチポケットの前中心側の端は前立てのステッチから 10 mm 以上離す（仮の決め B-35）。
@@ -277,14 +285,26 @@ const DB_CHEST_CLEAR: f64 = 20.0;
 ///
 /// `cf_min`（ダブルの前合わせ、J-58）があれば、口の前中心の側の端を前中心からそれ以上離す
 /// （真ん中の位置がそれより内なら、脇の側へ寄せる）。
+#[cfg(test)]
 fn jacket_pocket_spot(
     front: &Piece,
     w: f64,
     h: f64,
     cf_min: Option<f64>,
 ) -> Option<(f64, f64, f64)> {
+    jacket_pocket_spot_at(front, w, h, cf_min, JACKET_POCKET_DROP)
+}
+
+/// `jacket_pocket_spot` の、口の高さ（ウエストから下へ `drop`）を決められる形（コートは C-09）。
+fn jacket_pocket_spot_at(
+    front: &Piece,
+    w: f64,
+    h: f64,
+    cf_min: Option<f64>,
+    drop: f64,
+) -> Option<(f64, f64, f64)> {
     let poly = geom::contour(front, Role::Stitch, geom::PER);
-    let mouth = -JACKET_POCKET_DROP;
+    let mouth = -drop;
     let dart: Vec<P> = front
         .paths
         .iter()
@@ -345,11 +365,18 @@ fn add_pockets(
         "pants" => ("FrontPants", &[0.55]),
         _ => ("FrontSkirt", &[0.55]),
     };
-    if id == "jacket" {
+    if jacket_like(id) {
         let front = pieces.iter_mut().find(|p| p.name == "FrontBodice");
         // ダブルの前合わせ（J-58）: 口の端は重なり（前中心から持ち出しの幅）より脇の側に置く
         let cf_min = double_breasted(values).then_some(lapel::DB_EXTENSION);
-        let jacket_pocket_spot = |f: &Piece, w: f64, h: f64| jacket_pocket_spot(f, w, h, cf_min);
+        // コート（C-09）は口を下げる
+        let drop = if id == "coat" {
+            COAT_POCKET_DROP
+        } else {
+            JACKET_POCKET_DROP
+        };
+        let jacket_pocket_spot =
+            |f: &Piece, w: f64, h: f64| jacket_pocket_spot_at(f, w, h, cf_min, drop);
         if let Some(front) = front {
             match jacket_pocket_spot(front, w, h) {
                 Some((x0, mouth, dw)) => {
@@ -727,7 +754,7 @@ fn add_chest_pocket(
     }
     // 箱ポケット（J-51）はジャケットだけ。ほかのアイテムでは欄を読まない
     let mut wl = 0.0;
-    if id == "jacket" {
+    if jacket_like(id) {
         read_into(values, [("chest_welt", &mut wl)]);
     }
     let welt = wl >= 0.5;
@@ -764,7 +791,7 @@ fn add_chest_pocket(
     let mut ext = ext_default(id);
     read_into(values, [("front_extension", &mut ext)]);
     let mut ext = if ext.is_finite() { ext.max(0.0) } else { 0.0 };
-    if id == "jacket" && double_breasted(values) {
+    if jacket_like(id) && double_breasted(values) {
         // ダブルの前合わせ（J-58）: 重なりは折り返り止まり（胸の線より下）までなので、胸ポケットの前中心の側は
         // シングルの持ち出しの幅で空ける（ラペルのかぶりは J-45 で確かめる）
         ext = ext.min(DB_CHEST_CLEAR);
@@ -3057,6 +3084,8 @@ fn elastic_belt(b: &mut Piece, waist: f64) {
 fn ext_default(id: &str) -> f64 {
     if id == "bodice_sleeve_shirt" {
         15.0
+    } else if id == "coat" {
+        25.0
     } else if id == "jacket" {
         20.0
     } else {
@@ -3113,6 +3142,36 @@ const JACKET_DEFAULTS: [(&str, f64); 11] = [
     ("cap_ease", 25.0),
     ("sleeve_hem_allowance", 40.0),
 ];
+/// コートの既定（仮の決め C-03〜C-08）: ジャケットの既定のうち、丈・ゆとり・前あき・見返し・袖・衿・ベンツ・ポケットを
+/// コートの値にしたもの（ここにない欄はジャケットと同じ）。上着の上に重ねて着る、ひざ丈のまっすぐな形
+const COAT_DEFAULTS: [(&str, f64); 16] = [
+    ("buttons", 5.0),
+    ("bust_ease", 200.0),
+    ("waist_ease", 160.0),
+    ("hip_ease", 180.0),
+    ("below_waist", 600.0),
+    ("top_hem", 50.0),
+    ("front_extension", 25.0),
+    ("facing_width", 70.0),
+    ("sleeve_length", 610.0),
+    ("cuff_width", 300.0),
+    ("tailored_collar", 1.0),
+    ("lapel_buttons", 3.0),
+    ("lapel_width", 85.0),
+    ("back_vent", 350.0),
+    ("pocket_depth", 180.0),
+    ("sleeve_hem_allowance", 50.0),
+];
+/// コートの腰のポケット（仮の決め C-09）: 口はウエストから 10 cm 下（ジャケットは 6 cm）
+const COAT_POCKET_DROP: f64 = 100.0;
+/// コートのベンツ止まりからウエストまでに残す長さ（mm、仮の決め C-10。腰の高さまで）
+const COAT_VENT_WAIST: f64 = 200.0;
+/// 紳士のコートの号の値（mm、仮の決め C-11）: 胸囲のゆとり、ウエストから下の丈、腰囲のゆとりの下限、袖丈と袖口を紳士のジャケットより大きくする量
+const MEN_COAT_EASE: f64 = 220.0;
+const MEN_COAT_BELOW: f64 = 680.0;
+const MEN_COAT_HIP_EASE: f64 = 180.0;
+const MEN_COAT_SLEEVE: (f64, f64) = (30.0, 40.0);
+
 /// ベンツ止まりからウエストまでに残す長さ（mm、仮の決め J-16）
 const JACKET_VENT_WAIST: f64 = 20.0;
 /// ジャケットのボタンの間隔の目安（mm、仮の決め J-03）。シャツ・ブラウスは 12 cm
@@ -3124,13 +3183,15 @@ const MEN_JACKET_BELOW: f64 = 280.0;
 const MEN_JACKET_BUTTONS: f64 = 5.0;
 
 /// 送られなかった欄にジャケットの既定を足した値。
-fn with_jacket_defaults(values: &Value) -> Value {
+fn with_jacket_defaults(id: &str, values: &Value) -> Value {
     let mut v = if values.is_object() {
         values.clone()
     } else {
         json!({})
     };
-    for (k, d) in JACKET_DEFAULTS {
+    // コート（C-03〜）はコートの既定を先に当て、残りはジャケットと同じ
+    let coat: &[(&str, f64)] = if id == "coat" { &COAT_DEFAULTS } else { &[] };
+    for &(k, d) in coat.iter().chain(JACKET_DEFAULTS.iter()) {
         if v.get(k).is_none() {
             v[k] = json!(d);
         }
@@ -3268,7 +3329,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
         ));
     }
     // 胸の箱ポケット（J-51）はジャケットだけ、胸ポケットのフラップの欄のすぐ下に
-    if id == "jacket" {
+    if jacket_like(id) {
         f.extend(fields_json(
             &[(
                 "chest_welt",
@@ -3278,13 +3339,24 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "pocket",
         ));
     }
+    // コート（C-03〜）: ジャケットの欄のまま、既定だけコートの値に
+    if id == "coat" {
+        for x in f.iter_mut() {
+            if let Some(&(_, d)) = COAT_DEFAULTS
+                .iter()
+                .find(|(k, _)| Some(*k) == x["name"].as_str())
+            {
+                x["default"] = json!(d);
+            }
+        }
+    }
     f
 }
 
 /// ジャケットは身頃原型＋袖の欄から、ペプラム・後ろあき・ボウタイを外し、既定をジャケットの値に。
 fn garment_fields_jacket(id: &str) -> Vec<Value> {
     let mut f = garment_fields_base(id);
-    if id == "jacket" {
+    if jacket_like(id) {
         f.retain(|x| !matches!(x["name"].as_str().unwrap_or(""), "peplum" | "peplum_sweep"));
         for x in f.iter_mut() {
             if let Some(&(_, d)) = JACKET_DEFAULTS
@@ -3860,24 +3932,35 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
         // 紳士のジャケット（仮の決め J-20〜J-23）: ダーツなしの箱型（紳士のシャツと同じ考え方）で、
         // ゆとり・丈・袖をジャケットの値に。前の合わせ（着る人の左が上）は型紙の形を変えない
         // （前身頃は左右同じ形を 2 枚裁ち、ボタンホールを作る側が変わるだけ。作り方メモに書く）
-        "jacket" => {
+        "jacket" | "coat" => {
+            // 紳士のコート（C-11）: 紳士のジャケットと同じ式で、ゆとり・丈・袖だけコートの値に（ボタンの数は既定のまま）
+            let coat = id == "coat";
+            let (ease, below, hip_min, (sl, cw)) = if coat {
+                (
+                    MEN_COAT_EASE,
+                    MEN_COAT_BELOW,
+                    MEN_COAT_HIP_EASE,
+                    MEN_COAT_SLEEVE,
+                )
+            } else {
+                (MEN_JACKET_EASE, MEN_JACKET_BELOW, 100.0, (0.0, 0.0))
+            };
             put("bust", v[0]);
             put("waist", v[1]);
             put("hip", v[2]);
             put("shoulder_width", v[3]);
             put("back_length", v[4]);
             put("neck", v[5]);
-            put("bust_ease", MEN_JACKET_EASE);
+            put("bust_ease", ease);
             // ウエスト・腰のゆとりは紳士のシャツと同じ式（脇のしぼりを片身 14 mm に、裾は胸と同じ幅以上に）
-            put("waist_ease", (v[0] + MEN_JACKET_EASE - 56.0 - v[1]).round());
-            put(
-                "hip_ease",
-                (v[0] + MEN_JACKET_EASE - v[2]).max(100.0).round(),
-            );
-            put("below_waist", MEN_JACKET_BELOW);
-            put("buttons", MEN_JACKET_BUTTONS);
-            put("sleeve_length", (600.0 + (v[0] - 860.0) / 4.0).round());
-            put("cuff_width", (280.0 + (v[0] - 860.0) / 8.0).round());
+            put("waist_ease", (v[0] + ease - 56.0 - v[1]).round());
+            put("hip_ease", (v[0] + ease - v[2]).max(hip_min).round());
+            put("below_waist", below);
+            if !coat {
+                put("buttons", MEN_JACKET_BUTTONS);
+            }
+            put("sleeve_length", (600.0 + sl + (v[0] - 860.0) / 4.0).round());
+            put("cuff_width", (280.0 + cw + (v[0] - 860.0) / 8.0).round());
             put("dartless", 1.0);
         }
         // 子どものブラウス（仮の決め S-12）: 子どものワンピースと同じゆとり・五分袖、ダーツなしの箱型、
@@ -4013,7 +4096,7 @@ fn size_rows(id: &str) -> Vec<Value> {
         }
     }
     // 紳士のジャケット（仮の決め J-20。子どもの表はなし）
-    if id == "jacket" {
+    if jacket_like(id) {
         for (n, v) in MEN_SIZES.iter() {
             rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
         }
@@ -4111,8 +4194,8 @@ fn armhole_len(p: &Piece) -> Result<f64, (String, String)> {
 fn draft(v: &Value) -> Res {
     let id = v["garment"].as_str().unwrap_or("");
     let jv;
-    let values = if id == "jacket" {
-        jv = with_jacket_defaults(&v["values"]);
+    let values = if jacket_like(id) {
+        jv = with_jacket_defaults(id, &v["values"]);
         &jv
     } else {
         &v["values"]
@@ -4954,6 +5037,7 @@ fn draft(v: &Value) -> Res {
         | "bodice_sleeve_flat"
         | "bodice_sleeve_shirt"
         | "jacket"
+        | "coat"
         | "dress" => {
             let mut m = BodiceMeasurements::default();
             read_into(values, m.fields_mut());
@@ -4992,8 +5076,12 @@ fn draft(v: &Value) -> Res {
             }
             // 肩パッドの分（J-13）はジャケットだけ: 前後の肩先を厚さの分だけ上げる。袖・見返し・裏地は
             // 同じ採寸値（肩先）から作るので、そのまま付いてくる
-            if id == "jacket" {
+            if jacket_like(id) {
                 read_into(values, [("shoulder_pad", &mut m.shoulder_pad)]);
+            }
+            // コート（C-02）: 丈と腰囲のゆとりの上限だけ広げる
+            if id == "coat" {
+                m.coat = 1.0;
             }
             validate_bodice(&m)?;
             validate_long(&m)?;
@@ -5042,12 +5130,12 @@ fn draft(v: &Value) -> Res {
             let (mut tailored, mut style, mut lapel_w) = (0.0, 0.0, lapel::LAPEL_WIDTH);
             // ラペルの型（J-47）とゴージの高さ（J-48）
             let (mut peaked, mut gorge) = (0.0, lapel::GORGE_DEPTH);
-            if id == "jacket" {
+            if jacket_like(id) {
                 read_into(values, [("tailored_collar", &mut tailored)]);
             }
             let tailored = tailored >= 0.5;
             // ダブルの前合わせ（J-55〜）: テーラードカラーのときだけ。持ち出しは `with_jacket_defaults` で決まった幅になっている
-            let double = id == "jacket" && double_breasted(values);
+            let double = jacket_like(id) && double_breasted(values);
             if double && !tailored {
                 return Err(fail(
                     "double_breasted",
@@ -5185,7 +5273,7 @@ fn draft(v: &Value) -> Res {
                             .collect();
                     }
                     ys.sort_by(f64::total_cmp);
-                    let gap = if id == "jacket" {
+                    let gap = if jacket_like(id) {
                         JACKET_BUTTON_GAP
                     } else {
                         120.0
@@ -5670,7 +5758,7 @@ fn draft(v: &Value) -> Res {
             // ジャケットの接着芯（J-14）: 前身頃は全体、後ろ身頃の裾と袖口は折り代 + 1 cm の帯
             // ジャケットの後ろのベンツ（J-16・J-17）: 後ろ中心の裾から決まった長さに持ち出しを付ける
             let mut vent = 0.0;
-            if id == "jacket" {
+            if jacket_like(id) {
                 read_into(values, [("back_vent", &mut vent)]);
             }
             if vent != 0.0 {
@@ -5685,7 +5773,13 @@ fn draft(v: &Value) -> Res {
                     .find(|q| q.role == Role::Stitch)
                     .and_then(|q| geom::control_points(q).first().map(|c| c.1))
                     .ok_or_else(|| fail("back_vent", "後ろ中心の線が見つかりません"))?;
-                let max = -hem_y - JACKET_VENT_WAIST;
+                // コート（C-10）のベンツ止まりは腰の高さ（ウエストの 20 cm 下）まで
+                let keep = if id == "coat" {
+                    COAT_VENT_WAIST
+                } else {
+                    JACKET_VENT_WAIST
+                };
+                let max = -hem_y - keep;
                 if max < VENT_MIN {
                     return Err(fail(
                         "back_vent",
@@ -5696,9 +5790,10 @@ fn draft(v: &Value) -> Res {
                     return Err(fail(
                         "back_vent",
                         format!(
-                            "ベンツの長さは 0（なし）か {:.0}〜{:.1} cm（ウエストの 2 cm 下まで）にしてください",
+                            "ベンツの長さは 0（なし）か {:.0}〜{:.1} cm（ウエストの {:.0} cm 下まで）にしてください",
                             VENT_MIN / 10.0,
-                            max / 10.0
+                            max / 10.0,
+                            keep / 10.0
                         ),
                     ));
                 }
@@ -5706,7 +5801,7 @@ fn draft(v: &Value) -> Res {
             }
             // 2 枚袖（J-24〜）と袖口のあき（J-28〜。2 枚袖の後ろの縫い目に付けるので、2 枚袖のときだけ）
             let (mut two, mut sleeve_vent) = (0.0, 0.0);
-            if id == "jacket" {
+            if jacket_like(id) {
                 read_into(
                     values,
                     [
@@ -5723,7 +5818,7 @@ fn draft(v: &Value) -> Res {
                 jacket_fuse_tags(&mut pieces, seam, vent, sleeve_vent);
             }
             // ジャケットの裏地（J-07〜）: 見返しを作ったあとで、すべてのパーツの下に置く
-            if id == "jacket" {
+            if jacket_like(id) {
                 let mut lining = 0.0;
                 read_into(values, [("lining", &mut lining)]);
                 if lining >= 0.5 {
@@ -5755,7 +5850,7 @@ fn draft(v: &Value) -> Res {
                 }
             }
             // ジャケットの 2 枚袖（J-24〜）: 芯の印・裏地・合印まで作った 1 枚袖（と袖の裏地）を、最後に外袖と内袖に分ける
-            if id == "jacket" && two >= 0.5 {
+            if jacket_like(id) && two >= 0.5 {
                 // ふつうの袖だけ（袖口の形が変わる作りとは一緒に使えない）
                 let mut sv = [0.0; 4];
                 let [a, b, c, d] = &mut sv;
@@ -6236,7 +6331,7 @@ fn draft(v: &Value) -> Res {
             }
         }
         // ペプラム（ワンピース以外の身頃）: 身頃の半身のウエストの長さから作り、すべてのパーツの下に置く
-        if BODICE_ITEMS.contains(&id) && id != "dress" && id != "jacket" {
+        if BODICE_ITEMS.contains(&id) && id != "dress" && !jacket_like(id) {
             let (mut len, mut sweep, mut below) = (0.0, PEPLUM_SWEEP, 0.0);
             read_into(
                 values,
