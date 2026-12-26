@@ -1200,6 +1200,30 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
       await setF("gorge_depth", "4");
       check((await p.textContent("#perr")).trim() === "", "ゴージの高さを既定に戻すと知らせが消える");
     }
+    // 胸の箱ポケット（J-51〜J-54）: 9 号（型 0）・XL（型 2）で警告なし、パッチの布の代わりに口布と袋布、フラップは使わない欄、イメージ図・メモ、切ると元の形
+    {
+      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+      const d0 = await all();
+      check(await p.evaluate(() => document.querySelector("#f-chest_welt").closest("details").dataset.grp === "pocket" && !document.querySelector("#f-chest_welt").checked && document.querySelector("#f-chest_welt").disabled && !!document.querySelector("#un-chest_welt")), "箱ポケットの欄はポケットのグループで、既定はオフ。胸ポケットなしでは使わない欄");
+      const bad = [];
+      for (const [sz, k] of [["9", 0], ["XL", 2]]) {
+        await p.selectOption("#size", sz); await p.waitForTimeout(350);
+        await setF("lapel_buttons", k); await setC("chest_pocket", 1);
+        const n0 = await names();
+        await setC("chest_welt", 1);
+        const n1 = await names(), er = (await p.textContent("#perr")).trim(), wn = await p.evaluate(() => __cad.state.draft ? __cad.state.draft.warnings.length : -1);
+        const ui = await p.evaluate(() => ({ flap: document.querySelector("#f-chest_flap").disabled && /箱ポケット/.test((document.querySelector("#un-chest_flap") || {}).textContent || ""), fus: (__cad.state.geo.parts.find((q) => q.name === "ChestWelt") || {}).fusn, bag: (__cad.state.geo.parts.find((q) => q.name === "ChestWeltBag") || {}).cutn }));
+        const sil = await p.evaluate(() => { const a = __cad.silhouette("jacket", __cad.toSend(__cad.state.values.jacket)); return { note: a.notes.join(), bad: /NaN/.test(a.garm.join() + a.line.join()) }; });
+        const memo = await p.evaluate(() => __cad.specHtml());
+        if (!(er === "" && wn === 0 && n0.includes("ChestPocket") && !n1.includes("ChestPocket") && n1.includes("ChestWelt") && n1.includes("ChestWeltBag") && n1.length === n0.length + 1 && ui.flap && ui.fus && ui.fus[0] === 1 && ui.bag && ui.bag[0] === 2 && sil.note.includes("胸の箱ポケット") && !sil.bad && memo.includes("胸の箱ポケットを作る") && !memo.includes("胸ポケットを作り") && !/NaN|undefined/.test(memo))) bad.push(`${sz} ${k}: ${er} ${wn} ${n1.join()} ${JSON.stringify(ui)} ${sil.note}`);
+        await setC("chest_welt", 0);
+        if (!(await names()).includes("ChestPocket") || (await names()).includes("ChestWelt")) bad.push(`${sz} ${k}: パッチに戻らない`);
+        await setC("chest_pocket", 0);
+      }
+      await setF("lapel_buttons", 0);
+      check(bad.length === 0, "胸の箱ポケット（9 号の型 0・XL の型 2）: 警告なし・口布（芯 1 枚）と袋布（2 枚）・フラップは使わない欄・イメージ図・メモ", bad.join(" / "));
+      check((await all()) === d0 && (await p.textContent("#perr")).trim() === "", "箱ポケットと胸ポケットを切ると元の形");
+    }
     // 範囲の外は知らせが出る
     await setF("lapel_width", "12");
     check(/ラペルの幅は 5.5〜9.5 cm/.test(await p.textContent("#perr")), "ラペルの幅は 5.5〜9.5 cm", (await p.textContent("#perr")).slice(0, 80));

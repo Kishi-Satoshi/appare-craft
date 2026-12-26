@@ -171,12 +171,14 @@ const UNUSED = [
   // テーラードカラーのボタンの型・ラペルの幅（仮の決め J-43・J-44）、ラペルの型・ゴージの高さ（J-47・J-48）
   ["tailored_collar", (v) => v < 0.5, ["lapel_buttons", "lapel_width", "lapel_peaked", "gorge_depth"], "テーラードカラーにするときに使えます"],
   ["lapel_buttons", (v, all) => v > 0 && all.tailored_collar >= 0.5 && all.front_extension > 0, ["buttons"], "テーラードカラーのボタンの型で、ボタンの数と位置が決まります"],
-  ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
+  ["chest_pocket", (v) => v < 0.5, ["chest_flap", "chest_welt"], "胸ポケットを付けるときに使えます"],
+  // 胸の箱ポケット（仮の決め J-51）: フラップはパッチポケットのときだけ
+  ["chest_welt", (v, all) => v >= 0.5 && all.chest_pocket >= 0.5, ["chest_flap"], "箱ポケットにはフラップを付けません"],
   ["two_piece_sleeve", (v) => v < 0.5, ["sleeve_vent"], "袖口のあきは 2 枚袖の後ろの縫い目に作ります（2 枚袖のときに使えます）"],
   ["wrap_overlap", (v) => v !== 0, ["belt_loops"], "巻きスカートにはベルト通しを付けません"],
   ["elastic_waist", (v) => v >= 0.5, ["belt_loops"], "ゴム入りウエストにはベルト通しを付けません"],
   // 貼りポケットがひとつもないとき（欄はアイテムによって違うので、値の表全体を見る）
-  ["pocket_round", (v, all) => !["pocket_width", "back_pocket", "chest_pocket"].some((k) => Number.isFinite(all[k]) && all[k] > 0), ["pocket_round"], "貼りポケットを付けるときに使えます"],
+  ["pocket_round", (v, all) => !["pocket_width", "back_pocket", "chest_pocket"].some((k) => Number.isFinite(all[k]) && all[k] > 0 && !(k === "chest_pocket" && all.chest_welt >= 0.5)), ["pocket_round"], "貼りポケットを付けるときに使えます"],
 ];
 // テーラードカラーのボタンの型（仮の決め J-43。lapel.rs の style_button_heights と同じ）: 1〜3 個をウエストをまん中に 10 cm おき。0 は今までどおり（胸の高さから折り返す）
 const lapelStyle = (v) => (Number.isInteger(v) && v >= 1 && v <= 3 ? v : 0);
@@ -1265,11 +1267,14 @@ function silhouette(id, v, h, back, noPocket) {
       // 胸囲 77 cm 未満は比例して小さく（仮の決め B-26、型紙と同じ 5 mm 単位）
       const kc = Math.round(100 * Math.min(1, bust / 770) / 5) * 5 / 100, w = 100 * kc * PK, y = bl - bust / 4 + 80 * kc, side = [[sx, SY], [chest + 5, AY], [wx, 0]], xs = Math.min(xAt(side, y), xAt(side, y - w)) - 10;
       const x0 = Math.min(0.45 * chest - w / 2, xs - w);
+      // 箱ポケット（仮の決め J-51、ジャケット）: 口の線のまん中は胸の線の 5 cm 上、袖ぐりの側が幅の 1/10 上がる。口布の高さ 2.5 cm
+      const welt = id === "jacket" && on("chest_welt") && !on("chest_flap");
       if (x0 >= (y < NY - cd - 10 ? 8 : nwG + 5) && y - w > hemY + 20) {
-        line.push(pocketD(x0, y, w, w));
-        if (on("chest_flap")) line.push(D([[x0 - 2, y + 15], [x0 + w + 2, y + 15], [x0 + w - 4, y - 10], [x0 + 4, y - 10]]));
+        if (welt) { const ym = bl - bust / 4 + 50 * kc, r = 0.1 * w, hw = 25 * kc; line.push(D([[x0, ym - r / 2], [x0 + w, ym + r / 2], [x0 + w, ym + r / 2 + hw], [x0, ym - r / 2 + hw]])); }
+        else line.push(pocketD(x0, y, w, w));
+        if (!welt && on("chest_flap")) line.push(D([[x0 - 2, y + 15], [x0 + w + 2, y + 15], [x0 + w - 4, y - 10], [x0 + 4, y - 10]]));
       }
-      notes.push("胸ポケット");
+      notes.push(welt ? "胸の箱ポケット" : "胸ポケット");
     }
     notes.push(`着丈（首の横から）${((NY - hemY) / 10).toFixed(1)} cm`, `胸まわりのゆとり ${(ease / 10).toFixed(1)} cm`);
     // 袖
@@ -2573,6 +2578,8 @@ function sewSteps(parts, garment, vals) {
     else if (garment === "jacket") st.push("後ろ中心を縫う（縫い代は割る）。");
     if (garment === "jacket" && has("Pocket")) st.push("腰のポケットを作り（口を折って縫い、まわりの縫い代を折る）、ダーツを縫ったあとの前身頃の印に左右とも付ける（裾を上げる前に）。");
     if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
+    // 胸の箱ポケット（仮の決め J-54）
+    if (has("ChestWelt")) st.push("胸の箱ポケットを作る（左前身頃だけ。前身頃に芯を貼り、ダーツを縫ったあと）。口布は芯を貼り、合印の線で中表に二つ折りにして両端を縫い、表に返す。前身頃の表の口の印に、口布の付け側（下の辺、わを下へ向ける）と袋布の 1 枚を重ねて、口の線を端から端まで縫う。その 1 cm 上に、もう 1 枚の袋布を口の線と平行に縫う（両端は口の端の 3 mm 内で止める）。2 本の縫い目のまん中を切り、両端は縫い止まりへ三角に切り込む。縫い代を 5 mm に切りそろえ、袋布を裏へ引き出して、口布を上へ起こす。口布の両端を身頃に押さえ（ミシンか、まつる）、裏で袋布 2 枚の底をそろえてまわりを縫い合わせる。");
     if (has("ShirtYoke")) {
       const fold = on("back_fold"), pleat = v("back_pleat") > 0;
       if (fold) st.push(pleat ? "後ろ身頃は輪で裁ってあるので後ろ中心は縫わない。ボックスプリーツを合印でたたみ（外の折り山の合印を中の合印＝後ろ中心へ、左右から突き合わせる）、ヨーク線で仮どめする。" : "後ろ身頃とヨークは輪で裁ってあるので、後ろ中心は縫わない。");

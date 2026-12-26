@@ -3836,7 +3836,8 @@ fn combos_with(id: &str, base: &Value, pairs: bool) {
     .into_iter()
     .collect();
     // 親の欄がないと使えない欄は、親も一緒にオンにする。
-    let needs: [(&str, &str, f64); 10] = [
+    let needs: [(&str, &str, f64); 11] = [
+        ("chest_welt", "chest_pocket", 1.0),
         ("sash_tail", "sash", 1.0),
         ("peplum_sweep", "peplum", 120.0),
         ("bow_width", "bow_tie", 500.0),
@@ -9956,6 +9957,309 @@ fn jacket_tailored_collar_limits() {
         let b = call_json(
             json!({"op": "draft", "garment": id, "values": {"front_extension": 20.0, "tailored_collar": 1.0}}),
         );
+        assert_eq!(a, b, "{id}");
+    }
+}
+
+#[test]
+fn jacket_chest_welt_every_size() {
+    // 胸の箱ポケット（J-51〜J-54）: 欄は既定 0（オフでは今までと同じ）。オンでは婦人・紳士の全号で警告なし、
+    // パッチの布の代わりに口布（芯つき）と袋布ができ、口の印が前身頃に収まり、口布・袋布の辺の長さが口と合う
+    let (g, _) = jacket_meta();
+    let fields = g["fields"].as_array().unwrap();
+    let at = fields
+        .iter()
+        .position(|f| f["name"] == "chest_welt")
+        .unwrap();
+    assert_eq!(fields[at]["default"], json!(0.0));
+    assert_eq!(fields[at]["unit"], "flag");
+    assert_eq!(fields[at]["group"], "pocket");
+    assert_eq!(fields[at - 1]["name"], "chest_flap");
+    let meta = call_json(json!({"op": "meta"}));
+    for x in meta["garments"].as_array().unwrap() {
+        let has = x["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "chest_welt");
+        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+    }
+    let find = |d: &Value, n: &str| -> Piece {
+        piece_of(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("{n} がありません")),
+        )
+        .unwrap()
+    };
+    let has = |d: &Value, n: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == n)
+    };
+    let dist = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
+    let draft = |v: &Value| call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+    let inside = |ring: &[P], q: P| -> bool {
+        let mut c = false;
+        for k in 0..ring.len() {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+            if (a.1 > q.1) != (b.1 > q.1) && q.0 < a.0 + (b.0 - a.0) * (q.1 - a.1) / (b.1 - a.1) {
+                c = !c;
+            }
+        }
+        c
+    };
+    let poly = |p: &Path| -> Vec<P> {
+        match &p.curve {
+            Curve::Polyline { pts, .. } => pts.iter().map(|q| (q.x.value, q.y.value)).collect(),
+            Curve::Spline { .. } => panic!("折れ線ではありません"),
+        }
+    };
+    // 完成形「テーラードジャケット」の値（2 つボタン）
+    let full = [
+        ("tailored_collar", 1.0),
+        ("lapel_buttons", 2.0),
+        ("pocket_width", 130.0),
+        ("pocket_depth", 140.0),
+        ("lining", 1.0),
+        ("shoulder_pad", 10.0),
+        ("back_vent", 180.0),
+        ("two_piece_sleeve", 1.0),
+        ("sleeve_vent", 90.0),
+    ];
+    for (name, row) in jacket_rows() {
+        for opts in [false, true] {
+            let tag = format!("{name} {opts}");
+            let mut v = row.clone();
+            if opts {
+                for (k, x) in full {
+                    v[k] = json!(x);
+                }
+            }
+            // 既定（オフ）は欄を送らないときと同じ。胸ポケットなし・パッチの両方
+            let mut v0 = v.clone();
+            v0.as_object_mut().unwrap().remove("chest_welt");
+            assert_eq!(draft(&v), draft(&v0), "{tag}");
+            v["chest_pocket"] = json!(1.0);
+            v0["chest_pocket"] = json!(1.0);
+            let patch = draft(&v);
+            assert_eq!(patch, draft(&v0), "{tag}");
+            assert_eq!(patch["ok"], true, "{tag}");
+            v["chest_welt"] = json!(1.0);
+            let d = draft(&v);
+            assert_eq!(d["ok"], true, "{tag} {d}");
+            assert!(d["warnings"].as_array().unwrap().is_empty(), "{tag} {d}");
+            // パーツ: パッチの布がなくなり、口布と袋布が増える。前身頃のほかは同じ
+            assert!(
+                has(&patch, "ChestPocket") && !has(&d, "ChestPocket"),
+                "{tag}"
+            );
+            let n = d["pieces"].as_array().unwrap().len();
+            assert_eq!(n, patch["pieces"].as_array().unwrap().len() + 1, "{tag}");
+            for p in patch["pieces"].as_array().unwrap() {
+                let pn = p["name"].as_str().unwrap();
+                if pn != "ChestPocket" && pn != "FrontBodice" {
+                    assert_eq!(
+                        Some(p),
+                        d["pieces"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|q| q["name"] == pn),
+                        "{tag} {pn}"
+                    );
+                }
+            }
+            // 前身頃: パッチの印 3 本の代わりに口の印 1 本（線の最後）。ほかの線は同じ
+            let (front, pf) = (find(&d, "FrontBodice"), find(&patch, "FrontBodice"));
+            assert_eq!(front.paths.len() + 2, pf.paths.len(), "{tag}");
+            let k = front.paths.len() - 1;
+            assert_eq!(front.paths[..k], pf.paths[..k], "{tag}");
+            assert_eq!(front.labels, pf.labels, "{tag}");
+            let mk = poly(&front.paths[k]);
+            assert_eq!(front.paths[k].role, Role::Notch);
+            assert_eq!(mk.len(), 4, "{tag}");
+            // 口の線: 幅 10 cm（大人の号）、袖ぐりの側が幅の 1/10 上がる。両端の短い線は前中心に平行
+            let (w, rise) = (mk[2].0 - mk[1].0, mk[2].1 - mk[1].1);
+            assert!(
+                (w - 100.0).abs() < 1e-9 && (rise - 10.0).abs() < 1e-9,
+                "{tag} {w} {rise}"
+            );
+            assert!((mk[0].0 - mk[1].0).abs() < 1e-9 && (mk[3].0 - mk[2].0).abs() < 1e-9);
+            let mouth = dist(mk[1], mk[2]);
+            // 口の線のまん中は胸の線（背丈 − 胸囲/4）の 5 cm 上
+            let yc = v["back_length"].as_f64().unwrap() - v["bust"].as_f64().unwrap() / 4.0;
+            assert!(
+                ((mk[1].1 + mk[2].1) / 2.0 - (yc + 50.0)).abs() < 1e-9,
+                "{tag}"
+            );
+            // 口布の出来上がり（高さ 2.5 cm）と袋布（両側 1 cm、深さ 11 cm）が前身頃の出来上がり線の中に収まり、
+            // 口布は袖ぐり・前端から 1 cm 以上離れる
+            let ring = geom::contour(&front, Role::Stitch, geom::PER);
+            for (x, y) in [
+                (mk[1].0 - 10.0, mk[1].1),
+                (mk[1].0 - 10.0, mk[1].1 + 25.0),
+                (mk[2].0 + 10.0, mk[2].1),
+                (mk[2].0 + 10.0, mk[2].1 + 25.0),
+                (mk[1].0 - 10.0, mk[1].1 - 1.0 - 110.0),
+                (mk[2].0 + 10.0, mk[1].1 - 1.0 - 110.0),
+            ] {
+                assert!(inside(&ring, (x, y)), "{tag} ({x}, {y})");
+            }
+            // 口布: くの字の 6 角形。下の辺 = 口の線の長さ、両端 = 2.5 cm、折り山（合印の線）で折ると上半分が下半分に重なる
+            let welt = find(&d, "ChestWelt");
+            let wp = poly(&welt.paths[0]);
+            assert_eq!(wp.len(), 6, "{tag}");
+            assert_eq!(welt.paths[0].curve, welt.paths[1].curve, "{tag}");
+            assert!((dist(wp[0], wp[1]) - mouth).abs() < 1e-6, "{tag}");
+            assert!((dist(wp[3], wp[4]) - mouth).abs() < 1e-6, "{tag}");
+            assert!((dist(wp[5], wp[2]) - mouth).abs() < 1e-6, "{tag}");
+            for (a, b) in [(0, 5), (5, 4), (1, 2), (2, 3)] {
+                assert!((dist(wp[a], wp[b]) - 25.0).abs() < 1e-6, "{tag} {a} {b}");
+            }
+            // 折り山の上で、下の点と上の点が同じ距離（折り返し）
+            assert!(
+                (dist(wp[0], wp[2]) - dist(wp[4], wp[2])).abs() < 1e-6,
+                "{tag}"
+            );
+            assert!(
+                (dist(wp[1], wp[5]) - dist(wp[3], wp[5])).abs() < 1e-6,
+                "{tag}"
+            );
+            // 両端は地の目（縦）に平行
+            assert!((wp[0].0 - wp[5].0).abs() < 1e-9 && (wp[1].0 - wp[2].0).abs() < 1e-9);
+            // 袋布: 上の辺の合印の間が口の線と同じ長さ、上の辺は口と同じ傾き
+            let bag = find(&d, "ChestWeltBag");
+            let bp = poly(&bag.paths[0]);
+            assert_eq!(bp.len(), 4, "{tag}");
+            let nt: Vec<Vec<P>> = bag
+                .paths
+                .iter()
+                .filter(|q| q.role == Role::Notch)
+                .map(poly)
+                .collect();
+            assert_eq!(nt.len(), 2, "{tag}");
+            assert!((dist(nt[0][0], nt[1][0]) - mouth).abs() < 1e-6, "{tag}");
+            assert!((bp[3].0 - bp[0].0 - 120.0).abs() < 1e-9, "{tag}");
+            assert!(
+                ((bp[3].1 - bp[0].1) / (bp[3].0 - bp[0].0) - 0.1).abs() < 1e-9,
+                "{tag}"
+            );
+            assert!((bp[0].1 - bp[1].1 - 110.0).abs() < 1e-9, "{tag}");
+            // 合印は上の辺の上
+            for q in &nt {
+                let y = bp[0].1 + 0.1 * (q[0].0 - bp[0].0);
+                assert!((q[0].1 - y).abs() < 1e-9, "{tag}");
+            }
+            // パーツどうしは重ならない（口布・袋布の外枠が、ほかのパーツの外枠より下）
+            let low = d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["name"] != "ChestWelt" && p["name"] != "ChestWeltBag")
+                .flat_map(|p| geom::contour(&piece_of(p).unwrap(), Role::AllowanceBase, geom::PER))
+                .map(|q| q.1)
+                .fold(f64::MAX, f64::min);
+            let seam = d["seam"].as_f64().unwrap();
+            assert!(
+                wp.iter()
+                    .chain(&bp)
+                    .all(|q| q.1 + seam < low - seam - 100.0),
+                "{tag}"
+            );
+            assert!(wp.iter().map(|q| q.0).fold(f64::MIN, f64::max) + 2.0 * seam + 50.0 < bp[0].0);
+            // 描画と用尺: 口布は 1 枚で芯も 1 枚、袋布は左右 2 枚で芯なし。表・裏地・芯の用尺が出る
+            let rd = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(rd["ok"], true, "{tag} {rd}");
+            let part = |n: &str| {
+                rd["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["name"] == n)
+                    .unwrap()
+                    .clone()
+            };
+            assert_eq!(part("ChestWelt")["cutn"], json!([1, false, false]), "{tag}");
+            assert_eq!(part("ChestWelt")["fusn"], json!([1, false]), "{tag}");
+            assert_eq!(
+                part("ChestWeltBag")["cutn"],
+                json!([2, true, false]),
+                "{tag}"
+            );
+            assert!(part("ChestWeltBag")["fusn"].is_null(), "{tag}");
+            for (lining, fus) in [(false, false), (true, false), (false, true)] {
+                if lining && !opts {
+                    continue;
+                }
+                let mk = call_json(
+                    json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "one_way": false, "lining": lining, "fusible": fus}),
+                );
+                assert_eq!(mk["ok"], true, "{tag} {lining} {fus}: {}", mk["reason"]);
+            }
+            // 丸い底（パッチ用）は箱ポケットの布を変えない
+            let mut vr = v.clone();
+            vr["pocket_round"] = json!(1.0);
+            let dr = draft(&vr);
+            assert_eq!(dr["ok"], true, "{tag}");
+            assert_eq!(find(&dr, "ChestWelt"), welt, "{tag}");
+            assert_eq!(find(&dr, "ChestWeltBag"), bag, "{tag}");
+        }
+        // ラペル（J-45）: 箱ポケットは、どのボタンの型・ラペルの幅・型でも、かぶる知らせがパッチより増えない
+        for style in 0..=lapel::STYLE_BUTTONS_MAX {
+            for width in [55.0, 75.0, 95.0] {
+                for peaked in [0.0, 1.0] {
+                    let warns = |welt: f64| {
+                        let mut v = row.clone();
+                        v["tailored_collar"] = json!(1.0);
+                        v["chest_pocket"] = json!(1.0);
+                        v["chest_welt"] = json!(welt);
+                        v["lapel_buttons"] = json!(style as f64);
+                        v["lapel_width"] = json!(width);
+                        v["lapel_peaked"] = json!(peaked);
+                        let d = draft(&v);
+                        assert_eq!(d["ok"], true, "{name} {style} {width} {d}");
+                        d["warnings"].as_array().unwrap().len()
+                    };
+                    assert!(
+                        warns(1.0) <= warns(0.0),
+                        "{name} 型 {style} 幅 {width} {peaked}"
+                    );
+                }
+            }
+        }
+    }
+    // 胸ポケットなし・フラップつきでは断る
+    let (_, defaults) = jacket_meta();
+    for (extra, field) in [
+        (json!({"chest_welt": 1.0}), "chest_welt"),
+        (
+            json!({"chest_welt": 1.0, "chest_pocket": 1.0, "chest_flap": 1.0}),
+            "chest_flap",
+        ),
+    ] {
+        let mut v = Value::Object(defaults.clone());
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let d = draft(&v);
+        assert_eq!(d["ok"], false, "{d}");
+        assert_eq!(d["field"], field, "{d}");
+    }
+    // ほかのアイテムでは欄を送っても何も変わらない
+    for id in ["bodice_sleeve", "bodice_sleeve_shirt", "dress"] {
+        let a = call_json(json!({"op": "draft", "garment": id, "values": {"chest_pocket": 1.0}}));
+        let b = call_json(
+            json!({"op": "draft", "garment": id, "values": {"chest_pocket": 1.0, "chest_welt": 1.0}}),
+        );
+        assert_eq!(a["ok"], true, "{id}");
         assert_eq!(a, b, "{id}");
     }
 }

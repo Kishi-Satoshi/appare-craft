@@ -100,6 +100,17 @@ const CHEST_LAPEL_COVER: f64 = 0.5;
 /// 胸ポケットの幅と深さ（mm、仮の決め）。
 const CHEST_POCKET: (f64, f64) = (100.0, 100.0);
 
+/// 胸の箱ポケット（ジャケット、仮の決め J-51）: 口布の出来上がりの高さ（mm）。胸ポケットと同じ倍率で小さくなる。
+const CHEST_WELT_H: f64 = 25.0;
+/// 胸の箱ポケットの口の線（口布の下の辺）のまん中の高さ: 胸の線から上へ（mm、J-51）。
+const CHEST_WELT_UP: f64 = 50.0;
+/// 胸の箱ポケットの口の傾き（J-51）: 幅 1 に対して袖ぐりの側が上がる割合（幅 10 cm で 1 cm）。
+const CHEST_WELT_SLOPE: f64 = 0.1;
+/// 胸の箱ポケットの袋布（J-52）: 幅は口の両側へこれだけ広く（mm）。
+const CHEST_WELT_BAG_SIDE: f64 = 10.0;
+/// 胸の箱ポケットの袋布の深さ（口の線の前中心の側の端から底まで、mm、J-52）。胸ポケットと同じ倍率で小さくなる。
+const CHEST_WELT_BAG_DEPTH: f64 = 110.0;
+
 /// 胸ポケットの倍率（仮の決め B-26）: 胸囲 770 mm（婦人 5 号）以上は 1、小さいと比例して小さく、大きさが 5 mm 単位になるよう丸める。
 fn chest_pocket_scale(bust: f64) -> f64 {
     ((CHEST_POCKET.0 * (bust / 770.0).min(1.0) / 5.0).round() * 5.0) / CHEST_POCKET.0
@@ -699,6 +710,24 @@ fn add_chest_pocket(
             "フラップは胸ポケットと一緒に使ってください",
         ));
     }
+    // 箱ポケット（J-51）はジャケットだけ。ほかのアイテムでは欄を読まない
+    let mut wl = 0.0;
+    if id == "jacket" {
+        read_into(values, [("chest_welt", &mut wl)]);
+    }
+    let welt = wl >= 0.5;
+    if welt && on < 0.5 {
+        return Err(fail(
+            "chest_welt",
+            "箱ポケットは胸ポケットと一緒に使ってください",
+        ));
+    }
+    if welt && flap {
+        return Err(fail(
+            "chest_flap",
+            "箱ポケットにはフラップを付けません（どちらかにしてください）",
+        ));
+    }
     if on < 0.5 {
         return Ok(());
     }
@@ -709,7 +738,13 @@ fn add_chest_pocket(
     let mut w = CHEST_POCKET.0 * k;
     let q = (m.bust + m.bust_ease) / 4.0;
     let yc = m.back_length - m.bust / 4.0;
-    let (yt, yb) = (yc + 80.0 * k, yc - 20.0 * k);
+    let (mut yt, mut yb) = (yc + 80.0 * k, yc - 20.0 * k);
+    // 箱ポケット（J-51）: 口の線のまん中は胸の線の 5 cm 上、袖ぐりの側へ上がる。口布の上の端はパッチの口（8 cm 上）を越えない
+    let ym = yc + CHEST_WELT_UP * k;
+    if welt {
+        let half_rise = CHEST_WELT_SLOPE * CHEST_POCKET.0 * k / 2.0;
+        (yt, yb) = (ym + half_rise + CHEST_WELT_H * k, ym - half_rise);
+    }
     // 前端の持ち出し（前あき）の分は前中心の側をさらに空ける
     let mut ext = ext_default(id);
     read_into(values, [("front_extension", &mut ext)]);
@@ -733,7 +768,8 @@ fn add_chest_pocket(
     let gap = 15.0 * k;
     let room = right - ext - 2.0 * gap - if flap { 6.0 } else { 0.0 };
     w = w.min((room / 5.0).floor() * 5.0);
-    let h = w;
+    // ラペルがかぶるかを見る高さの範囲の下の端までの長さ（パッチは深さ、箱ポケットは口布のいちばん下まで）
+    let h = if welt { yt - yb } else { w };
     let kf = w / CHEST_POCKET.0;
     let half = if flap { w / 2.0 + 3.0 } else { w / 2.0 };
     let cx = (0.45 * q).min(right - gap - half);
@@ -773,7 +809,13 @@ fn add_chest_pocket(
                 ));
             }
         }
-        front.paths.extend(placement_marks(cx - w / 2.0, yt, w, h));
+        if welt {
+            front
+                .paths
+                .push(chest_welt_mark(cx - w / 2.0, ym, w, CHEST_WELT_H * k));
+        } else {
+            front.paths.extend(placement_marks(cx - w / 2.0, yt, w, h));
+        }
         if flap {
             // フラップの付け線: 両端（ポケットの 3 mm 外）と中央に短い印（ポケットの印の後に足す）
             let fy = yt + FLAP_ABOVE * kf;
@@ -802,6 +844,11 @@ fn add_chest_pocket(
         .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
         .map(|q2| q2.1)
         .fold(0.0, f64::min);
+    if welt {
+        // 口布と袋布は、印が付かないときも作る（位置は手で決める）
+        pieces.extend(chest_welt_pieces(w, k, seam, low));
+        return Ok(());
+    }
     let fold = (pattern_core::pocket::TOP_FOLD - seam).max(0.0);
     let mut pc = pocket_piece(w, h, seam, 0.0, low - seam - 150.0 - h - fold - seam);
     pc.name = "ChestPocket".into();
@@ -829,6 +876,165 @@ fn add_chest_pocket(
     }
     pieces.push(pc);
     Ok(())
+}
+
+/// 胸の箱ポケットの付け位置の印（J-51）: 口の線（口布を縫い付ける線。左端 (x, ym − 傾き/2) から右上がり）と、
+/// その両端から上へ 8 mm の短い線（口布の端は前中心に平行）。1 本の折れ線。
+fn chest_welt_mark(x: f64, ym: f64, w: f64, hw: f64) -> Path {
+    let r = CHEST_WELT_SLOPE * w;
+    let t = 8.0_f64.min(hw);
+    let (yl, yr) = (ym - r / 2.0, ym + r / 2.0);
+    Path {
+        role: Role::Notch,
+        curve: Curve::Polyline {
+            pts: [(x, yl + t), (x, yl), (x + w, yr), (x + w, yr + t)]
+                .iter()
+                .map(|&(x, y)| Pt {
+                    x: Expr::mm(x),
+                    y: Expr::mm(y),
+                })
+                .collect(),
+            closed: false,
+        },
+    }
+}
+
+/// 胸の箱ポケットの口布と袋布（J-51・J-52）。口の幅 `w`、倍率 `k`、ほかのパーツのいちばん下が `low`。
+/// 口布（ChestWelt、1 枚）: 身頃の上の出来上がり（両端が前中心に平行、上下の辺が右上がりの平行四辺形、高さ 25 mm × k）を、
+/// 上の辺（わ）で折り返した形（くの字の 6 角形）。全体に芯を貼る。
+/// 袋布（ChestWeltBag、2 枚）: 幅は口の両側へ 10 mm、上の辺は口と同じ傾き、深さは短い側で 110 mm × k。
+fn chest_welt_pieces(w: f64, k: f64, seam: f64, low: f64) -> Vec<Piece> {
+    let (hw, r) = (CHEST_WELT_H * k, CHEST_WELT_SLOPE * w);
+    let m = |x: f64, y: f64| Pt {
+        x: Expr::mm(x),
+        y: Expr::mm(y),
+    };
+    let poly = |role: Role, pts: Vec<Pt>, closed: bool| Path {
+        role,
+        curve: Curve::Polyline { pts, closed },
+    };
+    // 折り山（わ）は (0, hw) → (w, hw + r)。下の 2 点を折り山で写す
+    let len = w.hypot(r);
+    let (dx, dy) = (w / len, r / len);
+    let flip = |x: f64, y: f64| {
+        let (vx, vy) = (x, y - hw);
+        let t = vx * dx + vy * dy;
+        (2.0 * t * dx - vx, hw + 2.0 * t * dy - vy)
+    };
+    let (a, b) = (flip(0.0, 0.0), flip(w, r));
+    let top = a.1.max(b.1);
+    let y0 = low - seam - 150.0 - top - seam;
+    let left = a.0.min(0.0);
+    let outline = || {
+        vec![
+            m(-left, y0),
+            m(w - left, y0 + r),
+            m(w - left, y0 + r + hw),
+            m(b.0 - left, y0 + b.1),
+            m(a.0 - left, y0 + a.1),
+            m(-left, y0 + hw),
+        ]
+    };
+    let welt = Piece {
+        name: "ChestWelt".into(),
+        paths: vec![
+            poly(Role::Stitch, outline(), true),
+            poly(Role::AllowanceBase, outline(), true),
+            poly(
+                Role::Grain,
+                vec![
+                    m(w * 0.2 - left, y0 + hw * 0.6),
+                    m(w * 0.2 - left, y0 + hw * 1.8),
+                ],
+                false,
+            ),
+            // 折り山（わ）の両端に合印
+            poly(
+                Role::Notch,
+                vec![m(-left, y0 + hw), m(5.0 - left, y0 + hw + 5.0 * dy / dx)],
+                false,
+            ),
+            poly(
+                Role::Notch,
+                vec![
+                    m(w - left, y0 + hw + r),
+                    m(w - 5.0 - left, y0 + hw + r - 5.0 * dy / dx),
+                ],
+                false,
+            ),
+        ],
+        labels: vec![Label {
+            at: m(w * 0.3 - left, y0 + hw * 0.45),
+            text_en: "CHEST WELT".into(),
+            text_ja: "胸の箱ポケットの口布（1 枚、合印の線で二つ折り、下が付け側）".into(),
+            height: 3.0,
+        }],
+        outside: (-100.0, y0 - 100.0),
+    };
+    let (wb, d) = (w + 2.0 * CHEST_WELT_BAG_SIDE * k, CHEST_WELT_BAG_DEPTH * k);
+    let rb = CHEST_WELT_SLOPE * wb;
+    let x0 = w.max(b.0) - left + 2.0 * seam + 100.0;
+    let yb = y0 + top - d - rb;
+    let quad = || {
+        vec![
+            m(x0, yb + d),
+            m(x0, yb),
+            m(x0 + wb, yb),
+            m(x0 + wb, yb + d + rb),
+        ]
+    };
+    let bag = Piece {
+        name: "ChestWeltBag".into(),
+        paths: vec![
+            poly(Role::Stitch, quad(), true),
+            poly(Role::AllowanceBase, quad(), true),
+            poly(
+                Role::Grain,
+                vec![
+                    m(x0 + wb * 0.25, yb + d * 0.15),
+                    m(x0 + wb * 0.25, yb + d * 0.85),
+                ],
+                false,
+            ),
+            // 口の両端（袋布の端から 10 mm × k 内）に合印
+            poly(
+                Role::Notch,
+                vec![
+                    m(
+                        x0 + CHEST_WELT_BAG_SIDE * k,
+                        yb + d + CHEST_WELT_SLOPE * CHEST_WELT_BAG_SIDE * k,
+                    ),
+                    m(
+                        x0 + CHEST_WELT_BAG_SIDE * k,
+                        yb + d + CHEST_WELT_SLOPE * CHEST_WELT_BAG_SIDE * k - 5.0,
+                    ),
+                ],
+                false,
+            ),
+            poly(
+                Role::Notch,
+                vec![
+                    m(
+                        x0 + wb - CHEST_WELT_BAG_SIDE * k,
+                        yb + d + rb - CHEST_WELT_SLOPE * CHEST_WELT_BAG_SIDE * k,
+                    ),
+                    m(
+                        x0 + wb - CHEST_WELT_BAG_SIDE * k,
+                        yb + d + rb - CHEST_WELT_SLOPE * CHEST_WELT_BAG_SIDE * k - 5.0,
+                    ),
+                ],
+                false,
+            ),
+        ],
+        labels: vec![Label {
+            at: m(x0 + wb * 0.4, yb + d * 0.5),
+            text_en: "CHEST WELT BAG".into(),
+            text_ja: "胸の箱ポケットの袋布（2 枚、上が口側。裏地やスレキでもよい）".into(),
+            height: 4.0,
+        }],
+        outside: (x0 - 100.0, yb - 100.0),
+    };
+    vec![welt, bag]
 }
 
 /// 等分のベルト（左端が左脇のあき、右端に持ち出し 30 mm）のベルト通し: 付け位置は W の 1/8・3/8（前中心の左右）、
@@ -2863,7 +3069,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "pocket_round" | "sash" | "back_opening" | "sleeve_elastic" | "hem_elastic"
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
-                | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked" => "flag",
+                | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked"
+                | "chest_welt" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -3020,6 +3227,17 @@ fn garment_fields(id: &str) -> Vec<Value> {
                 ),
                 ("chest_flap", 0.0, "胸ポケットのフラップ"),
             ],
+            "pocket",
+        ));
+    }
+    // 胸の箱ポケット（J-51）はジャケットだけ、胸ポケットのフラップの欄のすぐ下に
+    if id == "jacket" {
+        f.extend(fields_json(
+            &[(
+                "chest_welt",
+                0.0,
+                "胸ポケットを箱ポケットにする（口布 10 × 2.5 cm、袖ぐりの側が 1 cm 上がる。切るとパッチポケット）",
+            )],
             "pocket",
         ));
     }
