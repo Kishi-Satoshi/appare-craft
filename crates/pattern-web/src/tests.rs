@@ -6477,3 +6477,69 @@ fn folded_marker_cuts_every_piece() {
     }
     assert!(too_wide <= 3, "{too_wide}");
 }
+
+#[test]
+fn side_pocket_scales_for_kids() {
+    // 脇ポケットの口の脇側の下端（前パンツの脇線の上端）がヒップの線より 1 cm 以上上（B-32）
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "pants")
+        .unwrap()
+        .clone();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({"side_pocket": 1}),
+            json!({"side_pocket": 1, "elastic_waist": 1}),
+            json!({"side_pocket": 1, "front_tuck": 20}),
+        ] {
+            let mut v = row["values"].clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let d = call_json(json!({"op": "draft", "garment": "pants", "values": v}));
+            if row["name"] == "5" && extra.get("elastic_waist").is_none() {
+                continue; // 5 号はウエストが狭くて付かない（前から）
+            }
+            assert_eq!(d["ok"], true, "{} {extra} {d}", row["name"]);
+            let f = d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "FrontPants")
+                .unwrap();
+            let side: Vec<&Value> = f["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["role"] == "Stitch")
+                .collect();
+            let top = side[1]["pts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| q[1].as_f64().unwrap())
+                .fold(f64::MIN, f64::max);
+            let val = |n: &str| {
+                v[n].as_f64().unwrap_or_else(|| {
+                    g["fields"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|f| f["name"] == n)
+                        .unwrap()["default"]
+                        .as_f64()
+                        .unwrap()
+                })
+            };
+            let hip_y = val("length") - val("hip_depth");
+            assert!(
+                top >= hip_y + 10.0,
+                "{} {extra} top {top} hip {hip_y}",
+                row["name"]
+            );
+        }
+    }
+}

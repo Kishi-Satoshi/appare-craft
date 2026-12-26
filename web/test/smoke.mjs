@@ -172,6 +172,10 @@ await showPat();
     await p.selectOption("#garment", "pants"); await p.waitForTimeout(250); await setf("front_tuck", 3); const pt = await ph(); await setf("front_tuck", 0);
     await setf("front_fly", true); await setf("back_yoke", 8); const pf = await ph(); await p.uncheck("#f-front_fly"); await p.dispatchEvent("#f-front_fly", "change"); await setf("back_yoke", 0);
     check([pt, pf].every(([a, b]) => a != null && Math.abs(a - b) < 5), "パンツのヒップ（タック・前あき・後ろヨーク）", JSON.stringify([pt, pf]));
+    // 子ども 100 の脇ポケット（B-32）: 口が小さくなり、ヒップの線より上に収まるので仕上がりのヒップが出る
+    await p.selectOption("#size", "100"); await p.waitForTimeout(300); await setf("side_pocket", true); const pk = await ph();
+    await p.uncheck("#f-side_pocket"); await p.dispatchEvent("#f-side_pocket", "change"); await p.waitForTimeout(300); await p.selectOption("#size", "9"); await p.waitForTimeout(300);
+    check(pk[0] != null && Math.abs(pk[0] - pk[1]) < 5, "子どもの脇ポケット", JSON.stringify(pk));
   }
   // 裾回り（フレア・ワンピース）と、プリーツのひとこと
   const hemOf = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), L = (n) => by(n).curves[0].segs[0].len; const r = __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})); return { r: r.map((x) => [x.label, x.finished]), f: id === "flare" ? 2 * L("FrontFlare") : id === "dress" ? L("DressFrontSkirt") + 2 * L("DressBackSkirt") : 0, note: !!document.getElementById("finnote") }; }, id); };

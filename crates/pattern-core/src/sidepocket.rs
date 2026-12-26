@@ -92,7 +92,17 @@ fn stitch_idx(piece: &Piece, role: Role, k: usize) -> Option<usize> {
 }
 
 /// 前パンツをポケット口で切り直し、袋布と向こう布を返す（置き場所は呼ぶ側で決める）。
-pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
+///
+/// `k` は体の大きさの倍率（ヒップ 84 cm 未満で ヒップ / 84、大人は 1、仮の決め B-32）で、口・袋布の長さを
+/// k 倍して 5 mm に丸める。`mouth_cap` は口の脇側の長さの上限（腰丈 − 1 cm、手で入れた値でも口がヒップの線より上に収まるように）。
+pub fn side_pocket(front: &mut Piece, k: f64, mouth_cap: f64) -> Result<(Piece, Piece), Fail> {
+    let k = k.clamp(0.3, 1.0);
+    let r5 = |x: f64| (x * k / 5.0).round() * 5.0;
+    let (mw, ms) = (
+        r5(MOUTH_W),
+        r5(MOUTH_S).min((mouth_cap / 5.0).floor() * 5.0),
+    );
+    let (d2, d3, ww2, ww3, bo) = (r5(40.0), r5(70.0), r5(70.0), r5(130.0), r5(30.0));
     let bad = |r: &str| ("side_pocket".to_string(), r.to_string());
     let si =
         stitch_idx(front, Role::Stitch, 1).ok_or_else(|| bad("前パンツの線が見つかりません"))?;
@@ -145,13 +155,9 @@ pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
         }
         (None, None) => (f64::INFINITY, 0.0),
     };
-    let w2 = 70.0_f64.min(leg - 10.0);
-    let w3 = if 130.0 > leg - 10.0 {
-        130.0 + dw
-    } else {
-        130.0
-    };
-    if w2 < MOUTH_W + 15.0 || w3 > wlen - 15.0 {
+    let w2 = ww2.min(leg - 10.0);
+    let w3 = if ww3 > leg - 10.0 { ww3 + dw } else { ww3 };
+    if w2 < mw + 15.0 || w3 > wlen - 15.0 {
         return Err(bad("ウエストが狭くて脇ポケットを付けられません"));
     }
     let cut_side = |s: f64| {
@@ -159,10 +165,10 @@ pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
     };
     let cut_waist =
         |s: f64| cut_at(&waist, s).ok_or_else(|| bad("ウエストが狭くて脇ポケットを付けられません"));
-    let (p1, _, below_p1) = cut_side(MOUTH_S)?;
-    let (s2, side2, _) = cut_side(MOUTH_S + 40.0)?;
-    let (s3, side3, _) = cut_side(MOUTH_S + 70.0)?;
-    let (w1, _, waist_rest) = cut_waist(MOUTH_W)?;
+    let (p1, _, below_p1) = cut_side(ms)?;
+    let (s2, side2, _) = cut_side(ms + d2)?;
+    let (s3, side3, _) = cut_side(ms + d3)?;
+    let (w1, _, waist_rest) = cut_waist(mw)?;
     let (pw2, waist2, _) = cut_waist(w2)?;
     let (pw3, waist3, _) = cut_waist(w3)?;
     // 前パンツ: 脇は 裾・膝・腰（P1 より下なら）・中ほど・P1
@@ -208,7 +214,7 @@ pub fn side_pocket(front: &mut Piece) -> Result<(Piece, Piece), Fail> {
         outside: front.outside,
     };
     // 袋布: S3 → 脇の点 → W3 → 真下 B → 丸い底 → S3
-    let b = (pw3.0, s3.1 - 30.0);
+    let b = (pw3.0, s3.1 - bo);
     let mid = (0.5 * (b.0 + s3.0) + 5.0, b.1 + 0.3 * (s3.1 - b.1) - 8.0);
     let mut bp = Vec::new();
     for role in [Role::Stitch, Role::AllowanceBase] {
