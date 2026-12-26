@@ -101,7 +101,9 @@ const CHEST_POCKET: (f64, f64) = (100.0, 100.0);
 fn chest_pocket_scale(bust: f64) -> f64 {
     ((CHEST_POCKET.0 * (bust / 770.0).min(1.0) / 5.0).round() * 5.0) / CHEST_POCKET.0
 }
-const POCKET_ITEMS: [&str; 6] = ["tight", "aline", "gather", "pants", "dress", "flare"];
+const POCKET_ITEMS: [&str; 7] = [
+    "tight", "aline", "gather", "pants", "dress", "flare", "jacket",
+];
 /// ポケット深さの既定（mm）。幅の既定は 0（作らない）。
 const POCKET_DEPTH: f64 = 150.0;
 /// 前あきがあるとき、パッチポケットの前中心側の端は前立てのステッチから 10 mm 以上離す（仮の決め B-35）。
@@ -235,6 +237,68 @@ fn pocket_spots(
     Some(out)
 }
 
+/// 輪郭（閉じた折れ線）を x で縦に横切る点のうち、いちばん低い y。
+fn bottom_at(poly: &[P], x: f64) -> Option<f64> {
+    let n = poly.len();
+    (0..n)
+        .filter_map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            ((a.0 > x) != (b.0 > x)).then(|| a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1))
+        })
+        .min_by(f64::total_cmp)
+}
+
+/// ジャケットの腰のポケット（仮の決め J-06）: 口はウエストから 6 cm 下、前中心から 2 cm 以上（ボタン穴の線は 1 cm まで）。
+const JACKET_POCKET_DROP: f64 = 60.0;
+const JACKET_POCKET_CF: f64 = 20.0;
+/// 底から裾の出来上がり線まで（mm、J-06。スカートの 30 mm より少し近い）
+const JACKET_POCKET_HEM: f64 = 25.0;
+
+/// ジャケットの腰のポケットの付け位置 (口の左端 x0, 口の高さ, 口でのダーツの幅)。
+/// 腰丈の魚形ダーツの下の脚にかぶせ（先はポケットの中に隠れる）、ダーツを縫ったあとの前中心〜脇の真ん中に置く。
+/// 収まらなければ None
+fn jacket_pocket_spot(front: &Piece, w: f64, h: f64) -> Option<(f64, f64, f64)> {
+    let poly = geom::contour(front, Role::Stitch, geom::PER);
+    let mouth = -JACKET_POCKET_DROP;
+    let dart: Vec<P> = front
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Dart)
+        .flat_map(geom::control_points)
+        .collect();
+    let tip = dart.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1));
+    let wide = dart.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0));
+    let dw = |y: f64| match (tip, wide) {
+        (Some(t), Some(m)) if y > t.1 && m.1 > t.1 => {
+            2.0 * (m.0 - t.0) * ((y - t.1) / (m.1 - t.1)).min(1.0)
+        }
+        _ => 0.0,
+    };
+    let side = |y: f64| chord(&poly, y).map(|c| c.1);
+    let x0 = (side(mouth)? - dw(mouth)) / 2.0 - w / 2.0;
+    if x0 < JACKET_POCKET_CF {
+        return None;
+    }
+    for k in 0..=4 {
+        let y = mouth - h * k as f64 / 4.0;
+        if side(y)? - dw(y) - (x0 + w) < POCKET_SIDE_MIN {
+            return None;
+        }
+    }
+    for x in [x0, x0 + w / 2.0, x0 + w] {
+        if mouth - h < bottom_at(&poly, x)? + JACKET_POCKET_HEM {
+            return None;
+        }
+    }
+    if let Some(t) = tip {
+        // ダーツの下の先はポケットの中（底から 10 mm 以上）に隠れること
+        if t.1 < mouth - h + 10.0 && t.1 > mouth - h - 15.0 {
+            return None;
+        }
+    }
+    Some((x0, mouth, dw(mouth - 3.0)))
+}
+
 /// ポケットのパーツと、前のパーツに付け位置の印を足す。
 fn add_pockets(
     id: &str,
@@ -255,7 +319,43 @@ fn add_pockets(
         "pants" => ("FrontPants", &[0.55]),
         _ => ("FrontSkirt", &[0.55]),
     };
-    if id == "flare" {
+    if id == "jacket" {
+        let front = pieces.iter_mut().find(|p| p.name == "FrontBodice");
+        if let Some(front) = front {
+            match jacket_pocket_spot(front, w, h) {
+                Some((x0, mouth, dw)) => {
+                    let mut a = placement_marks(x0, mouth, w, h);
+                    let b = placement_marks(x0 + dw, mouth, w, h);
+                    a[1] = b[1].clone();
+                    front.paths.extend(a);
+                }
+                None => {
+                    let mut d = ((h - 5.0) / 5.0).floor() * 5.0;
+                    while d >= 80.0 && jacket_pocket_spot(front, w, d).is_none() {
+                        d -= 5.0;
+                    }
+                    let mut x = ((w - 5.0) / 5.0).floor() * 5.0;
+                    while x >= 80.0 && jacket_pocket_spot(front, x, h).is_none() {
+                        x -= 5.0;
+                    }
+                    let hint = match (d >= 80.0, x >= 80.0) {
+                        (true, true) => format!(
+                            "。深さを {} cm 以下か、幅を {} cm 以下にすると収まります",
+                            d / 10.0,
+                            x / 10.0
+                        ),
+                        (true, false) => format!("。深さを {} cm 以下にすると収まります", d / 10.0),
+                        (false, true) => format!("。幅を {} cm 以下にすると収まります", x / 10.0),
+                        _ => "。幅か深さを小さくするか、丈を長くしてください".into(),
+                    };
+                    warns.push(fail(
+                        "pocket_width",
+                        format!("腰のポケットが前身頃に収まらないので、付け位置の印を付けていません{hint}"),
+                    ));
+                }
+            }
+        }
+    } else if id == "flare" {
         flare_pocket_marks(values, w, h, pieces, warns);
     } else if let Some(front) = pieces.iter_mut().find(|p| p.name == front_name) {
         // ヨークがあれば、口はウエストから 120 mm 下（ヨーク線から少なくとも 30 mm 下）

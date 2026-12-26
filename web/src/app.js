@@ -598,7 +598,7 @@ const STYLE_PRESETS = [
   ["パーカー", "tee", { raglan: 1, hood: 1, kangaroo: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・前のポケット・ゆったり"],
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
-  ["ノーカラージャケット", "jacket", {}, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈"],
+  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140 }, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈・腰のパッチポケット"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -1196,6 +1196,7 @@ function silhouette(id, v, h, back, noPocket) {
     pts.push([0, pts[pts.length - 1][1]]);
     garm.push(D(mir(pts.slice(0, -1))));
     if (!B && n("front_extension", 0) > 0) for (let k = 0; k < n("buttons", 5); k++) { const y = NY - cd - 25 - k * ((NY - cd - 25 - hemY - 40) / Math.max(1, n("buttons", 5) - 1)); line.push(`M-4 ${(-y).toFixed(1)}h8`); }
+    if (!B && id === "jacket" && below > 0) lowerPockets(pts.slice(pts.findIndex((q) => q[1] === 0 && q[0] === wx), -1), 60, 0.5, hemY + 25, undefined, undefined, "腰のパッチポケット", 20 * PK);
     // 胸ポケット: 着る人の左胸（図の右）。口は背丈 − 胸囲/4 + 80、前中心（口が衿ぐりより上なら衿ぐり）と脇の間に収まらなければ描かない
     if (!B && on("chest_pocket") && !tee) {
       // 胸囲 77 cm 未満は比例して小さく（仮の決め B-26、型紙と同じ 5 mm 単位）
@@ -2465,6 +2466,7 @@ function sewSteps(parts, garment, vals) {
       return st;
     }
     if (darts) st.push("ダーツを縫う。");
+    if (garment === "jacket" && has("Pocket")) st.push("腰のポケットを作り（口を折って縫い、まわりの縫い代を折る）、ダーツを縫ったあとの前身頃の印に左右とも付ける（裾を上げる前に）。");
     if (has("ChestPocket")) st.push("胸ポケットを作り（口を折って縫い、まわりの縫い代を折る）、左前身頃の印に付ける。" + (has("ChestFlap") ? "フラップは表と裏を中表に縫って返し、付け線の印に縫い付けて下へ倒し、押さえる。" : ""));
     if (has("ShirtYoke")) {
       const fold = on("back_fold"), pleat = v("back_pleat") > 0;
