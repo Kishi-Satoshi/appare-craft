@@ -598,7 +598,7 @@ const STYLE_PRESETS = [
   ["パーカー", "tee", { raglan: 1, hood: 1, kangaroo: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・前のポケット・ゆったり"],
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
-  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1 }, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）"],
+  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10 }, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -1061,16 +1061,18 @@ function cutText(c) {
 }
 // 名前の末尾の（…）は枚数の書き添えなので、一覧では外す
 const bareJa = (s) => s.replace(/（[^（）]*）$/, "");
+// 芯の枚数の書き方: 裾・袖口だけに貼るパーツ（ジャケットの後ろ身頃・袖、J-14）は「帯」と添える
+const fusText = (r) => r.fusn ? `${r.fusn[0]} 枚${(r.labels || []).some((l) => /^FUSE HEM /.test(l.en || "")) ? "（帯）" : ""}` : "";
 function cutList(parts) {
   let h = `<h2>裁断の一覧</h2><table id="cutlist" class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">パーツ</th><th style="text-align:right">枚数</th><th style="text-align:right">芯</th><th style="text-align:center">出力</th></tr>`;
   let total = 0, ftotal = 0;
   for (const r of parts) {
     total += (r.cutn || [1])[0];
     ftotal += r.fusn ? r.fusn[0] : 0;
-    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td><td style="text-align:right">${r.fusn ? `${r.fusn[0]} 枚` : ""}</td><td style="text-align:center"><input type="checkbox" data-out="${esc(r.name)}" aria-label="${esc(bareJa(r.ja))}を出力する" ${skipped(r.name) ? "" : "checked"}></td></tr>`;
+    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td><td style="text-align:right">${fusText(r)}</td><td style="text-align:center"><input type="checkbox" data-out="${esc(r.name)}" aria-label="${esc(bareJa(r.ja))}を出力する" ${skipped(r.name) ? "" : "checked"}></td></tr>`;
   }
   h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td><td style="text-align:right"><b>${ftotal ? `${ftotal} 枚` : ""}</b></td><td></td></tr></table><div class="outbtns"><button type="button" class="tb" data-outall="1">すべて出力</button><button type="button" class="tb" data-outall="0">出力しない</button><span class="hint">チェックを外したパーツは PDF・DXF・SVG に出しません（用尺とメモは全部）。</span></div>`;
-  return h + `<p class="hint">「芯」は接着芯を貼る枚数です（見返し・ベルト・表衿・カフス全体・フラップの表側など、仮の決め）。用尺の計算と同じ枚数です。左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
+  return h + `<p class="hint">「芯」は接着芯を貼る枚数です（見返し・ベルト・表衿・カフス全体・フラップの表側など、仮の決め）。用尺の計算と同じ枚数です。${parts.some((r) => (r.labels || []).some((l) => /^FUSE /.test(l.en || ""))) ? "ジャケットは前身頃の全体と、後ろ身頃の裾・袖口の帯（裁ち端から折り代 + 1 cm、「帯」と書いた行）にも貼ります（仮の決め J-14）。" : ""}左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
 }
 // 保存用の地の目線の矢印（mm の座標、PDF と同じ形）
 function grainHeads(g) {
@@ -1182,7 +1184,7 @@ function silhouette(id, v, h, back, noPocket) {
     const pts = [[0, NY - cd]];
     if (!B && n("neck_square", 0) > 0) pts.push([nwG, NY - cd]);
     else if (!vee) pts.push([nwG * 0.55, NY - cd * 0.88], [nwG * 0.88, NY - cd * 0.5]); // 丸首は曲線に近づける
-    pts.push([nwG, NY], [sx, SY], [chest + 5, AY], [wx, 0]);
+    pts.push([nwG, NY], [sx, SY + (id === "jacket" ? n("shoulder_pad", 0) : 0)], [chest + 5, AY], [wx, 0]);
     if (below > 0) {
       const hx = fw(hip + n("hip_ease", 60));
       if (below > hd) pts.push([hx, -hd], [hx, -below]); else pts.push([wx + (hx - wx) * (below / hd), -below]);
@@ -2377,7 +2379,8 @@ function sewSteps(parts, garment, vals) {
   const longFacing = () => has("FrontFacingLong") || has("FrontFacingRight");
   const any = (f) => parts.some(f), on = (k) => (vals[k] || 0) >= 0.5, v = (k) => vals[k] || 0;
   const st = [];
-  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。");
+  const fuseHem = any((p) => (p.labels || []).some((l) => /^FUSE HEM /.test(l.en || "")));
+  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (garment === "jacket" ? "前身頃は全体に、見返しにも貼る。" + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" : "") : ""));
   const bodLin = has("FrontBodiceLining");
   // ジャケットの裏地（身頃と袖、見返しつき。J-07〜）
   const jl = has("FrontJacketLining");
@@ -2504,6 +2507,8 @@ function sewSteps(parts, garment, vals) {
     else if (sleeve && puff && !on("sleeve_elastic")) st.push("袖口にもギャザーを寄せ、バイアス布で始末する（袖口の折り代は裁ち落とす）。");
     else if (sleeve && on("sleeve_elastic") && !v("sleeve_flare")) st.push("袖口を三つ折りにしてゴム通しを縫い（袖下に 2 cm の通し口を残す）、ゴムを通す。ゴムの長さは腕のその位置のまわり + 2 cm が目安。");
     else if (sleeve) st.push(jl ? "袖口を折り代の線で折り上げ、奥をまつる（三つ折りにしない）。" : "袖口を始末する。");
+    // 肩パッド（J-13）: 袖を付けて袖口を上げたあと、裏地を付ける前に
+    if (garment === "jacket" && v("shoulder_pad") > 0) st.push(`肩パッド（厚さ ${+(v("shoulder_pad") / 10).toFixed(1)} cm）を付ける: パッドの中心を肩の縫い目に合わせ、厚い端を袖ぐりの縫い代の端から袖の側へ 1 cm ほど出して置き、肩の縫い代と袖ぐりの縫い代に糸でゆるく留める（表にひびかないように）。型紙は肩先を厚さの分だけ上げ、袖山もその分高くしてある。${jl ? "" : "裏地なしなので、パッドは共布か裏地でくるんでから付けるとよい。"}`);
     if (jl) {
       st.push("裏地を縫う: " + (on("dartless") ? "" : "ダーツの位置は縦の印の 2 本を合わせてタックにたたみ（印の長さ＝上下 2 cm ずつだけ縫う）、") + "左右の後ろ中心を縫い、肩・脇・袖下を縫って袖を付ける。後ろ中心は上端と裾の合印（もとの後ろ中心）で折って片側へ倒す（きせ 1 cm、ゆとりになる）。");
       st.push("裏地の前の端と後ろの上の端を、見返しの内側の端と中表に縫う（後ろ中心のきせはたたんだまま。縫い代は裏地側へ倒す）。");
@@ -2518,7 +2523,7 @@ function sewSteps(parts, garment, vals) {
     } else if (has("PeplumFront")) {
       st.push("ペプラムの前後を脇で縫い合わせ（後ろ中心も縫う）、裾を細い三つ折りかロックで始末する" + (longFacing() ? "。前端も三つ折りで始末する" : "") + "。");
       st.push("ペプラムを身頃のウエストに中表に合わせ（合印で前中心・脇・後ろ中心をそろえる）、内側の弧の縫い代に切り込みを入れて縫う。");
-    } else st.push(v("below_waist") && v("shirttail") > 0 ? "裾は脇で上がるカーブなので、0.5〜0.6 cm 幅の細い三つ折りにして縫う（カーブの所はアイロンで少しずつ折る）" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : v("below_waist") ? "裾を折り代の線で三つ折りにして縫う" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : "裾を始末する。");
+    } else st.push(v("below_waist") && v("shirttail") > 0 ? "裾は脇で上がるカーブなので、0.5〜0.6 cm 幅の細い三つ折りにして縫う（カーブの所はアイロンで少しずつ折る）" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : garment === "jacket" && v("below_waist") ? "裾の端をロックミシンで始末し、折り代の線で折り上げて奥をまつる（三つ折りにしない）" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : v("below_waist") ? "裾を折り代の線で三つ折りにして縫う" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : "裾を始末する。");
     if (plk) {
       st.push("左前（型紙の向きのまま裁った方）は、前立て線の内側の細い破線で前端を裁ち落としてある。表前立てを芯を貼ってから中表に左前の前端へ縫い、折り山で折り返して内側をくるみ、両端にステッチをかける。");
       st.push("表前立てにボタンホール（縦、印の位置）を作り、右前（見返しのある方）のボタン付けの印にボタンを付ける。");
@@ -2566,7 +2571,7 @@ function specHtml() {
   if (ed.length) h += `<p class="note">点を手で直したパーツ: ${esc(ed.join("、"))}</p>`;
   h += `<h2>裁断の一覧</h2><table><tr><th>パーツ</th><th class="n">枚数</th><th class="n">接着芯</th></tr>`;
   let total = 0;
-  for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}</td><td class="n">${esc(cutText(r.cutn))}</td><td class="n">${r.fusn ? `${r.fusn[0]} 枚` : ""}</td></tr>`; }
+  for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}</td><td class="n">${esc(cutText(r.cutn))}</td><td class="n">${fusText(r)}</td></tr>`; }
   h += `<tr><td><b>合計</b></td><td class="n"><b>${total} 枚</b></td><td></td></tr></table>`;
   h += `<h2>縫う順番（あらまし）</h2><ol>${sewSteps(parts, state.garment, vals).map((t) => `<li>${esc(t)}</li>`).join("")}</ol><p class="note">一般的な順番の目安で、仮の決めです。生地や縫い方で前後します。</p>`;
   h += `<h2>用尺の目安</h2><table><tr><th>生地幅</th><th class="n">向き自由</th><th class="n">一方向の柄</th></tr>`;
@@ -2592,7 +2597,7 @@ function specHtml() {
       const r = call({ op: "marker", parts: partsForOps(), fabric_width: fw * 10, one_way: false, fusible: true });
       h += `<tr><td>${fw} cm</td><td class="n">${r.ok ? `${r.meters.toFixed(1)} m` : "入りません"}</td></tr>`;
     }
-    h += `</table><p class="note">芯は裁断の一覧の「接着芯」の枚数を、パーツと同じ形（縫い代込み）で並べた長さです。カフスは二つ折りの全体に貼ります（仮の決め）。</p>`;
+    h += `</table><p class="note">芯は裁断の一覧の「接着芯」の枚数を、パーツと同じ形（縫い代込み）で並べた長さです。カフスは二つ折りの全体に貼ります（仮の決め）。${parts.some((r) => (r.labels || []).some((l) => /^FUSE HEM /.test(l.en || ""))) ? "「帯」のパーツは、裾（袖口）の裁ち端から書いてある高さまでの帯だけを並べています。" : ""}</p>`;
   }
   const c = checks();
   if (c.length) {
