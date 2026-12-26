@@ -1,4 +1,4 @@
-//! テーラードカラー（ラペルと上衿、独自定義、ブラウザ版用。仮の決め J-32〜J-50）。
+//! テーラードカラー（ラペルと上衿、独自定義、ブラウザ版用。仮の決め J-32〜J-50。ダブルの前合わせのボタンは J-55〜J-57）。
 //!
 //! 持ち出しつきの前身頃（衿なし）の前端と衿ぐりを作り替える。考え方:
 //! - 折り返り線: 前端の「折り返り止まり」から、肩線を首の側へ `ROLL_IN` 延ばした点へ引く直線。
@@ -265,6 +265,59 @@ pub fn set_buttons(front: &mut Piece, ys: &[f64]) -> bool {
         .map(|&y| poly(Role::Notch, &[(-2.0, y), (10.0, y)]));
     front.paths.splice(at..at, marks);
     true
+}
+
+/// ダブルの前合わせ（J-55）: 持ち出し（前中心から前端まで、mm）。
+pub const DB_EXTENSION: f64 = 60.0;
+/// ダブルの前合わせ: 前端から外の列（ボタン穴の列）のボタンの中心まで（mm、J-56）。シングルの持ち出し 2 cm と同じ。
+pub const DB_BUTTON_IN: f64 = 20.0;
+/// ダブルの前合わせ: ボタンの型が 0 のときの段の数（J-56）。
+pub const DB_ROWS: usize = 2;
+/// ダブルの前合わせ: 内の列のボタンの中心から、見返しの内側の線・腰のポケットの口の端まで空ける長さ（mm、J-57・J-58）。
+pub const DB_BUTTON_CLEAR: f64 = 20.0;
+/// ダブルの前合わせ: 内の列のボタンの印（十字）の腕の長さ（mm）。
+const DB_CROSS: f64 = 5.0;
+
+/// ダブルの前合わせのボタンの列: 前中心から列までの距離（外の列は前端の側 = x の負の側、内の列はその左右対称）。
+pub fn double_button_offset(ext: f64) -> f64 {
+    ext - DB_BUTTON_IN
+}
+
+/// 前身頃のボタン位置の印を、ダブルの前合わせの 2 列の印に置き換える（J-56）。`ys` は段の高さ、`off` は前中心から列まで。
+/// 外の列（x = −off）はボタン穴の線（列の外 2 mm から内へ 12 mm の横線、シングルの印を列へ動かした形）、
+/// 内の列（x = +off）はボタンの位置の十字（横・縦の順）。1 段につき 穴の線・十字の横・十字の縦 の 3 本を、段の順に入れる。
+/// 置き換える印がなければ何もしないで `false`。
+pub fn set_buttons_double(front: &mut Piece, ys: &[f64], off: f64) -> bool {
+    let Some(at) = front.paths.iter().position(is_button_mark) else {
+        return false;
+    };
+    front.paths.retain(|p| !is_button_mark(p));
+    let marks = ys.iter().flat_map(|&y| {
+        [
+            poly(Role::Notch, &[(-off - 2.0, y), (-off + 10.0, y)]),
+            poly(Role::Notch, &[(off - DB_CROSS, y), (off + DB_CROSS, y)]),
+            poly(Role::Notch, &[(off, y - DB_CROSS), (off, y + DB_CROSS)]),
+        ]
+    });
+    front.paths.splice(at..at, marks);
+    true
+}
+
+/// ダブルの前合わせのボタンの印を読む: (外の列のボタン穴の中心, 内の列のボタンの中心)。`set_buttons_double` の印の形で探す。
+pub fn double_buttons(front: &Piece, off: f64) -> (Vec<P>, Vec<P>) {
+    let (mut holes, mut inner) = (Vec::new(), Vec::new());
+    for p in front.paths.iter().filter(|p| p.role == Role::Notch) {
+        let c = geom::control_points(p);
+        if c.len() != 2 || (c[0].1 - c[1].1).abs() > 1e-9 {
+            continue;
+        }
+        if (c[0].0 + off + 2.0).abs() < 1e-6 && (c[1].0 + off - 10.0).abs() < 1e-6 {
+            holes.push((-off, c[0].1));
+        } else if (c[0].0 - off + DB_CROSS).abs() < 1e-6 && (c[1].0 - off - DB_CROSS).abs() < 1e-6 {
+            inner.push((off, c[0].1));
+        }
+    }
+    (holes, inner)
 }
 
 /// 持ち出しつきの前身頃 `front`（衿なし）にラペルを付ける。`break_y` は折り返り止まりの高さ（前身頃の座標）、

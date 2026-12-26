@@ -268,10 +268,21 @@ const JACKET_POCKET_CF: f64 = 20.0;
 /// 底から裾の出来上がり線まで（mm、J-06。スカートの 30 mm より少し近い）
 const JACKET_POCKET_HEM: f64 = 25.0;
 
+/// ダブルの前合わせの胸ポケット（J-58）: 前中心の側を空ける幅の元（mm。シングルの持ち出しの既定と同じ）。
+const DB_CHEST_CLEAR: f64 = 20.0;
+
 /// ジャケットの腰のポケットの付け位置 (口の左端 x0, 口の高さ, 口でのダーツの幅)。
 /// 腰丈の魚形ダーツの下の脚にかぶせ（先はポケットの中に隠れる）、ダーツを縫ったあとの前中心〜脇の真ん中に置く。
 /// 収まらなければ None
-fn jacket_pocket_spot(front: &Piece, w: f64, h: f64) -> Option<(f64, f64, f64)> {
+///
+/// `cf_min`（ダブルの前合わせ、J-58）があれば、口の前中心の側の端を前中心からそれ以上離す
+/// （真ん中の位置がそれより内なら、脇の側へ寄せる）。
+fn jacket_pocket_spot(
+    front: &Piece,
+    w: f64,
+    h: f64,
+    cf_min: Option<f64>,
+) -> Option<(f64, f64, f64)> {
     let poly = geom::contour(front, Role::Stitch, geom::PER);
     let mouth = -JACKET_POCKET_DROP;
     let dart: Vec<P> = front
@@ -290,6 +301,7 @@ fn jacket_pocket_spot(front: &Piece, w: f64, h: f64) -> Option<(f64, f64, f64)> 
     };
     let side = |y: f64| chord(&poly, y).map(|c| c.1);
     let x0 = (side(mouth)? - dw(mouth)) / 2.0 - w / 2.0;
+    let x0 = cf_min.map_or(x0, |c| x0.max(c));
     if x0 < JACKET_POCKET_CF {
         return None;
     }
@@ -335,6 +347,9 @@ fn add_pockets(
     };
     if id == "jacket" {
         let front = pieces.iter_mut().find(|p| p.name == "FrontBodice");
+        // ダブルの前合わせ（J-58）: 口の端は重なり（前中心から持ち出しの幅）より脇の側に置く
+        let cf_min = double_breasted(values).then_some(lapel::DB_EXTENSION);
+        let jacket_pocket_spot = |f: &Piece, w: f64, h: f64| jacket_pocket_spot(f, w, h, cf_min);
         if let Some(front) = front {
             match jacket_pocket_spot(front, w, h) {
                 Some((x0, mouth, dw)) => {
@@ -748,7 +763,12 @@ fn add_chest_pocket(
     // 前端の持ち出し（前あき）の分は前中心の側をさらに空ける
     let mut ext = ext_default(id);
     read_into(values, [("front_extension", &mut ext)]);
-    let ext = if ext.is_finite() { ext.max(0.0) } else { 0.0 };
+    let mut ext = if ext.is_finite() { ext.max(0.0) } else { 0.0 };
+    if id == "jacket" && double_breasted(values) {
+        // ダブルの前合わせ（J-58）: 重なりは折り返り止まり（胸の線より下）までなので、胸ポケットの前中心の側は
+        // シングルの持ち出しの幅で空ける（ラペルのかぶりは J-45 で確かめる）
+        ext = ext.min(DB_CHEST_CLEAR);
+    }
     // フラップがあるときは付け線（口から 15 mm 上）の 5 mm 上まで見る
     let top = if flap { yt + FLAP_ABOVE * k + 5.0 } else { yt };
     let front = pieces
@@ -3070,7 +3090,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "puff_sleeve" | "dress_sleeveless" | "raglan" | "hood" | "dartless"
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
                 | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked"
-                | "chest_welt" => "flag",
+                | "chest_welt" | "double_breasted" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -3115,7 +3135,24 @@ fn with_jacket_defaults(values: &Value) -> Value {
             v[k] = json!(d);
         }
     }
+    // ダブルの前合わせ（J-55）: 持ち出しは決まった幅にする（前あきがあるテーラードカラーのときだけ。
+    // そうでなければ値はそのままにして、あとで理由を返す）
+    let on = |k: &str| v.get(k).and_then(Value::as_f64).is_some_and(|x| x >= 0.5);
+    if double_breasted(&v)
+        && on("tailored_collar")
+        && v["front_extension"].as_f64().is_some_and(|x| x > 0.0)
+    {
+        v["front_extension"] = json!(lapel::DB_EXTENSION);
+    }
     v
+}
+
+/// ダブルの前合わせ（J-55）の欄が入っているか。
+fn double_breasted(values: &Value) -> bool {
+    values
+        .get("double_breasted")
+        .and_then(Value::as_f64)
+        .is_some_and(|x| x >= 0.5)
 }
 
 fn garment_fields(id: &str) -> Vec<Value> {
@@ -3338,6 +3375,11 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
                         "gorge_depth",
                         lapel::GORGE_DEPTH,
                         "ゴージの高さ（首の横から衿とラペルの縫い目の角まで、3〜5 cm。小さいほど高い）",
+                    ),
+                    (
+                        "double_breasted",
+                        0.0,
+                        "ダブルの前合わせ（持ち出し 6 cm・ボタン 2 列。ボタンの型は段の数で、0 は 2 段。切るとシングル）",
                     ),
                 ],
                 "collar",
@@ -5004,6 +5046,14 @@ fn draft(v: &Value) -> Res {
                 read_into(values, [("tailored_collar", &mut tailored)]);
             }
             let tailored = tailored >= 0.5;
+            // ダブルの前合わせ（J-55〜）: テーラードカラーのときだけ。持ち出しは `with_jacket_defaults` で決まった幅になっている
+            let double = id == "jacket" && double_breasted(values);
+            if double && !tailored {
+                return Err(fail(
+                    "double_breasted",
+                    "ダブルの前合わせはテーラードカラーのときに使えます（テーラードカラーを入れてください）",
+                ));
+            }
             if tailored {
                 read_into(
                     values,
@@ -5033,11 +5083,27 @@ fn draft(v: &Value) -> Res {
                         "テーラードカラーのボタンの型は 0（胸の高さから折り返す）か 1〜3 個にしてください",
                     ));
                 }
-                style_n = style as usize;
+                // ダブルの前合わせでボタンの型が 0 のときは 2 段（J-56）
+                style_n = if double && style == 0.0 {
+                    lapel::DB_ROWS
+                } else {
+                    style as usize
+                };
                 first = pattern_core::bodice::neck_points(&m, true)[0].1.value - break_y
                     + lapel::BREAK_ABOVE_BUTTON;
             }
-            let mut pieces = if style_n > 0 {
+            let mut pieces = if double {
+                // 広い持ち出しで作る。ボタンの印はあとで 2 列の印に置き換える（仮に 2 個、1 個目はシングルと同じ 2 cm 下）
+                pattern_core::bodice::bodice_block_opening_upto(
+                    &m,
+                    raise,
+                    narrow,
+                    ext,
+                    2,
+                    lapel::DB_BUTTON_IN,
+                    lapel::DB_EXTENSION,
+                )?
+            } else if style_n > 0 {
                 // ボタンの印はあとで置き換えるので、「ボタンの数」は使わない（仮に 2 個で作る）
                 bodice_block_opening(&m, raise, narrow, ext, 2, 0.0)?
             } else {
@@ -5066,7 +5132,12 @@ fn draft(v: &Value) -> Res {
                             ),
                         ));
                     }
-                    if !lapel::set_buttons(front, &ys) {
+                    let set = if double {
+                        lapel::set_buttons_double(front, &ys, lapel::double_button_offset(ext))
+                    } else {
+                        lapel::set_buttons(front, &ys)
+                    };
+                    if !set {
                         return Err(fail("", "ボタンの印が見つかりません"));
                     }
                     break_y = ys[0] + lapel::BREAK_ABOVE_BUTTON;
@@ -5105,6 +5176,14 @@ fn draft(v: &Value) -> Res {
                         })
                         .map(|c| c[0].1)
                         .collect();
+                    if double {
+                        // ダブルの前合わせ: 列ごとに見る（外の列のボタン穴。内の列も同じ高さ）
+                        ys = lapel::double_buttons(f, lapel::double_button_offset(ext))
+                            .0
+                            .iter()
+                            .map(|q| q.1)
+                            .collect();
+                    }
                     ys.sort_by(f64::total_cmp);
                     let gap = if id == "jacket" {
                         JACKET_BUTTON_GAP
@@ -5426,6 +5505,17 @@ fn draft(v: &Value) -> Res {
                 return Err(fail(
                     "facing_width",
                     "テーラードカラーには前見返しが要ります（見返し幅を入れてください）",
+                ));
+            }
+            // ダブルの前合わせ（J-57）: 見返しは内の列のボタンの 2 cm 内まで（見返しの内側の線は前中心から見返し幅）
+            let double_fw = lapel::double_button_offset(ext) + lapel::DB_BUTTON_CLEAR;
+            if double && fw < double_fw {
+                return Err(fail(
+                    "facing_width",
+                    format!(
+                        "ダブルの前合わせでは見返し幅を {:.0} cm 以上にしてください（内側の列のボタンを見返しで受けます）",
+                        double_fw / 10.0
+                    ),
                 ));
             }
             let seam = values

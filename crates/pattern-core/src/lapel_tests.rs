@@ -1,5 +1,5 @@
 use super::*;
-use crate::bodice::{BodiceMeasurements, bodice_block_opening};
+use crate::bodice::{BodiceMeasurements, bodice_block_opening, bodice_block_opening_upto};
 use crate::facing::{front_long_facing, front_long_facing_lapel};
 
 fn jacket(m: &mut BodiceMeasurements) {
@@ -532,4 +532,101 @@ fn gorge_height_and_peaked_lapel_keep_the_collar_matching() {
         );
         assert_eq!(g, plain);
     }
+}
+
+#[test]
+fn double_breasted_front_buttons_lapel_and_facing() {
+    // ダブルの前合わせ（J-55〜J-57）: 持ち出しを広げた身頃は、狭い持ち出しでは今までの関数と同じ。
+    // ボタンは 2 列の印に置き換わり、ラペルと衿・見返しがそのまま作れる
+    let mut m = BodiceMeasurements::default();
+    jacket(&mut m);
+    // 今までの範囲の持ち出しは同じ型紙。範囲の外は、上限を広げたときだけ作れる
+    for ext in [0.0, 10.0, 20.0, 30.0] {
+        let n = if ext == 0.0 { 0 } else { 4 };
+        assert_eq!(
+            bodice_block_opening_upto(&m, 0.0, 0.0, ext, n, 0.0, DB_EXTENSION).unwrap(),
+            bodice_block_opening(&m, 0.0, 0.0, ext, n, 0.0).unwrap(),
+            "{ext}"
+        );
+    }
+    assert!(bodice_block_opening(&m, 0.0, 0.0, DB_EXTENSION, 2, 20.0).is_err());
+    assert!(
+        bodice_block_opening_upto(&m, 0.0, 0.0, DB_EXTENSION + 1.0, 2, 20.0, DB_EXTENSION).is_err()
+    );
+    assert!(bodice_block_opening_upto(&m, 0.0, 0.0, 5.0, 2, 20.0, DB_EXTENSION).is_err());
+    let ps = bodice_block_opening_upto(&m, 0.0, 0.0, DB_EXTENSION, 2, DB_BUTTON_IN, DB_EXTENSION)
+        .unwrap();
+    let (plain, back) = (ps[0].clone(), ps[1].clone());
+    let narrow = bodice_block_opening(&m, 0.0, 0.0, 20.0, 2, DB_BUTTON_IN).unwrap();
+    // 後ろ身頃は持ち出しに関わらない。前身頃は前端だけ外へ出る
+    assert_eq!(back, narrow[1]);
+    let edge =
+        |f: &Piece| geom::control_points(outline::body_outline(f, Role::Stitch).unwrap().center);
+    let (e, e0) = (edge(&plain), edge(&narrow[0]));
+    assert_eq!(e.len(), 3);
+    assert!((e[0].0 + DB_EXTENSION).abs() < 1e-9 && (e[1].0 + DB_EXTENSION).abs() < 1e-9);
+    assert_eq!(e[2], e0[2]);
+    assert!((e[0].1 - e0[0].1).abs() < 1e-9);
+    // ボタンの印: 1 段につき 3 本（穴の線・十字の横・十字の縦）を、元の印の所に入れる
+    let off = double_button_offset(DB_EXTENSION);
+    assert_eq!(off, DB_EXTENSION - DB_BUTTON_IN);
+    let at = plain.paths.iter().position(is_button_mark).unwrap();
+    let hem = e[0].1;
+    for rows in 1..=STYLE_BUTTONS_MAX {
+        let ys = style_button_heights(rows, hem + m.below_waist);
+        let mut f = plain.clone();
+        assert!(set_buttons_double(&mut f, &ys, off));
+        assert_eq!(f.paths.len(), plain.paths.len() - 2 + 3 * rows);
+        assert_eq!(f.paths[..at], plain.paths[..at]);
+        assert_eq!(f.paths[at + 3 * rows..], plain.paths[at + 2..]);
+        assert!(!f.paths.iter().any(is_button_mark));
+        let (holes, inner) = double_buttons(&f, off);
+        assert_eq!(holes, ys.iter().map(|&y| (-off, y)).collect::<Vec<_>>());
+        assert_eq!(inner, ys.iter().map(|&y| (off, y)).collect::<Vec<_>>());
+        for (k, y) in ys.iter().enumerate() {
+            assert_eq!(
+                geom::control_points(&f.paths[at + 3 * k]),
+                vec![(-off - 2.0, *y), (-off + 10.0, *y)]
+            );
+            assert_eq!(
+                geom::control_points(&f.paths[at + 3 * k + 2]),
+                vec![(off, *y - 5.0), (off, *y + 5.0)]
+            );
+        }
+        // ラペル（刻みつき・ピークド）と衿、見返し。折り返り止まりは広い前端の上
+        let bn = back_neck(&back);
+        for peaked in [false, true] {
+            let mut g = f.clone();
+            let l = tailored_front_spec(
+                &mut g,
+                ys[0] + BREAK_ABOVE_BUTTON,
+                LapelSpec {
+                    peaked,
+                    ..LapelSpec::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{rows} {peaked}: {e:?}"));
+            assert!((l.brk.0 + DB_EXTENSION).abs() < 1e-9);
+            assert!((l.frame(l.peak).1 - LAPEL_WIDTH).abs() < 1e-9);
+            // 印は折り返り線の合印と取り違えない（折り返したラペルが読める）し、ボタンの印もそのまま
+            let fl = folded_lapel(&g).unwrap();
+            assert_eq!(fl[0], l.brk);
+            assert_eq!(double_buttons(&g, off), (holes.clone(), inner.clone()));
+            let c = tailored_collar(&l, bn, 0.0, 0.0).unwrap();
+            let (cb, sg, gn) = collar_attach_lengths(&c).unwrap();
+            assert!((cb + sg + gn - bn - l.front_neck_length()).abs() < 1.0);
+            // 見返し幅 6 cm: 内側の縦線は前中心から 6 cm（内の列の 2 cm 内）
+            let fac =
+                front_long_facing_lapel(&m, off + DB_BUTTON_CLEAR, 0.0, &g, 0.0, Some(&l)).unwrap();
+            let fo = outline::long_facing_outline(&fac, Role::Stitch).unwrap();
+            for q in geom::control_points(fo.drop) {
+                assert!((q.0 - off - DB_BUTTON_CLEAR).abs() < 1e-9);
+            }
+        }
+    }
+    // 前あきのない身頃には印がないので何もしない
+    let mut closed = bodice_block_opening(&m, 0.0, 0.0, 0.0, 0, 0.0).unwrap()[0].clone();
+    let before = closed.clone();
+    assert!(!set_buttons_double(&mut closed, &[0.0], off));
+    assert_eq!(closed, before);
 }
