@@ -26,7 +26,7 @@ fn lapel_keeps_the_outline_order_and_joins() {
     jacket(&mut m);
     let (plain, _, by) = front_back(&m);
     let mut f = plain.clone();
-    let l = tailored_front(&mut f, by).unwrap();
+    let l = tailored_front(&mut f, by, LAPEL_WIDTH).unwrap();
     for role in [Role::Stitch, Role::AllowanceBase] {
         assert_eq!(
             f.paths.iter().filter(|p| p.role == role).count(),
@@ -96,7 +96,7 @@ fn collar_neck_edge_matches_the_neckline_at_every_size() {
         };
         jacket(&mut m);
         let (mut f, back, by) = front_back(&m);
-        let l = tailored_front(&mut f, by).unwrap();
+        let l = tailored_front(&mut f, by, LAPEL_WIDTH).unwrap();
         let ring = geom::contour(&f, Role::Stitch, geom::PER);
         assert!(!geom::self_intersects(&ring), "{name}");
         let bn = back_neck(&back);
@@ -213,7 +213,7 @@ fn under_collar_halves_mirror_at_the_centre_back() {
     let mut m = BodiceMeasurements::default();
     jacket(&mut m);
     let (mut f, back, by) = front_back(&m);
-    let l = tailored_front(&mut f, by).unwrap();
+    let l = tailored_front(&mut f, by, LAPEL_WIDTH).unwrap();
     let un = tailored_under_collar(&l, back_neck(&back), 0.0, 0.0).unwrap();
     assert_eq!(crate::marker::cut_counts("TailoredUnderCollar"), (2, true));
     assert_eq!(crate::marker::cut_counts("TailoredCollar"), (2, false));
@@ -251,7 +251,7 @@ fn lapel_facing_copies_the_front_edge_and_gorge() {
     jacket(&mut m);
     let (plain, _, by) = front_back(&m);
     let mut f = plain.clone();
-    let l = tailored_front(&mut f, by).unwrap();
+    let l = tailored_front(&mut f, by, LAPEL_WIDTH).unwrap();
     let fac = front_long_facing_lapel(&m, 60.0, 0.0, &f, -400.0, Some(&l)).unwrap();
     let (bo, fo) = (
         outline::body_outline(&f, Role::Stitch).unwrap(),
@@ -327,7 +327,7 @@ fn lapel_needs_an_opening_and_room() {
     // 前あきなし
     let mut closed = bodice_block_opening(&m, 0.0, 0.0, 0.0, 0, 0.0).unwrap()[0].clone();
     assert_eq!(
-        tailored_front(&mut closed, by).unwrap_err().0,
+        tailored_front(&mut closed, by, LAPEL_WIDTH).unwrap_err().0,
         "tailored_collar"
     );
     // 折り返り止まりが衿ぐりに近すぎる・裾に近すぎる
@@ -337,7 +337,85 @@ fn lapel_needs_an_opening_and_room() {
         .unwrap();
     for y in [top - 10.0, -230.0, f64::NAN] {
         let mut g = f.clone();
-        assert!(tailored_front(&mut g, y).is_err(), "{y}");
+        assert!(tailored_front(&mut g, y, LAPEL_WIDTH).is_err(), "{y}");
         assert_eq!(g, f, "作れないときは身頃を変えない");
+    }
+}
+
+#[test]
+fn button_style_heights_are_centred_on_the_waist() {
+    // ボタンの型（J-43）: ウエストをまん中に 10 cm おき
+    assert_eq!(style_button_heights(1, -15.0), vec![-15.0]);
+    assert_eq!(style_button_heights(2, -15.0), vec![35.0, -65.0]);
+    assert_eq!(style_button_heights(3, 0.0), vec![100.0, 0.0, -100.0]);
+    // ボタンの印の置き換え: 線の並びの同じ所に、数だけ入れ替わる。ほかの線はそのまま
+    let mut m = BodiceMeasurements::default();
+    jacket(&mut m);
+    let (plain, _, _) = front_back(&m);
+    let at = plain.paths.iter().position(is_button_mark).unwrap();
+    assert_eq!(plain.paths.iter().filter(|p| is_button_mark(p)).count(), 4);
+    let mut f = plain.clone();
+    let ys = style_button_heights(2, -15.0);
+    assert!(set_buttons(&mut f, &ys));
+    assert_eq!(f.paths.len(), plain.paths.len() - 2);
+    assert_eq!(f.paths[..at], plain.paths[..at]);
+    assert_eq!(f.paths[at + 2..], plain.paths[at + 4..]);
+    for (k, y) in ys.iter().enumerate() {
+        assert_eq!(
+            geom::control_points(&f.paths[at + k]),
+            vec![(-2.0, *y), (10.0, *y)]
+        );
+    }
+    // 前あきのない身頃には印がないので何もしない
+    let mut closed = bodice_block_opening(&m, 0.0, 0.0, 0.0, 0, 0.0).unwrap()[0].clone();
+    let before = closed.clone();
+    assert!(!set_buttons(&mut closed, &ys));
+    assert_eq!(closed, before);
+}
+
+#[test]
+fn lapel_width_and_low_break_keep_the_collar_matching() {
+    // ラペルの幅（J-44）5.5〜9.5 cm × 折り返り止まり（胸の高さ・ボタンの型 1〜3）: ラペルの先は折り返り線から幅の分、
+    // 衿の付け線は身頃の衿ぐりと同じ長さ、見返しも作れる。範囲の外は理由つきで作れない（身頃は変えない）
+    let mut m = BodiceMeasurements::default();
+    jacket(&mut m);
+    let (plain, back, by) = front_back(&m);
+    let hem =
+        geom::control_points(outline::body_outline(&plain, Role::Stitch).unwrap().center)[0].1;
+    let bn = back_neck(&back);
+    let mut breaks = vec![by];
+    for k in 1..=STYLE_BUTTONS_MAX {
+        breaks.push(style_button_heights(k, hem + m.below_waist)[0] + BREAK_ABOVE_BUTTON);
+    }
+    for &y in &breaks {
+        for w in [55.0, 65.0, 75.0, 85.0, 95.0] {
+            let mut f = plain.clone();
+            let l = tailored_front(&mut f, y, w).unwrap_or_else(|e| panic!("{y} {w}: {e:?}"));
+            assert!((l.frame(l.peak).1 - w).abs() < 1e-9, "{y} {w}");
+            assert!((l.brk.1 - y).abs() < 1e-9 && l.frame(l.brk).1.abs() < 1e-9);
+            for c in [
+                tailored_collar(&l, bn, 0.0, 0.0).unwrap(),
+                tailored_under_collar(&l, bn, 0.0, 0.0).unwrap(),
+            ] {
+                let (cb, sg, gn) = collar_attach_lengths(&c).unwrap();
+                assert!((cb - bn).abs() < 1.0, "{y} {w}: {cb} {bn}");
+                assert!((cb + sg + gn - bn - l.front_neck_length()).abs() < 1.0);
+            }
+            front_long_facing_lapel(&m, 60.0, 0.0, &f, 0.0, Some(&l))
+                .unwrap_or_else(|e| panic!("{y} {w}: {e:?}"));
+            // 折り返したラペル（J-45）: 折り返り止まりと折り返り線の上の端は動かず、ラペルの先は折り返り線の身頃の側へ幅の分
+            let fl = folded_lapel(&f).unwrap();
+            assert_eq!(fl[0], l.brk);
+            assert_eq!(fl[fl.len() - 1], l.roll_top);
+            let pk = l.frame(fl[fl.len() - 3]);
+            assert!((pk.1 + w).abs() < 1e-6 && (pk.0 - l.frame(l.peak).0).abs() < 1e-6);
+            assert!(fl.iter().all(|&p| l.frame(p).1 < 1e-6), "{y} {w}");
+        }
+    }
+    assert!(folded_lapel(&plain).is_none(), "ラペルのない身頃");
+    for w in [54.0, 96.0, f64::NAN] {
+        let mut g = plain.clone();
+        assert_eq!(tailored_front(&mut g, by, w).unwrap_err().0, "lapel_width");
+        assert_eq!(g, plain);
     }
 }
