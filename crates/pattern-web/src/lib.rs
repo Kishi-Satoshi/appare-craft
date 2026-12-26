@@ -41,7 +41,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 13] = [
+const GARMENTS: [(&str, &str); 14] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -55,6 +55,7 @@ const GARMENTS: [(&str, &str); 13] = [
     ("pants", "ストレートパンツ"),
     ("dress", "ワンピース（身頃＋袖＋ギャザースカート）"),
     ("tee", "Tシャツ・カットソー（ニット）"),
+    ("jacket", "ジャケット（衿なし）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -84,7 +85,8 @@ pub fn handle(req: &str) -> String {
 
 /// パッチポケットを付けられるアイテム。
 /// 身頃のあるアイテム（胸ポケットを付けられる）。
-const BODICE_ITEMS: [&str; 6] = [
+const BODICE_ITEMS: [&str; 7] = [
+    "jacket",
     "bodice",
     "bodice_sleeve",
     "bodice_sleeve_collar",
@@ -2063,6 +2065,8 @@ fn elastic_belt(b: &mut Piece, waist: f64) {
 fn ext_default(id: &str) -> f64 {
     if id == "bodice_sleeve_shirt" {
         15.0
+    } else if id == "jacket" {
+        20.0
     } else {
         0.0
     }
@@ -2101,8 +2105,41 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
         .collect()
 }
 
+/// ジャケット（衿なし）の既定（仮の決め J-01〜J-05）: 身頃原型＋袖の作りに、ゆとり・丈・前あき・見返し・袖を
+/// ジャケットの値にしたもの。meta の既定に出し、draft では送られなかった欄にだけ当てる
+const JACKET_DEFAULTS: [(&str, f64); 11] = [
+    ("bust_ease", 140.0),
+    ("hip_ease", 100.0),
+    ("below_waist", 220.0),
+    ("top_hem", 40.0),
+    ("front_extension", 20.0),
+    ("buttons", 4.0),
+    ("facing_width", 60.0),
+    ("sleeve_length", 580.0),
+    ("cuff_width", 260.0),
+    ("cap_ease", 25.0),
+    ("sleeve_hem_allowance", 40.0),
+];
+/// ジャケットのボタンの間隔の目安（mm、仮の決め J-03）。シャツ・ブラウスは 12 cm
+const JACKET_BUTTON_GAP: f64 = 150.0;
+
+/// 送られなかった欄にジャケットの既定を足した値。
+fn with_jacket_defaults(values: &Value) -> Value {
+    let mut v = if values.is_object() {
+        values.clone()
+    } else {
+        json!({})
+    };
+    for (k, d) in JACKET_DEFAULTS {
+        if v.get(k).is_none() {
+            v[k] = json!(d);
+        }
+    }
+    v
+}
+
 fn garment_fields(id: &str) -> Vec<Value> {
-    let mut f = garment_fields_base(id);
+    let mut f = garment_fields_jacket(id);
     if id == "gather" || id == "pants" {
         f.extend(fields_json(
             &[("elastic_waist", 0.0, "ゴム入りウエスト（あきなし）")],
@@ -2212,6 +2249,23 @@ fn garment_fields(id: &str) -> Vec<Value> {
             ],
             "pocket",
         ));
+    }
+    f
+}
+
+/// ジャケットは身頃原型＋袖の欄から、ペプラム・後ろあき・ボウタイを外し、既定をジャケットの値に。
+fn garment_fields_jacket(id: &str) -> Vec<Value> {
+    let mut f = garment_fields_base(id);
+    if id == "jacket" {
+        f.retain(|x| !matches!(x["name"].as_str().unwrap_or(""), "peplum" | "peplum_sweep"));
+        for x in f.iter_mut() {
+            if let Some(&(_, d)) = JACKET_DEFAULTS
+                .iter()
+                .find(|(k, _)| Some(*k) == x["name"].as_str())
+            {
+                x["default"] = json!(d);
+            }
+        }
     }
     f
 }
@@ -2883,7 +2937,13 @@ fn spline_len(p: &Piece, n: usize) -> Result<f64, (String, String)> {
 
 fn draft(v: &Value) -> Res {
     let id = v["garment"].as_str().unwrap_or("");
-    let values = &v["values"];
+    let jv;
+    let values = if id == "jacket" {
+        jv = with_jacket_defaults(&v["values"]);
+        &jv
+    } else {
+        &v["values"]
+    };
     let mut fitv = json!({});
     let (pieces, warns) = match id {
         "tight" | "aline" => {
@@ -3720,6 +3780,7 @@ fn draft(v: &Value) -> Res {
         | "bodice_sleeve_collar"
         | "bodice_sleeve_flat"
         | "bodice_sleeve_shirt"
+        | "jacket"
         | "dress" => {
             let mut m = BodiceMeasurements::default();
             read_into(values, m.fields_mut());
@@ -3822,10 +3883,18 @@ fn draft(v: &Value) -> Res {
                         .map(|c| c[0].1)
                         .collect();
                     ys.sort_by(f64::total_cmp);
-                    if ys.windows(2).any(|v| v[1] - v[0] > 120.0) {
+                    let gap = if id == "jacket" {
+                        JACKET_BUTTON_GAP
+                    } else {
+                        120.0
+                    };
+                    if ys.windows(2).any(|v| v[1] - v[0] > gap) {
                         w.push(fail(
                             "buttons",
-                            "丈を伸ばしたのでボタンの間隔が 12 cm を超えました。ボタンの数を増やすとよいです",
+                            format!(
+                                "丈を伸ばしたのでボタンの間隔が {} cm を超えました。ボタンの数を増やすとよいです",
+                                gap / 10.0
+                            ),
                         ));
                     }
                 }
@@ -4690,7 +4759,7 @@ fn draft(v: &Value) -> Res {
             }
         }
         // ペプラム（ワンピース以外の身頃）: 身頃の半身のウエストの長さから作り、すべてのパーツの下に置く
-        if BODICE_ITEMS.contains(&id) && id != "dress" {
+        if BODICE_ITEMS.contains(&id) && id != "dress" && id != "jacket" {
             let (mut len, mut sweep, mut below) = (0.0, PEPLUM_SWEEP, 0.0);
             read_into(
                 values,

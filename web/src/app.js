@@ -598,6 +598,7 @@ const STYLE_PRESETS = [
   ["パーカー", "tee", { raglan: 1, hood: 1, kangaroo: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・前のポケット・ゆったり"],
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
+  ["ノーカラージャケット", "jacket", {}, "衿なし・前あき（ボタン 4 個）・見返し・長袖・腰が隠れる丈"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -628,7 +629,7 @@ const KID_STYLE = {
   "ボタンダウンシャツ": [{ shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null, sleeve_placket: 0 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・小さめの胸ポケット（袖口はカフスなしの号の値なので剣ボロなし）"],
 };
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
-const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee)/], ["ジャケット", /^jacket$/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^pants$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth"]);
 function stylePreset(i) {
@@ -1146,7 +1147,7 @@ function silhouette(id, v, h, back, noPocket) {
   body.push(`M${-hrx} ${(-hc[1]).toFixed(1)}a${hrx} ${hry} 0 1 0 ${2 * hrx} 0a${hrx} ${hry} 0 1 0 ${-2 * hrx} 0Z`);
   const armDir = [Math.sin(0.21), -Math.cos(0.21)];
   for (const s of [1, -1]) body.push(D([[s * sw / 2, SY], [s * (sw / 2 + armDir[0] * armL), SY + armDir[1] * armL], [s * (sw / 2 + armDir[0] * armL - 60 * sc), SY + armDir[1] * armL], [s * fw(bust) * 0.95, AY]], false));
-  const top = ["bodice", "bodice_sleeve", "bodice_sleeve_collar", "bodice_sleeve_flat", "bodice_sleeve_shirt", "dress", "tee"].includes(id);
+  const top = ["jacket", "bodice", "bodice_sleeve", "bodice_sleeve_collar", "bodice_sleeve_flat", "bodice_sleeve_shirt", "dress", "tee"].includes(id);
   const skirtLike = ["tight", "aline", "flare", "gather", "pleat"].includes(id);
   let hemY = 0;
   const wx0 = fw(waist + n("waist_ease", 10));
