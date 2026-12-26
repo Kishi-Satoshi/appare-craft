@@ -1036,7 +1036,39 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts.map((q) => q.name); return ["UpperSleeveLining", "UnderSleeveLining"].every((n) => ps.includes(n)) && !ps.includes("SleeveLining"); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("外袖と内袖の裏地"), "2 枚袖の裏地（外袖・内袖）");
   await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(700);
   check(await p.evaluate(() => { const m = __cad.state.marker, c = (l, n) => l.placed.filter((q) => q.name === n).length; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error && c(m, "UpperSleeve") === 2 && c(m, "UnderSleeve") === 2 && c(m.lining, "UpperSleeveLining") === 2 && c(m.lining, "UnderSleeveLining") === 2 && c(m.fusible, "UpperSleeve") === 2 && c(m.fusible, "UnderSleeve") === 2; }), "2 枚袖の用尺（表地・裏地・芯）");
-  await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await showPat();
+  {
+    // 袖口のあき（J-28〜J-31）: 2 枚袖のときだけ使える欄。外袖・内袖に持ち出し 3 cm、外袖に飾りボタン、芯の帯はあき止まりの 1 cm 上まで、裏地はそのまま
+    const sl = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces.filter((q) => q.name.includes("Sleeve"))));
+    const lin = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces.filter((q) => q.name.endsWith("SleeveLining"))));
+    const s0 = await sl(), l0 = await lin(), rr = await rest();
+    check(!(await p.evaluate(() => document.getElementById("f-sleeve_vent").readOnly)) && (await p.inputValue("#f-sleeve_vent")) === "0" && !(await p.evaluate(() => __cad.specHtml())).includes("あきみせ"), "袖口のあきは既定でなし（2 枚袖のとき入力できる）");
+    await p.fill("#f-sleeve_vent", "9"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(500);
+    const memo2 = await p.evaluate(() => __cad.specHtml());
+    const got = await p.evaluate(() => { const c = __cad.state, f = (n) => c.geo.parts.find((q) => q.name === n), d = (n) => c.draft.pieces.find((q) => q.name === n), st = (n) => d(n).paths.filter((q) => q.role === "Stitch"), r = __cad.finishedSizes("jacket", c.geo, __cad.toSend(c.values.jacket || {})), g = (l) => (r.find((x) => x.label === l) || {}).finished, v = __cad.toSend(c.values.jacket);
+      return { up: st("UpperSleeve").map((q) => q.pts.length), un: st("UnderSleeve").map((q) => q.pts.length), du: f("UpperSleeve").darts.length, dn: f("UnderSleeve").darts.length, nu: d("UpperSleeve").paths.filter((q) => q.role === "Notch").length, fuse: ["UpperSleeve", "UnderSleeve"].map((n) => d(n).labels.map((l) => l.en).join()), fusn: ["UpperSleeve", "UnderSleeve"].map((n) => (f(n).fusn || [])[0]), vent: g("袖口のあき"), so: g("袖丈"), sw: g("袖幅"), back: __cad.silhouette("jacket", v, 0, true).notes.join(), front: __cad.silhouette("jacket", v, 0, false).notes.join(), nb: __cad.silhouette("jacket", v, 0, true).line.length - __cad.silhouette("jacket", { ...v, sleeve_vent: 0 }, 0, true).line.length }; });
+    check((await p.textContent("#perr")).trim() === "" && got.up.join() === "6,17,6,4,2" && got.un.join() === "6,6,6,6,4,2" && got.du === 1 && got.dn === 1 && (await rest()) === rr && (await lin()) === l0, "袖口のあき 9 cm: 外袖・内袖に持ち出し（ほかのパーツと袖の裏地は同じ）", JSON.stringify(got));
+    check(Math.abs(got.vent - 90) < 0.01 && Math.abs(got.so - i1.so) < 0.01 && Math.abs(got.sw - i1.sw) < 0.01, "袖口のあきの長さ 9 cm（袖丈・袖幅は変わらない）", JSON.stringify(got));
+    check(got.fuse.every((t) => /FUSE HEM 140 MM/.test(t)) && got.fusn.every((n) => n === 2), "袖口の芯の帯はあき止まりの 1 cm 上まで（14 cm）", JSON.stringify(got.fuse));
+    check(memo2.includes("あきみせ") && memo2.includes("あき止まりの合印（袖口から 9 cm）") && memo2.includes("飾りボタンを 3 個ずつ") && memo2.includes("裏地はあきのない形") && memo2.includes("あき止まりの 1 cm 上まで貼る") && !memo2.includes("ダーツを縫う") === !memo.includes("ダーツを縫う") && !/NaN|undefined/.test(memo2), "袖口のあきのメモ（あきみせ・飾りボタン 3 個）");
+    check(/袖口のあき 9\.0 cm（飾りボタン 3 個ずつ）/.test(got.back) && /袖口のあき 9\.0 cm/.test(got.front) && got.nb === 8, "イメージ図（後ろ姿）に袖口のあきとボタン", JSON.stringify([got.back, got.nb]));
+    {
+      const rows = await p.evaluate(() => __cad.checks().map((r) => [r[0], r[1]]));
+      check(rows.filter((r) => /外袖と内袖の縫い目の差/.test(r[0])).length === 2 && rows.filter((r) => /外袖と内袖の縫い目の差/.test(r[0])).every((r) => Math.abs(r[1]) < 0.01), "袖口のあきがあっても外袖と内袖の縫い目の長さが合う", JSON.stringify(rows));
+    }
+    await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(700);
+    check(await p.evaluate(() => { const m = __cad.state.marker, c = (l, n) => l.placed.filter((q) => q.name === n).length; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error && c(m, "UpperSleeve") === 2 && c(m, "UnderSleeve") === 2 && c(m.fusible, "UpperSleeve") === 2 && c(m.fusible, "UnderSleeve") === 2; }), "袖口のあきつきの用尺（表地・裏地・芯）");
+    await showPat(); await p.fill("#f-sleeve_vent", "13"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(400);
+    check(/袖口のあきの長さは/.test(await p.textContent("#perr")), "長すぎる袖口のあきは止める", (await p.textContent("#perr")).slice(0, 80));
+    await p.fill("#f-sleeve_vent", "9"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(400);
+    // 2 枚袖をやめると欄は使わない（値は残り、製図には 0 を送る）
+    await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(400);
+    check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => document.getElementById("f-sleeve_vent").readOnly)) && (await p.inputValue("#f-sleeve_vent")) === "9" && (await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Sleeve"))) && /2 枚袖のときに使えます/.test(await p.textContent("#un-sleeve_vent")), "1 枚袖に戻すと袖口のあきの欄は使わない（止まらない）", (await p.textContent("#perr")).slice(0, 80));
+    await p.check("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(400);
+    await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(400);
+    check((await sl()) === s0 && (await p.textContent("#perr")).trim() === "", "袖口のあきを 0 にすると元の 2 枚袖");
+  }
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
   await p.fill("#f-sleeve_flare", "4"); await p.dispatchEvent("#f-sleeve_flare", "change"); await p.waitForTimeout(400);
   check(/2 枚袖はふつうの袖/.test(await p.textContent("#perr")), "2 枚袖とフレア袖は一緒に使えない", (await p.textContent("#perr")).slice(0, 80));
   await p.fill("#f-sleeve_flare", "0"); await p.dispatchEvent("#f-sleeve_flare", "change"); await p.waitForTimeout(400);
@@ -1060,13 +1092,14 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(memo.includes("紳士の合わせ（着る人の左が上）") && !memo.includes("婦人の合わせ") && !memo.includes("ダーツを縫う") && !/NaN|undefined/.test(memo), "紳士のジャケットのメモ（前の合わせ、ダーツなし）");
   const i = await p.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "ノーカラージャケット"));
   await p.click(`[data-style="${i}"]`); await p.waitForTimeout(500);
-  check(await p.evaluate(() => { const ps = __cad.state.geo.parts.map((q) => q.name), v = __cad.toSend(__cad.state.values.jacket); return ["FrontJacketLining", "BackJacketLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining", "Pocket"].every((n) => ps.includes(n)) && !ps.includes("Sleeve") && !ps.includes("SleeveLining") && v.two_piece_sleeve === 1 && v.dartless === 1 && v.buttons === 5 && v.below_waist === 280 && v.back_vent === 180; }) && (await p.textContent("#perr")).trim() === "", "紳士 M に完成形のジャケット（号の丈・ボタン・ダーツなしは残る）", (await p.textContent("#perr")).slice(0, 80));
+  check(await p.evaluate(() => { const ps = __cad.state.geo.parts.map((q) => q.name), v = __cad.toSend(__cad.state.values.jacket); return ["FrontJacketLining", "BackJacketLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining", "Pocket"].every((n) => ps.includes(n)) && !ps.includes("Sleeve") && !ps.includes("SleeveLining") && v.two_piece_sleeve === 1 && v.sleeve_vent === 90 && v.dartless === 1 && v.buttons === 5 && v.below_waist === 280 && v.back_vent === 180; }) && (await p.textContent("#perr")).trim() === "", "紳士 M に完成形のジャケット（号の丈・ボタン・ダーツなしは残る）", (await p.textContent("#perr")).slice(0, 80));
   { const k = (await fin()).ki; check(Math.abs(k - 730) < 1, "ベンツがあっても着丈は後ろ中心で測る（73 cm）", k); }
   { const f = await fin(); check(Math.abs(f.so - 610) < 1, "2 枚袖でも袖丈は外袖の袖山から（61 cm）", f.so); }
   await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(700);
   check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error; }), "紳士のジャケットの用尺（表地・裏地・芯）");
   await showPat();
   await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(200);
+  await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(200);
   await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(200);
   for (const k of ["pocket_width", "shoulder_pad", "back_vent"]) { await p.fill("#f-" + k, "0"); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(200); }
   await p.selectOption("#size", "9"); await p.waitForTimeout(500);

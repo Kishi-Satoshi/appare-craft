@@ -1053,7 +1053,8 @@ const FUSE_VENT_TAG: &str = "FUSE VENT ";
 /// - 前身頃: 全体に貼る（裾の折り代も入る）
 /// - 後ろ身頃・袖: 裾（袖口）の折り代 + 1 cm の帯。折り代が 2 cm より短い（ウエスト丈・カフスつきなど）ときは貼らない
 /// - ベンツ（`vent` は長さ、0 でなし。J-19）: 後ろ身頃の持ち出しに、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで
-fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64) {
+/// - 袖口のあき（`sleeve_vent` は長さ、0 でなし。J-31）: 袖口の帯を、あき止まりの 1 cm 上まで高くする
+fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64, sleeve_vent: f64) {
     for p in pieces.iter_mut() {
         let Some(l0) = p.labels.first().cloned() else {
             continue;
@@ -1079,8 +1080,9 @@ fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64) {
         let (en, ja) = match p.name.as_str() {
             "FrontBodice" => (FUSE_ALL_TAG.to_string(), "芯: 全体".to_string()),
             "BackBodice" | "Sleeve" if hem.is_finite() && hem >= 20.0 => {
-                let h = hem + JACKET_FUSE_OVER;
-                let what = if p.name == "Sleeve" { "袖口" } else { "裾" };
+                let sleeve = p.name == "Sleeve";
+                let h = hem + JACKET_FUSE_OVER + if sleeve { sleeve_vent } else { 0.0 };
+                let what = if sleeve { "袖口" } else { "裾" };
                 (
                     format!("{FUSE_HEM_TAG}{h:.0} MM"),
                     format!("芯: {what}の端から {:.1} cm", h / 10.0),
@@ -1605,7 +1607,12 @@ fn jacket_linings(
 
 /// ジャケットの 2 枚袖（仮の決め J-24〜J-27）: 袖（`Sleeve`）と袖の裏地（`SleeveLining`、あれば）を、
 /// 同じ高さのひじで外袖と内袖に分けて入れ替える。裏地の袖口の出来上がり線は表より縫い代の分だけ上にある。
-fn split_jacket_sleeves(pieces: &mut Vec<Piece>, seam: f64) -> Result<(), (String, String)> {
+/// 袖口のあき（`vent` は長さ、0 でなし。J-28〜）は表の外袖・内袖だけに付ける（あきみせなので、裏地はあきのない形のまま）。
+fn split_jacket_sleeves(
+    pieces: &mut Vec<Piece>,
+    seam: f64,
+    vent: f64,
+) -> Result<(), (String, String)> {
     let i = pieces
         .iter()
         .position(|p| p.name == "Sleeve")
@@ -1616,13 +1623,14 @@ fn split_jacket_sleeves(pieces: &mut Vec<Piece>, seam: f64) -> Result<(), (Strin
             "2 枚袖はふつうの袖のときだけ作れます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）",
         )
     })?;
-    let (up, un) = two_piece_sleeve(
+    let (up, un) = two_piece_sleeve_vent(
         &pieces[i],
         elbow,
         &TwoPieceNames {
             upper: ("UpperSleeve", "UPPER SLEEVE", "外袖"),
             under: ("UnderSleeve", "UNDER SLEEVE", "内袖"),
         },
+        vent,
     )?;
     pieces.splice(i..=i, [up, un]);
     if let Some(i) = pieces.iter().position(|p| p.name == "SleeveLining") {
@@ -3003,11 +3011,19 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
         f.splice(
             at..at,
             fields_json(
-                &[(
-                    "two_piece_sleeve",
-                    0.0,
-                    "2 枚袖（外袖と内袖に分け、ひじで前へ曲げる）",
-                )],
+                &[
+                    (
+                        "two_piece_sleeve",
+                        0.0,
+                        "2 枚袖（外袖と内袖に分け、ひじで前へ曲げる）",
+                    ),
+                    // 袖口のあき（J-28）は 2 枚袖の欄のすぐ下に
+                    (
+                        "sleeve_vent",
+                        0.0,
+                        "袖口のあきの長さ（2 枚袖の後ろの縫い目、袖口から。0 でなし）",
+                    ),
+                ],
                 "sleeve",
             ),
         );
@@ -5174,8 +5190,23 @@ fn draft(v: &Value) -> Res {
                 }
                 back_vent(back, vent)?;
             }
+            // 2 枚袖（J-24〜）と袖口のあき（J-28〜。2 枚袖の後ろの縫い目に付けるので、2 枚袖のときだけ）
+            let (mut two, mut sleeve_vent) = (0.0, 0.0);
             if id == "jacket" {
-                jacket_fuse_tags(&mut pieces, seam, vent);
+                read_into(
+                    values,
+                    [
+                        ("two_piece_sleeve", &mut two),
+                        ("sleeve_vent", &mut sleeve_vent),
+                    ],
+                );
+                if sleeve_vent != 0.0 && two < 0.5 {
+                    return Err(fail(
+                        "sleeve_vent",
+                        "袖口のあきは 2 枚袖のときだけ作れます（2 枚袖にするか、袖口のあきの長さを 0 にしてください）",
+                    ));
+                }
+                jacket_fuse_tags(&mut pieces, seam, vent, sleeve_vent);
             }
             // ジャケットの裏地（J-07〜）: 見返しを作ったあとで、すべてのパーツの下に置く
             if id == "jacket" {
@@ -5210,34 +5241,30 @@ fn draft(v: &Value) -> Res {
                 }
             }
             // ジャケットの 2 枚袖（J-24〜）: 芯の印・裏地・合印まで作った 1 枚袖（と袖の裏地）を、最後に外袖と内袖に分ける
-            if id == "jacket" {
-                let mut two = 0.0;
-                read_into(values, [("two_piece_sleeve", &mut two)]);
-                if two >= 0.5 {
-                    // ふつうの袖だけ（袖口の形が変わる作りとは一緒に使えない）
-                    let mut sv = [0.0; 4];
-                    let [a, b, c, d] = &mut sv;
-                    read_into(
-                        values,
-                        [
-                            ("sleeve_flare", a),
-                            ("cuff_height", b),
-                            ("puff_sleeve", c),
-                            ("sleeve_elastic", d),
-                        ],
-                    );
-                    if sv.iter().any(|&x| x != 0.0) {
-                        return Err(fail(
-                            "two_piece_sleeve",
-                            "2 枚袖はふつうの袖のときだけ作れます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）",
-                        ));
-                    }
-                    // 柄合わせの基準点は 1 枚袖で求めて外袖に付ける（外袖は 1 枚袖と同じ位置に残る）
-                    if let Some(m) = sleeve_match(&pieces) {
-                        fitv["match"] = json!({"UpperSleeve": [m.0, m.1]});
-                    }
-                    split_jacket_sleeves(&mut pieces, seam)?;
+            if id == "jacket" && two >= 0.5 {
+                // ふつうの袖だけ（袖口の形が変わる作りとは一緒に使えない）
+                let mut sv = [0.0; 4];
+                let [a, b, c, d] = &mut sv;
+                read_into(
+                    values,
+                    [
+                        ("sleeve_flare", a),
+                        ("cuff_height", b),
+                        ("puff_sleeve", c),
+                        ("sleeve_elastic", d),
+                    ],
+                );
+                if sv.iter().any(|&x| x != 0.0) {
+                    return Err(fail(
+                        "two_piece_sleeve",
+                        "2 枚袖はふつうの袖のときだけ作れます（フレア袖・カフス・パフスリーブ・袖口ゴムをやめてください）",
+                    ));
                 }
+                // 柄合わせの基準点は 1 枚袖で求めて外袖に付ける（外袖は 1 枚袖と同じ位置に残る）
+                if let Some(m) = sleeve_match(&pieces) {
+                    fitv["match"] = json!({"UpperSleeve": [m.0, m.1]});
+                }
+                split_jacket_sleeves(&mut pieces, seam, sleeve_vent)?;
             }
             (pieces, w)
         }
@@ -6074,7 +6101,7 @@ use pattern_core::slit::{
 };
 use pattern_core::tee::{TeeMeasurements, tee_pieces, warnings_tee};
 use pattern_core::tuck::{TUCK_RANGE, front_tuck};
-use pattern_core::twopiece::{Names as TwoPieceNames, two_piece_sleeve};
+use pattern_core::twopiece::{Names as TwoPieceNames, two_piece_sleeve, two_piece_sleeve_vent};
 use pattern_core::yoke::{YOKE_MIN, split_yoke};
 
 fn sample_op(v: &Value) -> Res {

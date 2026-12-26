@@ -169,11 +169,14 @@ const UNUSED = [
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
+  ["two_piece_sleeve", (v) => v < 0.5, ["sleeve_vent"], "袖口のあきは 2 枚袖の後ろの縫い目に作ります（2 枚袖のときに使えます）"],
   ["wrap_overlap", (v) => v !== 0, ["belt_loops"], "巻きスカートにはベルト通しを付けません"],
   ["elastic_waist", (v) => v >= 0.5, ["belt_loops"], "ゴム入りウエストにはベルト通しを付けません"],
   // 貼りポケットがひとつもないとき（欄はアイテムによって違うので、値の表全体を見る）
   ["pocket_round", (v, all) => !["pocket_width", "back_pocket", "chest_pocket"].some((k) => Number.isFinite(all[k]) && all[k] > 0), ["pocket_round"], "貼りポケットを付けるときに使えます"],
 ];
+// 袖口のあきの飾りボタンの数（片袖、仮の決め J-30。twopiece.rs の vent_buttons と同じ）: 袖口から 3.5 cm、1.8 cm おき、あき止まりの 1.5 cm 下まで、4 個まで
+const ventButtons = (len) => (len > 0 ? Math.max(0, Math.min(4, Math.floor((len - 15 - 35) / 18 + 1e-9) + 1)) : 0);
 // 今の値で使われない欄と理由（元の欄が今のアイテムにあるものだけ）
 function unusedOf(vals) {
   const out = {};
@@ -598,7 +601,7 @@ const STYLE_PRESETS = [
   ["パーカー", "tee", { raglan: 1, hood: 1, kangaroo: 1, sleeve_length: 600, cuff_width: 220, below_waist: 260, bust_ease: 120 }, "ニット・ラグラン袖・フードつき・前のポケット・ゆったり"],
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
-  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1 }, "衿なし・前あき（ボタンは婦人 4 個・紳士 5 個）・見返し・長袖（2 枚袖）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
+  ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "衿なし・前あき（ボタンは婦人 4 個・紳士 5 個）・見返し・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -1251,6 +1254,16 @@ function silhouette(id, v, h, back, noPocket) {
       if (id === "jacket" && on("two_piece_sleeve")) {
         for (const s of [1, -1]) line.push(D([[s * (chest + 5 + (start[0] - chest - 5) * 0.2), AY + (start[1] - AY) * 0.2], [s * (inn[0] + (out[0] - inn[0]) * 0.2), inn[1] + (out[1] - inn[1]) * 0.2]], false));
         notes.push("2 枚袖");
+        // 袖口のあき（J-28）: 後ろ姿に、後ろの縫い目の袖口の側（あきの長さ）と飾りボタン
+        const sv = n("sleeve_vent", 0);
+        if (sv > 0) {
+          const nb = ventButtons(sv), c0 = [out[0] - o[0] * cw * 0.25, out[1] - o[1] * cw * 0.25], up = (k) => [c0[0] - d[0] * k, c0[1] - d[1] * k];
+          if (B) for (const s of [1, -1]) {
+            line.push(D([up(sv), c0].map(([x, y]) => [s * x, y]), false));
+            for (let k = 0; k < nb; k++) { const q = up(35 + 18 * k); line.push(D([[s * (q[0] - o[0] * 9), q[1] - o[1] * 9], [s * (q[0] - o[0] * 3), q[1] - o[1] * 3]], false)); }
+          }
+          notes.push(`袖口のあき ${(sv / 10).toFixed(1)} cm（飾りボタン ${nb} 個ずつ）`);
+        }
       }
       notes.push(`袖丈 ${(sl / 10).toFixed(1)} cm`);
     }
@@ -1515,6 +1528,8 @@ function finishedSizes(id, geo, v) {
       row("袖幅", chord(us, y) + chord(ns, y), null, "袖山の下（外袖 + 内袖）");
       const top = us.stitch.reduce((m, a) => (a[1] > m[1] ? a : m), us.stitch[0]);
       row("袖丈", vchord(us, top[0]), null, "袖山から");
+      // 袖口のあき（J-28）: 外袖の折り山の線（ダーツの線として入っている）の高さ
+      if ((v.sleeve_vent || 0) > 0 && (us.darts || []).length) { const ys = us.darts.flat().map((q) => q[1]); row("袖口のあき", Math.max(...ys) - Math.min(...ys), null, "袖口からあき止まりまで（後ろの縫い目）"); }
     }
     if (sl && !v.raglan) {
       // 袖山の線（いちばん上の点を含む線）の端の低いほうのすぐ下
@@ -2231,6 +2246,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "back_vent") shapeToggled("back_vent", ["BackBodice", "BackJacketLining"], "後ろ中心");
   if (e.target.dataset.f === "yoke_depth") shapeToggled("yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり");
   if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
+  if (e.target.dataset.f === "sleeve_vent") shapeToggled("sleeve_vent", ["UpperSleeve", "UnderSleeve"], "袖口");
   if (e.target.dataset.f === "two_piece_sleeve") shapeToggled("two_piece_sleeve", ["Sleeve", "SleeveLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining"], "袖");
   if (e.target.dataset.f === "tank") shapeToggled("tank", ["TeeSleeve", "FrontTee", "BackTee"], "袖と身頃");
   if (e.target.dataset.f === "dress_sleeveless") shapeToggled("dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃");
@@ -2414,15 +2430,17 @@ function sewSteps(parts, garment, vals) {
   const st = [];
   const fuseHem = any((p) => (p.labels || []).some((l) => /^FUSE HEM /.test(l.en || "")));
   // 後ろのベンツ（J-16〜J-19）
+  // 袖口のあき（J-28〜J-31。2 枚袖の外袖・内袖に持ち出しがあるとき）
+  const sleeveVent = garment === "jacket" && v("sleeve_vent") > 0 && has("UpperSleeve") && has("UnderSleeve");
   const vent = garment === "jacket" && v("back_vent") > 0, fuseVent = any((p) => (p.labels || []).some((l) => /^FUSE VENT /.test(l.en || "")));
-  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (garment === "jacket" ? "前身頃は全体に、見返しにも貼る。" + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" : "") + (fuseVent ? "後ろ身頃のベンツの持ち出しにも、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで貼る（左右とも）。" : "") : ""));
+  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (garment === "jacket" ? "前身頃は全体に、見返しにも貼る。" + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" + (sleeveVent ? "袖口のあきがあるので、外袖・内袖の袖口の帯は持ち出しも入れて、あき止まりの 1 cm 上まで貼る。" : "") : "") + (fuseVent ? "後ろ身頃のベンツの持ち出しにも、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで貼る（左右とも）。" : "") : ""));
   const bodLin = has("FrontBodiceLining");
   // ジャケットの裏地（身頃と袖、見返しつき。J-07〜）
   const jl = has("FrontJacketLining");
   const plk = has("FrontPlacket");
   st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : jl ? "縫い代の端をロックミシンかジグザグミシンで始末する（裏地に隠れる縫い代は、ほつれにくい生地ならしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop"
-    && p.name !== "Cuff" && !p.name.startsWith("Placket") && p.name !== "FrontPlacket" && p.name !== "BowTie" && !(plk && p.name === "FrontBodice" && p.darts.every((d) => d.length <= 2)) && !(p.name === "Sleeve" && has("Cuff"))); // カフスつきの袖の印はタック（袖口の手順で書く）
+    && p.name !== "Cuff" && !p.name.startsWith("Placket") && p.name !== "FrontPlacket" && p.name !== "BowTie" && !(plk && p.name === "FrontBodice" && p.darts.every((d) => d.length <= 2)) && !(p.name === "Sleeve" && has("Cuff")) && p.name !== "UpperSleeve" && p.name !== "UnderSleeve"); // カフスつきの袖の印はタック（袖口の手順で書く）。2 枚袖の印は袖口のあきの折り山（J-29）
   const lining = any((p) => p.name.endsWith("Lining"));
   const seamPocket = any((p) => p.name.startsWith("SeamPocketBag"));
   if (garment === "tee") {
@@ -2543,6 +2561,7 @@ function sewSteps(parts, garment, vals) {
     st.push(sleeve && !two ? "脇と袖下を続けて縫う。" : "脇を縫う。");
     if (two) {
       st.push("外袖と内袖を中表に合わせ、後ろの縫い目（ひじの合印 2 本）と前の縫い目（ひじの合印 1 本）を縫って筒にする。縫い目の長さは同じなので、ひじの合印と上下の端を合わせて平らに縫う。縫い代は割る（前の縫い目は、ひじのあたりの縫い代をアイロンで少し伸ばすと落ち着く）。");
+      if (sleeveVent) st.push(`袖口のあき（あきみせ＝開かない飾りのあき）: 後ろの縫い目は、袖山からあき止まりの合印（袖口から ${+(v("sleeve_vent") / 10).toFixed(1)} cm）まで縫い、続けて持ち出しの上の斜めの辺と外の端を、袖口の折り代の端まで縫う（外袖と内袖の持ち出しは同じ形）。あき止まりの角で内袖の縫い代だけに切り込みを入れ、あき止まりから上の縫い代は割り、持ち出しは 2 枚重ねたまま折り山の線（袖口とあき止まりを結ぶ線）で外袖の側へ倒す。外袖の持ち出しが見返しに、内袖の持ち出しがその下に重なる。`);
       st.push("袖山（外袖）にいせを入れ、内袖の袖下の合印（上の線の谷）を脇の縫い目に、外袖の頂点の合印を肩の縫い目に、前 1 本・後ろ 2 本の合印を袖ぐりの合印に合わせて、筒にした袖を袖ぐりに付ける。");
     }
     if (arm) st.push("袖ぐりの見返しで袖ぐりを始末する（脇を縫った後に）。");
@@ -2550,6 +2569,7 @@ function sewSteps(parts, garment, vals) {
     else if (sleeve && puff && !on("sleeve_elastic")) st.push("袖口にもギャザーを寄せ、バイアス布で始末する（袖口の折り代は裁ち落とす）。");
     else if (sleeve && on("sleeve_elastic") && !v("sleeve_flare")) st.push("袖口を三つ折りにしてゴム通しを縫い（袖下に 2 cm の通し口を残す）、ゴムを通す。ゴムの長さは腕のその位置のまわり + 2 cm が目安。");
     else if (sleeve) st.push(jl ? "袖口を折り代の線で折り上げ、奥をまつる（三つ折りにしない）。" : "袖口を始末する。");
+    if (sleeveVent) st.push(`袖口のあきの始末: 袖口は、倒した持ち出しも一緒に折り代の線で折り上げる（持ち出しの下の辺は、倒すと袖口の線に重なる向きに裁ってある）。外袖の十字の印に飾りボタンを ${ventButtons(v("sleeve_vent"))} 個ずつ、下の持ち出しまで通して付ける（ボタンホールは作らない）。${jl ? "裏地はあきのない形なので、袖口の裏地はそのまま 1 周まつる。" : ""}`);
     // 肩パッド（J-13）: 袖を付けて袖口を上げたあと、裏地を付ける前に
     if (garment === "jacket" && v("shoulder_pad") > 0) st.push(`肩パッド（厚さ ${+(v("shoulder_pad") / 10).toFixed(1)} cm）を付ける: パッドの中心を肩の縫い目に合わせ、厚い端を袖ぐりの縫い代の端から袖の側へ 1 cm ほど出して置き、肩の縫い代と袖ぐりの縫い代に糸でゆるく留める（表にひびかないように）。型紙は肩先を厚さの分だけ上げ、袖山もその分高くしてある。${jl ? "" : "裏地なしなので、パッドは共布か裏地でくるんでから付けるとよい。"}`);
     if (jl) {

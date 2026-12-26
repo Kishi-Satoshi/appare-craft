@@ -8229,3 +8229,370 @@ fn jacket_two_piece_sleeve_limits() {
         assert_eq!(a, b, "{id}");
     }
 }
+
+/// 袖口のあき（J-28〜J-31）の形を確かめる。`off` は 2 枚袖であきなし、`on` はあきの長さ `len`。
+fn check_sleeve_vent(off: &Value, on: &Value, len: f64, what: &str) {
+    use pattern_core::twopiece::{VENT_BUTTON_IN, VENT_EXT, vent_buttons};
+    let piece = |d: &Value, n: &str| -> Piece {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .map(|p| piece_of(p).unwrap())
+            .unwrap_or_else(|| panic!("{what} {n}"))
+    };
+    let ctl = |p: &Piece, r: Role| -> Vec<Vec<(f64, f64)>> {
+        p.paths
+            .iter()
+            .filter(|q| q.role == r)
+            .map(geom::control_points)
+            .collect()
+    };
+    let len_of = |p: &Piece, i: usize| -> f64 {
+        let q = p.paths.iter().filter(|q| q.role == Role::Stitch).nth(i);
+        geom::length(&geom::sample(q.unwrap(), geom::PER))
+    };
+    // 外袖・内袖のほかは、あきなしと同じ（袖の裏地もあきのない形のまま）
+    let rest = |d: &Value| -> Vec<Value> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["name"] != "UpperSleeve" && p["name"] != "UnderSleeve")
+            .cloned()
+            .collect()
+    };
+    assert_eq!(rest(off), rest(on), "{what}");
+    assert_eq!(off["fit"], on["fit"], "{what}");
+    let n_btn = vent_buttons(len);
+    let mut ring0: Option<Vec<(f64, f64)>> = None;
+    let mut seams = Vec::new();
+    for (name, back) in [("UpperSleeve", 2usize), ("UnderSleeve", 3usize)] {
+        let (mut p0, p1) = (piece(off, name), piece(on, name));
+        // 内袖は持ち出しの分だけ右に置かれる（外袖はもとの位置）。置き場所をそろえて比べる
+        let first = |p: &Piece| ctl(p, Role::Stitch)[0][0].0;
+        let moved = first(&p1) - first(&p0);
+        assert!(
+            if name == "UpperSleeve" {
+                moved == 0.0
+            } else {
+                (0.0..40.0).contains(&moved)
+            },
+            "{what} {name}: {moved}"
+        );
+        shift_x(&mut p0, moved);
+        let same = |a: &[Vec<(f64, f64)>], b: &[Vec<(f64, f64)>], tol: f64| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(v, w)| {
+                    v.len() == w.len()
+                        && v.iter()
+                            .zip(w)
+                            .all(|(q, r)| (q.0 - r.0).hypot(q.1 - r.1) < tol)
+                })
+        };
+        let (s0, s1) = (ctl(&p0, Role::Stitch), ctl(&p1, Role::Stitch));
+        // 出来上がり線: 後ろの縫い目のあとに持ち出しの線（4 点）が 1 本増える。前の縫い目と袖山はそのまま
+        assert_eq!(s1.len(), s0.len() + 1, "{what} {name}");
+        assert!(same(&s1[..back], &s0[..back], 1e-6), "{what} {name}");
+        let counts: Vec<usize> = s1.iter().map(Vec::len).collect();
+        let want: &[usize] = if name == "UpperSleeve" {
+            &[6, 17, 6, 4, 2]
+        } else {
+            &[6, 6, 6, 6, 4, 2]
+        };
+        assert_eq!(counts, want, "{what} {name}");
+        let (seam, ring, cuff) = (&s1[back], &s1[back + 1], &s1[back + 2]);
+        let (t, q1, q2, h) = (ring[0], ring[1], ring[2], ring[3]);
+        let hem = cuff[1].1;
+        // 袖口の線とあきなしの後ろの縫い目の袖口の点はそのまま。あき止まりは袖口から len の高さで、縫い目の下の端
+        assert!(
+            same(std::slice::from_ref(cuff), &s0[back + 1..], 1e-6),
+            "{what} {name}"
+        );
+        let h0 = *s0[back].last().unwrap();
+        assert!(
+            (h.0 - h0.0).hypot(h.1 - h0.1) < 1e-6 && (h.1 - hem).abs() < 1e-9,
+            "{what} {name}"
+        );
+        assert!((t.1 - hem - len).abs() < 1e-6, "{what} {name}: {t:?} {hem}");
+        assert_eq!(*seam.last().unwrap(), t, "{what} {name}");
+        // ひじから上の通過点はあきなしと同じ（袖口の側の 2 点だけ動く）
+        assert!(
+            same(&[seam[..4].to_vec()], &[s0[back][..4].to_vec()], 1e-6),
+            "{what} {name}"
+        );
+        // 縫い合わせる長さ: 縫い目（あき止まりまで）+ 折り山 = あきなしの後ろの縫い目（1 mm 以内）
+        let fold = (t.0 - h.0).hypot(t.1 - h.1);
+        let (l1, l0) = (len_of(&p1, back) + fold, len_of(&p0, back));
+        assert!((l1 - l0).abs() < 1.0, "{what} {name}: {l1} {l0}");
+        seams.push(len_of(&p1, back));
+        // 折り山で折り返すと: 45° の角は縫い目から幅だけ内、下の角は袖口の線の上（幅も同じ）
+        let u = ((t.0 - h.0) / fold, (t.1 - h.1) / fold);
+        let dist = |q: (f64, f64)| (q.0 - h.0) * u.1 - (q.1 - h.1) * u.0;
+        let refl = |q: (f64, f64)| {
+            let a = (q.0 - h.0) * u.0 + (q.1 - h.1) * u.1;
+            (2.0 * (h.0 + a * u.0) - q.0, 2.0 * (h.1 + a * u.1) - q.1)
+        };
+        assert!(
+            (dist(q1) - VENT_EXT).abs() < 1e-6 && (dist(q2) - VENT_EXT).abs() < 1e-6,
+            "{what} {name}: {} {}",
+            dist(q1),
+            dist(q2)
+        );
+        let (r1, r2) = (refl(q1), refl(q2));
+        assert!((r2.1 - hem).abs() < 1e-6 && r2.0 < h.0, "{what} {name}");
+        let along = (q1.0 - t.0) * u.0 + (q1.1 - t.1) * u.1;
+        assert!((along + VENT_EXT).abs() < 1e-6, "{what} {name}: {along}");
+        let st = geom::contour(&p0, Role::Stitch, geom::PER);
+        assert!(
+            inside(&st, r1) && inside(&st, (r2.0, r2.1 + 0.5)),
+            "{what} {name}"
+        );
+        // 外袖と内袖の持ち出しは同じ形（平行移動）
+        let rel: Vec<(f64, f64)> = ring.iter().map(|q| (q.0 - t.0, q.1 - t.1)).collect();
+        match &ring0 {
+            None => ring0 = Some(rel),
+            Some(r0) => {
+                for (a, b) in r0.iter().zip(&rel) {
+                    assert!((a.0 - b.0).hypot(a.1 - b.1) < 1e-6, "{what} {name}");
+                }
+            }
+        }
+        // 線がつながり、交わらない（出来上がり線・縫い代の元線）。縫い代の元線も持ち出しの形は同じで、折り代の分だけ下へ
+        for r in [Role::Stitch, Role::AllowanceBase] {
+            let v: Vec<Vec<(f64, f64)>> = p1
+                .paths
+                .iter()
+                .filter(|q| q.role == r)
+                .map(|q| geom::sample(q, geom::PER))
+                .collect();
+            for i in 0..v.len() {
+                let (a, z) = (*v[i].last().unwrap(), v[(i + 1) % v.len()][0]);
+                assert!(
+                    (a.0 - z.0).hypot(a.1 - z.1) < 1e-6,
+                    "{what} {name} {r:?} {i}"
+                );
+            }
+            assert!(
+                !geom::self_intersects(&geom::contour(&p1, r, geom::PER)),
+                "{what} {name} {r:?}"
+            );
+        }
+        let (a0, a1) = (ctl(&p0, Role::AllowanceBase), ctl(&p1, Role::AllowanceBase));
+        let ar = a1
+            .iter()
+            .find(|v| v[0] == t && v.len() >= 4)
+            .unwrap_or_else(|| panic!("{what} {name}"));
+        assert_eq!(ar[..3], ring[..3], "{what} {name}");
+        let low = |v: &[Vec<(f64, f64)>]| v.iter().flatten().map(|q| q.1).fold(f64::MAX, f64::min);
+        // 持ち出しの下の角は、袖口の線より 2 × 幅 × 傾き だけ下がる（細い袖口でも 2.5 cm まで）。折り代は同じ深さで平行に付く
+        let dip = low(&a0) - low(&a1);
+        assert!(
+            (0.0..25.0).contains(&dip) && (dip - (hem - q2.1)).abs() < 1e-6,
+            "{what} {name}: {dip}"
+        );
+        let (q3, eb) = (ar[ar.len() - 2], ar[ar.len() - 1]);
+        assert!(
+            ((q3.0 - q2.0) - (eb.0 - h.0)).abs() < 1e-6
+                && ((q3.1 - q2.1) - (eb.1 - h.1)).abs() < 1e-6,
+            "{what} {name}"
+        );
+        // 合印: あき止まり 1 本（+ 外袖は飾りボタンの十字）。折り山の線は 1 本（あき止まり → 袖口）
+        let (n0, n1) = (ctl(&p0, Role::Notch), ctl(&p1, Role::Notch));
+        let extra = if name == "UpperSleeve" { 2 * n_btn } else { 0 };
+        assert_eq!(n1.len(), n0.len() + 1 + extra, "{what} {name}");
+        // もとの合印はそのまま（ひじの下の 1 本だけ、縫い目の通り方の分だけ動く。号の値では 0.1 mm、細い袖口でも 2 mm まで）
+        assert!(same(&n1[..n0.len()], &n0, 2.0), "{what} {name}");
+        let stop = &n1[n0.len()];
+        assert!(
+            (stop[0].0 - t.0).hypot(stop[0].1 - t.1) < 0.2 && dist(stop[1]) < 0.0,
+            "{what} {name}"
+        );
+        assert!(ctl(&p0, Role::Dart).is_empty(), "{what} {name}");
+        assert_eq!(ctl(&p1, Role::Dart), vec![vec![t, h]], "{what} {name}");
+        let st1 = geom::contour(&p1, Role::Stitch, geom::PER);
+        for c in n1[n0.len() + 1..].chunks(2) {
+            // 十字の中心: 折り山から 1.5 cm 内、袖口とあき止まりの間、パーツの中
+            let m = ((c[0][0].0 + c[0][1].0) / 2.0, (c[0][0].1 + c[0][1].1) / 2.0);
+            let m2 = ((c[1][0].0 + c[1][1].0) / 2.0, (c[1][0].1 + c[1][1].1) / 2.0);
+            assert!((m.0 - m2.0).hypot(m.1 - m2.1) < 1e-6, "{what} {name}");
+            assert!((dist(m) + VENT_BUTTON_IN).abs() < 1e-6, "{what} {name}");
+            assert!(
+                m.1 > hem + 30.0 && m.1 < t.1 - 10.0 && inside(&st1, m),
+                "{what} {name}"
+            );
+        }
+        // 芯: 袖口の帯をあき止まりの 1 cm 上まで（折り代 + 1 cm + あきの長さ）
+        let tag = |p: &Piece| -> Option<f64> {
+            fuse_hem_height(p.labels.iter().map(|l| l.text_en.as_str()))
+        };
+        match (tag(&p0), tag(&p1)) {
+            (Some(a), Some(b)) => assert!((b - a - len).abs() < 0.51, "{what} {name}: {a} {b}"),
+            (a, b) => assert_eq!(a, b, "{what} {name}"),
+        }
+        assert_eq!(p0.labels.len(), p1.labels.len(), "{what} {name}");
+        // 地の目線はそのまま
+        assert!(
+            same(&ctl(&p1, Role::Grain), &ctl(&p0, Role::Grain), 1e-6),
+            "{what} {name}"
+        );
+    }
+    // 外袖と内袖の後ろの縫い目（あき止まりまで）は同じ長さ
+    assert!((seams[0] - seams[1]).abs() < 1e-6, "{what}: {seams:?}");
+}
+
+#[test]
+fn jacket_sleeve_vent() {
+    // ジャケットの袖口のあき（J-28〜J-31）: 欄は 2 枚袖のすぐ下、既定 0。婦人・紳士の全号、既定と完成形で警告なし。
+    // 0 のときは欄がないときと同じ。用尺（表地・裏地・芯）も並ぶ
+    let (g, defaults) = jacket_meta();
+    assert_eq!(defaults["sleeve_vent"], 0.0);
+    let fields = g["fields"].as_array().unwrap();
+    let i = fields
+        .iter()
+        .position(|f| f["name"] == "sleeve_vent")
+        .unwrap();
+    assert_eq!(fields[i - 1]["name"], "two_piece_sleeve");
+    assert_eq!(
+        (fields[i]["unit"].as_str(), fields[i]["group"].as_str()),
+        (Some("mm"), Some("sleeve"))
+    );
+    let rows = g["sizes"].as_array().unwrap();
+    assert_eq!(rows.len(), 11);
+    let full = json!({"pocket_width": 130.0, "pocket_depth": 140.0, "lining": 1.0, "shoulder_pad": 10.0, "back_vent": 180.0});
+    for r in rows {
+        for (vi, extra) in [json!({}), full.clone()].iter().enumerate() {
+            let mut v = r["values"].clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v["two_piece_sleeve"] = json!(1.0);
+            let base = call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+            assert_eq!(base["ok"], true, "{} {vi}", r["label"]);
+            v["sleeve_vent"] = json!(0.0);
+            let off = call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+            assert_eq!(base, off, "{} {vi}", r["label"]);
+            for len in [60.0, 90.0, 120.0] {
+                let name = format!("{} {vi} {len}", r["label"]);
+                v["sleeve_vent"] = json!(len);
+                let on = draft_with("jacket", v.clone());
+                assert_eq!(on["warnings"], json!([]), "{name}");
+                check_sleeve_vent(&off, &on, len, &name);
+                let rn = call_json(
+                    json!({"op": "render", "seam": on["seam"], "pieces": on["pieces"], "counts": true}),
+                );
+                assert_eq!(rn["ok"], true, "{name} {rn}");
+                for p in rn["parts"].as_array().unwrap() {
+                    let n = p["name"].as_str().unwrap();
+                    if n == "UpperSleeve" || n == "UnderSleeve" {
+                        assert!(!geom::self_intersects(&pts(&p["cut"])), "{name} {n}");
+                        assert_eq!(p["cutn"][0], 2, "{name} {n}");
+                        assert_eq!(p["fusn"][0], 2, "{name} {n}");
+                    }
+                }
+                if len != 90.0 {
+                    continue;
+                }
+                for (lining, fusible) in [(false, false), (true, false), (false, true)] {
+                    if lining && vi == 0 {
+                        continue;
+                    }
+                    let m = call_json(json!({
+                        "op": "marker", "parts": rn["parts"], "fabric_width": 1100.0,
+                        "one_way": false, "lining": lining, "fusible": fusible,
+                    }));
+                    assert_eq!(m["ok"], true, "{name} {lining} {fusible} {m}");
+                    let count = |n: &str| {
+                        m["placed"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter(|q| q["name"] == n)
+                            .count()
+                    };
+                    let (a, b) = if lining {
+                        ("UpperSleeveLining", "UnderSleeveLining")
+                    } else {
+                        ("UpperSleeve", "UnderSleeve")
+                    };
+                    assert_eq!((count(a), count(b)), (2, 2), "{name} {lining} {fusible}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn jacket_sleeve_vent_limits() {
+    use pattern_core::twopiece::vent_buttons;
+    // 飾りボタンの数: 袖口から 3.5 cm、1.8 cm おき、あき止まりの 1.5 cm 下まで、4 個まで
+    assert_eq!(
+        [0.0, 60.0, 68.0, 86.0, 90.0, 104.0, 120.0].map(vent_buttons),
+        [0, 1, 2, 3, 3, 4, 4]
+    );
+    let draft = |v: Value| call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+    let refused = |r: &Value, what: &str| {
+        assert_eq!(
+            (r["ok"].as_bool(), r["field"].as_str()),
+            (Some(false), Some("sleeve_vent")),
+            "{what} {}",
+            r["reason"]
+        );
+    };
+    // 2 枚袖のときだけ
+    let r = draft(json!({"sleeve_vent": 90.0}));
+    refused(&r, "1 枚袖");
+    assert!(r["reason"].as_str().unwrap().contains("2 枚袖"), "{r}");
+    // 範囲: 6〜12 cm（ひじの合印の 2 cm 下まで）
+    for x in [-10.0, 30.0, 59.0, 121.0, 300.0] {
+        let r = draft(json!({"two_piece_sleeve": 1.0, "sleeve_vent": x}));
+        refused(&r, &x.to_string());
+        assert!(r["reason"].as_str().unwrap().contains("6〜12.0 cm"), "{r}");
+    }
+    // 短い袖: ひじが低いので上限が下がる（袖が短すぎれば作れない）
+    let r = draft(json!({"two_piece_sleeve": 1.0, "sleeve_vent": 111.0, "sleeve_length": 330.0}));
+    refused(&r, "短い袖");
+    let r = draft(json!({"two_piece_sleeve": 1.0, "sleeve_vent": 60.0, "sleeve_length": 250.0}));
+    refused(&r, "とても短い袖");
+    assert!(r["reason"].as_str().unwrap().contains("袖が短い"), "{r}");
+    // 袖丈・袖口・折り代・いせ・肩パッドを振っても、2 枚袖が作れる値ではあきも作れて形が合う
+    let (mut ok, mut ng) = (0, 0);
+    for bust in [770.0, 830.0, 950.0, 1020.0] {
+        for len in [450.0, 580.0, 700.0] {
+            for cuff in [160.0, 200.0, 260.0, 330.0] {
+                for (hem, lining) in [(10.0, 0.0), (30.0, 1.0), (60.0, 1.0)] {
+                    for (ease, pad) in [(25.0, 10.0)] {
+                        for vent in [60.0, 90.0, 120.0] {
+                            let mut v = json!({
+                                "bust": bust, "sleeve_length": len, "cuff_width": cuff,
+                                "sleeve_hem_allowance": hem, "lining": lining, "cap_ease": ease,
+                                "shoulder_pad": pad, "two_piece_sleeve": 1.0,
+                            });
+                            let off = draft(v.clone());
+                            v["sleeve_vent"] = json!(vent);
+                            let what = v.to_string();
+                            let on = draft(v);
+                            if off["ok"] != true {
+                                assert_eq!(off, on, "{what}");
+                                ng += 1;
+                                continue;
+                            }
+                            assert_eq!(on["ok"], true, "{what} {on}");
+                            assert_eq!(off["warnings"], on["warnings"], "{what}");
+                            check_sleeve_vent(&off, &on, vent, &what);
+                            ok += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(ok > 200 && ng < ok, "{ok} {ng}");
+    // ほかのアイテムには効かない（欄がない）
+    for id in ["bodice_sleeve", "bodice_sleeve_shirt", "dress", "tee"] {
+        let a = call_json(json!({"op": "draft", "garment": id, "values": {}}));
+        let b = call_json(json!({"op": "draft", "garment": id, "values": {"sleeve_vent": 90.0}}));
+        assert_eq!(a, b, "{id}");
+    }
+}
