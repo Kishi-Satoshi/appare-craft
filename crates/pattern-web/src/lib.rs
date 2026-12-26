@@ -1339,7 +1339,8 @@ const FUSE_VENT_TAG: &str = "FUSE VENT ";
 /// - 後ろ身頃・袖: 裾（袖口）の折り代 + 1 cm の帯。折り代が 2 cm より短い（ウエスト丈・カフスつきなど）ときは貼らない
 /// - ベンツ（`vent` は長さ、0 でなし。J-19）: 後ろ身頃の持ち出しに、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで
 /// - 袖口のあき（`sleeve_vent` は長さ、0 でなし。J-31）: 袖口の帯を、あき止まりの 1 cm 上まで高くする
-fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64, sleeve_vent: f64) {
+/// - 裾広がり（`rise` は脇で裾が上がる量、0 でなし。C-17）: 後ろ身頃の裾の帯を、その分（mm に切り上げ）高くする
+fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64, sleeve_vent: f64, rise: f64) {
     for p in pieces.iter_mut() {
         let Some(l0) = p.labels.first().cloned() else {
             continue;
@@ -1366,7 +1367,7 @@ fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64, vent: f64, sleeve_vent: f64
             "FrontBodice" => (FUSE_ALL_TAG.to_string(), "芯: 全体".to_string()),
             "BackBodice" | "Sleeve" if hem.is_finite() && hem >= 20.0 => {
                 let sleeve = p.name == "Sleeve";
-                let h = hem + JACKET_FUSE_OVER + if sleeve { sleeve_vent } else { 0.0 };
+                let h = hem + JACKET_FUSE_OVER + if sleeve { sleeve_vent } else { rise.ceil() };
                 let what = if sleeve { "袖口" } else { "裾" };
                 (
                     format!("{FUSE_HEM_TAG}{h:.0} MM"),
@@ -3172,6 +3173,46 @@ const MEN_COAT_BELOW: f64 = 680.0;
 const MEN_COAT_HIP_EASE: f64 = 180.0;
 const MEN_COAT_SLEEVE: (f64, f64) = (30.0, 40.0);
 
+/// コートの裾広がり（仮の決め C-18）: 製図の並びで、広がった裾が隣のパーツに重ならないようにずらす。
+/// 後ろ身頃の列（後ろ身頃・後ろ見返し・後ろの裏地）を裾広がりの分、その右の列（袖・衿とその裏地）を 2 倍の分だけ右へ。
+/// 右の列は袖・衿（名前で）と、左端が後ろ身頃の脇の上（袖ぐりの底）より右にあるパーツ。後ろ身頃の列は、
+/// 左端が後ろ身頃の左端より右にある残りのパーツ（形は変えない）。
+fn spread_for_flare(pieces: &mut [Piece], flare: f64) {
+    let left = |p: &Piece| {
+        p.paths
+            .iter()
+            .filter(|q| q.role == Role::Stitch)
+            .flat_map(geom::control_points)
+            .map(|q| q.0)
+            .fold(f64::MAX, f64::min)
+    };
+    let Some(back) = pieces.iter().find(|p| p.name == "BackBodice") else {
+        return;
+    };
+    // 後ろ身頃の脇の上（袖ぐりの底）。袖はこれより右に置かれる
+    let Some(under) = outline::body_outline(back, Role::Stitch)
+        .and_then(|o| geom::control_points(o.side).first().map(|q| q.0))
+    else {
+        return;
+    };
+    let b0 = left(back);
+    for p in pieces.iter_mut() {
+        let x = left(p);
+        // 袖と衿は名前で（袖の左端は、後ろ身頃の脇のくびれに入り込んで脇の上より左に来ることがある）
+        let right = p.name.contains("Sleeve") || p.name.contains("Collar");
+        let dx = if right || x >= under - 1.0 {
+            2.0 * flare
+        } else if x >= b0 - 30.0 {
+            flare
+        } else {
+            0.0
+        };
+        if dx != 0.0 {
+            shift_x(p, dx);
+        }
+    }
+}
+
 /// ベンツ止まりからウエストまでに残す長さ（mm、仮の決め J-16）
 const JACKET_VENT_WAIST: f64 = 20.0;
 /// ジャケットのボタンの間隔の目安（mm、仮の決め J-03）。シャツ・ブラウスは 12 cm
@@ -3418,6 +3459,24 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
                 "length",
             ),
         );
+        // コートの裾広がり（C-14）は後ろのベンツの欄のすぐ下に
+        if id == "coat" {
+            let at = f
+                .iter()
+                .position(|x| x["name"] == "back_vent")
+                .map_or(f.len(), |i| i + 1);
+            f.splice(
+                at..at,
+                fields_json(
+                    &[(
+                        "hem_flare",
+                        0.0,
+                        "裾広がり（腰から下の脇を、裾で外へ出す量。前後の脇それぞれ。1〜10 cm、0 でまっすぐ）",
+                    )],
+                    "length",
+                ),
+            );
+        }
         // テーラードカラー（J-32）は前あきの欄のすぐ上に（衿のグループ）
         let at = f
             .iter()
@@ -5082,6 +5141,8 @@ fn draft(v: &Value) -> Res {
             // コート（C-02）: 丈と腰囲のゆとりの上限だけ広げる
             if id == "coat" {
                 m.coat = 1.0;
+                // 裾広がり（C-14）はコートだけ
+                read_into(values, [("hem_flare", &mut m.hem_flare)]);
             }
             validate_bodice(&m)?;
             validate_long(&m)?;
@@ -5815,7 +5876,7 @@ fn draft(v: &Value) -> Res {
                         "袖口のあきは 2 枚袖のときだけ作れます（2 枚袖にするか、袖口のあきの長さを 0 にしてください）",
                     ));
                 }
-                jacket_fuse_tags(&mut pieces, seam, vent, sleeve_vent);
+                jacket_fuse_tags(&mut pieces, seam, vent, sleeve_vent, flare_rise(&m));
             }
             // ジャケットの裏地（J-07〜）: 見返しを作ったあとで、すべてのパーツの下に置く
             if jacket_like(id) {
@@ -5848,6 +5909,10 @@ fn draft(v: &Value) -> Res {
                     let lin = jacket_linings(&pieces, low - seam - 150.0, seam)?;
                     pieces.extend(lin);
                 }
+            }
+            // コートの裾広がり（C-18）: 広がった裾が隣のパーツに重ならないように、後ろ身頃の列と、その右の列を右へずらす
+            if m.hem_flare > 0.0 {
+                spread_for_flare(&mut pieces, m.hem_flare);
             }
             // ジャケットの 2 枚袖（J-24〜）: 芯の印・裏地・合印まで作った 1 枚袖（と袖の裏地）を、最後に外袖と内袖に分ける
             if jacket_like(id) && two >= 0.5 {
@@ -6712,7 +6777,9 @@ fn with_allow(mut curves: Vec<Value>, allow: &PerSeg) -> Vec<Value> {
 
 use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_seam_at};
 /// 通過点から曲線の点列（区間ごとに `per` 分割）。画面で曲線に点を足すときに使う。
-use pattern_core::bodice::{armhole_points, bodice_block_opening, hip_out, validate_long};
+use pattern_core::bodice::{
+    armhole_points, bodice_block_opening, flare_rise, hip_out, validate_long,
+};
 use pattern_core::dress::{DressSkirt, dress_linings, dress_skirts};
 use pattern_core::facing::{all_in_one_facings, front_long_facing_lapel};
 use pattern_core::flatcollar::flat_collar;

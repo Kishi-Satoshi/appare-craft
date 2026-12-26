@@ -1419,11 +1419,21 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await tp.selectOption("#garment", "coat"); await tp.waitForTimeout(500);
   const r = await tp.evaluate(() => {
     const c = __cad.state, g = (id) => c.meta.garments.find((x) => x.id === id), v = __cad.toSend(c.values.coat || {});
-    const names = (id) => g(id).fields.map((f) => f.name).join();
+    const names = (id) => g(id).fields.map((f) => f.name).filter((k) => k !== "hem_flare").join();
     const s = __cad.silhouette("coat", v), sb = __cad.silhouette("coat", v, undefined, true), i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === "チェスターコート");
     return { same: names("coat") === names("jacket"), rows: g("coat").sizes.length, v: [v.below_waist, v.bust_ease, v.tailored_collar, v.lapel_buttons, v.back_vent], parts: c.geo.parts.map((q) => q.name), notes: s.notes.join() + sb.notes.join(), i, id: i >= 0 && __cad.STYLE_PRESETS[i][1] };
   });
   check(r.same && r.rows === 11 && r.v.join() === "600,200,1,3,350" && r.parts.includes("TailoredCollar") && /テーラードカラー/.test(r.notes) && /後ろのベンツ 35.0 cm/.test(r.notes) && (await tp.textContent("#perr")).trim() === "", "コートの既定（ジャケットと同じ欄・テーラードカラー・ベンツ）", JSON.stringify(r));
+  // 裾広がり（C-14〜C-19）: コートだけの欄（既定 0）。6 cm で前後の脇が腰から下で 6 cm 外へ出て長さは同じ、裏地も付いてくる。イメージ図にも出る
+  const fl = await tp.evaluate(() => {
+    const c = __cad.state, g = (id) => c.meta.garments.find((x) => x.id === id), f = g("coat").fields.find((x) => x.name === "hem_flare"), v = { ...__cad.toSend(c.values.coat || {}), lining: 1 };
+    const d0 = __cad.call({ op: "draft", garment: "coat", values: v }), d = __cad.call({ op: "draft", garment: "coat", values: { ...v, hem_flare: 60 } });
+    const side = (d, n) => d.pieces.find((q) => q.name === n).paths.filter((t) => t.role === "Stitch")[4].pts, len = (a) => a.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - a[i][0], q[1] - a[i][1]), 0);
+    const out = ["FrontBodice", "BackBodice", "FrontJacketLining", "BackJacketLining"].map((n) => { const a = side(d, n), b = side(d0, n), k = a.length; return [+(a[k - 1][0] - a[k - 2][0]).toFixed(2), +(len(a) - len(b)).toFixed(3)]; });
+    const t = __cad.SHAPE_TOGGLES.find((x) => x[0] === "hem_flare"), s0 = __cad.silhouette("coat", v), s1 = __cad.silhouette("coat", { ...v, hem_flare: 60 });
+    return { def: f && f.default, jacket: !!g("jacket").fields.find((x) => x.name === "hem_flare"), ok: d.ok && !d.warnings.length, out, t: !!t && t[1].join(), note: s1.notes.join(), note0: s0.notes.join(), same: s0.garm[0] === s1.garm[0] };
+  });
+  check(fl.def === 0 && !fl.jacket && fl.ok && fl.out.slice(0, 2).every((q) => q[0] === 60 && q[1] === 0) && fl.out.slice(2).every((q) => q[0] > 58 && q[0] < 60 && Math.abs(q[1]) < 0.5) && fl.out[2][1] === fl.out[3][1] && fl.t === "FrontBodice,BackBodice,FrontJacketLining,BackJacketLining" && /裾広がり 6.0 cm/.test(fl.note) && !/裾広がり/.test(fl.note0) && !fl.same, "コートの裾広がり（脇の長さは同じ・裏地も付いてくる・イメージ図）", JSON.stringify(fl));
   await tp.click(`[data-style="${r.i}"]`); await tp.waitForTimeout(500);
   const q = await tp.evaluate(() => { const c = __cad.state; return { g: c.garment, parts: c.geo.parts.map((x) => x.name), spec: __cad.specHtml() }; });
   check(r.id === "coat" && q.g === "coat" && ["UpperSleeve", "UnderSleeve", "FrontJacketLining", "Pocket", "ChestWelt"].every((k) => q.parts.includes(k)) && q.spec.includes("裏地を縫う") && (await tp.textContent("#perr")).trim() === "" && (await tp.textContent("#msg")).startsWith("チェスターコートにしました"), "完成形「チェスターコート」", JSON.stringify(q.parts));

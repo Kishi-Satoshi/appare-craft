@@ -45,7 +45,7 @@ pub struct FrontEdge {
     pub pts: Vec<P>,
     /// 裾（丈を伸ばさないときはウエスト）の前中心の点。
     pub hem_center: P,
-    /// 裾の線の脇側の端。
+    /// 裾の線の、前中心から脇へ向かう直線の脇側の点（`hem_side_of`。ふつうは裾の線の脇側の端）。
     pub hem_side: P,
 }
 
@@ -78,8 +78,26 @@ pub fn front_edge(o: &BodyOutline<'_>) -> Option<FrontEdge> {
     Some(FrontEdge {
         pts,
         hem_center: hem[hem.len() - 2],
-        hem_side: hem[0],
+        hem_side: hem_side_of(&hem),
     })
+}
+
+/// 前あきの身頃の裾の線（脇 → … → 前中心 → 前端）の、前中心から脇へ向かう直線の脇側の点。
+/// ふつうは裾の線の脇側の端（途中の点も同じ直線の上）。コートの裾広がり（`bodice::flare_hem`）では脇の端が
+/// 直線から外れてカーブで上がるので、前中心のとなりの点（カーブの終わり。直線の上）を返す。
+pub fn hem_side_of(hem: &[P]) -> P {
+    let n = hem.len();
+    if n < 4 {
+        return hem[0];
+    }
+    let (c, near, far) = (hem[n - 2], hem[n - 3], hem[0]);
+    let cross = (near.0 - c.0) * (far.1 - c.1) - (near.1 - c.1) * (far.0 - c.0);
+    let len = (far.0 - c.0).hypot(far.1 - c.1).max(1e-9);
+    if (cross / len).abs() < 1e-6 {
+        far
+    } else {
+        near
+    }
 }
 
 fn is_spline_of(p: &Path, n: usize) -> bool {
