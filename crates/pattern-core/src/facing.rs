@@ -583,7 +583,8 @@ pub fn front_long_facing(
 }
 
 /// ラペルつきの前身頃（`lapel::tailored_front`）にも使える前見返し。`lapel` があれば:
-/// 前端線（ラペルの外回り・刻みまで）と衿ぐり（ゴージ線の折れ線）は身頃をそのまま写し、内側の縦線の上の高さは
+/// 前端線（ラペルの外回り・刻みまで）は身頃を写してラペルの外回りだけ返りの分を外へ出し（`lapel::facing_edge`、J-40）、
+/// 衿ぐり（ゴージ線の折れ線）は身頃をそのまま写し、内側の縦線の上の高さは
 /// 元の衿ぐりの前中心から測り、衿ぐりの前中心の合印の代わりに折り返り線を描く。
 pub fn front_long_facing_lapel(
     m: &BodiceMeasurements,
@@ -603,7 +604,7 @@ pub fn front_long_facing_lapel(
     let sh = geom::control_points(ol.shoulder);
     let fe = match lapel {
         // ラペルつき: 前端線の終わりは衿の終わり（刻みの奥）で、前中心ではない
-        Some(_) => {
+        Some(l) => {
             let (pts, hem) = (
                 geom::control_points(ol.center),
                 geom::control_points(ol.hem),
@@ -611,6 +612,8 @@ pub fn front_long_facing_lapel(
             if pts.len() < 3 || hem.len() < 3 {
                 return fail("前あきの身頃ではありません".into());
             }
+            // ラペルの外回りは返りの分だけ身頃より外へ（J-40）
+            let pts = crate::lapel::facing_edge(l, &pts);
             outline::FrontEdge {
                 pts,
                 hem_center: hem[hem.len() - 2],

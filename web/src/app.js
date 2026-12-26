@@ -1057,9 +1057,12 @@ function checks() {
     const sn = cs && nth(cs, 5, 0), st = cs && nth(cs, 5, 2), sb = sc && nth(sc, 5, 0);
     if (sn != null) out.push(["衿付けの差（台衿）", sn - neck, 3, `台衿の付け線 − 襟ぐり（${cm1(neck)} cm）`]);
     if (sb != null && st != null) out.push(["上衿と台衿の差", sb - st, 3, "上衿の付け線 − 台衿の上辺"]);
-    // テーラードカラー（J-34）: 衿の線は 左の端（衿先 → 衿の終わり → ゴージの角 → 首の横）・付け線の後ろ（曲線）・右の端・外回り
-    const tcp = by("TailoredCollar"), tcs = tcp && tcp.curves[2] && tcp.curves[2].segs;
-    if (tcp && tcp.curves[1] && tcs && tcs.length === 3) out.push(["衿付けの差（テーラードカラー）", tcp.curves[1].len + 2 * (tcs[0].len + tcs[1].len) - neck, 3, `衿の付け線（衿の終わりから後ろ中心を回って反対の衿の終わりまで）− 襟ぐり（${cm1(neck)} cm）`]);
+    // テーラードカラー（J-34・J-39）: 身頃に付けるのは裏衿（後ろ中心ではぐ半身）。衿の線は 後ろ中心・付け線の後ろ（曲線）・首の横 → ゴージの角 → 衿の終わり → 衿先・外回り
+    const tcp = by("TailoredUnderCollar"), tcs = tcp && tcp.curves[2] && tcp.curves[2].segs;
+    if (tcp && tcp.curves[1] && tcs && tcs.length === 3) out.push(["衿付けの差（テーラードカラー）", 2 * (tcp.curves[1].len + tcs[0].len + tcs[1].len) - neck, 3, `裏衿の付け線（衿の終わりから後ろ中心を回って反対の衿の終わりまで、左右 2 枚の分）− 襟ぐり（${cm1(neck)} cm）`]);
+    // 表衿の返りの分（J-38）: 後ろ中心の幅が、表衿（輪の半身）は裏衿より 3 mm 広い
+    const tup = by("TailoredCollar");
+    if (tcp && tup && tup.curves[0] && tcp.curves[0]) out.push(["表衿の返りの分の差（テーラードカラー）", tup.curves[0].len - tcp.curves[0].len - 3, 1, `後ろ中心の幅: 表衿（${cm1(tup.curves[0].len)} cm）− 裏衿（${cm1(tcp.curves[0].len)} cm）− 返りの分 0.3 cm`]);
   }
   // 2 枚袖（J-24〜）: 出来上がり線は 外袖 = 前の縫い目・袖山・後ろの縫い目・袖口、内袖 = 前の縫い目・上の線 2 本・後ろの縫い目・袖口
   const us = by("UpperSleeve"), ns = by("UnderSleeve");
@@ -2289,7 +2292,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "back_pleat") shapeToggled("back_pleat", ["BackBodice"], "後ろ中心");
   if (e.target.dataset.f === "shirt_yoke") shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃");
   if (e.target.dataset.f === "dartless") shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト");
-  if (e.target.dataset.f === "tailored_collar") shapeToggled("tailored_collar", ["FrontBodice", "FrontFacingLong", "TailoredCollar"], "前端と衿ぐり");
+  if (e.target.dataset.f === "tailored_collar") shapeToggled("tailored_collar", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "前端と衿ぐり");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontFacingRight", "FrontPlacket"], "前中心");
   redraft();
 });
@@ -2462,7 +2465,7 @@ function sewSteps(parts, garment, vals) {
   // 袖口のあき（J-28〜J-31。2 枚袖の外袖・内袖に持ち出しがあるとき）
   const sleeveVent = garment === "jacket" && v("sleeve_vent") > 0 && has("UpperSleeve") && has("UnderSleeve");
   const vent = garment === "jacket" && v("back_vent") > 0, fuseVent = any((p) => (p.labels || []).some((l) => /^FUSE VENT /.test(l.en || "")));
-  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (garment === "jacket" ? "前身頃は全体に、見返しにも貼る。" + (has("TailoredCollar") ? "衿は表衿・裏衿の 2 枚とも貼る。" : "") + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" + (sleeveVent ? "袖口のあきがあるので、外袖・内袖の袖口の帯は持ち出しも入れて、あき止まりの 1 cm 上まで貼る。" : "") : "") + (fuseVent ? "後ろ身頃のベンツの持ち出しにも、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで貼る（左右とも）。" : "") : ""));
+  if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (garment === "jacket" ? "前身頃は全体に、見返しにも貼る。" + (has("TailoredCollar") ? "衿は表衿・裏衿の両方に貼る（表衿の芯は半身を左右 2 枚、後ろ中心で突き合わせる。裏衿の芯は裏衿と同じバイアスで 2 枚）。" : "") + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" + (sleeveVent ? "袖口のあきがあるので、外袖・内袖の袖口の帯は持ち出しも入れて、あき止まりの 1 cm 上まで貼る。" : "") : "") + (fuseVent ? "後ろ身頃のベンツの持ち出しにも、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで貼る（左右とも）。" : "") : ""));
   const bodLin = has("FrontBodiceLining");
   // ジャケットの裏地（身頃と袖、見返しつき。J-07〜）
   const jl = has("FrontJacketLining");
@@ -2577,11 +2580,11 @@ function sewSteps(parts, garment, vals) {
     if (has("ShirtCollar") && on("button_down")) st.push("ボタンダウン: 上衿の衿先の印にボタンホールを作る。シャツを着せて（またはボディに着せて）前を留め、衿先を自然に落とした位置で穴の下に身頃の印を付け、小さいボタンを付ける。");
     else if (has("TailoredCollar")) {
       // テーラードカラー（J-32〜）: 裏衿は身頃に、表衿は見返しに付けてから、外回りを続けて縫う
-      st.push("テーラードカラー: 衿の 1 枚（裏衿）を身頃の衿ぐりに中表に縫う。後ろ中心の合印、首の横（衿の付け線の角と肩の縫い目）、ゴージの角、衿の終わり（身頃のゴージ線の上、ラペルの先から 3.5 cm）を合わせる。身頃のゴージの角は、縫う前に縫い代へ角のきわまで切り込みを入れる。衿の終わりでは出来上がり線の端で縫い止める（縫い代まで縫わない）。縫い代は割る。");
-      st.push("前見返しと後ろ見返しを肩で縫い、衿のもう 1 枚（表衿）を見返しの衿ぐりに同じように縫って、縫い代を割る。");
+      st.push("テーラードカラー: 裏衿（バイアス、左右 2 枚）の後ろ中心を中表に縫って縫い代を割り、身頃の衿ぐりに中表に縫う。裏衿の後ろ中心の縫い目と身頃の後ろ中心、首の横（衿の合印と肩の縫い目）、ゴージの角、衿の終わり（身頃のゴージ線の上、ラペルの先から 3.5 cm）を合わせる。身頃のゴージの角は、縫う前に縫い代へ角のきわまで切り込みを入れる。衿の終わりでは出来上がり線の端で縫い止める（縫い代まで縫わない）。縫い代は割る。");
+      st.push("前見返しと後ろ見返しを肩で縫い、表衿（後ろ中心を輪にして 1 枚）を見返しの衿ぐりに同じように縫って、縫い代を割る（後ろ中心は輪の折り目を合わせる）。");
       const joinTc = "表衿と裏衿、見返しと身頃を中表に合わせ、衿の後ろ中心 → 衿の外回り → 衿先 → 衿の終わり（刻みの奥）まで縫って止め、糸を切らずに針を落としてラペルの上の辺 → ラペルの先 → ラペルの外回り → 折り返り止まり → 前端 → 見返しの裾 と縫う（左右とも）。刻みの奥は 4 枚の縫い目が 1 点に集まるので、縫い代をよけて 1 針も重ねない。角の縫い代を切り、カーブに切り込みを入れて表に返す。折り返り止まりから上（ラペルと衿）は見返し・表衿の側が表に出るので縫い目を身頃・裏衿の側へ 1 mm 控え、下は見返しの側へ控えてアイロンで押さえる。衿ぐりの縫い代どうし（表衿と見返し、裏衿と身頃）を糸で留め、折り返り線で折って形を付ける。";
       if (!jl) st.push(joinTc);
-      st.push("注（1 段目）: 表衿と裏衿、ラペルの見返しと身頃は同じ形の型紙。厚い布では、表衿とラペルの見返しの外回りを 2〜3 mm 大きく裁つと、折り返したときに縫い目が裏へ落ち着く。");
+      st.push("返りの分は型紙に入っている: 表衿の外回りは裏衿より 3 mm、見返しのラペルの外回りは身頃より 2 mm 大きい（折り返り止まりから 4 cm でなじむ）。外回りを縫うときは、後ろ中心・衿先・衿の終わり・ラペルの先・折り返り止まりの裁ち端をそろえてまち針を打ち、大きい側（表衿・見返し）を少しいせて縫う。とくに厚い布では、足りなければ表衿とラペルの見返しの外回りをもう 1〜2 mm 外で縫う。");
     }
     else if (has("Collar") || has("FlatCollar")) st.push("衿を作り、見返しと一緒に衿ぐりに付ける。");
     else if (has("BowTie")) {

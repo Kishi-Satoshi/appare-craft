@@ -69,6 +69,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         | "FrontJacketLining" | "BackJacketLining" | "SleeveLining" | "SeamPocketBagOne"
         | "PeplumFront" | "PeplumBack" | "TeeSleeve" | "Hood" | "PlacketOver" | "UpperSleeve"
         | "UnderSleeve" | "UpperSleeveLining" | "UnderSleeveLining" => (2, true),
+        // テーラードカラーの裏衿は後ろ中心ではぐ半身を左右 2 枚（J-39）。表衿（TailoredCollar）は輪で 1 枚（fold_counts）
+        "TailoredUnderCollar" => (2, true),
         "PocketBag" | "SeamPocketBag" | "ShirtYoke" => (4, true),
         "PocketFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
@@ -131,8 +133,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "Cuff" | "PocketFlap" => Some((2, false)),
         "PlacketOver" => Some((2, true)),
         "ChestFlap" => Some((1, false)),
-        // テーラードカラーの衿は表衿・裏衿の両方に貼る（仮の決め J-36）
-        "TailoredCollar" => Some((2, false)),
+        // テーラードカラーの衿は表衿・裏衿の両方に貼る（仮の決め J-36）。表衿は輪の半身なので、芯は半身を左右 2 枚（J-41）
+        "TailoredCollar" | "TailoredUnderCollar" => Some((2, true)),
         _ => None,
     }
 }
@@ -200,15 +202,33 @@ fn align_grain(p: &MarkerPiece) -> Result<Vec<P>, String> {
     if gx.hypot(gy) < 1.0 {
         return Err(format!("{}: 地の目線がありません", p.name));
     }
+    if let Some(t) = bias_turn(p.grain) {
+        return Ok(p.outline.iter().map(|&q| t(q)).collect());
+    }
     let ang = gy.atan2(gx).to_degrees().rem_euclid(90.0);
     if ang.min(90.0 - ang) > 1.0 {
-        return Err(format!("{}: 地の目線が縦にも横にもなっていません", p.name));
+        return Err(format!(
+            "{}: 地の目線が縦・横・バイアス（45°）のどれにもなっていません",
+            p.name
+        ));
     }
     Ok(if gx.abs() >= gy.abs() {
         p.outline.clone()
     } else {
         p.outline.iter().map(|&(x, y)| (y, -x)).collect()
     })
+}
+
+/// バイアスのパーツ（地の目線が縦横から 45°、1° 以内。裏衿、仮の決め J-39）なら、地の目線が x に向くように回す変換。
+pub fn bias_turn(grain: (P, P)) -> Option<impl Fn(P) -> P> {
+    let (gx, gy) = (grain.1.0 - grain.0.0, grain.1.1 - grain.0.1);
+    let len = gx.hypot(gy);
+    let ang = gy.atan2(gx).to_degrees().rem_euclid(90.0);
+    if len < 1.0 || (ang - 45.0).abs() > 1.0 {
+        return None;
+    }
+    let (c, s) = (gx / len, gy / len);
+    Some(move |(x, y): P| (x * c + y * s, -x * s + y * c))
 }
 
 /// 左下を原点に寄せる。
@@ -424,7 +444,11 @@ fn layout_in_order(
         // 基準点も輪郭と同じく回す
         let a = anchors.get(i).copied().unwrap_or((0.0, 0.0));
         let (gx, gy) = (p.grain.1.0 - p.grain.0.0, p.grain.1.1 - p.grain.0.1);
-        let mut a = if gx.abs() >= gy.abs() { a } else { (a.1, -a.0) };
+        let mut a = match bias_turn(p.grain) {
+            Some(t) => t(a),
+            None if gx.abs() >= gy.abs() => a,
+            None => (a.1, -a.0),
+        };
         if let Some(fx) = p.fold {
             // 輪の線は地の目線と平行（縦）。回すと y = −fx になる。輪の線が y の最小になるよう、要れば上下に反転
             if gx.abs() >= gy.abs() {

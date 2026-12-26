@@ -383,3 +383,35 @@ fn folded_pdf_mentions_the_fold() {
         pdf.len()
     );
 }
+
+#[test]
+fn bias_pieces_are_turned_45_degrees() {
+    // バイアスのパーツ（J-39）: 地の目線が 45° の正方形（辺 100）は、対角線が生地の縦横になるように回して並べる。
+    // 2 枚目は裏返し（左右の対）。45° でも縦横でもない地の目線はエラー
+    let sq = |grain: (P, P)| MarkerPiece {
+        name: "Bias".into(),
+        outline: vec![(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)],
+        grain,
+        count: 2,
+        mirror_second: true,
+        fold: None,
+    };
+    let l = layout(&[sq(((20.0, 20.0), (60.0, 60.0)))], 1000.0, false).unwrap();
+    assert_valid(&l, 1000.0);
+    assert_eq!(l.placed.len(), 2);
+    assert!(l.placed[1].mirrored && !l.placed[0].mirrored);
+    let diag = 100.0 * std::f64::consts::SQRT_2;
+    for p in &l.placed {
+        let (w, h) = extent(&p.outline);
+        assert!(
+            (w - diag).abs() < 1e-6 && (h - diag).abs() < 1e-6,
+            "{w} {h}"
+        );
+        assert!((area(&p.outline).abs() - 10000.0).abs() < 1e-6);
+    }
+    let e = layout(&[sq(((20.0, 20.0), (60.0, 40.0)))], 1000.0, false).unwrap_err();
+    assert!(e.contains("Bias") && e.contains("バイアス"), "{e}");
+    // 縦・横の地の目線は今までどおり（回さないか 90°）
+    let l = layout(&[sq(((20.0, 20.0), (20.0, 60.0)))], 1000.0, false).unwrap();
+    assert!((extent(&l.placed[0].outline).0 - 100.0).abs() < 1e-9);
+}

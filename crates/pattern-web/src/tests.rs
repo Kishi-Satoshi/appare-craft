@@ -8771,8 +8771,8 @@ fn jacket_rows() -> Vec<(String, Value)> {
 
 #[test]
 fn jacket_tailored_collar_every_size() {
-    // テーラードカラー（J-32〜J-37）: 欄は既定 0（オフでは今までと同じ）。オンでは婦人・紳士の全号で警告なし、
-    // 衿が 1 枚増え、前端・衿ぐり・見返し・衿の付け線の長さが合う
+    // テーラードカラー（J-32〜J-42）: 欄は既定 0（オフでは今までと同じ）。オンでは婦人・紳士の全号で警告なし、
+    // 衿（表衿・裏衿）が増え、前端・衿ぐり・見返し・衿の付け線の長さが合う
     let (g, _) = jacket_meta();
     let fields = g["fields"].as_array().unwrap();
     let at = fields
@@ -8836,6 +8836,7 @@ fn jacket_tailored_collar_every_size() {
                 "BackBodice",
                 "Sleeve",
                 "TailoredCollar",
+                "TailoredUnderCollar",
                 "BackFacing",
                 "FrontFacingLong"
             ],
@@ -8850,8 +8851,9 @@ fn jacket_tailored_collar_every_size() {
             find(&off, "FrontBodice"),
             find(&d, "BackBodice"),
         );
+        let upper = find(&d, "TailoredCollar");
         let (collar, fac, fac0) = (
-            find(&d, "TailoredCollar"),
+            find(&d, "TailoredUnderCollar"),
             find(&d, "FrontFacingLong"),
             find(&off, "FrontFacingLong"),
         );
@@ -8940,12 +8942,43 @@ fn jacket_tailored_collar_every_size() {
             outline::body_outline(&back, Role::Stitch).unwrap().neck,
             200,
         ));
-        let (cb, sg, gn) = lapel::collar_attach_lengths(&collar).unwrap();
-        assert!((cb - bn).abs() < 1.0, "{name}: 後ろ {cb} {bn}");
-        assert!((sg - dist(neck[2], neck[1])).abs() < 1e-6, "{name}");
-        assert!((gn - dist(neck[1], neck[0])).abs() < 1e-6, "{name}");
+        // 裏衿（身頃に付ける）も表衿（見返しに付ける）も同じ付け線
         let neckline = bn + geom::length(&neck);
-        assert!((cb + sg + gn - neckline).abs() < 1.0, "{name}");
+        for c in [&collar, &upper] {
+            let (cb, sg, gn) = lapel::collar_attach_lengths(c).unwrap();
+            assert!((cb - bn).abs() < 1.0, "{name}: 後ろ {cb} {bn}");
+            assert!((sg - dist(neck[2], neck[1])).abs() < 1e-6, "{name}");
+            assert!((gn - dist(neck[1], neck[0])).abs() < 1e-6, "{name}");
+            assert!((cb + sg + gn - neckline).abs() < 1.0, "{name}");
+        }
+        // 返りの分（J-38）: 表衿の外回りは裏衿の外回りから 3 mm（±0.15）外。後ろ中心の幅も 3 mm 広い
+        let org = |c: &Piece| {
+            let st: Vec<&Path> = c.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+            let v = geom::control_points(st[0]);
+            (v[1], dist(v[0], v[1]))
+        };
+        let ((ou, wu), (on, wn)) = (org(&upper), org(&collar));
+        assert!((wn - lapel::STAND - lapel::FALL).abs() < 1e-9, "{name}");
+        assert!((wu - wn - lapel::TURN_COLLAR).abs() < 1e-9, "{name}");
+        let under_outer: Vec<P> = lapel::collar_outer(&collar)
+            .unwrap()
+            .iter()
+            .map(|q| (q.0 - on.0, q.1 - on.1))
+            .collect();
+        for q in lapel::collar_outer(&upper).unwrap() {
+            let off = geom::nearest_on(&under_outer, (q.0 - ou.0, q.1 - ou.1)).0;
+            assert!((off - lapel::TURN_COLLAR).abs() < 0.15, "{name}: {off}");
+        }
+        // 裏衿は後ろ中心ではぐ半身でバイアス（地の目線 45°）、表衿は輪（地の目線は輪に平行）
+        let grain_deg = |c: &Piece| {
+            let g = c.paths.iter().find(|q| q.role == Role::Grain).unwrap();
+            let v = geom::control_points(g);
+            (v[1].1 - v[0].1).atan2(v[1].0 - v[0].0).to_degrees()
+        };
+        assert!((grain_deg(&collar) - 45.0).abs() < 1e-6, "{name}");
+        assert!((grain_deg(&upper) - 90.0).abs() < 1e-6, "{name}");
+        assert_eq!(collar.labels[0].text_ja, "裏衿（バイアス）", "{name}");
+        assert_eq!(upper.labels[0].text_ja, "表衿（わ）", "{name}");
         assert!(d["fit"].get("collar_residual").is_none());
         // 前見返し: 前端線（ラペルの外回り・刻みまで）と衿ぐり（ゴージ線）は身頃と同じ点。内側・縦線・裾はオフと同じ
         let (fo, fo0) = (
@@ -8957,8 +8990,27 @@ fn jacket_tailored_collar_every_size() {
         let same = |a: &[P], b: &[P]| {
             a.len() == b.len() && a.iter().zip(b).all(|(p, q)| dist(*p, *q) < 1e-6)
         };
+        // 前端線: 裾・折り返り止まり・衿の終わりは身頃と同じ点。ラペルの外回りは返りの分（J-40）0 → 2 mm 外
+        let (be, fe) = (moved(&edge), geom::control_points(fo.edge));
+        let n = be.len();
+        assert_eq!(fe.len(), n, "{name}");
+        for i in [0, 1, n - 1] {
+            assert!(dist(be[i], fe[i]) < 1e-6, "{name} {i}");
+        }
+        let mut along = 0.0;
+        for i in 2..n - 1 {
+            along += dist(be[i], be[i - 1]);
+            let off = geom::nearest_on(&be[1..n - 1], fe[i]).0;
+            assert!(
+                off <= lapel::TURN_LAPEL + 0.02 && fe[i].0 < be[i].0,
+                "{name} {i}: {off}"
+            );
+            if along >= lapel::TURN_RAMP {
+                assert!((off - lapel::TURN_LAPEL).abs() < 0.02, "{name} {i}: {off}");
+            }
+        }
         assert!(
-            same(&moved(&edge), &geom::control_points(fo.edge)),
+            cross(be[n - 1], be[n - 2], fe[n - 2]).abs() < 1e-6,
             "{name}"
         );
         assert!(
@@ -8984,19 +9036,83 @@ fn jacket_tailored_collar_every_size() {
         assert_eq!(rd["ok"], true, "{name} {rd}");
         let parts = rd["parts"].as_array().unwrap();
         let part = |n: &str| parts.iter().find(|p| p["name"] == n).unwrap();
-        assert_eq!(part("TailoredCollar")["cutn"][0], json!(2), "{name}");
-        assert_eq!(part("TailoredCollar")["fusn"][0], json!(2), "{name}");
+        assert_eq!(
+            part("TailoredCollar")["cutn"],
+            json!([1, false, true]),
+            "{name}"
+        );
+        assert_eq!(part("TailoredCollar")["fusn"], json!([2, true]), "{name}");
+        assert_eq!(
+            part("TailoredUnderCollar")["cutn"],
+            json!([2, true, false]),
+            "{name}"
+        );
+        assert_eq!(
+            part("TailoredUnderCollar")["fusn"],
+            json!([2, true]),
+            "{name}"
+        );
+        // 表衿の輪の辺（後ろ中心）は縫い代なし、裏衿の後ろ中心は縫い代あり
+        let left = |n: &str, k: &str| {
+            pts_of(&part(n)[k])
+                .iter()
+                .map(|q| q.0)
+                .fold(f64::MAX, f64::min)
+        };
+        let seam = d["seam"].as_f64().unwrap();
+        assert!((left("TailoredCollar", "cut") - left("TailoredCollar", "stitch")).abs() < 1e-6);
+        assert!(
+            (left("TailoredUnderCollar", "stitch") - left("TailoredUnderCollar", "cut") - seam)
+                .abs()
+                < 1e-6,
+            "{name}"
+        );
         assert_eq!(part("FrontBodice")["fusn"][0], json!(2), "{name}");
         assert_eq!(part("FrontFacingLong")["fusn"][0], json!(2), "{name}");
-        for p in [&front, &fac, &collar] {
+        for p in [&front, &fac, &collar, &upper] {
             let ring = geom::contour(p, Role::Stitch, geom::PER);
             assert!(!geom::self_intersects(&ring), "{name} {}", p.name);
         }
-        for (lining, fus) in [(false, false), (false, true)] {
+        // 並べる: 表衿は輪で開いた全身 1 枚（二つ折りでは折り山に半身）、裏衿は 45° 回して左右の対。芯は表衿・裏衿とも半身 2 枚
+        for (fus, folded) in [(false, false), (true, false), (false, true)] {
             let mk = call_json(
-                json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "one_way": false, "lining": lining, "fusible": fus}),
+                json!({"op": "marker", "parts": rd["parts"], "fabric_width": 1100.0, "one_way": false, "lining": false, "fusible": fus, "folded": folded}),
             );
-            assert_eq!(mk["ok"], true, "{name} {fus}: {}", mk["reason"]);
+            assert_eq!(mk["ok"], true, "{name} {fus} {folded}: {}", mk["reason"]);
+            let placed = mk["placed"].as_array().unwrap();
+            let of =
+                |n: &str| -> Vec<&Value> { placed.iter().filter(|p| p["name"] == n).collect() };
+            let (pu, pn) = (of("TailoredCollar"), of("TailoredUnderCollar"));
+            assert_eq!(pu.len(), if fus { 2 } else { 1 }, "{name} {fus} {folded}");
+            assert_eq!(
+                pn.len(),
+                if folded { 1 } else { 2 },
+                "{name} {fus} {folded}"
+            );
+            if !folded {
+                assert!(pn[0]["mirrored"] != pn[1]["mirrored"], "{name}");
+            }
+            assert_eq!(pu[0]["fold"], json!(folded), "{name}");
+            // 裏衿は 45° 回る: 並べた外形の縦横は、型紙の外形の縦横と違う
+            let ext = |v: &[P]| {
+                let (lo, hi) =
+                    v.iter()
+                        .fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |a, q| {
+                            (
+                                (a.0.0.min(q.0), a.0.1.min(q.1)),
+                                (a.1.0.max(q.0), a.1.1.max(q.1)),
+                            )
+                        });
+                (hi.0 - lo.0, hi.1 - lo.1)
+            };
+            let (a, b) = (
+                ext(&pts_of(&pn[0]["outline"])),
+                ext(&pts_of(&part("TailoredUnderCollar")["cut"])),
+            );
+            assert!(
+                (a.0 - b.0).abs() > 5.0 && (a.0 - b.1).abs() > 5.0,
+                "{name} {a:?} {b:?}"
+            );
         }
     }
 }
@@ -9042,7 +9158,7 @@ fn jacket_tailored_collar_with_lining_and_options() {
             off["pieces"].as_array().unwrap(),
             d["pieces"].as_array().unwrap(),
         );
-        assert_eq!(b.len(), a.len() + 1, "{name}");
+        assert_eq!(b.len(), a.len() + 2, "{name}");
         for p in a {
             let n = p["name"].as_str().unwrap();
             // 前の裏地は見返しの内側の線から作るので、見返しと一緒に変わる（下で長さを確かめる）
