@@ -456,3 +456,37 @@ fn darts_shorten_with_short_hip_depth() {
     let ll: Vec<f64> = lining.iter().map(|t| t.1).collect();
     assert_eq!(sl, ll);
 }
+
+/// 縫い代は 30 mm、裾の折り代は 150 mm まで（仮の決め K-13）。
+#[test]
+fn allowances_have_upper_bounds() {
+    let ok = SkirtMeasurements {
+        seam_allowance: 30.0,
+        hem_allowance: 150.0,
+        ..Default::default()
+    };
+    assert!(validate(&ok).is_ok());
+    let e = validate(&SkirtMeasurements {
+        hem_allowance: 151.0,
+        ..Default::default()
+    })
+    .unwrap_err();
+    assert_eq!(e.0, "hem_allowance");
+    assert_eq!(
+        e.1,
+        "裾の折り代は縫い代（10 mm）以上 150 mm 以下にしてください"
+    );
+    let e = validate(&SkirtMeasurements {
+        seam_allowance: 31.0,
+        hem_allowance: 40.0,
+        ..Default::default()
+    })
+    .unwrap_err();
+    assert_eq!(
+        e,
+        (
+            "seam_allowance".into(),
+            "縫い代は 30 mm 以下にしてください".into()
+        )
+    );
+}

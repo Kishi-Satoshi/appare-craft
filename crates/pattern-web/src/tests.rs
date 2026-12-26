@@ -11020,7 +11020,36 @@ fn coat_length_buttons_pocket_and_vent_rules() {
         e["reason"]
             .as_str()
             .unwrap()
-            .contains("40.0 cm（ウエストの 20 cm 下まで）"),
+            .contains("40.0 cm まで。ベンツ止まりはウエストの 20 cm 下まで"),
+        "{e}"
+    );
+    // 207: 丈を短くして既定のベンツ（35 cm）が入らなくなったときは、丈のせいだと分かる文にして、直し方を両方書く
+    let e = draft(json!({"below_waist": 500.0}));
+    assert_eq!(e["field"], "back_vent");
+    assert_eq!(
+        e["reason"],
+        "ベンツが今の丈には長すぎます（ウエストから下の丈 50.0 cm では 30.0 cm まで。ベンツ止まりはウエストの 20 cm 下まで）。ベンツの長さを 30.0 cm 以下か 0（なし）にするか、ウエストから下の丈を 55.0 cm 以上にしてください"
+    );
+    assert_eq!(
+        draft(json!({"below_waist": 550.0}))["ok"],
+        true,
+        "文に書いた丈にすれば製図できる"
+    );
+    // 短すぎるベンツは今までどおり範囲の文
+    assert!(
+        draft(json!({"back_vent": 50.0}))["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("ベンツの長さは 0（なし）か 10〜40.0 cm")
+    );
+    // 脇のスリットも同じ（丈 40 cm では 11 cm まで → 範囲の中の 20 cm は丈のせい）
+    let e = draft(json!({"below_waist": 400.0, "back_vent": 0.0, "coat_side_slit": 200.0}));
+    assert_eq!(e["field"], "coat_side_slit");
+    let r = e["reason"].as_str().unwrap();
+    assert!(
+        r.starts_with(
+            "脇のスリットが今の丈には長すぎます（ウエストから下の丈 40.0 cm では 11.0 cm まで"
+        ) && r.ends_with("ウエストから下の丈を 49.0 cm 以上にしてください"),
         "{e}"
     );
     assert_eq!(draft(json!({"below_waist": 250.0}))["field"], "back_vent");
@@ -11042,13 +11071,13 @@ fn coat_length_buttons_pocket_and_vent_rules() {
         assert_eq!(e["field"], k);
         assert!(e["reason"].as_str().unwrap().contains(msg), "{e}");
     }
-    // ジャケットのベンツの上限と理由は今までどおり
+    // ジャケットのベンツの上限は今までどおり（ウエストの 2 cm 下まで）
     let e = call_json(json!({"op": "draft", "garment": "jacket", "values": {"back_vent": 210.0}}));
     assert!(
         e["reason"]
             .as_str()
             .unwrap()
-            .contains("20.0 cm（ウエストの 2 cm 下まで）"),
+            .contains("20.0 cm まで。ベンツ止まりはウエストの 2 cm 下まで"),
         "{e}"
     );
 }
@@ -12590,5 +12619,180 @@ fn belt_loop_strip_and_unfitted_chest_pocket_keep_a_drawable_shape() {
     assert!(
         cx.0 < x.0 && cx.1 > x.1 && cy.0 < sy.0 && cy.1 >= sy.1,
         "{cx:?} {cy:?}"
+    );
+}
+
+fn draft_any(id: &str, v: Value) -> Value {
+    call_json(json!({"op": "draft", "garment": id, "values": v}))
+}
+
+/// 207（V-13）: エラー・注意の文の mm は、ブラウザへ返すときに cm にする（画面の欄は cm）。
+#[test]
+fn messages_state_lengths_in_cm() {
+    for (mm, cm) in [
+        (
+            "袖口幅は 120〜297.5 mm にしてください",
+            "袖口幅は 12〜29.75 cm にしてください",
+        ),
+        (
+            "縫い代（10 mm）より大きく 60 mm 以下",
+            "縫い代（1 cm）より大きく 6 cm 以下",
+        ),
+        ("調整は -14.5〜2.9 mm", "調整は -1.45〜0.29 cm"),
+        ("調整は −15〜15 mm", "調整は −1.5〜1.5 cm"),
+        (
+            "120 mm 以上小さく、(-65) mm 以下",
+            "12 cm 以上小さく、−6.5 cm 以下",
+        ),
+        (
+            "背丈は 408.75 mm 以上（胸囲 / 4 + 120 mm）",
+            "背丈は 40.88 cm 以上（胸囲 / 4 + 12 cm）",
+        ),
+        (
+            "幅 5mm、3 cm のまま、30% と 2 倍",
+            "幅 0.5cm、3 cm のまま、30% と 2 倍",
+        ),
+        ("mm だけ、comma、12 mmx", "mm だけ、comma、12 mmx"),
+    ] {
+        assert_eq!(cm_text(mm), cm);
+    }
+    // 画面で cm の欄のエラーと注意（袖口幅・袖山のいせ・袖口の折り代・ウエスト・背丈・生地幅・辺の縫い代）
+    let e = |id: &str, v: Value| {
+        let d = draft_any(id, v);
+        assert_eq!(d["ok"], false, "{d}");
+        d["reason"].as_str().unwrap().to_string()
+    };
+    assert_eq!(
+        e("bodice_sleeve", json!({"cap_ease": 40.0})),
+        "袖山のいせ分は 0〜3 cm にしてください"
+    );
+    assert_eq!(
+        e("bodice_sleeve", json!({"sleeve_hem_allowance": 70.0})),
+        "袖口の折り代は縫い代（1 cm）より大きく 6 cm 以下にしてください"
+    );
+    let r = e("bodice_sleeve", json!({"cuff_width": 100.0}));
+    assert!(
+        r.starts_with("袖口幅は 12〜") && r.contains(" cm にしてください"),
+        "{r}"
+    );
+    let r = e("bodice_sleeve", json!({"sleeve_length": 100.0}));
+    assert!(
+        r.ends_with(" cm 以上にしてください（袖山の高さ + 8 cm）"),
+        "{r}"
+    );
+    assert_eq!(
+        e("bodice", json!({"waist": 900.0})),
+        "ウエスト（ゆとり込み）は胸囲（ゆとり込み）より 2.4 cm 以上小さくしてください"
+    );
+    let r = e("bodice", json!({"back_length": 300.0}));
+    assert!(
+        r.ends_with(" cm 以上にしてください（胸囲 / 4 + 12 cm）"),
+        "{r}"
+    );
+    assert_eq!(
+        e("pants", json!({"hem_allowance": 70.0})),
+        "裾の折り代は縫い代より大きく 6 cm 以下にしてください"
+    );
+    let d = draft_any("tight", json!({"waist": 1100.0, "hip": 1200.0}));
+    let w = d["warnings"].to_string();
+    assert!(
+        w.contains(" cm）を外れています") && !w.contains("mm"),
+        "{w}"
+    );
+    let d = draft_ok("tight");
+    let r = call_json(json!({"op": "render", "seam": 150.0, "pieces": d["pieces"]}));
+    assert_eq!(r["reason"], "縫い代は 0〜10 cm にしてください");
+    let r = render_of(&d);
+    let m = call_json(json!({"op": "marker", "parts": r["parts"], "fabric_width": 300.0}));
+    assert_eq!(m["reason"], "生地幅は 60〜200 cm にしてください");
+}
+
+/// 207（K-13）: スカートの縫い代は 3 cm、裾の折り代は 15 cm まで。既定・号の値・完成形はどれも範囲の中。
+#[test]
+fn skirt_allowances_have_upper_bounds() {
+    for id in ["tight", "aline", "flare", "gather", "pleat"] {
+        assert_eq!(
+            draft_any(id, json!({"hem_allowance": 150.0}))["ok"],
+            true,
+            "{id}"
+        );
+        let e = draft_any(id, json!({"hem_allowance": 151.0}));
+        assert_eq!(e["field"], "hem_allowance", "{id}");
+        assert_eq!(
+            e["reason"], "裾の折り代は縫い代（1 cm）以上 15 cm 以下にしてください",
+            "{id}"
+        );
+        assert_eq!(
+            draft_any(id, json!({"seam_allowance": 30.0, "hem_allowance": 40.0}))["ok"],
+            true,
+            "{id}"
+        );
+        let e = draft_any(id, json!({"seam_allowance": 31.0, "hem_allowance": 40.0}));
+        assert_eq!(e["field"], "seam_allowance", "{id}");
+        assert_eq!(e["reason"], "縫い代は 3 cm 以下にしてください", "{id}");
+    }
+    // 欄の既定と号の値は、縫い代・折り代のどの欄も上限の中（スカートは 3 cm・15 cm、ほかは今までの 6 cm まで）
+    let m = call_json(json!({"op": "meta"}));
+    for g in m["garments"].as_array().unwrap() {
+        let skirt =
+            ["tight", "aline", "flare", "gather", "pleat"].contains(&g["id"].as_str().unwrap());
+        for f in g["fields"].as_array().unwrap() {
+            let name = f["name"].as_str().unwrap();
+            let max = match name {
+                "seam_allowance" => 30.0,
+                "hem_allowance" if skirt => 150.0,
+                "hem_allowance" | "top_hem" | "sleeve_hem_allowance" | "skirt_hem" | "hem" => 60.0,
+                _ => continue,
+            };
+            let rows = g["sizes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| &r["values"][name]);
+            for v in std::iter::once(&f["default"]).chain(rows) {
+                assert!(
+                    v.is_null() || v.as_f64().unwrap() <= max,
+                    "{} {name} {v}",
+                    g["id"]
+                );
+            }
+        }
+    }
+}
+
+/// 207: 用尺のエラーは、パーツを型紙のラベルの日本語の名前で言う（英字の名前を出さない）。
+#[test]
+fn marker_errors_name_pieces_in_japanese() {
+    let r = render_of(&draft_any("flare", json!({"sweep": 360.0, "lining": 1.0})));
+    for (lining, name) in [(false, "スカートが"), (true, "裏地が")] {
+        let m = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 600.0,
+            "one_way": false, "lining": lining}),
+        );
+        assert_eq!(m["ok"], false);
+        let t = m["reason"].as_str().unwrap();
+        assert!(t.ends_with("が使える幅 58 cm に入りません"), "{t}");
+        assert!(
+            ["前", "後ろ"]
+                .iter()
+                .any(|f| t.starts_with(&format!("{f}{name}"))),
+            "{t}"
+        );
+        assert!(
+            !t.replace("cm", "").chars().any(|c| c.is_ascii_alphabetic()),
+            "{t}"
+        );
+    }
+    let parts = parts_of(&json!({"parts": [
+        {"name": "FrontBodice", "labels": [{"at": [0, 0], "en": "FRONT", "ja": "前身頃"}]},
+        {"name": "FrontBodiceLining", "labels": [{"at": [0, 0], "en": "L", "ja": "前身頃裏地（2 枚）"}]},
+    ]}));
+    assert_eq!(
+        ja_part_names("FrontBodiceLining が使える幅 880 mm に入りません", &parts),
+        "前身頃裏地が使える幅 880 mm に入りません"
+    );
+    assert_eq!(
+        ja_part_names("FrontBodice: 地の目線がありません", &parts),
+        "前身頃: 地の目線がありません"
     );
 }

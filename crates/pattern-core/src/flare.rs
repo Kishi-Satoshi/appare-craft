@@ -8,6 +8,7 @@
 use crate::expr::Expr;
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 use crate::sizes::SIZES;
+use crate::skirt::{HEM_ALLOWANCE_MAX, SEAM_ALLOWANCE_MAX};
 
 /// フレアスカートの採寸値と設定（mm、`sweep` だけ度）。
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +103,25 @@ pub fn validate_flare(m: &FlareMeasurements) -> Result<(), (String, String)> {
         return Err(err(
             "bias_drop",
             "裾の下がりはスカート丈の 1/10 以下にしてください",
+        ));
+    }
+    if m.seam_allowance > SEAM_ALLOWANCE_MAX {
+        return Err(err(
+            "seam_allowance",
+            format!(
+                "縫い代は {} cm 以下にしてください",
+                SEAM_ALLOWANCE_MAX / 10.0
+            ),
+        ));
+    }
+    if m.hem_allowance > HEM_ALLOWANCE_MAX {
+        return Err(err(
+            "hem_allowance",
+            format!(
+                "裾の折り代は縫い代（{} cm）以上 {} cm 以下にしてください",
+                m.seam_allowance / 10.0,
+                HEM_ALLOWANCE_MAX / 10.0
+            ),
         ));
     }
     if m.seam_allowance > m.hem_allowance {
