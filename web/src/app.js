@@ -496,6 +496,42 @@ function draw() {
 const FRONT_YOKE_PIECES = ["FrontBodice", "ShirtYoke", "FrontFacingLong", "FrontFacingRight", "FrontFacing"];
 const PLACKET_PIECES = ["FrontBodice", "FrontFacingLong", "FrontFacingRight", "FrontPlacket"];
 const DARTLESS_PIECES = ["FrontBodice", "BackBodice", "FrontBodiceLining", "BackBodiceLining", "FrontFacingLong", "FrontFacingRight", "FrontJacketLining", "BackJacketLining"];
+// 欄を入れ切りしたときに形が変わるパーツ: [欄, パーツ, メッセージに書く所, cut]。パーツが足りないと、形が変わったあとに前の点の編集が残る
+// （ジャケットの欄は web/test/smoke.mjs で、入れ切りして実際に変わるパーツと比べている）
+const SHAPE_TOGGLES = [
+  ["sleeve_flare", ["Sleeve"], "袖口"],
+  ["front_tuck", ["FrontPants"], "前パンツ"],
+  ["back_yoke", ["BackPants"], "後ろパンツ"],
+  ["turn_up", ["FrontPants", "BackPants"], "裾"],
+  ["skirt_flare", ["DressFrontSkirt", "DressBackSkirt", "DressFrontLining", "DressBackLining"], "スカート"],
+  ["side_pocket", ["FrontPants"], "脇"],
+  ["elastic_waist", ["FrontPants", "BackPants"], "ウエスト"],
+  ["pocket_round", ["Pocket", "BackPocket", "ChestPocket"], "ポケット"],
+  ["slit_length", ["BackSkirt"], "後ろ中心"],
+  ["back_vent", ["BackBodice", "BackJacketLining"], "後ろ中心"],
+  ["yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり"],
+  ["cuff_height", ["Sleeve"], "袖口"],
+  ["sleeve_vent", ["UpperSleeve", "UnderSleeve"], "袖口"],
+  ["two_piece_sleeve", ["Sleeve", "SleeveLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining"], "袖"],
+  ["tank", ["TeeSleeve", "FrontTee", "BackTee"], "袖と身頃"],
+  ["dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃"],
+  ["puff_sleeve", ["Sleeve"], "袖"],
+  ["puff_amount", ["Sleeve"], "袖"],
+  ["neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontFacingRight", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり"],
+  ["below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontFacingRight", "FrontBodiceLining", "BackBodiceLining", "FrontJacketLining", "BackJacketLining"], "身頃の裾", 200],
+  ["front_placket", PLACKET_PIECES, "前あき"],
+  ["shirttail", ["FrontBodice", "BackBodice"], "裾"],
+  ["front_yoke", FRONT_YOKE_PIECES, "前の肩"],
+  ["back_fold", ["BackBodice", "ShirtYoke"], "後ろ中心"],
+  ["back_pleat", ["BackBodice"], "後ろ中心"],
+  ["shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃"],
+  ["dartless", DARTLESS_PIECES, "身頃のウエスト"],
+  ["tailored_collar", ["FrontBodice", "FrontFacingLong", "FrontJacketLining", "TailoredCollar", "TailoredUnderCollar"], "前端と衿ぐり"],
+  ["lapel_peaked", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "ラペルの先と衿先"],
+  ["double_breasted", ["FrontBodice", "FrontFacingLong", "FrontJacketLining", "TailoredCollar", "TailoredUnderCollar"], "前端とラペル"],
+  ["lapel_buttons", ["FrontBodice", "FrontFacingLong", "FrontJacketLining", "TailoredCollar", "TailoredUnderCollar"], "ラペルと前端"],
+  ["front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontFacingRight", "FrontPlacket"], "前中心"],
+];
 function shapeToggled(field, pieces, what, cut) {
   const prev = +((state.values[state.garment] || {})[field] || 0);
   const el = $("f-" + field);
@@ -614,6 +650,7 @@ const STYLE_PRESETS = [
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
   ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "衿なし・前あき（ボタンは婦人 4 個・紳士 5 個）・見返し・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
   ["テーラードジャケット", "jacket", { tailored_collar: 1, lapel_buttons: 2, pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "テーラードカラー（ラペルと上衿、刻みつきのラペル）・前あきは 2 つボタン（ウエストをまん中に 10 cm おき、1 個目の 1.5 cm 上から折り返す）・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
+  ["ダブルのジャケット", "jacket", { tailored_collar: 1, lapel_peaked: 1, double_breasted: 1, pocket_width: 100, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "テーラードカラー（ピークドラペル）・ダブルの前合わせ（持ち出し 6 cm、ボタンは 2 列 × 2 段）・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット（幅 10 cm）・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -2288,38 +2325,7 @@ $("fields").addEventListener("input", (e) => {
     if (was !== "custom") state.sizeFrom = { ...(state.sizeFrom || {}), [state.garment]: was };
     $("size").value = "custom"; state.size[state.garment] = "custom";
   }
-  if (e.target.dataset.f === "sleeve_flare") shapeToggled("sleeve_flare", ["Sleeve"], "袖口");
-  if (e.target.dataset.f === "front_tuck") shapeToggled("front_tuck", ["FrontPants"], "前パンツ");
-  if (e.target.dataset.f === "back_yoke") shapeToggled("back_yoke", ["BackPants"], "後ろパンツ");
-  if (e.target.dataset.f === "turn_up") shapeToggled("turn_up", ["FrontPants", "BackPants"], "裾");
-  if (e.target.dataset.f === "skirt_flare") shapeToggled("skirt_flare", ["DressFrontSkirt", "DressBackSkirt", "DressFrontLining", "DressBackLining"], "スカート");
-  if (e.target.dataset.f === "side_pocket") shapeToggled("side_pocket", ["FrontPants"], "脇");
-  if (e.target.dataset.f === "elastic_waist") shapeToggled("elastic_waist", ["FrontPants", "BackPants"], "ウエスト");
-  if (e.target.dataset.f === "pocket_round") shapeToggled("pocket_round", ["Pocket", "BackPocket", "ChestPocket"], "ポケット");
-  if (e.target.dataset.f === "slit_length") shapeToggled("slit_length", ["BackSkirt"], "後ろ中心");
-  if (e.target.dataset.f === "back_vent") shapeToggled("back_vent", ["BackBodice", "BackJacketLining"], "後ろ中心");
-  if (e.target.dataset.f === "yoke_depth") shapeToggled("yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり");
-  if (e.target.dataset.f === "cuff_height") shapeToggled("cuff_height", ["Sleeve"], "袖口");
-  if (e.target.dataset.f === "sleeve_vent") shapeToggled("sleeve_vent", ["UpperSleeve", "UnderSleeve"], "袖口");
-  if (e.target.dataset.f === "two_piece_sleeve") shapeToggled("two_piece_sleeve", ["Sleeve", "SleeveLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining"], "袖");
-  if (e.target.dataset.f === "tank") shapeToggled("tank", ["TeeSleeve", "FrontTee", "BackTee"], "袖と身頃");
-  if (e.target.dataset.f === "dress_sleeveless") shapeToggled("dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃");
-  if (e.target.dataset.f === "puff_sleeve") shapeToggled("puff_sleeve", ["Sleeve"], "袖");
-  if (e.target.dataset.f === "puff_amount") shapeToggled("puff_amount", ["Sleeve"], "袖");
-  if (e.target.dataset.f === "neck_square") shapeToggled("neck_square", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontFacingRight", "FrontAllFacing", "FrontBodiceLining"], "前の衿ぐり");
-  if (e.target.dataset.f === "below_waist") shapeToggled("below_waist", ["FrontBodice", "BackBodice", "FrontFacingLong", "FrontFacingRight", "FrontBodiceLining", "BackBodiceLining", "FrontJacketLining", "BackJacketLining"], "身頃の裾", 200);
-  if (e.target.dataset.f === "front_placket") shapeToggled("front_placket", PLACKET_PIECES, "前あき");
-  if (e.target.dataset.f === "shirttail") shapeToggled("shirttail", ["FrontBodice", "BackBodice"], "裾");
-  if (e.target.dataset.f === "front_yoke") shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩");
-  if (e.target.dataset.f === "back_fold") shapeToggled("back_fold", ["BackBodice", "ShirtYoke"], "後ろ中心");
-  if (e.target.dataset.f === "back_pleat") shapeToggled("back_pleat", ["BackBodice"], "後ろ中心");
-  if (e.target.dataset.f === "shirt_yoke") shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃");
-  if (e.target.dataset.f === "dartless") shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト");
-  if (e.target.dataset.f === "tailored_collar") shapeToggled("tailored_collar", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "前端と衿ぐり");
-  if (e.target.dataset.f === "lapel_peaked") shapeToggled("lapel_peaked", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "ラペルの先と衿先");
-  if (e.target.dataset.f === "double_breasted") shapeToggled("double_breasted", ["FrontBodice", "FrontFacingLong", "FrontJacketLining", "TailoredCollar", "TailoredUnderCollar"], "前端とラペル");
-  if (e.target.dataset.f === "lapel_buttons") shapeToggled("lapel_buttons", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "ラペルと前端");
-  if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontFacingRight", "FrontPlacket"], "前中心");
+  for (const [f, pieces, what, cut] of SHAPE_TOGGLES) if (e.target.dataset.f === f) shapeToggled(f, pieces, what, cut);
   redraft();
 });
 $("mkrun").addEventListener("click", () => {
@@ -2934,5 +2940,5 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, checks, finishedSizes, toSend, migrateHemFold, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, checks, finishedSizes, toSend, migrateHemFold, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, SHAPE_TOGGLES, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }
