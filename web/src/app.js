@@ -1083,7 +1083,8 @@ function grainHeads(g) {
 // ---- 仕上がりのイメージ（正面の模式図、欄の値から作る目安。仮の決め） ----
 // 座標は mm、ウエストが y = 0、上が +y。右半分の点を作って左右に写す。
 // h（mm）は子どもの号の身長: 子どもの体つき（頭が大きく脚が短い）で描く。なしは大人の比率
-function silhouette(id, v, h, back) {
+// noPocket: 型紙で前のパッチポケットの付け位置が決まらなかった（前あきのステッチに重なる、B-35）
+function silhouette(id, v, h, back, noPocket) {
   const B = !!back; // 後ろ姿（仮の決め V-05）
   const n = (k, d) => (Number.isFinite(v[k]) ? v[k] : d);
   const kid = Number.isFinite(h) && h > 0, kk = kid ? Math.min(1, Math.max(0, (h - 1000) / 600)) : 1;
@@ -1126,11 +1127,12 @@ function silhouette(id, v, h, back) {
   const PK = 0.73;
   // 下の部分（スカート・パンツ）のパッチポケット: 口はウエストから top 下、中心は輪郭の x × k。
   // 前中心・脇から 10 mm、下は bottom より上に収まらなければ描かない
-  const lowerPockets = (edge, top, k, bottom, pw = n("pocket_width", 0), ph = n("pocket_depth", 140), label = "パッチポケット") => {
+  // cfMin: 前中心側の端の最小（パンツの前あき: ステッチの線 32 + 型紙の 1 cm を縮めた分、仮の決め V-12）
+  const lowerPockets = (edge, top, k, bottom, pw = n("pocket_width", 0), ph = n("pocket_depth", 140), label = "パッチポケット", cfMin = 10) => {
     if (!(pw > 0)) return null;
     const y = -top, xe = xAt(edge, y), w = Math.min(pw * PK, xe - 20), h = Math.min(ph * PK, y - bottom);
     if (w < 40 || h < 40) return null;
-    const x0 = Math.min(Math.max(10, xe * k - w / 2), xe - 10 - w);
+    const x0 = Math.max(cfMin, Math.min(Math.max(10, xe * k - w / 2), xe - 10 - w));
     for (const s of [1, -1]) line.push(s > 0 ? pocketD(x0, y, w, h) : pocketD(-x0 - w, y, w, h));
     notes.push(label);
     return [x0, y, w];
@@ -1320,7 +1322,8 @@ function silhouette(id, v, h, back) {
       if (!B && on("front_fly")) line.push(D([[-2, -bw], [-2 - 30, -bw - 20], [-2 - 30, 0.65 * cy], [-2, 0.73 * cy]], false));
     }
     loops(B ? [0, 0.67 * wx0, -0.67 * wx0] : [0.35 * wx0, -0.35 * wx0], bw);
-    if (!B) lowerPockets(outer, 120 * Math.min(1, hip / 840), 0.55, Math.max(-len + 30, cy));
+    const fly = on("front_fly") && !on("elastic_waist");
+    if (!B && !(fly && noPocket)) lowerPockets(outer, 120 * Math.min(1, hip / 840), 0.55, Math.max(-len + 30, cy), undefined, undefined, undefined, fly ? 32 + 10 * PK : 10);
     else {
       // 後ろヨーク: 後ろ中心で深さ、脇で半分（ベルトの下端から測る）
       const yd = n("back_yoke", 0), flap = on("back_pocket") && on("pocket_flap");
@@ -1378,8 +1381,10 @@ function figHeight(id) {
   return row && row.table === "k" ? Number(row.name) * 10 : undefined;
 }
 // opt.suf: title/desc の id の接尾辞（1 ページに 2 枚置くとき）、opt.pal: 単体の HTML 用の固定色 { ink, mute, fill }
+// 型紙で前のパッチポケットの付け位置が決まらなかったか（前あきのステッチに重なる）
+const flyPocketClash = () => !!(state.draft && (state.draft.warnings || []).some((w) => /前あきのステッチ/.test(w.reason || "")));
 function silhouetteSvg(id, v, ja, back, opt = {}) {
-  const s = silhouette(id, v, figHeight(id), back), b = s.bounds, W = 2 * b.x, H = b.top + b.bottom;
+  const s = silhouette(id, v, figHeight(id), back, flyPocketClash()), b = s.bounds, W = 2 * b.x, H = b.top + b.bottom;
   const suf = opt.suf || "", pal = opt.pal || { ink: "var(--ink)", mute: "var(--mute)", fill: "color-mix(in srgb, var(--blue) 22%, transparent)" };
   const desc = `${ja}の${back ? "後ろ" : "正面"}のシルエット（目安）。${s.notes.join("、")}`;
   return `<svg class="sil" role="img" aria-labelledby="silt${suf} sild${suf}" viewBox="${(-b.x).toFixed(0)} ${(-b.top).toFixed(0)} ${W.toFixed(0)} ${H.toFixed(0)}"><title id="silt${suf}">仕上がりのイメージ${back ? "（後ろ）" : ""}</title><desc id="sild${suf}">${esc(desc)}</desc>` +
@@ -1623,7 +1628,7 @@ function propPane() {
   } else {
     h += `<p class="hint">パーツか編集点をクリックすると、ここに寸法が出ます。仕上がり線をクリックすると、その線の長さが出ます。</p>`;
     {
-      const bk = !!state.silBack, sv = toSend(state.values[state.garment] || {}), si = silhouette(state.garment, sv, figHeight(state.garment), bk);
+      const bk = !!state.silBack, sv = toSend(state.values[state.garment] || {}), si = silhouette(state.garment, sv, figHeight(state.garment), bk, flyPocketClash());
       const edited = Object.keys(state.edits).some((k) => k.startsWith(state.garment + "|"));
       h += `<details id="silbox" class="sew"${state.silOpen !== false ? " open" : ""}><summary>仕上がりのイメージ（目安）</summary><div class="silsw" role="group" aria-label="図の向き"><button class="tb" data-silb="0" aria-pressed="${!bk}">前</button><button class="tb" data-silb="1" aria-pressed="${bk}">後ろ</button></div>${silhouetteSvg(state.garment, sv, G().ja, bk)}<p class="hint">${esc(si.notes.join("・"))}。欄の値から作った${bk ? "後ろ" : "正面"}の模式図で、型紙の形そのものではありません${edited ? "（点の編集は反映しません）" : ""}。</p></details>`;
     }
@@ -2525,7 +2530,7 @@ function specHtml() {
   // 仕上がりのイメージ（前・後ろ）: 単体の HTML なので固定色、id は 2 枚で別に
   {
     const sv = toSend(vals), pal = { ink: "#10131a", mute: "#5a6170", fill: "#cfdcf2" };
-    const nf = silhouette(state.garment, sv, figHeight(state.garment)).notes, nb = silhouette(state.garment, sv, figHeight(state.garment), true).notes.slice(1);
+    const nf = silhouette(state.garment, sv, figHeight(state.garment), false, flyPocketClash()).notes, nb = silhouette(state.garment, sv, figHeight(state.garment), true).notes.slice(1);
     const notes = nf.concat(nb.filter((x) => !nf.includes(x)));
     const edn = parts.some((r) => r.edited);
     h += `<section style="break-inside:avoid"><h2>仕上がりのイメージ（目安）</h2><div class="sils">` +

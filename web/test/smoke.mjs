@@ -420,6 +420,14 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
       dl("flare", { belt_loops: 0.4 }) === 0, dl("bodice_sleeve_shirt", { chest_pocket: 1 }) === 1, dl("bodice_sleeve_shirt", { chest_pocket: 1, chest_flap: 1 }) === 2, dl("gather", { seam_pocket: 1 }) === 0,
       dl("pleat", { pleats: 4 }) === -4, dl("tight", { pocket_width: 140, length: 300 }) === 2].map((x, i) => (x ? "" : i)).join("");
     out.v04 = out.v04 === "" || "FAILED " + out.v04; if (out.v04 !== true) out.ok = false;
+    // V-12: 前あきがあると前のポケットはステッチの線から離す。型紙で付け位置が決まらなければ描かない
+    { const fp = { pocket_width: 100, front_fly: 1 }, s1 = __cad.silhouette("pants", { ...dv("pants"), ...fp }), s0 = __cad.silhouette("pants", { ...dv("pants"), pocket_width: 100 });
+      const pk = (s) => s.line.slice(-2).map((l) => Math.min(...l.match(/-?[\d.]+/g).filter((_, i) => i % 2 === 0).map((x) => Math.abs(+x))));
+      const sk = __cad.silhouette("pants", { ...dv("pants"), ...fp }, undefined, false, true);
+      out.v12 = s1.line.length === s0.line.length + 1 && pk(s1).every((x) => x >= 39) && sk.line.length === s1.line.length - 2 && !sk.notes.includes("パッチポケット") && s1.notes.includes("パッチポケット");
+      const k120 = __cad.call({ op: "meta" }).garments.find((x) => x.id === "pants").sizes.find((r) => r.table === "k" && r.name === "120");
+      const kv = { ...k120.values, pocket_width: 100, elastic_waist: 0 };
+      out.v12 = out.v12 && pk(__cad.silhouette("pants", kv, 1200)).some((x) => x < 32) && pk(__cad.silhouette("pants", { ...kv, front_fly: 1 }, 1200)).every((x) => x >= 39); if (!out.v12) out.ok = false; }
     // 裾のカーブ（腰丈）があっても胸ポケットを描く（B-26 の確認で見つかった脇の線の取り違え）
     out.chestTail = dl("bodice_sleeve_shirt", { chest_pocket: 1, below_waist: 250, shirttail: 60 }) - dl("bodice_sleeve_shirt", { below_waist: 250, shirttail: 60 }) === 1;
     { const s = __cad.silhouette("bodice_sleeve_shirt", { ...dv("bodice_sleeve_shirt"), chest_pocket: 1 }); out.chestRight = s.line[s.line.length - 1].match(/-?[\d.]+/g).filter((_, i) => i % 2 === 0).every((x) => +x > 0); }
