@@ -18,7 +18,7 @@ fn recut_front_and_pieces() {
         .unwrap();
         let orig = ps[0].clone();
         let mut f = orig.clone();
-        let (bag, facing) = side_pocket(&mut f).unwrap();
+        let (bag, facing) = side_pocket(&mut f, 1.0, f64::INFINITY).unwrap();
         let n = |p: &Piece| p.paths.iter().filter(|q| q.role == Role::Stitch).count();
         assert_eq!(n(&f), n(&orig) + 1);
         // 新しい脇 + 口の上の脇（170）≒ 元の脇

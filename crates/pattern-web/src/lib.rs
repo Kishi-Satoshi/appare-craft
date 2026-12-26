@@ -3580,7 +3580,9 @@ fn draft(v: &Value) -> Res {
                 }
             }
             if sp >= 0.5 {
-                let (mut bag, mut facing) = side_pocket(&mut ps[0])?;
+                // 子どもの小さい号では口と袋布をヒップに合わせて縮める（B-32）
+                let (mut bag, mut facing) =
+                    side_pocket(&mut ps[0], (m.hip / 840.0).min(1.0), m.hip_depth - 10.0)?;
                 let right = |pcs: &[&Piece]| {
                     pcs.iter()
                         .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
