@@ -122,7 +122,13 @@ fn vars(m: &BodiceMeasurements, o: &SleeveOptions, k: f64) -> Vars {
     let ch = named(
         &mut defs,
         "sleeve_cap_height",
-        (back_est.clone() + front_est.clone()).scale(CAP_HEIGHT_RATIO),
+        if m.shoulder_pad == 0.0 {
+            (back_est.clone() + front_est.clone()).scale(CAP_HEIGHT_RATIO)
+        } else {
+            // 肩パッドの分（仮の決め J-13）: 肩先が上がって袖ぐりが長くなる分を袖幅に回さず、袖山を厚さの分だけ高くする
+            (back_est.clone() + front_est.clone()).scale(CAP_HEIGHT_RATIO)
+                + Expr::mm(m.shoulder_pad)
+        },
         "袖山の高さ",
     );
     let k = Expr::param("sleeve_cap_adjust", k);

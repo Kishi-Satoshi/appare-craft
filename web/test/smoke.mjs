@@ -977,6 +977,21 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   check(await p.evaluate((n) => __cad.state.geo.parts.length === n, before), "ジャケットの裏地をやめると元のパーツ");
 }
 {
+  // ジャケットの肩パッドの分（J-13）と接着芯（J-14）: 肩先が上がり袖山が合う、メモに肩パッドの手順、前身頃・裾・袖口の芯
+  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
+  const top = () => p.evaluate(() => { const f = __cad.state.draft.pieces.find((q) => q.name === "FrontBodice").paths.filter((q) => q.role === "Stitch")[2].pts; return f[f.length - 1][1]; });
+  const y0 = await top();
+  check(await p.evaluate(() => { const ps = __cad.state.geo.parts, f = (n) => ps.find((q) => q.name === n); return ["FrontBodice", "BackBodice", "Sleeve", "FrontFacingLong", "BackFacing"].every((n) => f(n).fusn && f(n).fusn[0] === 2); }) && /帯/.test(await p.evaluate(() => __cad.specHtml())) && !(await p.evaluate(() => __cad.specHtml())).includes("肩パッド（厚さ"), "ジャケットの接着芯（前身頃・裾・袖口）");
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+  await p.fill("#f-shoulder_pad", "1"); await p.dispatchEvent("#f-shoulder_pad", "change"); await p.waitForTimeout(500);
+  const y1 = await top();
+  check(Math.abs(y1 - y0 - 10) < 1e-6 && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => Math.abs(__cad.state.draft.fit.cap_ease_actual - 25) < 1)) && (await p.evaluate(() => __cad.specHtml())).includes("肩パッド（厚さ 1 cm）"), "ジャケットの肩パッド 1 cm", `${y0} → ${y1}`);
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
+  check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && m.fusible.placed.length === 10; }), "ジャケットの接着芯の用尺（帯を入れて 10 枚）");
+  await showPat(); await p.fill("#f-shoulder_pad", "0"); await p.dispatchEvent("#f-shoulder_pad", "change"); await p.waitForTimeout(300);
+  check(Math.abs((await top()) - y0) < 1e-9, "肩パッドを 0 に戻すと元の肩先");
+}
+{
   await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
   await p.check("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(500);
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts, l = ps.find((q) => q.name === "FrontBodiceLining"); return !!l && l.handles.length === 0 && !ps.some((q) => q.name.includes("Facing")); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を中表"), "身頃の裏地");

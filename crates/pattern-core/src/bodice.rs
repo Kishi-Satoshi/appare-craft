@@ -35,6 +35,8 @@ pub struct BodiceMeasurements {
     pub top_hem: f64,
     /// ダーツなし（0.5 以上で、前後のウエストのダーツを取らず、ダーツの分をウエストの幅に残す）。欄の一覧には入れない。
     pub dartless: f64,
+    /// 肩パッドの厚さ（肩先を上げる量、mm。0 でなし）。欄の一覧には入れない（ブラウザ版のジャケットだけが入れる）。
+    pub shoulder_pad: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -53,6 +55,7 @@ impl Default for BodiceMeasurements {
             neck_v_back: 0.0,
             neck_square: 0.0,
             dartless: 0.0,
+            shoulder_pad: 0.0,
             below_waist: 0.0,
             hip: 910.0,
             hip_ease: 60.0,
@@ -218,6 +221,7 @@ pub fn neck_wide_max(m: &BodiceMeasurements) -> f64 {
 }
 
 pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
+    validate_pad(m)?;
     let nw = m.neck_wide;
     if !nw.is_finite() || (nw != 0.0 && !(10.0..=neck_wide_max(m)).contains(&nw)) {
         return Err(err(
@@ -434,6 +438,8 @@ struct Vars {
     below: f64,
     below_d: f64,
     hem_extra: f64,
+    /// 肩パッドの厚さ（0 でなし）
+    pad: f64,
     /// ダーツなし
     dartless: bool,
 }
@@ -466,6 +472,7 @@ impl Vars {
             below_d: hip_out(m),
             hem_extra: m.top_hem - m.seam_allowance,
             dartless: m.dartless >= 0.5,
+            pad: m.shoulder_pad,
         }
     }
 }
@@ -501,7 +508,35 @@ fn shoulder_dir(front: bool) -> (f64, f64) {
     (c, -s * c)
 }
 
+/// 肩パッドの厚さの範囲（mm、仮の決め J-13）。0 はなし。
+pub const SHOULDER_PAD_MAX: f64 = 20.0;
+
+/// 肩パッドの厚さを確かめる。
+pub fn validate_pad(m: &BodiceMeasurements) -> Result<(), (String, String)> {
+    let t = m.shoulder_pad;
+    if !t.is_finite() || !(0.0..=SHOULDER_PAD_MAX).contains(&t) {
+        return Err(err(
+            "shoulder_pad",
+            format!(
+                "肩パッドの厚さは 0（なし）〜{:.0} cm にしてください",
+                SHOULDER_PAD_MAX / 10.0
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// 首の横の点と肩先。肩パッドの分（仮の決め J-13）: 肩先だけを厚さの分まっすぐ上げる（首の横の点はそのまま、
+/// 肩線は首の横の点から上げた肩先へまっすぐ）。前後とも同じ量。
 fn shoulder_base(v: &Vars, front: bool) -> ((Expr, Expr), (Expr, Expr)) {
+    let (snp, sp) = shoulder_flat(v, front);
+    if v.pad == 0.0 {
+        return (snp, sp);
+    }
+    (snp, (sp.0, sp.1 + Expr::mm(v.pad)))
+}
+
+fn shoulder_flat(v: &Vars, front: bool) -> ((Expr, Expr), (Expr, Expr)) {
     if front {
         let snp = (
             v.n.clone() - Expr::mm(4.0),

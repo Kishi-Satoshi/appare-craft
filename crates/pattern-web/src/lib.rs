@@ -1039,6 +1039,83 @@ const JACKET_LINING_CAP: f64 = 10.0;
 /// タックの印（ダーツの代わり）の、ダーツのいちばん広い所から上下への長さ（mm）。
 const JACKET_LINING_TUCK: f64 = 20.0;
 
+/// 接着芯の印（英字のラベル）: パーツの全体に貼る／裾（袖口）の帯に貼る（裁ち端からの高さ mm が続く）。
+/// 芯の枚数と用尺（`fusible_of`・`fuse_hem_height`）はこの印を読む。
+const FUSE_ALL_TAG: &str = "FUSE ALL";
+const FUSE_HEM_TAG: &str = "FUSE HEM ";
+/// 裾・袖口の芯が折り山を越える幅（mm、仮の決め J-14）
+const JACKET_FUSE_OVER: f64 = 10.0;
+
+/// ジャケットの接着芯の印（仮の決め J-14）を、名前のラベルの 30 mm 下に足す。
+/// - 前身頃: 全体に貼る（裾の折り代も入る）
+/// - 後ろ身頃・袖: 裾（袖口）の折り代 + 1 cm の帯。折り代が 2 cm より短い（ウエスト丈・カフスつきなど）ときは貼らない
+fn jacket_fuse_tags(pieces: &mut [Piece], seam: f64) {
+    for p in pieces.iter_mut() {
+        let Some(l0) = p.labels.first().cloned() else {
+            continue;
+        };
+        let low = |role: Role| {
+            p.paths
+                .iter()
+                .filter(|q| q.role == role)
+                .flat_map(geom::control_points)
+                .map(|q| q.1)
+                .fold(f64::MAX, f64::min)
+        };
+        let hem = low(Role::Stitch) - low(Role::AllowanceBase) + seam;
+        let (en, ja) = match p.name.as_str() {
+            "FrontBodice" => (FUSE_ALL_TAG.to_string(), "芯: 全体".to_string()),
+            "BackBodice" | "Sleeve" if hem.is_finite() && hem >= 20.0 => {
+                let h = hem + JACKET_FUSE_OVER;
+                let what = if p.name == "Sleeve" { "袖口" } else { "裾" };
+                (
+                    format!("{FUSE_HEM_TAG}{h:.0} MM"),
+                    format!("芯: {what}の端から {:.1} cm", h / 10.0),
+                )
+            }
+            _ => continue,
+        };
+        p.labels.push(Label {
+            at: Pt {
+                x: l0.at.x.clone(),
+                y: Expr::mm(l0.at.y.value - 30.0),
+            },
+            text_en: en,
+            text_ja: ja,
+            height: 5.0,
+        });
+    }
+}
+
+/// 裾（袖口）の帯に芯を貼る印があれば、その高さ（裁ち端から、mm）。
+fn fuse_hem_height<'a>(mut labels_en: impl Iterator<Item = &'a str>) -> Option<f64> {
+    labels_en.find_map(|t| {
+        let h: f64 = t
+            .strip_prefix(FUSE_HEM_TAG)?
+            .strip_suffix(" MM")?
+            .parse()
+            .ok()?;
+        (h.is_finite() && h > 0.0).then_some(h)
+    })
+}
+
+/// 閉じた輪郭の y ≤ `level` の部分（水平の線で切る。Sutherland–Hodgman）。
+fn clip_below(poly: &[P], level: f64) -> Vec<P> {
+    let mut out = Vec::new();
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (ia, ib) = (a.1 <= level, b.1 <= level);
+        if ia {
+            out.push(a);
+        }
+        if ia != ib {
+            let t = (level - a.1) / (b.1 - a.1);
+            out.push((a.0 + t * (b.0 - a.0), level));
+        }
+    }
+    out
+}
+
 /// ジャケットの裏地 3 枚（前・後ろ・袖）。表のパーツと見返し（前あきの長い見返し・後ろの衿ぐり見返し）の線から作る。
 /// - 前: 見返しの内側の線 → 肩の残り → 袖ぐり → 脇 → 裾（見返しの線は同じ縫い目なので、縫い代は両方に付く）
 /// - 後ろ: 後ろ中心をきせの分だけ外へ平行に出し、上は見返しの内側の線。後ろ中心の位置に合印
@@ -2760,6 +2837,22 @@ fn garment_fields_jacket(id: &str) -> Vec<Value> {
                 "facing",
             ),
         );
+        // 肩パッドの厚さ（J-13）はダーツなしの欄のすぐ下に
+        let at = f
+            .iter()
+            .position(|x| x["name"] == "dartless")
+            .map_or(f.len(), |i| i + 1);
+        f.splice(
+            at..at,
+            fields_json(
+                &[(
+                    "shoulder_pad",
+                    0.0,
+                    "肩パッドの厚さ（0 でなし。肩先を上げる）",
+                )],
+                "style",
+            ),
+        );
     }
     f
 }
@@ -4311,6 +4404,11 @@ fn draft(v: &Value) -> Res {
                     m.top_hem = m.seam_allowance;
                 }
             }
+            // 肩パッドの分（J-13）はジャケットだけ: 前後の肩先を厚さの分だけ上げる。袖・見返し・裏地は
+            // 同じ採寸値（肩先）から作るので、そのまま付いてくる
+            if id == "jacket" {
+                read_into(values, [("shoulder_pad", &mut m.shoulder_pad)]);
+            }
             validate_bodice(&m)?;
             validate_long(&m)?;
             // 袖なし（身頃原型）だけ脇の高さを変えられる（袖つきは袖山と長さを合わせるので原型のまま）
@@ -4819,6 +4917,10 @@ fn draft(v: &Value) -> Res {
                         "肩で衿ぐりと袖ぐりの見返しが重なります。見返し幅を狭くするか、肩を狭める量を減らしてください",
                     ));
                 }
+            }
+            // ジャケットの接着芯（J-14）: 前身頃は全体、後ろ身頃の裾と袖口は折り代 + 1 cm の帯
+            if id == "jacket" {
+                jacket_fuse_tags(&mut pieces, seam);
             }
             // ジャケットの裏地（J-07〜）: 見返しを作ったあとで、すべてのパーツの下に置く
             if id == "jacket" {
@@ -5787,9 +5889,17 @@ fn fold_mark(stitch: &[P], fx: f64) -> Vec<Vec<P>> {
 }
 
 /// 接着芯の枚数。ゴム通しのベルト（名前は Waistband のまま、英字のラベルで見分ける）には貼らない。
-fn fusible_of<'a>(name: &str, mut labels_en: impl Iterator<Item = &'a str>) -> Option<(u32, bool)> {
-    if name == "Waistband" && labels_en.any(|t| t.contains("ELASTIC")) {
+/// ジャケットの身頃・袖（J-14）は「FUSE ALL」「FUSE HEM」のラベルで見分け、表と同じ枚数。
+fn fusible_of<'a>(name: &str, labels_en: impl Iterator<Item = &'a str>) -> Option<(u32, bool)> {
+    let labels: Vec<&str> = labels_en.collect();
+    if name == "Waistband" && labels.iter().any(|t| t.contains("ELASTIC")) {
         return None;
+    }
+    if labels
+        .iter()
+        .any(|t| *t == FUSE_ALL_TAG || t.starts_with(FUSE_HEM_TAG))
+    {
+        return Some(marker::cut_counts(name));
     }
     marker::fusible_counts(name)
 }
@@ -6168,6 +6278,15 @@ fn marker_op(v: &Value) -> Res {
                 marker::unfold(&p.cut, fx).map_err(|e| fail("", format!("{}: {e}", p.name)))?
             }
             _ => p.cut.clone(),
+        };
+        // 裾（袖口）だけに貼る芯（J-14）: 裁ち線の下から印の高さまでの帯を並べる
+        let outline = match fuse_hem_height(p.labels.iter().map(|l| l.1.as_str())) {
+            Some(h) if fusible => {
+                let lo = outline.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
+                let strip = clip_below(&outline, lo + h);
+                if strip.len() >= 3 { strip } else { outline }
+            }
+            _ => outline,
         };
         // 二つ折り: 輪のパーツは 1 回で 1 枚（枚数のまま）、ほかは 2 層で 2 枚ずつ（左右の対は自然にできる）
         let fold = if folded { fold_x } else { None };
