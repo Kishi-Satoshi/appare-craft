@@ -7288,3 +7288,299 @@ fn jacket_fusible_front_and_hems() {
         }
     }
 }
+
+#[test]
+fn jacket_back_vent_every_size() {
+    // ジャケットの後ろのベンツ（J-16〜J-19）: 全号で警告なし。0 では今と同じ。後ろ身頃と後ろの裏地だけが変わる
+    let (g, defaults) = jacket_meta();
+    let m = call_json(json!({"op": "meta"}));
+    for x in m["garments"].as_array().unwrap() {
+        let has = x["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "back_vent");
+        assert_eq!(has, x["id"] == "jacket", "{}", x["id"]);
+    }
+    let fields = g["fields"].as_array().unwrap();
+    let i = fields
+        .iter()
+        .position(|f| f["name"] == "back_vent")
+        .unwrap();
+    assert_eq!(fields[i]["default"], json!(0.0));
+    assert_eq!(fields[i]["unit"], "mm");
+    assert_eq!(fields[i]["group"], "length");
+    assert_eq!(fields[i - 1]["name"], "top_hem");
+    let find = |d: &Value, n: &str| -> Piece {
+        piece_of(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("{n} がありません")),
+        )
+        .unwrap()
+    };
+    let first = |p: &Piece, role: Role| -> Vec<P> {
+        geom::control_points(p.paths.iter().find(|q| q.role == role).unwrap())
+    };
+    let area = |o: &[P]| -> f64 {
+        (0..o.len())
+            .map(|i| {
+                let (a, b) = (o[i], o[(i + 1) % o.len()]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    let part = |r: &Value, n: &str, key: &str| -> Vec<P> {
+        pts_of(
+            &r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap()[key],
+        )
+    };
+    let (vent, e, seam) = (180.0, VENT_EXT, 10.0);
+    for row in g["sizes"].as_array().unwrap() {
+        let name = &row["name"];
+        let mut v = Value::Object(defaults.clone());
+        for (k, x) in row["values"].as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v["lining"] = json!(1.0);
+        v.as_object_mut().unwrap().remove("back_vent");
+        let off = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        v["back_vent"] = json!(0.0);
+        let zero = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        assert_eq!(off, zero, "{name}");
+        v["back_vent"] = json!(vent);
+        let d = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        assert_eq!(d["ok"], true, "{name} {d}");
+        assert!(
+            d["warnings"].as_array().unwrap().is_empty(),
+            "{name} {}",
+            d["warnings"]
+        );
+        assert_eq!(d["fit"], off["fit"], "{name}");
+        // パーツの数と名前は同じ。後ろ身頃と後ろの裏地のほかはそのまま
+        let (po, pd) = (
+            off["pieces"].as_array().unwrap(),
+            d["pieces"].as_array().unwrap(),
+        );
+        assert_eq!(po.len(), pd.len(), "{name}");
+        for (a, b) in po.iter().zip(pd) {
+            assert_eq!(a["name"], b["name"], "{name}");
+            let changed = a != b;
+            let want = a["name"] == "BackBodice" || a["name"] == "BackJacketLining";
+            assert_eq!(changed, want, "{name} {}", a["name"]);
+        }
+        // 後ろ身頃: 後ろ中心の線は 裾 → 持ち出しの下 → 上 → ベンツ止まり（45°）→ 衿ぐり
+        let (b0, b1) = (find(&off, "BackBodice"), find(&d, "BackBodice"));
+        let (c0, c1) = (first(&b0, Role::Stitch), first(&b1, Role::Stitch));
+        let (hem, top) = (c0[0], c0[1]);
+        assert_eq!(c1.len(), 5, "{name}");
+        assert_eq!(c1[0], hem, "{name}");
+        assert_eq!(c1[4], top, "{name}");
+        assert_eq!(c1[1], (hem.0 - e, hem.1), "{name}");
+        assert_eq!(c1[2], (hem.0 - e, hem.1 + vent - e), "{name}");
+        assert_eq!(c1[3], (hem.0, hem.1 + vent), "{name}");
+        // ベンツ止まりはウエスト（y = 0）より 2 cm 以上下
+        assert!(c1[3].1 <= -20.0 + 1e-9, "{name} {}", c1[3].1);
+        // 縫い代の元線は同じ形で、裾は折り代の分だけ下
+        let (a0, a1) = (
+            first(&b0, Role::AllowanceBase),
+            first(&b1, Role::AllowanceBase),
+        );
+        assert_eq!(a1.len(), 5, "{name}");
+        assert_eq!(a1[0], a0[0], "{name}");
+        assert_eq!(a1[1], (hem.0 - e, a0[0].1), "{name}");
+        assert_eq!(a1[2..], c1[2..], "{name}");
+        // ほかの線はそのまま。足したのは合印 1 本と折り山 1 本
+        assert_eq!(b1.paths.len(), b0.paths.len() + 2, "{name}");
+        let fold = geom::control_points(b1.paths.last().unwrap());
+        assert_eq!(b1.paths.last().unwrap().role, Role::Dart);
+        assert_eq!(fold, vec![c1[3], hem], "{name}");
+        // 重なり: 後ろ中心で折った見返し（左後ろ）の端は後ろ中心から持ち出しと同じ幅で、いちばん近いダーツより手前
+        let folded_x = 2.0 * hem.0 - c1[1].0;
+        let dart_min = b0
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Dart)
+            .flat_map(geom::control_points)
+            .filter(|q| q.1 <= c1[3].1 + 10.0)
+            .map(|q| q.0)
+            .fold(f64::MAX, f64::min);
+        assert!(folded_x + 10.0 < dart_min, "{name} {folded_x} {dart_min}");
+        // 後ろの裏地: 持ち出しの端まで出る右後ろの形と、左後ろの縫い線（折った見返しの端）
+        let l1 = find(&d, "BackJacketLining");
+        let lc = first(&l1, Role::Stitch);
+        assert_eq!(lc.len(), 5, "{name}");
+        let px = hem.0 - JACKET_LINING_PLEAT;
+        assert!((lc[0].0 - (hem.0 - e)).abs() < 1e-9, "{name}");
+        assert!((lc[1].0 - (hem.0 - e)).abs() < 1e-9, "{name}");
+        assert!((lc[2].0 - px).abs() < 1e-9 && (lc[3].0 - px).abs() < 1e-9);
+        // 高さ: 裏地の裾の線は表の裾より縫い代の分だけ上なので、裾からの高さは縫い代の分だけ短い
+        assert!(
+            (lc[1].1 - lc[0].1 - (vent - e - seam)).abs() < 1e-9,
+            "{name}"
+        );
+        assert!((lc[2].1 - lc[0].1 - (vent - seam)).abs() < 1e-9, "{name}");
+        let trim: Vec<Vec<P>> = l1
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Dart)
+            .map(geom::control_points)
+            .collect();
+        assert_eq!(trim.len(), 1, "{name}");
+        let t = &trim[0];
+        assert_eq!(t[0], lc[2], "{name}");
+        assert!((t[1].0 - folded_x).abs() < 1e-9 && (t[1].1 - lc[1].1).abs() < 1e-9);
+        assert!((t[2].0 - folded_x).abs() < 1e-9 && (t[2].1 - lc[0].1).abs() < 1e-9);
+        // 描画: 裁ち線は持ち出しの分だけ広い（前身頃の裁ち線とは重ならない）
+        let (r0, r1) = (render_of(&off), render_of(&d));
+        let (cut0, cut1) = (
+            part(&r0, "BackBodice", "cut"),
+            part(&r1, "BackBodice", "cut"),
+        );
+        let grow = area(&cut1) - area(&cut0);
+        let hem_fold = c0[0].1 - a0[0].1;
+        assert!(
+            grow > e * (vent - e + hem_fold) && grow < e * (vent + hem_fold + seam) + 1.0,
+            "{name} {grow}"
+        );
+        let min_x = cut1.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+        assert!((min_x - (hem.0 - e - seam)).abs() < 1e-6, "{name} {min_x}");
+        let front_max = part(&r1, "FrontBodice", "cut")
+            .iter()
+            .map(|q| q.0)
+            .fold(f64::MIN, f64::max);
+        assert!(front_max + 20.0 < min_x, "{name} {front_max} {min_x}");
+        for n in ["BackBodice", "BackJacketLining"] {
+            let fusn = |r: &Value| {
+                r["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["name"] == n)
+                    .unwrap()["fusn"]
+                    .clone()
+            };
+            assert_eq!(fusn(&r0), fusn(&r1), "{name} {n}");
+        }
+        // 芯: 裾の帯（高さ 50）と持ち出しの四角（幅 60・高さ 230）を合わせた L 字
+        let fus = |r: &Value| -> Vec<f64> {
+            let m = call_json(
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 900.0, "one_way": false, "fusible": true}),
+            );
+            assert_eq!(m["ok"], true, "{name} {m}");
+            let placed = m["placed"].as_array().unwrap();
+            assert_eq!(placed.len(), 10, "{name}");
+            placed
+                .iter()
+                .filter(|p| p["name"] == "BackBodice")
+                .map(|p| area(&pts_of(&p["outline"])))
+                .collect()
+        };
+        let (f0, f1) = (fus(&r0), fus(&r1));
+        assert_eq!((f0.len(), f1.len()), (2, 2), "{name}");
+        let (w, h, band) = (
+            e + seam + 10.0,
+            hem_fold + seam + vent + 10.0,
+            hem_fold + seam + 10.0,
+        );
+        for (x0, x1) in f0.iter().zip(&f1) {
+            // 帯は持ち出しの分だけ長くなり、その上に四角（上の角は 45° で欠ける）
+            let extra = x1 - x0 - (e * band);
+            assert!(
+                extra > 0.6 * w * (h - band) && extra < w * (h - band) + 1.0,
+                "{name} {extra}"
+            );
+        }
+    }
+    // ラベル: 芯の範囲の行
+    let d = draft_with("jacket", json!({"back_vent": vent}));
+    let r = render_of(&d);
+    let l = call_json(json!({"op": "pdf_texts", "parts": r["parts"], "counts": true}));
+    let texts: Vec<&str> = l["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    for t in [
+        "芯: 裾の端から 5.0 cm",
+        "芯: ベンツの持ち出し",
+        "裁断 2 枚（左右 1 組）・芯 2 枚",
+    ] {
+        assert!(texts.contains(&t), "{t} {texts:?}");
+    }
+    let dxf = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+    assert!(dxf["dxf"].as_str().unwrap().contains("FUSE VENT 60 230 MM"));
+    // 裏地なしでもできる。ダーツなし・肩パッドとも合わせられる
+    for extra in [
+        json!({"back_vent": 100.0}),
+        json!({"back_vent": 200.0, "dartless": 1.0, "lining": 1.0}),
+        json!({"back_vent": 150.0, "shoulder_pad": 10.0, "lining": 1.0, "top_hem": 30.0}),
+        json!({"back_vent": 250.0, "below_waist": 300.0, "top_hem": 10.0, "buttons": 5.0}),
+    ] {
+        let d = draft_with("jacket", extra.clone());
+        assert!(d["warnings"].as_array().unwrap().is_empty(), "{extra}");
+        let r = render_of(&d);
+        let m = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 900.0, "one_way": false, "fusible": true}),
+        );
+        assert_eq!(m["ok"], true, "{extra} {m}");
+    }
+    // 範囲: 10 cm から、ウエストの 2 cm 下まで。ウエスト丈では作れない
+    for bad in [
+        json!({"back_vent": 90.0}),
+        json!({"back_vent": 201.0}),
+        json!({"back_vent": -50.0}),
+        json!({"back_vent": 150.0, "below_waist": 0.0, "top_hem": 10.0}),
+        json!({"back_vent": 100.0, "below_waist": 110.0}),
+    ] {
+        let d = call_json(json!({"op": "draft", "garment": "jacket", "values": bad}));
+        assert_eq!(d["ok"], false, "{bad}");
+        assert_eq!(d["field"], "back_vent", "{bad} {d}");
+    }
+    // ほかのアイテムは back_vent を読まない
+    for id in ["bodice_sleeve", "bodice_sleeve_shirt", "dress", "tight"] {
+        assert_eq!(
+            draft_with(id, json!({"back_vent": vent})),
+            draft_ok(id),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn clip_out_quadrant_makes_an_l_shape() {
+    let sq = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let area = |o: &[P]| -> f64 {
+        (0..o.len())
+            .map(|i| {
+                let (a, b) = (o[i], o[(i + 1) % o.len()]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    // どの点から回しても、右上の 6 × 7 を除いた L 字（面積 100 − 42）
+    for k in 0..4 {
+        let rot: Vec<P> = (0..4).map(|i| sq[(i + k) % 4]).collect();
+        let l = clip_out_quadrant(&rot, 4.0, 3.0);
+        assert_eq!(l.len(), 6, "{k} {l:?}");
+        assert!((area(&l) - 58.0).abs() < 1e-9, "{k} {l:?}");
+        let rev: Vec<P> = rot.iter().rev().copied().collect();
+        let l = clip_out_quadrant(&rev, 4.0, 3.0);
+        assert!((area(&l) - 58.0).abs() < 1e-9, "{k} rev {l:?}");
+    }
+    // 四半分にかからなければそのまま
+    assert_eq!(clip_out_quadrant(&sq, 10.0, 3.0), sq.to_vec());
+}
