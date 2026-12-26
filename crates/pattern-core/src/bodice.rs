@@ -37,6 +37,9 @@ pub struct BodiceMeasurements {
     pub dartless: f64,
     /// 肩パッドの厚さ（肩先を上げる量、mm。0 でなし）。欄の一覧には入れない（ブラウザ版のジャケットだけが入れる）。
     pub shoulder_pad: f64,
+    /// コートの範囲（0.5 以上で、ウエストから下の丈と腰囲のゆとりの上限をコートの値に広げる。形は変えない）。
+    /// 欄の一覧には入れない（ブラウザ版のコートだけが入れる）。
+    pub coat: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -56,6 +59,7 @@ impl Default for BodiceMeasurements {
             neck_square: 0.0,
             dartless: 0.0,
             shoulder_pad: 0.0,
+            coat: 0.0,
             below_waist: 0.0,
             hip: 910.0,
             hip_ease: 60.0,
@@ -68,6 +72,11 @@ impl Default for BodiceMeasurements {
 pub const HIP_DEPTH: f64 = 200.0;
 /// ウエストから下へ伸ばす丈の範囲（mm）。
 pub const BELOW_WAIST_RANGE: (f64, f64) = (50.0, 400.0);
+/// コートのウエストから下の丈の上限（mm、仮の決め C-02。ひざ下〜ふくらはぎまで）。
+pub const COAT_BELOW_MAX: f64 = 900.0;
+/// 腰囲のゆとりの上限（mm）と、コートの上限（仮の決め C-02。上着の上に重ねる分）。
+pub const HIP_EASE_MAX: f64 = 200.0;
+pub const COAT_HIP_EASE_MAX: f64 = 300.0;
 
 /// 丈を伸ばしたときの前後それぞれの脇の出し（腰の高さで、ウエストの脇の点から外へ）。
 pub fn hip_out(m: &BodiceMeasurements) -> f64 {
@@ -91,13 +100,19 @@ fn dart_tip_depth(below: f64) -> f64 {
 /// 丈を伸ばす値を確かめる（0 なら何もしない）。
 pub fn validate_long(m: &BodiceMeasurements) -> Result<(), (String, String)> {
     let l = m.below_waist;
-    if !l.is_finite() || !(l == 0.0 || (BELOW_WAIST_RANGE.0..=BELOW_WAIST_RANGE.1).contains(&l)) {
+    let coat = m.coat >= 0.5;
+    let (below_max, ease_max) = if coat {
+        (COAT_BELOW_MAX, COAT_HIP_EASE_MAX)
+    } else {
+        (BELOW_WAIST_RANGE.1, HIP_EASE_MAX)
+    };
+    if !l.is_finite() || !(l == 0.0 || (BELOW_WAIST_RANGE.0..=below_max).contains(&l)) {
         return Err(err(
             "below_waist",
             format!(
                 "ウエストから下の丈は 0（ウエスト丈）か {:.0}〜{:.0} cm にしてください",
                 BELOW_WAIST_RANGE.0 / 10.0,
-                BELOW_WAIST_RANGE.1 / 10.0
+                below_max / 10.0
             ),
         ));
     }
@@ -107,8 +122,11 @@ pub fn validate_long(m: &BodiceMeasurements) -> Result<(), (String, String)> {
     if !m.hip.is_finite() || !(500.0..=1500.0).contains(&m.hip) {
         return Err(err("hip", "腰囲は 50〜150 cm にしてください"));
     }
-    if !m.hip_ease.is_finite() || !(0.0..=200.0).contains(&m.hip_ease) {
-        return Err(err("hip_ease", "腰囲のゆとりは 0〜20 cm にしてください"));
+    if !m.hip_ease.is_finite() || !(0.0..=ease_max).contains(&m.hip_ease) {
+        return Err(err(
+            "hip_ease",
+            format!("腰囲のゆとりは 0〜{:.0} cm にしてください", ease_max / 10.0),
+        ));
     }
     if !m.top_hem.is_finite() || m.top_hem < m.seam_allowance || m.top_hem > 60.0 {
         return Err(err(
@@ -442,6 +460,8 @@ struct Vars {
     pad: f64,
     /// ダーツなし
     dartless: bool,
+    /// コート（最後のボタンを腰の高さで止める）
+    coat: bool,
 }
 
 impl Vars {
@@ -472,6 +492,7 @@ impl Vars {
             below_d: hip_out(m),
             hem_extra: m.top_hem - m.seam_allowance,
             dartless: m.dartless >= 0.5,
+            coat: m.coat >= 0.5,
             pad: m.shoulder_pad,
         }
     }
@@ -982,10 +1003,18 @@ pub const EXT_RANGE: (f64, f64) = (10.0, 30.0);
 pub const BUTTONS_RANGE: (usize, usize) = (2, 8);
 
 /// 1 個目と最後のボタンの高さ（前身頃の座標）。1 個目は衿ぐりの前中心から max(15, 持ち出し) 下、最後はウエストの
-/// 前中心から 80 上。
+/// 前中心から 80 上。コート（仮の決め C-06）は、最後を腰の高さ（ウエストから 20 cm 下）より下げない（裾は歩けるように開く）。
 fn button_span(v: &Vars) -> (f64, f64) {
     let center_top = v.bl.value - v.d.value - v.neck_v - v.neck_square;
     let center_bottom = -v.drop.value - v.below;
+    if v.coat {
+        let first = if v.first_button > 0.0 {
+            v.first_button
+        } else {
+            v.ext.max(15.0)
+        };
+        return (center_top - first, (center_bottom + 80.0).max(-HIP_DEPTH));
+    }
     let first = if v.first_button > 0.0 {
         v.first_button
     } else {
