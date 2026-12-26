@@ -168,8 +168,8 @@ const UNUSED = [
   ["hood", (v, all) => v >= 0.5 && !(all.tank >= 0.5), ["rib_width", "rib_ratio"], "フードを付けるので衿ぐりのリブは作りません"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
-  // テーラードカラーのボタンの型・ラペルの幅（仮の決め J-43・J-44）
-  ["tailored_collar", (v) => v < 0.5, ["lapel_buttons", "lapel_width"], "テーラードカラーにするときに使えます"],
+  // テーラードカラーのボタンの型・ラペルの幅（仮の決め J-43・J-44）、ラペルの型・ゴージの高さ（J-47・J-48）
+  ["tailored_collar", (v) => v < 0.5, ["lapel_buttons", "lapel_width", "lapel_peaked", "gorge_depth"], "テーラードカラーにするときに使えます"],
   ["lapel_buttons", (v, all) => v > 0 && all.tailored_collar >= 0.5 && all.front_extension > 0, ["buttons"], "テーラードカラーのボタンの型で、ボタンの数と位置が決まります"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap"], "胸ポケットを付けるときに使えます"],
   ["two_piece_sleeve", (v) => v < 0.5, ["sleeve_vent"], "袖口のあきは 2 枚袖の後ろの縫い目に作ります（2 枚袖のときに使えます）"],
@@ -608,7 +608,7 @@ const STYLE_PRESETS = [
   ["ボウタイブラウス", "bodice_sleeve", { bow_tie: 500, bow_width: 30, back_opening: 1, sleeve_elastic: 1, below_waist: 150 }, "ボウタイ・後ろあき・袖口ゴムの長袖・腰丈"],
   ["ボタンダウンシャツ", "bodice_sleeve_shirt", { below_waist: 250, dartless: 1, buttons: 7, cuff_height: 60, sleeve_placket: 1, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, back_fold: 1, front_yoke: 25, shirttail: 60, front_placket: 1, button_down: 1 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・裾のカーブ・剣ボロとカフス・胸ポケット"],
   ["ノーカラージャケット", "jacket", { pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "衿なし・前あき（ボタンは婦人 4 個・紳士 5 個）・見返し・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
-  ["テーラードジャケット", "jacket", { tailored_collar: 1, pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "テーラードカラー（ラペルと上衿、胸の高さから折り返す）・前あき（ボタンは婦人 4 個・紳士 5 個）・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
+  ["テーラードジャケット", "jacket", { tailored_collar: 1, lapel_buttons: 2, pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "テーラードカラー（ラペルと上衿、刻みつきのラペル）・前あきは 2 つボタン（ウエストをまん中に 10 cm おき、1 個目の 1.5 cm 上から折り返す）・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -1215,7 +1215,7 @@ function silhouette(id, v, h, back, noPocket) {
     const wE = waist + n("waist_ease", 30), wFin = id !== "dress" && n("dartless", 0) >= 0.5 ? wE + (2 / 3) * (bust + ease - wE) : wE;
     const wx = tee ? Math.max(chest - 10, fw(hip + n("hip_ease", 20)) * 0.97) : fw(wFin);
     // テーラードカラー（J-32）: 前は折り返り止まり（胸の高さ）まで V に開く。ボタンの型（J-43、1〜3 個）ではボタンをウエストをまん中に 10 cm おき、折り返り止まりは 1 個目の 1.5 cm 上
-    const tc = id === "jacket" && on("tailored_collar") && n("front_extension", 0) > 0, tcN = tc ? lapelStyle(n("lapel_buttons", 0)) : 0, tcBtn = lapelButtonYs(tcN), tcY = tcN ? tcBtn[0] + 15 : bl - bust / 4, tcW = tc ? n("lapel_width", 75) : 75;
+    const tc = id === "jacket" && on("tailored_collar") && n("front_extension", 0) > 0, tcN = tc ? lapelStyle(n("lapel_buttons", 0)) : 0, tcBtn = lapelButtonYs(tcN), tcY = tcN ? tcBtn[0] + 15 : bl - bust / 4, tcW = tc ? n("lapel_width", 75) : 75, tcP = tc && on("lapel_peaked"), tcG = tc ? n("gorge_depth", 40) : 40;
     const pts = [[0, tc && !B ? tcY : NY - cd]];
     if (!B && n("neck_square", 0) > 0) pts.push([nwG, NY - cd]);
     else if (!vee && !(tc && !B)) pts.push([nwG * 0.55, NY - cd * 0.88], [nwG * 0.88, NY - cd * 0.5]); // 丸首は曲線に近づける
@@ -1242,14 +1242,16 @@ function silhouette(id, v, h, back, noPocket) {
         // 折り返り線（折り返り止まり → 首の横の少し内）に沿って、ラペル（幅は「ラペルの幅」、既定 7.5 cm）と上衿を描く
         const R = [nwG - 12, NY + 6], L0 = Math.hypot(R[0], R[1] - tcY), d = [-R[0] / L0, (tcY - R[1]) / L0], o = [-d[1], d[0]];
         const at = (t, w) => [R[0] + d[0] * t + o[0] * w, R[1] + d[1] * t + o[1] * w];
-        const pk = at(72, tcW * PK), x = at(46, 0), g = Math.hypot(pk[0] - x[0], pk[1] - x[1]), nt = [pk[0] + (x[0] - pk[0]) * (35 * PK / g), pk[1] + (x[1] - pk[1]) * (35 * PK / g)];
-        const tip = at(20, 62 * PK);
+        // ゴージの高さ（J-48、既定 4 cm）でゴージ線を上下させる。ピークドラペル（J-47）はラペルの先を衿先より上へ出す
+        const pk0 = at(tcG + 32, tcW * PK), x = at(tcG + 6, 0), g = Math.hypot(pk0[0] - x[0], pk0[1] - x[1]), nt = [pk0[0] + (x[0] - pk0[0]) * (35 * PK / g), pk0[1] + (x[1] - pk0[1]) * (35 * PK / g)];
+        const pk = tcP ? at(tcG + 32 - 45 * PK, tcW * PK) : pk0;
+        const tip = tcP ? [nt[0] + 0.5 * (pk[0] - nt[0]) - d[0] * 9 * PK, nt[1] + 0.5 * (pk[1] - nt[1]) - d[1] * 9 * PK] : at(tcG - 20, 62 * PK);
         for (const s of [1, -1]) {
           const m = (q) => q.map(([a, b]) => [s * a, b]);
           garm.push(D(m([[0, tcY], pk, nt, x])), D(m([x, nt, tip, [nwG + 16, NY - 2], [nwG - 2, NY + 20], R])));
         }
       }
-      notes.push("テーラードカラー（ラペルと上衿）" + (tcN || tcW !== 75 ? `: ${tcN ? `${tcN} つボタン` : "胸の高さから折り返す"}・ラペルの幅 ${(tcW / 10).toFixed(1)} cm` : ""));
+      notes.push("テーラードカラー（ラペルと上衿）" + (tcN || tcW !== 75 ? `: ${tcN ? `${tcN} つボタン` : "胸の高さから折り返す"}・ラペルの幅 ${(tcW / 10).toFixed(1)} cm` : "") + (tcP ? "・ピークドラペル" : "") + (tcG !== 40 ? `・ゴージの高さ ${(tcG / 10).toFixed(1)} cm` : ""));
     }
     // 後ろのベンツ（J-16）: 後ろ姿に、後ろ中心の縫い目・ベンツ止まりの斜めの押さえ・重なりの端（裾まで）
     if (id === "jacket" && n("back_vent", 0) > 0 && below > 0) {
@@ -2302,6 +2304,7 @@ $("fields").addEventListener("input", (e) => {
   if (e.target.dataset.f === "shirt_yoke") shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃");
   if (e.target.dataset.f === "dartless") shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト");
   if (e.target.dataset.f === "tailored_collar") shapeToggled("tailored_collar", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "前端と衿ぐり");
+  if (e.target.dataset.f === "lapel_peaked") shapeToggled("lapel_peaked", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "ラペルの先と衿先");
   if (e.target.dataset.f === "lapel_buttons") shapeToggled("lapel_buttons", ["FrontBodice", "FrontFacingLong", "TailoredCollar", "TailoredUnderCollar"], "ラペルと前端");
   if (e.target.dataset.f === "front_extension") shapeToggled("front_extension", ["FrontBodice", "FrontFacing", "FrontFacingLong", "FrontFacingRight", "FrontPlacket"], "前中心");
   redraft();
@@ -2590,7 +2593,7 @@ function sewSteps(parts, garment, vals) {
     if (has("ShirtCollar") && on("button_down")) st.push("ボタンダウン: 上衿の衿先の印にボタンホールを作る。シャツを着せて（またはボディに着せて）前を留め、衿先を自然に落とした位置で穴の下に身頃の印を付け、小さいボタンを付ける。");
     else if (has("TailoredCollar")) {
       // テーラードカラー（J-32〜）: 裏衿は身頃に、表衿は見返しに付けてから、外回りを続けて縫う
-      st.push("テーラードカラー: 裏衿（バイアス、左右 2 枚）の後ろ中心を中表に縫って縫い代を割り、身頃の衿ぐりに中表に縫う。裏衿の後ろ中心の縫い目と身頃の後ろ中心、首の横（衿の合印と肩の縫い目）、ゴージの角、衿の終わり（身頃のゴージ線の上、ラペルの先から 3.5 cm）を合わせる。身頃のゴージの角は、縫う前に縫い代へ角のきわまで切り込みを入れる。衿の終わりでは出来上がり線の端で縫い止める（縫い代まで縫わない）。縫い代は割る。");
+      st.push("テーラードカラー: 裏衿（バイアス、左右 2 枚）の後ろ中心を中表に縫って縫い代を割り、身頃の衿ぐりに中表に縫う。裏衿の後ろ中心の縫い目と身頃の後ろ中心、首の横（衿の合印と肩の縫い目）、ゴージの角、" + (on("lapel_peaked") ? "衿の終わり（身頃のゴージ線の端。ピークドラペルは、ここからラペルの上の辺が肩の側へ上がり、ラペルの先が衿先より上へ出る）" : "衿の終わり（身頃のゴージ線の上、ラペルの先から 3.5 cm）") + "を合わせる。身頃のゴージの角は、縫う前に縫い代へ角のきわまで切り込みを入れる。衿の終わりでは出来上がり線の端で縫い止める（縫い代まで縫わない）。縫い代は割る。");
       st.push("前見返しと後ろ見返しを肩で縫い、表衿（後ろ中心を輪にして 1 枚）を見返しの衿ぐりに同じように縫って、縫い代を割る（後ろ中心は輪の折り目を合わせる）。");
       const joinTc = "表衿と裏衿、見返しと身頃を中表に合わせ、衿の後ろ中心 → 衿の外回り → 衿先 → 衿の終わり（刻みの奥）まで縫って止め、糸を切らずに針を落としてラペルの上の辺 → ラペルの先 → ラペルの外回り → 折り返り止まり → 前端 → 見返しの裾 と縫う（左右とも）。刻みの奥は 4 枚の縫い目が 1 点に集まるので、縫い代をよけて 1 針も重ねない。角の縫い代を切り、カーブに切り込みを入れて表に返す。折り返り止まりから上（ラペルと衿）は見返し・表衿の側が表に出るので縫い目を身頃・裏衿の側へ 1 mm 控え、下は見返しの側へ控えてアイロンで押さえる。衿ぐりの縫い代どうし（表衿と見返し、裏衿と身頃）を糸で留め、折り返り線で折って形を付ける。";
       if (!jl) st.push(joinTc);

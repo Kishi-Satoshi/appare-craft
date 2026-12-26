@@ -1,4 +1,4 @@
-//! テーラードカラー（ラペルと上衿、独自定義、ブラウザ版用。仮の決め J-32〜J-46）。
+//! テーラードカラー（ラペルと上衿、独自定義、ブラウザ版用。仮の決め J-32〜J-50）。
 //!
 //! 持ち出しつきの前身頃（衿なし）の前端と衿ぐりを作り替える。考え方:
 //! - 折り返り線: 前端の「折り返り止まり」から、肩線を首の側へ `ROLL_IN` 延ばした点へ引く直線。
@@ -7,6 +7,8 @@
 //! - 衿の付け線: 首の横の点から折り返り線に平行に `GORGE_DEPTH` 下がった点（ゴージの角）まで。そこから
 //!   ゴージ線が折り返り線を横切ってラペルの先（幅 `LAPEL_WIDTH`）へまっすぐ出る。
 //! - 刻み: ゴージ線の上、ラペルの先から `NOTCH` 手前で衿が終わる。
+//! - ピークドラペル（J-47）: 衿の終わりは同じ点のまま、ラペルの先を折り返り線に沿って肩の側へ上げる。衿の前の端は短くして、
+//!   ラペルの上の辺と細いすき間で並べる。
 //! - 身頃の輪郭の並び（`outline`）は変えない: 前端線 = 前端の裾 → 折り返り止まり → ラペルの外回り → ラペルの先 → 衿の終わり、
 //!   衿ぐり = 衿の終わり → ゴージの角 → 首の横（折れ線）。
 //! - 衿は後ろ中心を縦にした右半分（表衿は後ろ中心が輪、裏衿は後ろ中心ではぐ。J-38・J-39）。線は左右つないだ形で決める。付け線の後ろは長さが後ろ衿ぐりの円弧で、首の横で折り返り線に平行、
@@ -25,6 +27,23 @@ pub const FALL: f64 = 40.0;
 pub const ROLL_IN: f64 = 20.0;
 /// 首の横の点からゴージの角まで（折り返り線に平行、mm）。
 pub const GORGE_DEPTH: f64 = 40.0;
+/// ゴージの高さの範囲（首の横の点からゴージの角まで、mm、J-48）。小さいほどゴージが高い。
+pub const GORGE_DEPTH_RANGE: (f64, f64) = (30.0, 50.0);
+/// ピークドラペル（剣衿、J-47）: ラペルの先を、刻みつきのラペルの先から折り返り線に沿って肩の側へ上げる長さ（mm）。
+pub const PEAK_RISE: f64 = 45.0;
+/// ピークドラペルで、折り返したラペルの先を肩線から離す長さの下限（折り返り線に沿って、mm）。
+pub const PEAK_BELOW_SHOULDER: f64 = 10.0;
+/// ピークドラペルの衿の前の端の長さ（衿の終わりから衿先まで、mm）。ラペルの上の辺より短い。
+/// ラペルの先が肩線に近くて上げる分が小さいときは、衿先がラペルの先より下になるようにもっと短くする（`collar_end`）。
+pub const PEAK_COLLAR_END: f64 = 25.0;
+/// ピークドラペルの衿の前の端の長さの下限（mm）。これより短くしないと収まらないときは作らない。
+pub const PEAK_COLLAR_END_MIN: f64 = 15.0;
+/// ピークドラペルで、ラペルの先を衿先より上に出す長さの下限（折り返り線に沿って、裏衿の衿先から、mm）。
+pub const PEAK_ABOVE_TIP: f64 = 6.0;
+/// ピークドラペルの、ラペルの上の辺と衿の前の端のあいだの角度（細いすき間）。
+const PEAK_GAP_DEG: f64 = 15.0;
+/// ピークドラペルで、衿（衿先と外回り）とラペルの上の辺のあいだに残すすき間の下限（mm）。
+pub const PEAK_CLEAR: f64 = 1.5;
 /// ゴージ線がラペルの先へ向かって下がる分（折り返り線に沿って、mm）。
 pub const GORGE_DROP: f64 = 30.0;
 /// ラペルの幅の既定（折り返り線からラペルの先まで直角に、mm）。
@@ -63,6 +82,27 @@ const HALF_AT: [usize; 6] = [0, 2, 10, 20, 30, 40];
 /// 折り返り線の長さの下限: ゴージ線が折り返り線を横切る点から折り返り止まりまで（mm）。
 const ROLL_MIN: f64 = 100.0;
 
+/// ラペルの形の選び方（J-44・J-47・J-48）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LapelSpec {
+    /// ラペルの幅（折り返り線からラペルの先まで直角に）。
+    pub width: f64,
+    /// 首の横の点からゴージの角まで（折り返り線に平行）。
+    pub gorge_depth: f64,
+    /// ピークドラペル（剣衿）にする。`false` は刻みつき（ノッチドラペル）。
+    pub peaked: bool,
+}
+
+impl Default for LapelSpec {
+    fn default() -> Self {
+        LapelSpec {
+            width: LAPEL_WIDTH,
+            gorge_depth: GORGE_DEPTH,
+            peaked: false,
+        }
+    }
+}
+
 /// 作り替えた前身頃のラペルまわりの点（前身頃の座標）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lapel {
@@ -80,6 +120,8 @@ pub struct Lapel {
     pub peak: P,
     /// 元の衿ぐりの前中心の点（見返しの内側の線の高さの基準）。
     pub cf_neck: P,
+    /// ピークドラペル（剣衿）かどうか。
+    pub peaked: bool,
     /// 折り返り線の座標: 原点（肩線を延ばした点）、t の向き、n の向き。
     origin: P,
     d: P,
@@ -132,6 +174,22 @@ impl Lapel {
             v.0 * self.d.0 + v.1 * self.d.1,
             v.0 * self.n.0 + v.1 * self.n.1,
         )
+    }
+
+    /// 衿の前の端: (ラペルの上の辺から回す角度（度）, 長さ)。
+    /// ピークドラペルは、衿先がラペルの先より `PEAK_ABOVE_TIP` 以上下（折り返り線に沿って）になる長さまでにする。
+    pub fn collar_end(&self) -> (f64, f64) {
+        if !self.peaked {
+            return (NOTCH_ANGLE_DEG, COLLAR_END);
+        }
+        let (nt, pk) = (self.frame(self.notch), self.frame(self.peak));
+        let up = -((pk.1 - nt.1).atan2(pk.0 - nt.0) + PEAK_GAP_DEG.to_radians()).cos();
+        let end = if up > 1e-6 {
+            PEAK_COLLAR_END.min((nt.0 - pk.0 - PEAK_ABOVE_TIP) / up)
+        } else {
+            PEAK_COLLAR_END
+        };
+        (PEAK_GAP_DEG, end)
     }
 
     /// 前身頃の衿の付け線（衿の終わり → ゴージの角 → 首の横）の長さ。
@@ -217,6 +275,36 @@ pub fn tailored_front(
     break_y: f64,
     width: f64,
 ) -> Result<Lapel, (String, String)> {
+    tailored_front_spec(
+        front,
+        break_y,
+        LapelSpec {
+            width,
+            ..LapelSpec::default()
+        },
+    )
+}
+
+/// `tailored_front` の、ゴージの高さ（J-48）とラペルの型（J-47）も選べる形。
+/// ピークドラペルは、衿の終わり（ゴージ線の上、刻みつきと同じ所）からラペルの上の辺が肩の側へ上がり、
+/// ラペルの先（幅は同じ `width`）が衿先より上に出る。輪郭の点の並びは刻みつきと同じ。
+pub fn tailored_front_spec(
+    front: &mut Piece,
+    break_y: f64,
+    spec: LapelSpec,
+) -> Result<Lapel, (String, String)> {
+    let width = spec.width;
+    let gd = spec.gorge_depth;
+    if !gd.is_finite() || !(GORGE_DEPTH_RANGE.0..=GORGE_DEPTH_RANGE.1).contains(&gd) {
+        return Err((
+            "gorge_depth".to_string(),
+            format!(
+                "ゴージの高さ（首の横から下へ）は {}〜{} cm にしてください",
+                GORGE_DEPTH_RANGE.0 / 10.0,
+                GORGE_DEPTH_RANGE.1 / 10.0
+            ),
+        ));
+    }
     if !width.is_finite() || !(LAPEL_WIDTH_RANGE.0..=LAPEL_WIDTH_RANGE.1).contains(&width) {
         return Err((
             "lapel_width".to_string(),
@@ -228,7 +316,7 @@ pub fn tailored_front(
         ));
     }
     let mut work = front.clone();
-    let l = tailored_front_in(&mut work, break_y, width)?;
+    let l = tailored_front_in(&mut work, break_y, spec)?;
     *front = work;
     Ok(l)
 }
@@ -236,8 +324,9 @@ pub fn tailored_front(
 fn tailored_front_in(
     front: &mut Piece,
     break_y: f64,
-    width: f64,
+    spec: LapelSpec,
 ) -> Result<Lapel, (String, String)> {
+    let width = spec.width;
     let (edge, neck, sh) = {
         let Some(ol) = outline::body_outline(front, Role::Stitch) else {
             return Err(err("前身頃の線が足りません"));
@@ -278,18 +367,33 @@ fn tailored_front_in(
         notch: snp,
         peak: snp,
         cf_neck,
+        peaked: spec.peaked,
         origin,
         d,
         n,
     };
     let s = l.frame(snp);
-    let g = (s.0 + GORGE_DEPTH, s.1);
-    let peak = (g.0 + GORGE_DROP, width);
-    let gl = (peak.0 - g.0).hypot(peak.1 - g.1);
-    let gu = ((peak.0 - g.0) / gl, (peak.1 - g.1) / gl);
-    let notch = (peak.0 - NOTCH * gu.0, peak.1 - NOTCH * gu.1);
+    let g = (s.0 + spec.gorge_depth, s.1);
+    // ゴージ線の先（刻みつきのラペルの先）
+    let on_gorge = (g.0 + GORGE_DROP, width);
+    let gl = (on_gorge.0 - g.0).hypot(on_gorge.1 - g.1);
+    let gu = ((on_gorge.0 - g.0) / gl, (on_gorge.1 - g.1) / gl);
+    let notch = (on_gorge.0 - NOTCH * gu.0, on_gorge.1 - NOTCH * gu.1);
+    // ピークドラペル: 衿の終わりはそのまま、ラペルの先だけ肩の側へ上げる（幅は同じ）
+    let peak = if spec.peaked {
+        // 折り返したラペルの先（折り返り線で写すと n = −幅）が肩線に近づきすぎないように、上げる分を抑える
+        let f = l.frame(sp);
+        let k = ((-width - s.1) / (f.1 - s.1)).clamp(0.0, 1.0);
+        let shoulder = s.0 + (f.0 - s.0) * k;
+        (
+            (on_gorge.0 - PEAK_RISE).max(shoulder + PEAK_BELOW_SHOULDER),
+            on_gorge.1,
+        )
+    } else {
+        on_gorge
+    };
     // ゴージ線が折り返り線（n = 0）を横切る t
-    let cross = g.0 + (peak.0 - g.0) * (-g.1) / (peak.1 - g.1);
+    let cross = g.0 + (on_gorge.0 - g.0) * (-g.1) / (on_gorge.1 - g.1);
     if s.1 >= -5.0 || notch.1 <= 10.0 || rl - cross < ROLL_MIN {
         return Err(err(
             "折り返り線が短すぎて、ラペルを作れません（丈か持ち出しを確かめてください）",
@@ -299,6 +403,11 @@ fn tailored_front_in(
     l.peak = l.at(peak);
     l.notch = l.at(notch);
     l.roll_top = l.at((cross, 0.0));
+    if l.collar_end().1 < PEAK_COLLAR_END_MIN {
+        return Err(err(
+            "ピークドラペルの先が肩に近すぎて、衿先を収められません（ゴージを低くするか、ラペルの幅を狭くしてください）",
+        ));
+    }
     // ラペルの外回り: 折り返り止まりで前端になじませ（前端の下の 2 点を通過点に足す）、まん中を外へふくらませる
     let (b, pk) = (l.brk, l.peak);
     let cl = (pk.0 - b.0).hypot(pk.1 - b.1);
@@ -344,6 +453,22 @@ fn tailored_front_in(
             "ラペルの線が身頃の線と交わります（持ち出しか丈を確かめてください）",
         ));
     }
+    // ピークドラペル: 折り返したラペルの先が身頃の中（肩線・袖ぐりから 8 mm 以上内）にある
+    if spec.peaked {
+        let q = l.at((peak.0, -peak.1));
+        let mut inside = false;
+        for k in 0..ring.len() {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+            if (a.1 > q.1) != (b.1 > q.1) && q.0 < a.0 + (b.0 - a.0) * (q.1 - a.1) / (b.1 - a.1) {
+                inside = !inside;
+            }
+        }
+        if !inside || geom::nearest_on(&ring, q).0 < 8.0 {
+            return Err(err(
+                "ピークドラペルの先が肩や袖ぐりにかかります（ラペルの幅を狭くするか、ゴージを低くしてください）",
+            ));
+        }
+    }
     // 衿ぐりの前中心の合印（前中心から 5 mm 下へ）はラペルの中になるので外す
     front.paths.retain(|p| {
         let c = geom::control_points(p);
@@ -373,6 +498,8 @@ struct Half {
     gorge: P,
     notch: P,
     tip: P,
+    /// ラペルの先（衿の座標へ写したもの）。
+    peak: P,
     /// 折り返り線が首の横の高さ・ゴージ線を通る点。
     roll_snp: P,
     roll_end: P,
@@ -405,13 +532,15 @@ fn half(l: &Lapel, back_neck: f64) -> Half {
     };
     let (nt, pk) = (to(l.notch), to(l.peak));
     // 衿の前の端: ラペルの上の辺（衿の終わり → ラペルの先）から刻みの開きだけ回した向き
-    let a = (pk.1 - nt.1).atan2(pk.0 - nt.0) + NOTCH_ANGLE_DEG.to_radians();
+    let (gap, end) = l.collar_end();
+    let a = (pk.1 - nt.1).atan2(pk.0 - nt.0) + gap.to_radians();
     Half {
         arc: vec![(0.0, 0.0), on(th / 2.0, 0.0), snp],
         outer: [(0.0, STAND + FALL), on(th / 2.0, STAND + FALL)],
         gorge: to(l.gorge),
         notch: nt,
-        tip: (nt.0 + COLLAR_END * a.cos(), nt.1 + COLLAR_END * a.sin()),
+        tip: (nt.0 + end * a.cos(), nt.1 + end * a.sin()),
+        peak: pk,
         roll_snp: to(l.at((f_snp.0, 0.0))),
         roll_end: to(l.roll_top),
     }
@@ -429,6 +558,38 @@ struct HalfLines {
     width: f64,
     /// 折り返り線（後ろ中心 → ゴージ線の上、折れ線）。
     roll: Vec<P>,
+    /// 身頃のラペルの上の辺（衿の終わり → ラペルの先）を衿の座標へ写したもの。
+    lapel_top: [P; 2],
+}
+
+/// 衿の線（衿先と外回り。衿の終わりは除く）とラペルの上の辺のあいだのすき間（mm）。
+/// 衿がラペルの上の辺を越えていれば負。ラペルの上の辺の横に衿がなければ `f64::INFINITY`。
+fn lapel_clearance(hl: &HalfLines) -> f64 {
+    let [a, b] = hl.lapel_top;
+    let len = (b.0 - a.0).hypot(b.1 - a.1).max(1e-9);
+    let e = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+    // 衿の前の端（衿の終わり → 衿先）の側が正
+    let tip = hl.front[3];
+    let side = |q: P| -e.1 * (q.0 - a.0) + e.0 * (q.1 - a.1);
+    let sign = if side(tip) < 0.0 { -1.0 } else { 1.0 };
+    let outer = geom::spline_points(&hl.outer, 24);
+    let mut front = vec![tip];
+    front.extend((1..8).map(|k| {
+        let f = k as f64 / 8.0;
+        (
+            hl.front[2].0 + (tip.0 - hl.front[2].0) * f,
+            hl.front[2].1 + (tip.1 - hl.front[2].1) * f,
+        )
+    }));
+    front
+        .iter()
+        .chain(outer.iter())
+        .filter_map(|&q| {
+            let along = e.0 * (q.0 - a.0) + e.1 * (q.1 - a.1);
+            // 衿の終わりのすぐそば（辺に沿って 8 mm まで）は、すき間の角度で離れていく所なので見ない
+            (along > 8.0 && along <= len + PEAK_CLEAR).then(|| sign * side(q))
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// 左右つないだ線（通過点 `full_pts`、まん中が後ろ中心）の右半分を、半身の通過点にする。
@@ -463,6 +624,7 @@ fn half_lines(l: &Lapel, back_neck: f64, turn: f64) -> HalfLines {
     outer.reverse();
     let roll = geom::spline_points(&full(&[(0.0, STAND), h.roll_snp, h.roll_end]), 4);
     HalfLines {
+        lapel_top: [h.notch, h.peak],
         arc: right_half(&full(&h.arc)),
         front: [snp, h.gorge, h.notch, tip],
         outer,
@@ -472,7 +634,19 @@ fn half_lines(l: &Lapel, back_neck: f64, turn: f64) -> HalfLines {
 }
 
 /// 衿の右半分のパーツ。線の並びは 後ろ中心（外回り → 付け線）・付け線の後ろ・首の横から衿先まで・外回り。
-fn collar_piece(name: &str, hl: &HalfLines, cx: f64, cy: f64) -> Result<Piece, (String, String)> {
+fn collar_piece(
+    name: &str,
+    l: &Lapel,
+    hl: &HalfLines,
+    cx: f64,
+    cy: f64,
+) -> Result<Piece, (String, String)> {
+    // ピークドラペル（J-47）: 衿先と外回りが、ラペルの上の辺にかからない
+    if l.peaked && lapel_clearance(hl) < PEAK_CLEAR {
+        return Err(err(
+            "衿先がピークドラペルの上の辺にかかります（ラペルの幅かゴージの高さを確かめてください）",
+        ));
+    }
     let mv = |p: P| (p.0 + cx, p.1 + cy);
     let mvs = |v: &[P]| -> Vec<P> { v.iter().map(|&p| mv(p)).collect() };
     let outline = |role: Role| {
@@ -524,7 +698,7 @@ pub fn tailored_collar(
 ) -> Result<Piece, (String, String)> {
     check_back_neck(back_neck)?;
     let hl = half_lines(l, back_neck, TURN_COLLAR);
-    let mut piece = collar_piece("TailoredCollar", &hl, cx, cy)?;
+    let mut piece = collar_piece("TailoredCollar", l, &hl, cx, cy)?;
     // 地の目は輪（後ろ中心）に平行
     let gx = cx + 0.3 * hl.front[0].0;
     piece.paths.push(poly(
@@ -550,7 +724,7 @@ pub fn tailored_under_collar(
 ) -> Result<Piece, (String, String)> {
     check_back_neck(back_neck)?;
     let hl = half_lines(l, back_neck, 0.0);
-    let mut piece = collar_piece("TailoredUnderCollar", &hl, cx, cy)?;
+    let mut piece = collar_piece("TailoredUnderCollar", l, &hl, cx, cy)?;
     let (gx, gy, d) = (
         cx + 0.3 * hl.front[0].0,
         cy + 0.5 * hl.width,
@@ -588,6 +762,20 @@ pub fn collar_attach_lengths(collar: &Piece) -> Option<(f64, f64, f64)> {
         geom::length(&front[..2]),
         geom::length(&front[1..3]),
     ))
+}
+
+/// 衿（`turn` は外回りの返りの分。表衿は `TURN_COLLAR`、裏衿は 0）とラペルの上の辺のあいだのすき間（mm）。
+/// 身頃のラペルを衿の座標へ写して測る。ピークドラペルの衿とラペルが重ならないことの確かめに使う。
+pub fn collar_lapel_clearance(l: &Lapel, back_neck: f64, turn: f64) -> f64 {
+    lapel_clearance(&half_lines(l, back_neck, turn))
+}
+
+/// 衿の半身の、衿の終わり・衿先・ラペルの先を、折り返り線の座標 (t, n) で返す（t が小さいほど肩の側）。
+pub fn collar_tip_frame(l: &Lapel) -> (P, P, P) {
+    let (nt, pk) = (l.frame(l.notch), l.frame(l.peak));
+    let (gap, end) = l.collar_end();
+    let a = (pk.1 - nt.1).atan2(pk.0 - nt.0) + gap.to_radians();
+    (nt, (nt.0 + end * a.cos(), nt.1 + end * a.sin()), pk)
 }
 
 /// 衿（半身）の外回り（衿先 → 後ろ中心）を細かい折れ線にしたもの。
