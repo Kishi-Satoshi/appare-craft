@@ -1419,7 +1419,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await tp.selectOption("#garment", "coat"); await tp.waitForTimeout(500);
   const r = await tp.evaluate(() => {
     const c = __cad.state, g = (id) => c.meta.garments.find((x) => x.id === id), v = __cad.toSend(c.values.coat || {});
-    const names = (id) => g(id).fields.map((f) => f.name).filter((k) => k !== "hem_flare").join();
+    const names = (id) => g(id).fields.map((f) => f.name).filter((k) => k !== "hem_flare" && k !== "coat_side_slit").join();
     const s = __cad.silhouette("coat", v), sb = __cad.silhouette("coat", v, undefined, true), i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === "チェスターコート");
     return { same: names("coat") === names("jacket"), rows: g("coat").sizes.length, v: [v.below_waist, v.bust_ease, v.tailored_collar, v.lapel_buttons, v.back_vent], parts: c.geo.parts.map((q) => q.name), notes: s.notes.join() + sb.notes.join(), i, id: i >= 0 && __cad.STYLE_PRESETS[i][1] };
   });
@@ -1443,11 +1443,33 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     return { def: [fld("jacket"), fld("coat")].map((f) => f && f.default + f.unit).join(), other: !!fld("bodice_sleeve"), base: run(v), flap: run({ ...v, hip_flap: 1 }), flare: run({ ...v, hem_flare: 60 }), novent: run({ ...v, back_vent: 0 }), db: run({ ...v, double_breasted: 1 }), bare: run({ ...v, pocket_width: 0, hip_flap: 1 }), hip: v.hip + v.hip_ease, notes: [s0.notes.join(), s1.notes.join()], lines: s1.line.length - s0.line.length };
   });
   check(hf.def === "0flag,0flag" && !hf.other && hf.base.join() === `0,,${hf.base[2]}` && hf.flap.join() === `0,4,${hf.base[2]}` && Math.abs(hf.base[2] - hf.hip) <= 2 && hf.flare[2] - hf.base[2] >= 240 && hf.flare[2] - hf.base[2] <= 246 && hf.novent[2] === hf.base[2] && hf.db[2] === hf.base[2] && /フラップ/.test(hf.bare[0]) && hf.lines === 2 && /腰のパッチポケット（フラップつき）/.test(hf.notes[1]) && !/フラップ/.test(hf.notes[0]), "腰のポケットのフラップと、コートの裾回り（仕上がり寸法）", JSON.stringify(hf));
+  // 脇のスリット（C-21〜C-25）: コートだけの欄（既定 0。裾広がりのすぐ下）。25 cm で前後の止まりの合印が同じ高さ、
+  // 出来上がり線は同じ、裏地は脇から 4 cm 内へ切り欠き、後ろに芯の印。裾広がりと一緒・長すぎ・ポケットに近いと断る。
+  // イメージ図・仕上がり寸法・形が変わる欄の表にも出て、裾広がりを入れると欄は使わない（送る値は 0）
+  const sl = await tp.evaluate(() => {
+    const c = __cad.state, g = (id) => c.meta.garments.find((x) => x.id === id), fs = g("coat").fields, i = fs.findIndex((x) => x.name === "coat_side_slit"), v = { ...__cad.toSend(c.values.coat || {}), lining: 1 };
+    const dr = (x) => __cad.call({ op: "draft", garment: "coat", values: x }), d0 = dr(v), d = dr({ ...v, coat_side_slit: 250 });
+    const st = (d, n, k) => d.pieces.find((q) => q.name === n).paths.filter((t) => t.role === "Stitch")[k].pts, same = ["FrontBodice", "BackBodice"].every((n) => JSON.stringify(st(d, n, 4).map((q) => q[1])) === JSON.stringify(st(d0, n, 4).map((q) => q[1])));
+    const stop = ["FrontBodice", "BackBodice"].map((n) => { const e = st(d, n, 4).at(-1), t = d.pieces.find((q) => q.name === n).paths.filter((t) => t.role === "Notch" && Math.abs(t.pts[0][0] - (e[0] - 0.1)) < 1e-6 && t.pts[0][1] < -200); return t.length === 1 ? +(t[0].pts[0][1] - e[1]).toFixed(3) : null; });
+    const lin = ["FrontJacketLining", "BackJacketLining"].map((n) => { const a = st(d, n, 4), b = st(d0, n, 4); return [a.length - b.length, +(a.at(-4)[0] - a.at(-1)[0]).toFixed(3), +(a.at(-2)[1] - a.at(-1)[1] - (n[0] === "B" ? 240 : 0) > 0)]; });
+    const fuse = d.pieces.find((q) => q.name === "BackBodice").labels.map((l) => l.en).filter((t) => /^FUSE SLIT /.test(t)).join();
+    const r = __cad.call({ op: "render", seam: d.seam, pieces: d.pieces, counts: true }), row = __cad.finishedSizes("coat", { parts: r.parts.map((q, k) => ({ ...q, paths: d.pieces[k].paths })) }, { ...v, coat_side_slit: 250 }).find((q) => q.label === "脇のスリット");
+    const mk = __cad.call({ op: "marker", parts: r.parts, fabric_width: 900, one_way: true, lining: false, fusible: true });
+    const t = __cad.SHAPE_TOGGLES.find((x) => x[0] === "coat_side_slit"), s0 = __cad.silhouette("coat", v), s1 = __cad.silhouette("coat", { ...v, coat_side_slit: 250 }), s2 = __cad.silhouette("coat", { ...v, coat_side_slit: 250 }, undefined, true);
+    const bad = [{ hem_flare: 60, coat_side_slit: 250 }, { coat_side_slit: 320 }, { coat_side_slit: 270, pocket_width: 160 }].map((x) => { const e = dr({ ...v, ...x }); return !e.ok && e.field === "coat_side_slit"; });
+    const sent = __cad.toSend({ ...v, hem_flare: 60, coat_side_slit: 250 }, g("coat")).coat_side_slit;
+    return { def: i >= 0 && fs[i].default, prev: i > 0 && fs[i - 1].name, jacket: !!g("jacket").fields.find((x) => x.name === "coat_side_slit"), ok: d.ok && !d.warnings.length, same, stop, lin, fuse, row: row && row.finished, mk: mk.ok, t: !!t && t[1].join(), lines: [s1.line.length - s0.line.length, s2.line.length - __cad.silhouette("coat", v, undefined, true).line.length], note: s1.notes.join(), note0: s0.notes.join(), bad, sent };
+  });
+  check(sl.def === 0 && sl.prev === "hem_flare" && !sl.jacket && sl.ok && sl.same && sl.stop.join() === "250,250" && sl.lin.every((q) => q[0] === 2 && q[1] === 40) && sl.fuse === "FUSE SLIT 60 350 MM" && sl.row === 250 && sl.mk && sl.t === "FrontBodice,BackBodice,FrontJacketLining,BackJacketLining" && sl.lines.join() === "2,2" && /脇のスリット 25.0 cm/.test(sl.note) && !/スリット/.test(sl.note0) && sl.bad.every(Boolean) && sl.sent === 0, "コートの脇のスリット（前後で同じ長さ・裏地の切り欠き・芯・イメージ図・断る組み合わせ）", JSON.stringify(sl));
   await tp.click(`[data-style="${r.i}"]`); await tp.waitForTimeout(500);
   const q = await tp.evaluate(() => { const c = __cad.state; return { g: c.garment, parts: c.geo.parts.map((x) => x.name), spec: __cad.specHtml() }; });
   check(r.id === "coat" && q.g === "coat" && ["UpperSleeve", "UnderSleeve", "FrontJacketLining", "Pocket", "ChestWelt"].every((k) => q.parts.includes(k)) && q.spec.includes("裏地を縫う") && (await tp.textContent("#perr")).trim() === "" && (await tp.textContent("#msg")).startsWith("チェスターコートにしました"), "完成形「チェスターコート」", JSON.stringify(q.parts));
   await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
   check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 2000 && m.length < 4500 && !!m.lining && !m.lining.error; }), "コートの用尺（長いパーツ）");
+  // 脇のスリットを欄から入れる（チェスターコート = 腰のポケット 16 × 18 cm なので 26 cm まで）: 作り方メモに手順が出て、エラーなし
+  await tp.evaluate(() => { const e = document.getElementById("f-coat_side_slit"); e.value = "25"; e.dispatchEvent(new Event("input", { bubbles: true })); }); await tp.waitForTimeout(800);
+  const sq = await tp.evaluate(() => { const c = __cad.state, spec = __cad.specHtml(); return { err: document.getElementById("perr").textContent.trim(), spec: ["スリット止まりの合印（裾から 25 cm）", "脇のスリットの見返し:", "脇のスリットの裏地:", "脇のスリットの見返しにも"].map((k) => spec.includes(k)), lab: c.geo.parts.find((x) => x.name === "BackBodice").labels.some((l) => /^FUSE SLIT /.test(l.en || "")) }; });
+  check(sq.err === "" && sq.spec.every(Boolean) && sq.lab, "コートの脇のスリット（欄から入れて作り方メモに出る）", JSON.stringify(sq));
   await tp.close();
 }
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);

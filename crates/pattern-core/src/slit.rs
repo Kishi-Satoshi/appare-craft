@@ -110,6 +110,80 @@ pub fn back_vent(piece: &mut Piece, length: f64) -> Result<(), (String, String)>
     Ok(())
 }
 
+/// コートの脇のスリット（仮の決め C-21・C-22）の見返し（折り返す持ち出し）の幅と、長さの範囲（mm）。
+pub const SIDE_SLIT_EXT: f64 = 40.0;
+pub const SIDE_SLIT_RANGE: (f64, f64) = (100.0, 400.0);
+
+/// コートの脇のスリット（仮の決め C-21・C-22）: 身頃（前・後ろとも脇は +x 側）の脇の裾から `length` の高さまでを
+/// 縫い残し、脇線を折り山にして裏へ折り返す見返し（幅 SIDE_SLIT_EXT）を、縫い代の元線だけに付ける。
+/// 出来上がり線（脇線・裾線）は変えないので、仕上がり寸法・ポケットの位置・裏地の元の線はそのまま。
+///
+/// 見返しは、スリット止まりの SIDE_SLIT_EXT 上で脇線を離れ、45° で広がってスリット止まりの高さで幅いっぱいになり、
+/// 裾の折り代の下端まで下りる。下の辺は、裾の線を脇線で折り返した向き（折ると裾の折り代に重なる）。
+/// 前後とも同じ決まりなので、左右・前後で鏡の形になる。スリット止まりの合印（脇線から内へ 5 mm）を最後に足す。
+/// 脇線の裾の側が、止まりの SIDE_SLIT_EXT 上まで縦の直線であること（コートの腰から下。裾広がりとは一緒に使えない）。
+/// 戻り値はスリット止まりの高さ（y）。
+pub fn side_slit(piece: &mut Piece, length: f64) -> Result<f64, (String, String)> {
+    let bad = || {
+        (
+            "coat_side_slit".to_string(),
+            "脇の裾の側が縦の直線ではないので、脇のスリットを作れません（脇・裾の点の編集を取り消してください）"
+                .to_string(),
+        )
+    };
+    // 輪郭の 6 本（中心 → 衿ぐり → 肩 → 袖ぐり → 脇 → 裾）の 5 本目が脇、6 本目が裾
+    let nth = |piece: &Piece, role: Role, k: usize| {
+        piece
+            .paths
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.role == role)
+            .nth(k)
+            .map(|(i, _)| i)
+    };
+    let e = SIDE_SLIT_EXT;
+    let si = nth(piece, Role::Stitch, 4).ok_or_else(bad)?;
+    let s = geom::control_points(&piece.paths[si]);
+    let n = s.len();
+    if n < 2 || !matches!(piece.paths[si].curve, Curve::Polyline { .. }) {
+        return Err(bad());
+    }
+    let (above, hem) = (s[n - 2], s[n - 1]);
+    let stop = hem.1 + length;
+    if (above.0 - hem.0).abs() > 1e-6 || above.1 < stop + e - 1e-6 {
+        return Err(bad());
+    }
+    let x = hem.0;
+    let (ai, hi) = (
+        nth(piece, Role::AllowanceBase, 4).ok_or_else(bad)?,
+        nth(piece, Role::AllowanceBase, 5).ok_or_else(bad)?,
+    );
+    let mut a = geom::control_points(&piece.paths[ai]);
+    let h = geom::control_points(&piece.paths[hi]);
+    let m = a.len();
+    if m < 2
+        || h.len() < 2
+        || !matches!(piece.paths[ai].curve, Curve::Polyline { .. })
+        || (a[m - 1].0 - x).abs() > 1e-6
+        || (a[m - 2].0 - x).abs() > 1e-6
+        || a[m - 2].1 < stop + e - 1e-6
+        || (h[0].0 - x).abs() > 1e-6
+        || h[1].0 > x - e
+    {
+        return Err(bad());
+    }
+    // 裾の線（脇 → 中心）の、脇から e 入った所の高さ（折り返すとここに見返しの下の角が重なる）
+    let low = a[m - 1];
+    let ym = low.1 + (h[1].1 - low.1) * e / (x - h[1].0);
+    a.truncate(m - 1);
+    a.extend([(x, stop + e), (x + e, stop), (x + e, ym), low]);
+    piece.paths[ai] = poly(Role::AllowanceBase, &a);
+    piece
+        .paths
+        .push(poly(Role::Notch, &[(x - 0.1, stop), (x - 5.1, stop)]));
+    Ok(stop)
+}
+
 /// 後ろ中心の線上、高さ `y`（上端から 10 mm 以内なら 10 mm 下げる）にあき止まりの合印（内側 5 mm）。
 pub fn zip_stop(piece: &mut Piece, y: f64) {
     if let Some((top, _)) = center(piece) {
