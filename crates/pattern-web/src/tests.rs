@@ -6740,3 +6740,59 @@ fn jacket_drafts_every_size_without_warnings() {
         call_json(json!({"op": "draft", "garment": "jacket", "values": Value::Object(defaults)}));
     assert_eq!(e["pieces"], b["pieces"]);
 }
+
+#[test]
+fn jacket_hip_pockets_fit_every_size() {
+    // 腰のポケット 13 × 14 cm（J-06）: 全号で印が 3 本増え、警告なし。右の角の印はダーツの幅だけ脇へ
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "jacket")
+        .unwrap()
+        .clone();
+    let front = |d: &Value| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "FrontBodice")
+            .unwrap()["paths"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    for row in g["sizes"].as_array().unwrap() {
+        let mut v = row["values"].clone();
+        let off = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        v["pocket_width"] = json!(130.0);
+        v["pocket_depth"] = json!(140.0);
+        let d = call_json(json!({"op": "draft", "garment": "jacket", "values": v.clone()}));
+        assert_eq!(d["ok"], true, "{} {d}", row["name"]);
+        assert!(
+            d["warnings"].as_array().unwrap().is_empty(),
+            "{} {}",
+            row["name"],
+            d["warnings"]
+        );
+        assert_eq!(front(&d), front(&off) + 3, "{}", row["name"]);
+        assert!(
+            d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "Pocket"),
+            "{}",
+            row["name"]
+        );
+        v["pocket_depth"] = json!(300.0);
+        let deep = call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+        assert!(
+            deep["warnings"].to_string().contains("深さを"),
+            "{} {}",
+            row["name"],
+            deep["warnings"]
+        );
+    }
+}
