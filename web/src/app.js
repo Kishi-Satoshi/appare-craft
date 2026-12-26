@@ -983,6 +983,12 @@ function lineName(ref) {
   const n = same.filter(([i, , k]) => (k === "spline") === (c.kind === "spline")).findIndex(([i, j]) => i === ref.ci && j === ref.si) + 1;
   return `${p.ja}の${kind} ${n}`;
 }
+// 身頃の袖ぐりの線の番号（出来上がり線の中で）。身頃の輪郭は 中心（前端）・衿ぐり・肩・袖ぐり・脇・裾 の順なので、
+// 4 本目が製図直後 4 点の曲線ならそれ（衿ぐりの点の数に左右されない）。輪郭の形が違うパーツでは 4 点の最初の曲線。なければ -1
+function armholeIx(p) {
+  const is4 = (k) => !!p.curves[k] && p.curves[k].kind === "spline" && (p.n0s ? p.n0s[k] : p.curves[k].n) === 4;
+  return p.curves.length >= 6 && is4(3) ? 3 : p.curves.findIndex((c, k) => is4(k));
+}
 function checks() {
   const g = state.geo, by = (n) => g.parts.find((p) => p.name === n);
   const out = [];
@@ -1012,7 +1018,8 @@ function checks() {
     out.push(["後ろスカートのギャザー分量", topOf(dbs) / fit.waist_seam_back, null, "後ろスカートの上辺 ÷ 後ろ身頃のウエスト（半身）", "ratio"]);
   }
   // 身頃: 袖ぐり（製図直後 4 点の曲線）の次が脇線、前が肩線
-  const around = (p, d) => { const ci = p.curves.findIndex((c, k) => c.kind === "spline" && (p.n0s ? p.n0s[k] : c.n) === 4); return ci < 0 || !p.curves[ci + d] ? undefined : p.curves[ci + d].len; };
+  const around = (p, d) => { const ci = armholeIx(p); return ci < 0 || !p.curves[ci + d] ? undefined : p.curves[ci + d].len; };
+  const armLen = (p) => { const ci = armholeIx(p); return ci < 0 ? undefined : p.curves[ci].len; };
   // シャツの後ろヨーク: 後ろの衿ぐり・肩はヨーク（線 1・2）、袖ぐりはヨーク（線 3）と下の後ろ身頃（線 2）の和、脇は下の線 3
   // 前ヨーク（ヨークの線が 7 本）: 0 後ろ中心, 1 後ろ衿ぐり, 2 前の衿ぐり, 3 前ヨーク線, 4 前の袖ぐり, 5 後ろの袖ぐり, 6 ヨーク線。前身頃の線 2 が前ヨーク線
   const yk = by("ShirtYoke"), ykLen = (p, i) => (p && p.curves[i] ? p.curves[i].len : undefined);
@@ -1055,13 +1062,13 @@ function checks() {
   if (us && ns && us.curves.length >= 4 && ns.curves.length >= 5) {
     out.push(["外袖と内袖の縫い目の差（前）", us.curves[0].len - ns.curves[0].len, 3, "外袖の前の縫い目 − 内袖の前の縫い目"]);
     out.push(["外袖と内袖の縫い目の差（後ろ）", us.curves[2].len - ns.curves[3].len, 3, "外袖の後ろの縫い目 − 内袖の後ろの縫い目"]);
-    if (fb && bb && curve(fb, 4) != null && curve(bb, 4) != null) {
-      const arm = curve(fb, 4) + curve(bb, 4), cap = us.curves[1].len + ns.curves[1].len + ns.curves[2].len;
+    if (fb && bb && armLen(fb) != null && armLen(bb) != null) {
+      const arm = armLen(fb) + armLen(bb), cap = us.curves[1].len + ns.curves[1].len + ns.curves[2].len;
       out.push(["袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm（外袖 + 内袖）`]);
     }
   }
   if (fb && bb && sl) {
-    const arm = curve(fb, 4) + (yk ? (fy ? ykLen(yk, 4) + ykLen(yk, 5) : ykLen(yk, 3)) + ykLen(bb, 2) : curve(bb, 4)), cap = curve(sl, 7);
+    const arm = armLen(fb) + (yk ? (fy ? ykLen(yk, 4) + ykLen(yk, 5) : ykLen(yk, 3)) + ykLen(bb, 2) : armLen(bb)), cap = curve(sl, 7);
     out.push([state.puff ? "袖山 − 袖ぐり（ギャザー分）" : "袖山 − 袖ぐり（いせ分）", cap - arm, null, `袖ぐり ${cm1(arm)} cm、袖山 ${cm1(cap)} cm`]);
   }
   return out;

@@ -8596,3 +8596,155 @@ fn jacket_sleeve_vent_limits() {
         assert_eq!(a, b, "{id}");
     }
 }
+
+/// 役割 `role` の `slot` 本目の線の、点 `i` と `i + 1` の間に点を足す（`q` がなければ中点）。
+fn insert_point(piece: &mut Piece, role: Role, slot: usize, i: usize, q: Option<P>) {
+    let p = piece
+        .paths
+        .iter_mut()
+        .filter(|p| p.role == role)
+        .nth(slot)
+        .unwrap();
+    let c = geom::control_points(p);
+    let q = q.unwrap_or(((c[i].0 + c[i + 1].0) / 2.0, (c[i].1 + c[i + 1].1) / 2.0));
+    let (Curve::Polyline { pts, .. } | Curve::Spline { pts }) = &mut p.curve;
+    pts.insert(
+        i + 1,
+        Pt {
+            x: Expr::mm(q.0),
+            y: Expr::mm(q.1),
+        },
+    );
+}
+
+/// 前端線（輪郭の 0 本目）の縦の辺と上の辺に同じ直線上の点を足し（3 → 5 点、形は同じ）、`neck` なら衿ぐり
+/// （1 本目）にも曲線の上の点を足す（通過点 3 → 4 個 = 袖ぐりと同じ数）。前身頃と長い前見返しのどちらにも使える。
+fn lapel_like(piece: &Piece, neck: bool) -> Piece {
+    let mut f = piece.clone();
+    for role in [Role::Stitch, Role::AllowanceBase] {
+        let o: Vec<&Path> = piece.paths.iter().filter(|p| p.role == role).collect();
+        assert_eq!(geom::control_points(o[0]).len(), 3, "{}", piece.name);
+        let on = geom::sample(o[1], 8)[4];
+        if neck {
+            insert_point(&mut f, role, 1, 0, Some(on));
+        }
+        insert_point(&mut f, role, 0, 1, None);
+        insert_point(&mut f, role, 0, 0, None);
+    }
+    f
+}
+
+#[test]
+fn jacket_consumers_ignore_front_edge_and_neck_point_counts() {
+    // テーラードカラーの下準備（193）: ジャケットの前端・衿ぐりの点の数が変わっても（ラペルで増える）、
+    // 前端・衿ぐりを使わない所は同じ答えを返し、袖ぐりを衿ぐりと取り違えない。
+    let (_, mut v) = jacket_meta();
+    for (k, x) in [
+        ("lining", 1.0),
+        ("pocket_width", 130.0),
+        ("pocket_depth", 140.0),
+        ("back_vent", 180.0),
+        ("shoulder_pad", 10.0),
+    ] {
+        v.insert(k.into(), json!(x));
+    }
+    let d = call_json(json!({"op": "draft", "garment": "jacket", "values": v}));
+    assert_eq!(d["ok"], true, "{d}");
+    let seam = d["seam"].as_f64().unwrap();
+    let all: Vec<Piece> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| piece_of(p).unwrap())
+        .collect();
+    let names = [
+        "FrontBodice",
+        "BackBodice",
+        "Sleeve",
+        "FrontFacingLong",
+        "BackFacing",
+    ];
+    let base: Vec<Piece> = names
+        .iter()
+        .map(|n| all.iter().find(|p| p.name == *n).unwrap().clone())
+        .collect();
+    let front = &base[0];
+    for neck in [false, true] {
+        let what = if neck { "edge + neck" } else { "edge" };
+        let mut odd = base.clone();
+        odd[0] = lapel_like(&base[0], neck);
+        odd[3] = lapel_like(&base[3], neck);
+        let of = &odd[0];
+        // 形は同じ（前端）か、衿ぐりがわずかに違うだけ
+        let area = |p: &Piece| geom::signed_area(&geom::contour(p, Role::Stitch, geom::PER));
+        assert!((area(front) - area(of)).abs() < if neck { 200.0 } else { 1e-6 });
+        if neck {
+            // 点の数で探すと 2 本当たって止まる（これまでの探し方）
+            assert!(spline_len(of, 4).is_err());
+        }
+        // 袖ぐりの長さ（袖山の合わせ込みに使う）
+        assert_eq!(
+            armhole_len(of).unwrap(),
+            spline_len(front, 4).unwrap(),
+            "{what}"
+        );
+        // 袖ぐりの合印: 合印を外した身頃と袖に付け直すと、足される線が同じ
+        let renotch = |ps: &[Piece]| -> Vec<Vec<Path>> {
+            let mut w: Vec<Piece> = ps[..3].to_vec();
+            for p in &mut w {
+                p.paths.retain(|q| q.role != Role::Notch);
+            }
+            armhole_notches(&mut w);
+            w.iter()
+                .map(|p| {
+                    p.paths
+                        .iter()
+                        .filter(|q| q.role == Role::Notch)
+                        .cloned()
+                        .collect()
+                })
+                .collect()
+        };
+        let (na, nb) = (renotch(&base), renotch(&odd));
+        assert_eq!(na[0].len(), 1, "{what}");
+        assert_eq!(na[1].len(), 2, "{what}");
+        assert_eq!(na, nb, "{what}");
+        // 裏地 3 枚（前は見返しの内側の線・肩・袖ぐり・脇・裾から作る）
+        let la = jacket_linings(&base, -900.0, seam).unwrap();
+        let lb = jacket_linings(&odd, -900.0, seam).unwrap();
+        assert_eq!(la.len(), 3);
+        assert_eq!(la, lb, "{what}");
+        // そのままにした所: 腰のポケットの位置、柄合わせの基準点、芯の印、ボタンの線
+        assert!(jacket_pocket_spot(front, 130.0, 140.0).is_some());
+        assert_eq!(
+            jacket_pocket_spot(front, 130.0, 140.0),
+            jacket_pocket_spot(of, 130.0, 140.0),
+            "{what}"
+        );
+        assert!(sleeve_match(&base).is_some());
+        assert_eq!(sleeve_match(&base), sleeve_match(&odd), "{what}");
+        let tags = |ps: &[Piece]| -> Vec<Vec<Label>> {
+            let mut w = ps.to_vec();
+            jacket_fuse_tags(&mut w, seam, 180.0, 0.0);
+            w.into_iter().map(|p| p.labels).collect()
+        };
+        assert_eq!(tags(&base), tags(&odd), "{what}");
+        // 描画（縫い代・裁ち線）も通り、前身頃の出来上がり線の長さは同じ（衿ぐりを変えたときは 1 mm 以内）
+        let render = |p: &Piece| {
+            let r = call_json(json!({"op": "render", "seam": seam, "pieces": [piece_json(p)]}));
+            assert_eq!(r["ok"], true, "{what}: {r}");
+            r["parts"][0]["curves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["len"].as_f64().unwrap())
+                .collect::<Vec<f64>>()
+        };
+        let (ra, rb) = (render(front), render(of));
+        assert_eq!(ra.len(), rb.len());
+        for (i, (a, b)) in ra.iter().zip(&rb).enumerate() {
+            let tol = if neck && i == 1 { 1.0 } else { 1e-3 };
+            assert!((a - b).abs() < tol, "{what}: curve {i} {a} {b}");
+        }
+    }
+}
