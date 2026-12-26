@@ -9,6 +9,8 @@ use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 pub const FLY_MAX: f64 = 180.0;
 /// 下限は子どもの号（100・110）でも付くように 10 cm（子ども用ファスナー 10 cm、仮の決め B-34）。
 pub const FLY_MIN: f64 = 100.0;
+/// 前立てのステッチの前中心からの距離（mm）。
+pub const FLY_STITCH: f64 = 35.0;
 
 fn mk(p: P) -> Pt {
     Pt {
@@ -117,8 +119,8 @@ pub fn front_fly(front: &mut Piece) -> Result<(Piece, Piece), (String, String)> 
         false,
     ));
     // ステッチの目安: 前中心と平行に 35 mm 内側、あき止まりの 30 mm 上から丸くあき止まりへ
-    let x0 = ct.0 + 35.0;
-    let mut st = inner(&cf, 35.0, top_y(x0), stop.1 + 30.0);
+    let x0 = ct.0 + FLY_STITCH;
+    let mut st = inner(&cf, FLY_STITCH, top_y(x0), stop.1 + 30.0);
     st[0].1 = top_y(st[0].0);
     st.push((cf_x(&cf, stop.1 + 8.0) + 24.0, stop.1 + 8.0));
     st.push(stop);
