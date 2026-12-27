@@ -353,9 +353,9 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   await p.check("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await p.waitForTimeout(300);
   await p.check("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await p.waitForTimeout(500);
   const n2 = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
-  check(n2 === "FrontTee,BackTee,TeeSleeve,Hood", "パーカーのパーツ", n2);
+  check(n2 === "FrontTee,BackTee,TeeSleeve,Hood", "ラグランパーカー（T シャツの作り）のパーツ", n2);
   const sp = await st(() => __cad.specHtml());
-  check(sp.includes("ラグラン線で縫い合わせる") && sp.includes("後ろの丸みを縫う") && !sp.includes("リブを中表"), "パーカーの縫う順番");
+  check(sp.includes("ラグラン線で縫い合わせる") && sp.includes("後ろの丸みを縫う") && !sp.includes("リブを中表"), "ラグランパーカー（T シャツの作り）の縫う順番");
   await p.uncheck("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await p.waitForTimeout(300);
   await p.uncheck("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await p.waitForTimeout(300);
   // 紳士・子どものサイズ表
@@ -1628,6 +1628,75 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await tp.evaluate(() => { const el = document.getElementById("f-vest_belt"); el.checked = true; el.dispatchEvent(new Event("input", { bubbles: true })); }); await tp.waitForTimeout(700);
   check((await tp.textContent("#perr")).trim() === "", "大人の号のベストの後ろのベルトは注意なし", await tp.textContent("#perr"));
   check(terrs.length === 0, "子どものジャケット・コート・ベスト: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
+  // パーカー（H-01〜H-16）: フード・前のポケット・裾と袖口のリブ。前あきのファスナー・3 枚はぎ・ひも（大人だけ）を選べる
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  await tp.selectOption("#garment", "hoodie"); await tp.waitForTimeout(600);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "hoodie"), v = __cad.toSend(c.values.hoodie || {}), h = __cad.figHeight("hoodie");
+    const s = __cad.silhouette("hoodie", v, h), sb = __cad.silhouette("hoodie", v, h, true), fin = __cad.finishedSizes("hoodie", c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n"), cord = document.getElementById("f-hood_cord");
+    return { names: g.fields.map((x) => x.name), rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), lines: [s.line.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "着丈", "袖丈", "裾のリブ", "袖口のリブ", "前あきのファスナー"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, eyelet: c.geo.parts.some((q) => (q.labels || []).some((l) => l.en === "EYELET")), cordOff: cord.disabled, cordWhy: (document.getElementById("un-hood_cord") || {}).textContent || "" };
+  });
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
+  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await tp.waitForTimeout(600); };
+  const r = await look();
+  check(r.names.length === 25 && !["raglan", "hood", "tank", "rib_width", "rib_ratio"].some((k) => r.names.includes(k)) && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.bust_ease, r.v.below_waist, r.v.sleeve_length, r.v.hem_rib, r.v.cuff_rib, r.v.hem_ratio, r.v.cuff_ratio, r.v.hood_gusset, r.v.front_zip, r.v.kangaroo, r.v.hood_cord].join() === "160,250,600,60,60,0.85,0.8,0,0,1,0" && r.perr === "", "パーカーの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
+  check(r.parts === "FrontTee:1:,BackTee:1:,TeeSleeve:2:,Hood:2:,KangarooPocket:1:,HemRib:1:,CuffRib:2:", "パーカーのパーツ（フード 2 枚・ポケット・裾のリブ 1 枚・袖口のリブ 2 枚）", r.parts);
+  check(/フード,裾と袖口はリブ,前のポケット/.test(r.notes) && !/ファスナー|ひも/.test(r.notes) && /フード/.test(r.notesB) && r.lines.join() === "5,3", "パーカーのイメージ図（フード・リブの線・ポケット）", r.notes + " / " + r.lines);
+  check(r.fin === "バスト,裾回り,裾のリブ,着丈,袖幅,袖丈,袖口のリブ" && r.f.slice(0, 5).join() === "990,630,600,856,192" && r.ease === "バスト:normal", "パーカーの仕上がり寸法（着丈と袖丈はリブを含む）", JSON.stringify([r.fin, r.f, r.ease]));
+  check(/フードの付け線は衿ぐり（51\.1 cm）に合わせました。裾のリブは 85\.6 cm/.test(r.fit) && !/ファスナー|ひも/.test(r.fit), "パーカーの合わせ込みの文", r.fit);
+  check(["袖口のリブを中表に輪にして縫い", "裾のリブを中表に輪にして縫い", "フード 2 枚を中表に重ね", "前中心で左右の前の端を突き合わせて縫う", "下の辺は前身頃の裾に仮止めする"].every((k) => r.spec.includes(k)) && !/ファスナー|ひも|折り代の線で折り、ツインニードル/.test(r.spec) && !r.bad, "パーカーの縫う順番（リブ・フード・ポケット）");
+  // 前あきのファスナー + 3 枚はぎ + ひも（大人）
+  await flag("front_zip", 1); await num("hood_gusset", 8); await flag("hood_cord", 1);
+  const z = await look();
+  check(z.parts === "FrontHoodie:2:,BackTee:1:,TeeSleeve:2:,Hood:2:,HoodGusset:1:,KangarooHalf:2:,HemRib:1:,CuffRib:2:" && z.perr === "" && z.eyelet, "前あきのファスナー・3 枚はぎ・ひも（前身頃とポケットは左右 2 枚、まち 1 枚、ひもの穴の印）", z.parts + " " + z.perr);
+  check(z.f[0] === 990 && z.f[1] === 630 && z.f[5] === 536 && /オープンファスナーは 53\.6 cm/.test(z.fit) && /フードのひもは 114\.0 cm くらい/.test(z.fit), "前あきでも胸回りと着丈は同じ。ファスナーとひもの長さが出る", JSON.stringify(z.f) + z.fit);
+  check(/フード（3 枚はぎ）/.test(z.notes) && /前あきのファスナー/.test(z.notes) && /フードのひも/.test(z.notes) && z.lines[0] === 6, "イメージ図（3 枚はぎ・ファスナー・ひも）", z.notes);
+  check(["裾のリブは輪にしないで", "フードの脇（左右）とまちを", "オープンファスナー（裾のリブの下から衿ぐりまで", "ハトメを打つか", "ひもを片方の穴から通して"].every((k) => z.spec.includes(k)) && !z.spec.includes("子ども服の安全") && !z.bad, "前あきの縫う順番（まち・ファスナー・ひも）");
+  // 子どもの号: ひもは付けない（欄は読むだけ、製図には送らない、穴の印なし、作り方メモに安全のひとこと）
+  await tp.selectOption("#size", "120"); await tp.waitForTimeout(600);
+  const k = await look();
+  check(k.cordOff && /JIS L 4129/.test(k.cordWhy) && k.v.hood_cord === 0 && !k.eyelet && k.perr === "" && !/ひも/.test(k.notes) && !/フードのひもは/.test(k.fit), "子どもの号ではフードのひもを付けない（欄は使えない・印なし・注意なし）", JSON.stringify([k.cordOff, k.cordWhy, k.v.hood_cord, k.eyelet, k.perr]));
+  check(k.spec.includes("子ども服の安全: フードや首まわりにひもは付けない") && k.spec.includes("ファスナーの引き手に長い飾りやひもを付けない") && !k.spec.includes("ハトメ") && !k.bad, "子どもの号の作り方メモ（ひもなし・安全のひとこと）");
+  check(k.v.hem_rib === 40 && k.v.sleeve_length === 410 && k.f[1] === 490 && k.f[2] === 410 && k.ease === "バスト:normal", "子どもの号の値（リブ 4 cm、着丈・袖丈は号の値）", JSON.stringify([k.v.hem_rib, k.v.sleeve_length, k.f, k.ease]));
+  // 大人の号に戻すと、ひもが戻る
+  await tp.selectOption("#size", "L"); await tp.waitForTimeout(600);
+  const m = await look();
+  check(!m.cordOff && m.v.hood_cord === 1 && m.eyelet && m.perr === "" && m.f[0] === 1120, "紳士の号ではひもを付けられる", JSON.stringify([m.cordOff, m.v.hood_cord, m.eyelet, m.perr, m.f]));
+  // 完成形「パーカー」「ジップパーカー」と、T シャツの作りの「ラグランパーカー」
+  const ps = await tp.evaluate(() => ["パーカー", "ジップパーカー", "ラグランパーカー"].map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1]]; }));
+  check(ps.map((x) => x[1]).join() === "hoodie,hoodie,tee" && await tp.evaluate(() => [...document.querySelectorAll("#styles .btn")].filter((e) => e.textContent === "パーカー").length === 1), "完成形「パーカー」はアイテム「パーカー」（T シャツの作りは「ラグランパーカー」）", JSON.stringify(ps));
+  const bad = [];
+  for (const [size, want] of [["9", "FrontTee,BackTee,TeeSleeve,Hood,KangarooPocket,HemRib,CuffRib"], ["XXL", ""], ["100", ""], ["150", ""]]) {
+    for (const [name, i] of [["パーカー", ps[0][0]], ["ジップパーカー", ps[1][0]]]) {
+      await tp.selectOption("#garment", "hoodie"); await tp.waitForTimeout(200);
+      await tp.selectOption("#size", size); await tp.waitForTimeout(300);
+      await tp.click(`[data-style="${i}"]`); await tp.waitForTimeout(500);
+      const msg = await tp.textContent("#msg"), e = (await tp.textContent("#perr")).trim(), q = await look();
+      const zip = name === "ジップパーカー", kid = size === "100" || size === "150";
+      if (!msg.startsWith(`${name}にしました`) || e || q.eyelet || q.v.hood_cord !== 0 || q.parts.includes("FrontHoodie") !== zip || q.parts.includes("HoodGusset") !== zip || (zip && q.v.hood_gusset !== (kid ? 60 : 80)) || q.bad || (want && !zip && q.parts.replace(/:\d:/g, "") !== want)) bad.push(`${size} ${name}: ${e || msg.slice(0, 40)} ${q.parts}`);
+    }
+  }
+  check(bad.length === 0, "完成形「パーカー」「ジップパーカー」（婦人・紳士・子どもの号、ひもなし）", bad.join(" / "));
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+  check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 600 && m.length < 2500; }), "パーカーの用尺", JSON.stringify(await tp.evaluate(() => { const m = __cad.state.marker; return m && [m.error, m.length]; })));
+  await tp.click("[data-tab=pat]");
+  // グレーディング（子どもの 6 号が同じ組み立てで重なる）
+  await tp.click("#grade"); await tp.waitForTimeout(1500);
+  const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E" : g.mismatch ? "M" : "ok"}`));
+  check(gr.length === 6 && gr.every((x) => x.endsWith(":ok")), "パーカーのグレーディング（子どもの 6 号）", gr.join(" "));
+  await tp.click("#grade"); await tp.waitForTimeout(300);
+  // 範囲の外は理由つきで止まる（まちの幅、リブを含む丈）
+  await tp.selectOption("#size", "9"); await tp.waitForTimeout(400);
+  await num("hood_gusset", 3);
+  const e1 = (await tp.textContent("#perr")).trim();
+  await num("hood_gusset", 0); await num("below_waist", 12);
+  const e2 = (await tp.textContent("#perr")).trim();
+  check(/フードのまちの幅は 6〜10 cm（0 で 2 枚はぎ）/.test(e1) && /裾のリブ 6\.0 cm を含む）は 16\.0〜56\.0 cm/.test(e2), "パーカーの範囲の外は理由を出す", e1 + " / " + e2);
   await tp.close();
 }
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);

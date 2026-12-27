@@ -158,28 +158,28 @@ const SHOULDER_SLOPE: f64 = 0.36;
 /// 袖山の高さ = この係数 × (前 + 後ろの袖ぐり)。
 pub const TEE_CAP_RATIO: f64 = 0.22;
 /// 袖ぐりの合印の位置（脇から、袖ぐりの長さに対する割合）。
-const NOTCH_AT: f64 = 0.4;
+pub(crate) const NOTCH_AT: f64 = 0.4;
 
 /// 身頃の右半分の形（中心 x = 0）。
-struct Half {
-    snp: P,
-    sp: P,
-    center_top: P,
-    neck_mid: P,
-    cross: P,
-    under: P,
-    armpit: P,
-    waist: P,
+pub(crate) struct Half {
+    pub(crate) snp: P,
+    pub(crate) sp: P,
+    pub(crate) center_top: P,
+    pub(crate) neck_mid: P,
+    pub(crate) cross: P,
+    pub(crate) under: P,
+    pub(crate) armpit: P,
+    pub(crate) waist: P,
     /// 腰の高さの脇（丈が腰より短いときは None）。
-    hip: Option<P>,
-    hem: P,
+    pub(crate) hip: Option<P>,
+    pub(crate) hem: P,
 }
 
 fn q(m: &TeeMeasurements) -> f64 {
     (m.bust + m.bust_ease) / 4.0
 }
 
-fn half(m: &TeeMeasurements, front: bool) -> Half {
+pub(crate) fn half(m: &TeeMeasurements, front: bool) -> Half {
     let q = q(m);
     let snp_y = m.back_length + 20.0;
     let nw0 = m.neck / 5.0 + 12.0;
@@ -225,14 +225,14 @@ fn half(m: &TeeMeasurements, front: bool) -> Half {
     }
 }
 
-fn ptp(p: P, dx: f64) -> Pt {
+pub(crate) fn ptp(p: P, dx: f64) -> Pt {
     Pt {
         x: Expr::mm(p.0 + dx),
         y: Expr::mm(p.1),
     }
 }
 
-fn poly(role: Role, pts: &[P], dx: f64) -> Path {
+pub(crate) fn poly(role: Role, pts: &[P], dx: f64) -> Path {
     Path {
         role,
         curve: Curve::Polyline {
@@ -242,7 +242,7 @@ fn poly(role: Role, pts: &[P], dx: f64) -> Path {
     }
 }
 
-fn spl(role: Role, pts: &[P], dx: f64) -> Path {
+pub(crate) fn spl(role: Role, pts: &[P], dx: f64) -> Path {
     Path {
         role,
         curve: Curve::Spline {
@@ -251,7 +251,7 @@ fn spl(role: Role, pts: &[P], dx: f64) -> Path {
     }
 }
 
-fn mir(p: P) -> P {
+pub(crate) fn mir(p: P) -> P {
     (-p.0, p.1)
 }
 
@@ -327,7 +327,7 @@ fn at_len(pts: &[P], d: f64) -> (P, P) {
 }
 
 /// 曲線の上の長さ `d` の所に、`toward` の側へ 5 mm の合印。`double` なら 6 mm 離して 2 本。
-fn notches_on(pts: &[P], d: f64, toward: P, double: bool, dx: f64) -> Vec<Path> {
+pub(crate) fn notches_on(pts: &[P], d: f64, toward: P, double: bool, dx: f64) -> Vec<Path> {
     let ds: Vec<f64> = if double {
         vec![d - 3.0, d + 3.0]
     } else {
@@ -350,7 +350,7 @@ fn spline_len(pts: &[P]) -> f64 {
 }
 
 /// 袖ぐり（脇 → 肩先）と衿ぐり（右半分、中心 → 首の横）の長さ。
-fn half_lengths(h: &Half) -> (f64, f64) {
+pub(crate) fn half_lengths(h: &Half) -> (f64, f64) {
     let arm = spline_len(&[h.sp, h.cross, h.under, h.armpit]);
     let neck_pts = geom::spline_points(
         &[mir(h.snp), mir(h.neck_mid), h.center_top, h.neck_mid, h.snp],
@@ -479,6 +479,11 @@ pub fn validate_tee(m: &TeeMeasurements) -> Result<(), Fail> {
             return Err(fail(f, format!("{msg}にしてください")));
         }
     }
+    validate_shape(m)
+}
+
+/// 形の検査（欄の範囲のあと）: 袖ぐり・肩線・衿ぐりが作れるか。パーカー（hoodie.rs）も使う。
+pub(crate) fn validate_shape(m: &TeeMeasurements) -> Result<(), Fail> {
     let h = half(m, true);
     if h.armpit.1 < 60.0 {
         return Err(fail(
@@ -625,7 +630,7 @@ fn split_at_len(pts: &[P], d: f64) -> (Vec<P>, Vec<P>) {
 }
 
 /// 折れ線を長さで `n` 等分した `n + 1` 点（部分の曲線のスプラインの点に使う）。
-fn resample(pts: &[P], n: usize) -> Vec<P> {
+pub(crate) fn resample(pts: &[P], n: usize) -> Vec<P> {
     let len = geom::length(pts);
     let mut v: Vec<P> = (0..n)
         .map(|i| at_len(pts, len * i as f64 / n as f64).0)
@@ -826,15 +831,8 @@ fn hood_back(m: &TeeMeasurements, b: f64) -> [P; 5] {
     ]
 }
 
-/// フード（左右 2 枚）。付け線の長さは `base_len`（衿ぐりの半分）。`marks` は前の端からの合印の位置。
-fn hood_piece(
-    m: &TeeMeasurements,
-    base_len: f64,
-    marks: &[f64],
-    hx: f64,
-    ox: f64,
-    oy: f64,
-) -> Result<Piece, Fail> {
+/// フードの付け線の横の長さ: 付け線（`hood_base`）の長さが `base_len` になる値を二分法で求める。
+pub(crate) fn hood_base_width(base_len: f64) -> f64 {
     let (mut lo, mut hi) = (50.0, 600.0);
     for _ in 0..50 {
         let mid = 0.5 * (lo + hi);
@@ -844,7 +842,19 @@ fn hood_piece(
             hi = mid;
         }
     }
-    let b = 0.5 * (lo + hi);
+    0.5 * (lo + hi)
+}
+
+/// フード（左右 2 枚）。付け線の長さは `base_len`（衿ぐりの半分）。`marks` は前の端からの合印の位置。
+pub(crate) fn hood_piece(
+    m: &TeeMeasurements,
+    base_len: f64,
+    marks: &[f64],
+    hx: f64,
+    ox: f64,
+    oy: f64,
+) -> Result<Piece, Fail> {
+    let b = hood_base_width(base_len);
     if b > m.hood_width + 40.0 {
         return Err(fail(
             "hood_width",
@@ -910,6 +920,11 @@ fn hood_piece(
 /// T シャツの型紙: 前身頃、後ろ身頃、袖、衿ぐりのリブ（フードのときはフード）。
 pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     validate_tee(m)?;
+    tee_build(m)
+}
+
+/// `tee_pieces` の、欄の範囲の検査をしない形（呼ぶ側が検査する。パーカー hoodie.rs はゆとりなどの範囲が違う）。
+pub(crate) fn tee_build(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     let hf = half(m, true);
     let hb = half(m, false);
     let (ahf, nf) = half_lengths(&hf);

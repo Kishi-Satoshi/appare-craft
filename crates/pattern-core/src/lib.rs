@@ -14,6 +14,7 @@ pub mod flatcollar;
 pub mod fly;
 pub mod gather;
 pub mod geom;
+pub mod hoodie;
 pub mod lapel;
 pub mod marker;
 pub mod model;

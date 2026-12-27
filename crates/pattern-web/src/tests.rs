@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 16] = [
+const ALL: [&str; 17] = [
+    "hoodie",
     "jacket",
     "coat",
     "vest",
@@ -39,10 +40,12 @@ const ALL: [&str; 16] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 16);
+    assert_eq!(g.len(), 17);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
-        let n = if ["tee", "pants", "bodice_sleeve_shirt"].contains(&x["id"].as_str().unwrap()) {
+        let n = if ["tee", "pants", "bodice_sleeve_shirt", "hoodie"]
+            .contains(&x["id"].as_str().unwrap())
+        {
             17
         } else if [
             "dress",
@@ -14361,4 +14364,335 @@ fn kid_double_breasted_fits_every_size() {
             }
         }
     }
+}
+
+// ---- パーカー（仮の決め H-01〜H-16） ----
+
+fn hoodie_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "hoodie")
+        .unwrap()
+        .clone()
+}
+
+/// 欄（H-01）: T シャツの採寸と、パーカーの形。ラグラン袖・フードの有無・衿ぐりのリブ・袖なしの欄はない。
+#[test]
+fn hoodie_meta_lists_only_the_fields_a_hoodie_uses() {
+    let g = hoodie_meta();
+    assert_eq!(g["ja"], "パーカー");
+    let names: Vec<&str> = g["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "bust",
+            "hip",
+            "back_length",
+            "shoulder_width",
+            "neck",
+            "bust_ease",
+            "hip_ease",
+            "seam_allowance",
+            "below_waist",
+            "neck_drop",
+            "neck_widen",
+            "armhole_drop",
+            "sleeve_length",
+            "cuff_width",
+            "hem_rib",
+            "hem_ratio",
+            "cuff_rib",
+            "cuff_ratio",
+            "hood_height",
+            "hood_width",
+            "hood_gusset",
+            "hem",
+            "front_zip",
+            "kangaroo",
+            "hood_cord",
+        ]
+    );
+    let f = |n: &str| {
+        g["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    // 既定（H-02〜H-05・H-07・H-12）: ゆったり、丈と袖丈はリブを含む、2 枚はぎ・かぶり・ポケットつき・ひもなし
+    for (n, d, unit) in [
+        ("bust_ease", 160.0, "mm"),
+        ("hip_ease", 100.0, "mm"),
+        ("below_waist", 250.0, "mm"),
+        ("sleeve_length", 600.0, "mm"),
+        ("hem_rib", 60.0, "mm"),
+        ("cuff_rib", 60.0, "mm"),
+        ("hem_ratio", 0.85, "ratio"),
+        ("cuff_ratio", 0.8, "ratio"),
+        ("hood_gusset", 0.0, "mm"),
+        ("front_zip", 0.0, "flag"),
+        ("kangaroo", 1.0, "flag"),
+        ("hood_cord", 0.0, "flag"),
+    ] {
+        assert_eq!(f(n)["default"], json!(d), "{n}");
+        assert_eq!(f(n)["unit"], unit, "{n}");
+    }
+    // 号の表（H-14・H-15）: 婦人 6・紳士 5・子ども 6。子どもの号はリブ 4 cm、衿ぐりは広げない
+    let rows = g["sizes"].as_array().unwrap();
+    assert_eq!(rows.len(), 17);
+    let row = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap()["values"].clone();
+    assert_eq!(row("M")["bust_ease"], 180.0);
+    assert_eq!(row("M")["below_waist"], 260.0);
+    assert_eq!(row("M")["sleeve_length"], 640.0);
+    assert_eq!(row("100")["hem_rib"], 40.0);
+    assert_eq!(row("100")["neck_widen"], 0.0);
+    assert_eq!(row("100")["sleeve_length"], 340.0);
+    assert_eq!(row("150")["sleeve_length"], 510.0);
+    assert_eq!(row("150")["hood_height"], 320.0);
+    assert_eq!(
+        row("9"),
+        json!({"hip": 910.0, "bust": 830.0, "shoulder_width": 380.0})
+    );
+}
+
+/// どの号でも、かぶり・前あき・3 枚はぎ・ポケットなし・ひも で、注意なしに作れ、パーツが重ならず、用尺が出る。
+#[test]
+fn hoodie_drafts_every_size_without_warnings_or_overlaps() {
+    let g = hoodie_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        for extra in [
+            json!({}),
+            json!({"front_zip": 1.0}),
+            json!({"hood_gusset": 80.0}),
+            json!({"front_zip": 1.0, "hood_gusset": 60.0, "kangaroo": 0.0}),
+            json!({"hood_gusset": 100.0, "kangaroo": 0.0, "hem_ratio": 1.0, "cuff_ratio": 0.6}),
+            json!({"hood_cord": 1.0, "front_zip": 1.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = call_json(json!({"op": "draft", "garment": "hoodie", "values": v}));
+            assert_eq!(d["ok"], true, "{} {extra}: {d}", row["name"]);
+            let on = |k: &str| v[k].as_f64().unwrap() >= 0.5;
+            let cord = on("hood_cord");
+            let warns = d["warnings"].as_array().unwrap();
+            // 子どもの号でひもを入れると、付けずに注意を出す（H-13）。ほかは注意なし
+            if cord && kid {
+                assert_eq!(warns.len(), 1, "{}", row["name"]);
+                assert_eq!(warns[0]["field"], "hood_cord");
+                assert!(warns[0]["reason"].as_str().unwrap().contains("JIS L 4129"));
+            } else {
+                assert_eq!(warns.len(), 0, "{} {extra}: {}", row["name"], d["warnings"]);
+            }
+            let eyelet = d["pieces"].as_array().unwrap().iter().any(|p| {
+                p["labels"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|l| l["en"] == "EYELET")
+            });
+            assert_eq!(eyelet, cord && !kid, "{} {extra}", row["name"]);
+            assert_eq!(d["fit"]["cord_length"].is_number(), cord && !kid);
+            assert_eq!(d["fit"]["zip_length"].is_number(), on("front_zip"));
+            // フードの付け線 = 衿ぐり（H-06）
+            let (hb, nl) = (
+                d["fit"]["hood_base"].as_f64().unwrap(),
+                d["fit"]["neckline"].as_f64().unwrap(),
+            );
+            assert!((hb - nl).abs() < 1e-6, "{} {extra}", row["name"]);
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{r}");
+            let parts = r["parts"].as_array().unwrap();
+            let names: Vec<&str> = parts.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            let zip = on("front_zip");
+            let mut want = vec![
+                if zip { "FrontHoodie" } else { "FrontTee" },
+                "BackTee",
+                "TeeSleeve",
+                "Hood",
+            ];
+            if v["hood_gusset"].as_f64().unwrap() > 0.0 {
+                want.push("HoodGusset");
+            }
+            if on("kangaroo") {
+                want.push(if zip {
+                    "KangarooHalf"
+                } else {
+                    "KangarooPocket"
+                });
+            }
+            want.extend(["HemRib", "CuffRib"]);
+            assert_eq!(names, want, "{} {extra}", row["name"]);
+            // 枚数（H-08・H-10）: 芯はなし
+            for p in parts {
+                let (n, mirror) = (
+                    p["cutn"][0].as_u64().unwrap(),
+                    p["cutn"][1].as_bool().unwrap(),
+                );
+                let w = match p["name"].as_str().unwrap() {
+                    "FrontHoodie" | "KangarooHalf" | "TeeSleeve" | "Hood" => (2, true),
+                    "CuffRib" => (2, false),
+                    _ => (1, false),
+                };
+                assert_eq!((n, mirror), w, "{} {}", row["name"], p["name"]);
+                assert!(p["fusn"].is_null(), "{}", p["name"]);
+            }
+            let bb: Vec<[f64; 4]> = parts.iter().map(|p| bbox(&pts(&p["cut"]))).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                            || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0,
+                        "{} {extra}: {} と {} が重なる",
+                        row["name"],
+                        names[i],
+                        names[j]
+                    );
+                }
+            }
+            let m = call_json(
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0,
+                    "one_way": true, "folded": false}),
+            );
+            assert_eq!(m["ok"], true, "{} {extra}: {m}", row["name"]);
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+            assert_eq!(x["ok"], true, "{x}");
+        }
+    }
+}
+
+/// 仕上がり（H-03〜H-05）: 婦人 9 号で、身頃の裾は丈 − リブ、リブの長さは比のとおり。
+#[test]
+fn hoodie_body_and_ribs_follow_the_finished_lengths() {
+    let d = draft_ok("hoodie");
+    let fit = &d["fit"];
+    let back = piece_pts(&d, "BackTee", "Stitch");
+    let low = back.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+    assert!((low + 190.0).abs() < 1e-6, "{low}");
+    let around = fit["hem_around"].as_f64().unwrap();
+    assert_eq!(fit["hem_rib_length"], json!((around * 0.85).round()));
+    assert_eq!(fit["cuff_rib_length"], 192.0);
+    // 裾の一周は胸回り（83 + 16 cm）より狭くない
+    assert!(around >= 990.0 - 1e-6, "{around}");
+    // リブの幅と丈を変えると、身頃の裾がその分動く
+    let d2 = draft_with("hoodie", json!({"hem_rib": 80.0, "below_waist": 300.0}));
+    let low2 = piece_pts(&d2, "BackTee", "Stitch")
+        .iter()
+        .map(|q| q.1)
+        .fold(f64::MAX, f64::min);
+    assert!((low2 + 220.0).abs() < 1e-6, "{low2}");
+    // DXF の枚数の行: 袖口のリブは 2 枚、前あきの前身頃は左右 1 組
+    assert_eq!(cut_line_en("CuffRib"), "CUT 2");
+    assert_eq!(cut_line_en("FrontHoodie"), "CUT 2 (1 PAIR)");
+    assert_eq!(cut_line_en("KangarooHalf"), "CUT 2 (1 PAIR)");
+    assert_eq!(cut_line_en("HemRib"), "CUT 1");
+    assert_eq!(cut_line_en("HoodGusset"), "CUT 1");
+}
+
+/// パーカーにない欄（ラグラン袖・フードなし・袖なし・衿ぐりのリブ）は送られても読まない。
+#[test]
+fn hoodie_ignores_fields_it_does_not_have() {
+    let base = draft_ok("hoodie");
+    let d = draft_with(
+        "hoodie",
+        json!({"raglan": 1.0, "hood": 0.0, "tank": 1.0, "rib_width": 99.0, "rib_ratio": 5.0}),
+    );
+    assert_eq!(d, base);
+}
+
+#[test]
+fn hoodie_rejects_values_it_cannot_draft() {
+    for (v, field) in [
+        (json!({"hood_gusset": 30.0}), "hood_gusset"),
+        (json!({"hem_rib": 120.0}), "hem_rib"),
+        (json!({"below_waist": 100.0}), "below_waist"),
+        (json!({"sleeve_length": 100.0}), "sleeve_length"),
+        (json!({"hood_cord": 1.0, "hem": 15.0}), "hem"),
+        (json!({"front_zip": "x"}), "front_zip"),
+        (json!({"bust_ease": 400.0}), "bust_ease"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "hoodie", "values": v}));
+        assert_eq!(r["ok"], false, "{v}: {r}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    // 文は cm（丈はリブを含む範囲）
+    let r =
+        call_json(json!({"op": "draft", "garment": "hoodie", "values": {"below_waist": 100.0}}));
+    assert!(
+        r["reason"].as_str().unwrap().contains("16.0〜56.0 cm"),
+        "{r}"
+    );
+}
+
+/// 製図の並び（H-16）: ヒップが胸囲よりずっと大きく丈が短いと脇のカーブが外へ出る。上の列が重ならないよう右へずらす。
+#[test]
+fn hoodie_layout_moves_right_when_the_side_bulges() {
+    let v = json!({"bust": 890.0, "hip": 1414.0, "bust_ease": 125.0, "hip_ease": 258.0,
+        "seam_allowance": 20.0, "below_waist": 254.0, "hem_rib": 95.0});
+    for zip in [0.0, 1.0] {
+        let mut v = v.clone();
+        v["front_zip"] = json!(zip);
+        let d = draft_with("hoodie", v);
+        let r = render_of(&d);
+        let parts = r["parts"].as_array().unwrap();
+        let bb: Vec<[f64; 4]> = parts.iter().map(|p| bbox(&pts(&p["cut"]))).collect();
+        for i in 0..bb.len() {
+            for j in i + 1..bb.len() {
+                let (a, b) = (bb[i], bb[j]);
+                assert!(
+                    a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                        || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0,
+                    "{zip}: {} と {}",
+                    parts[i]["name"],
+                    parts[j]["name"]
+                );
+            }
+        }
+    }
+}
+
+/// ほかのアイテムは、パーカーの欄を送られても変わらない。
+#[test]
+fn other_garments_ignore_the_new_hoodie_fields() {
+    for id in [
+        "tee",
+        "jacket",
+        "vest",
+        "bodice_sleeve",
+        "dress",
+        "pants",
+        "tight",
+    ] {
+        let base = draft_with(id, json!({}));
+        let d = draft_with(
+            id,
+            json!({"front_zip": 1.0, "hood_gusset": 80.0, "hood_cord": 1.0, "hem_rib": 80.0,
+                "cuff_rib": 80.0, "hem_ratio": 0.7, "cuff_ratio": 0.7}),
+        );
+        assert_eq!(d, base, "{id}");
+    }
+    // T シャツのフードと前のポケットは今までどおり（T-12・B-24）
+    let d = draft_with("tee", json!({"hood": 1.0, "raglan": 1.0, "kangaroo": 1.0}));
+    let names: Vec<&str> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["FrontTee", "BackTee", "TeeSleeve", "Hood", "KangarooPocket"]
+    );
 }

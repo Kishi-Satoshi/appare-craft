@@ -1,0 +1,590 @@
+use super::*;
+
+/// 婦人（号, ヒップ, 胸囲, 肩幅）・紳士・子どもの号の値（pattern-web の表と H-14・H-15 と同じ）。
+fn rows() -> Vec<(String, TeeMeasurements, HoodieOptions)> {
+    let mut out = Vec::new();
+    for (n, h, b, sw) in [
+        ("5", 840.0, 770.0, 370.0),
+        ("9", 910.0, 830.0, 380.0),
+        ("15", 1010.0, 920.0, 380.0),
+    ] {
+        let m = TeeMeasurements {
+            bust: b,
+            hip: h,
+            shoulder_width: sw,
+            ..default_measurements()
+        };
+        out.push((n.to_string(), m, HoodieOptions::default()));
+    }
+    // 紳士: 胸囲, ヒップ, 肩幅, 背丈, 首回り
+    for (n, b, h, sw, bl, nk) in [
+        ("S", 860.0, 880.0, 410.0, 440.0, 370.0),
+        ("XXL", 1020.0, 1040.0, 470.0, 480.0, 410.0),
+    ] {
+        let m = TeeMeasurements {
+            bust: b,
+            hip: h,
+            shoulder_width: sw,
+            back_length: bl,
+            neck: nk,
+            bust_ease: 180.0,
+            hip_ease: (b + 180.0 - h).max(100.0),
+            below_waist: 260.0,
+            sleeve_length: 630.0 + (b - 860.0) / 4.0,
+            cuff_width: 270.0 + (b - 860.0) / 8.0,
+            hood_height: 360.0,
+            hood_width: 260.0,
+            ..default_measurements()
+        };
+        out.push((n.to_string(), m, HoodieOptions::default()));
+    }
+    // 子ども: 身長, 胸囲, ヒップ, 肩幅, 背丈, 首回り, T シャツの丈
+    for (n, b, h, sw, bl, nk, tl) in [
+        (100.0, 520.0, 560.0, 260.0, 250.0, 270.0, 150.0),
+        (130.0, 640.0, 700.0, 320.0, 300.0, 300.0, 180.0),
+        (150.0, 740.0, 820.0, 360.0, 350.0, 320.0, 200.0),
+    ] {
+        let r5 = |x: f64| (x / 5.0).round() * 5.0;
+        let m = TeeMeasurements {
+            bust: b,
+            hip: h,
+            shoulder_width: sw,
+            back_length: bl,
+            neck: nk,
+            bust_ease: 120.0,
+            hip_ease: (b + 120.0 - h).max(40.0),
+            below_waist: tl + 40.0,
+            neck_drop: 30.0,
+            neck_widen: 0.0,
+            armhole_drop: 10.0,
+            sleeve_length: r5(3.4 * n),
+            cuff_width: r5(0.3 * b).max(160.0),
+            hood_height: r5(280.0 + 0.8 * (n - 100.0)),
+            hood_width: r5(200.0 + 0.4 * (n - 100.0)),
+            ..default_measurements()
+        };
+        let o = HoodieOptions {
+            hem_rib: 40.0,
+            cuff_rib: 40.0,
+            ..HoodieOptions::default()
+        };
+        out.push((format!("k{n}"), m, o));
+    }
+    out
+}
+
+fn names(ps: &[Piece]) -> Vec<&str> {
+    ps.iter().map(|p| p.name.as_str()).collect()
+}
+
+fn piece<'a>(ps: &'a [Piece], name: &str) -> &'a Piece {
+    ps.iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("{name} がない"))
+}
+
+fn stitch_len(p: &Piece, i: usize) -> f64 {
+    let q = p
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch)
+        .nth(i)
+        .unwrap();
+    geom::length(&geom::sample(q, geom::PER))
+}
+
+fn bounds(p: &Piece, role: Role) -> (f64, f64, f64, f64) {
+    geom::contour(p, role, geom::PER)
+        .iter()
+        .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| {
+            (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1))
+        })
+}
+
+#[test]
+fn default_hoodie_has_hood_pocket_and_ribs() {
+    let (m, o) = (default_measurements(), HoodieOptions::default());
+    let (ps, info) = hoodie_pieces(&m, &o).unwrap();
+    assert_eq!(
+        names(&ps),
+        [
+            "FrontTee",
+            "BackTee",
+            "TeeSleeve",
+            "Hood",
+            "KangarooPocket",
+            "HemRib",
+            "CuffRib"
+        ]
+    );
+    assert!(warnings_hoodie(&m, &o).is_empty());
+    for p in &ps {
+        for role in [Role::Stitch, Role::AllowanceBase] {
+            let c = geom::contour(p, role, geom::PER);
+            assert!(!geom::self_intersects(&c), "{}", p.name);
+        }
+    }
+    // 丈と袖丈はリブを含む（H-04）: 身頃の裾はウエストから 25 − 6 cm 下、袖は 60 − 6 cm。裾と袖口に折り代はない
+    let back = piece(&ps, "BackTee");
+    assert!((bounds(back, Role::Stitch).1 + 190.0).abs() < 1e-6);
+    assert!((bounds(back, Role::AllowanceBase).1 + 190.0).abs() < 1e-6);
+    let sl = bounds(piece(&ps, "TeeSleeve"), Role::Stitch);
+    assert!((sl.3 - sl.1 - 540.0).abs() < 0.1, "{sl:?}");
+    // リブ（H-05）: 裾は身頃の裾の一周 × 0.85、袖口は袖口の一周 × 0.8。幅は仕上がりの 2 倍
+    assert!((info.hem_rib_length - (info.hem_around * 0.85).round()).abs() < 1e-9);
+    assert!((info.cuff_rib_length - 192.0).abs() < 1e-9);
+    let hr = bounds(piece(&ps, "HemRib"), Role::Stitch);
+    assert!((hr.2 - hr.0 - info.hem_rib_length).abs() < 1e-6);
+    assert!((hr.3 - hr.1 - 120.0).abs() < 1e-6);
+    let cr = bounds(piece(&ps, "CuffRib"), Role::Stitch);
+    assert!((cr.2 - cr.0 - 192.0).abs() < 1e-6 && (cr.3 - cr.1 - 120.0).abs() < 1e-6);
+    // 身頃の裾の一周は前後の裾幅の和
+    let fr = bounds(piece(&ps, "FrontTee"), Role::Stitch);
+    assert!(info.hem_around <= 2.0 * (fr.2 - fr.0) + 1e-6);
+    assert_eq!(info.zip_length, 0.0);
+    assert_eq!(info.cord_length, 0.0);
+}
+
+/// フードの付け線は衿ぐりに合う（H-06）: 2 枚はぎは衿ぐりの半分、3 枚はぎは脇 + まちの半分。前あきでも同じ。
+#[test]
+fn hood_seam_matches_the_neckline_in_every_form() {
+    for (name, m, o0) in rows() {
+        for (zip, g) in [(0.0, 0.0), (1.0, 0.0), (0.0, 60.0), (1.0, 100.0)] {
+            let o = HoodieOptions {
+                front_zip: zip,
+                hood_gusset: g,
+                ..o0.clone()
+            };
+            let (ps, info) =
+                hoodie_pieces(&m, &o).unwrap_or_else(|e| panic!("{name} {zip} {g}: {e:?}"));
+            // 型紙から測る: フードの仕上がり線の 3 本目が付け線
+            let base = stitch_len(piece(&ps, "Hood"), 2);
+            assert!(
+                (2.0 * base + g - info.neckline).abs() < 0.2,
+                "{name} {zip} {g}: {base} {}",
+                info.neckline
+            );
+            assert!((info.hood_base - info.neckline).abs() < 1e-9);
+            // 衿ぐりも型紙から測る: 後ろは仕上がり線の 4 本目（左右）、前はかぶりが 4 本目、前あきが 2 本目（半分）
+            let nb = stitch_len(
+                piece(&ps, "BackTee"),
+                if m.below_waist - o.hem_rib > 200.0 {
+                    4
+                } else {
+                    3
+                },
+            );
+            let nf = if zip >= 0.5 {
+                2.0 * stitch_len(piece(&ps, "FrontHoodie"), 1)
+            } else {
+                stitch_len(
+                    piece(&ps, "FrontTee"),
+                    if m.below_waist - o.hem_rib > 200.0 {
+                        4
+                    } else {
+                        3
+                    },
+                )
+            };
+            assert!(
+                (nf + nb - info.neckline).abs() < 0.2,
+                "{name} {zip} {g}: {nf} {nb} {}",
+                info.neckline
+            );
+            assert!(warnings_hoodie(&m, &o).is_empty(), "{name} {zip} {g}");
+            for p in &ps {
+                for role in [Role::Stitch, Role::AllowanceBase] {
+                    let c = geom::contour(p, role, geom::PER);
+                    assert!(!geom::self_intersects(&c), "{name} {zip} {g}: {}", p.name);
+                }
+            }
+            // 上の列と下の列のパーツは重ならない（縫い代の元線の外枠）
+            let bb: Vec<_> = ps.iter().map(|p| bounds(p, Role::AllowanceBase)).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a.2.min(b.2) - a.0.max(b.0) <= 0.0 || a.3.min(b.3) - a.1.max(b.1) <= 0.0,
+                        "{name} {zip} {g}: {} と {}",
+                        ps[i].name,
+                        ps[j].name
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 3 枚はぎ（H-07）: まちの長さは脇の後ろの線と同じ、フードの高さと奥行きはまちの半分だけ脇が小さくなる。
+#[test]
+fn gusset_hood_keeps_the_finished_height_and_depth() {
+    let m = default_measurements();
+    let two = hoodie_pieces(&m, &HoodieOptions::default()).unwrap().0;
+    let o = HoodieOptions {
+        hood_gusset: 80.0,
+        ..HoodieOptions::default()
+    };
+    let (ps, info) = hoodie_pieces(&m, &o).unwrap();
+    assert_eq!(
+        names(&ps),
+        [
+            "FrontTee",
+            "BackTee",
+            "TeeSleeve",
+            "Hood",
+            "HoodGusset",
+            "KangarooPocket",
+            "HemRib",
+            "CuffRib"
+        ]
+    );
+    let (a, b) = (
+        bounds(piece(&two, "Hood"), Role::Stitch),
+        bounds(piece(&ps, "Hood"), Role::Stitch),
+    );
+    assert!(
+        ((a.3 - a.1) - (b.3 - b.1) - 40.0).abs() < 1.0,
+        "{a:?} {b:?}"
+    );
+    assert!(
+        ((a.2 - a.0) - (b.2 - b.0) - 40.0).abs() < 1.0,
+        "{a:?} {b:?}"
+    );
+    let side = stitch_len(piece(&ps, "Hood"), 1);
+    assert!((side - info.gusset_length).abs() < 1e-9);
+    let gs = bounds(piece(&ps, "HoodGusset"), Role::Stitch);
+    assert!((gs.2 - gs.0 - 80.0).abs() < 1e-6);
+    assert!((gs.3 - gs.1 - side).abs() < 1e-6);
+    // 前の端の折り代はまちにも付く（上の端）
+    let ga = bounds(piece(&ps, "HoodGusset"), Role::AllowanceBase);
+    assert!((ga.3 - gs.3 - (m.hem - m.seam_allowance)).abs() < 1e-6);
+    assert!((ga.1 - gs.1).abs() < 1e-9);
+    // まちの幅は 0 か 6〜10 cm
+    for g in [30.0, 59.0, 101.0, -10.0, f64::NAN] {
+        let e = hoodie_pieces(
+            &m,
+            &HoodieOptions {
+                hood_gusset: g,
+                ..HoodieOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.0, "hood_gusset", "{g}");
+    }
+}
+
+/// 前あきのファスナー（H-08）: 前身頃は前中心で分けた半分（左右 2 枚）、ポケットも半分。ファスナーは裾のリブの下から衿ぐりまで。
+#[test]
+fn zip_front_is_half_of_the_pullover_front() {
+    let m = default_measurements();
+    let full = hoodie_pieces(&m, &HoodieOptions::default()).unwrap();
+    let o = HoodieOptions {
+        front_zip: 1.0,
+        ..HoodieOptions::default()
+    };
+    let (ps, info) = hoodie_pieces(&m, &o).unwrap();
+    assert_eq!(
+        names(&ps),
+        [
+            "FrontHoodie",
+            "BackTee",
+            "TeeSleeve",
+            "Hood",
+            "KangarooHalf",
+            "HemRib",
+            "CuffRib"
+        ]
+    );
+    let (a, b) = (
+        bounds(piece(&full.0, "FrontTee"), Role::Stitch),
+        bounds(piece(&ps, "FrontHoodie"), Role::Stitch),
+    );
+    assert!(b.0.abs() < 1e-9 && (b.2 - a.2).abs() < 1e-6, "{a:?} {b:?}");
+    assert!((b.1 - a.1).abs() < 1e-9 && (b.3 - a.3).abs() < 1e-9);
+    // 前中心の辺は縦の直線（仕上がり線の 1 本目）
+    let cf = geom::sample(
+        piece(&ps, "FrontHoodie")
+            .paths
+            .iter()
+            .find(|q| q.role == Role::Stitch)
+            .unwrap(),
+        geom::PER,
+    );
+    assert!(cf.iter().all(|q| q.0.abs() < 1e-9));
+    let cf_len = geom::length(&cf);
+    assert!((info.zip_length - (cf_len + 60.0)).abs() < 1e-9);
+    // 衿ぐりは、かぶりの前身頃の半分と同じ長さ（0.5 mm 以内）
+    assert!((info.neckline - full.1.neckline).abs() < 1.0);
+    // 袖ぐりと脇は同じ線（長さが同じ）
+    for (i, j) in [(3, 5), (4, 6)] {
+        let (x, y) = (
+            stitch_len(piece(&ps, "FrontHoodie"), i),
+            stitch_len(piece(&full.0, "FrontTee"), j),
+        );
+        assert!((x - y).abs() < 1e-6, "{i} {j}: {x} {y}");
+    }
+    // ポケットは半分
+    let (pa, pb) = (
+        bounds(piece(&full.0, "KangarooPocket"), Role::Stitch),
+        bounds(piece(&ps, "KangarooHalf"), Role::Stitch),
+    );
+    assert!(((pa.2 - pa.0) / 2.0 - (pb.2 - pb.0)).abs() < 1e-6);
+    assert!(((pa.3 - pa.1) - (pb.3 - pb.1)).abs() < 1e-6);
+    // 裾のリブは同じ長さ（輪にしないで両端を前中心に）
+    assert_eq!(info.hem_rib_length, full.1.hem_rib_length);
+}
+
+/// 前のポケット（H-09）: 幅は裾幅の 0.6 倍、深さは身頃の丈の 0.3 倍（22 cm まで）。印は前身頃の中にあり、切ると印もパーツもない。
+#[test]
+fn kangaroo_pocket_fits_the_front_in_every_size() {
+    for (name, m, o) in rows() {
+        let (ps, info) = hoodie_pieces(&m, &o).unwrap();
+        let front = piece(&ps, "FrontTee");
+        let fb = bounds(front, Role::Stitch);
+        let pk = bounds(piece(&ps, "KangarooPocket"), Role::Stitch);
+        let (w, h) = (pk.2 - pk.0, pk.3 - pk.1);
+        assert!(
+            (w - (0.6 * info.hem_around / 2.0).round()).abs() < 1e-6,
+            "{name}"
+        );
+        assert!((100.0..=220.0).contains(&h), "{name}: {h}");
+        let marks: Vec<_> = front
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Notch)
+            .collect();
+        // 最後の 4 本がポケットの印（下の両端・上の角）
+        for q in &marks[marks.len() - 4..] {
+            for p in geom::control_points(q) {
+                assert!(p.0.abs() <= w / 2.0 + 1e-6, "{name}");
+                assert!(p.1 >= fb.1 - 1e-6 && p.1 <= fb.1 + h + 1e-6, "{name}");
+                assert!(p.0 > fb.0 && p.0 < fb.2, "{name}");
+            }
+        }
+        let off = HoodieOptions {
+            kangaroo: 0.0,
+            ..o.clone()
+        };
+        let (qs, _) = hoodie_pieces(&m, &off).unwrap();
+        assert!(!names(&qs).iter().any(|n| n.starts_with("Kangaroo")));
+        let n0 = piece(&qs, "FrontTee").paths.len();
+        assert_eq!(front.paths.len(), n0 + 4, "{name}");
+    }
+}
+
+/// フードのひも（H-12・H-13）: 大人だけ。子どもの大きさでは印を付けずに注意を出す。
+#[test]
+fn hood_cord_is_for_adult_sizes_only() {
+    let cord = |o: &HoodieOptions| HoodieOptions {
+        hood_cord: 1.0,
+        ..o.clone()
+    };
+    for (name, m, o) in rows() {
+        let o = cord(&o);
+        let (ps, info) = hoodie_pieces(&m, &o).unwrap();
+        let hood = piece(&ps, "Hood");
+        let eyelet = hood.labels.iter().any(|l| l.text_en == "EYELET");
+        let kid = name.starts_with('k');
+        assert_eq!(eyelet, !kid, "{name}");
+        assert_eq!(info.cord_length > 0.0, !kid, "{name}");
+        let w = warnings_hoodie(&m, &o);
+        assert_eq!(w.iter().any(|x| x.0 == "hood_cord"), kid, "{name}: {w:?}");
+        if !kid {
+            // 顔まわり + 両側 25 cm ずつ
+            let want = 2.0 * (m.hood_height - EYELET_UP) + 2.0 * CORD_TAIL;
+            assert!((info.cord_length - want).abs() <= 5.0, "{name}");
+            // 穴の印は前端の折り代の中（折り山から折り代の半分）
+            let hb = bounds(hood, Role::Stitch);
+            let cross: Vec<_> = hood.paths[hood.paths.len() - 2..]
+                .iter()
+                .flat_map(geom::control_points)
+                .collect();
+            let hx = m.hem - m.seam_allowance;
+            assert!(
+                cross.iter().all(|p| p.0 > hb.0 && p.0 < hb.0 + hx),
+                "{name}"
+            );
+        }
+    }
+    // 子どもの大きさの境: 婦人 5 号（胸囲 77・背丈 38）は大人、胸囲 75.9 や背丈 35.9 は子ども
+    let m = default_measurements();
+    assert!(!child_sized(&TeeMeasurements {
+        bust: 770.0,
+        ..m.clone()
+    }));
+    assert!(child_sized(&TeeMeasurements {
+        bust: 759.0,
+        ..m.clone()
+    }));
+    assert!(child_sized(&TeeMeasurements {
+        back_length: 359.0,
+        ..m.clone()
+    }));
+    // ひもを通すには前端の折り代が縫い代 + 1.5 cm 要る（子どもの大きさでは、ひもを付けないので止めない）
+    let thin = TeeMeasurements { hem: 20.0, ..m };
+    let e = hoodie_pieces(&thin, &cord(&HoodieOptions::default())).unwrap_err();
+    assert_eq!(e.0, "hem");
+    assert!(hoodie_pieces(&thin, &HoodieOptions::default()).is_ok());
+}
+
+#[test]
+fn out_of_range_values_name_their_field() {
+    let (m, o) = (default_measurements(), HoodieOptions::default());
+    let bad_m: [(&str, TeeMeasurements); 8] = [
+        (
+            "bust_ease",
+            TeeMeasurements {
+                bust_ease: 30.0,
+                ..m.clone()
+            },
+        ),
+        (
+            "bust_ease",
+            TeeMeasurements {
+                bust_ease: 310.0,
+                ..m.clone()
+            },
+        ),
+        (
+            "hip_ease",
+            TeeMeasurements {
+                hip_ease: -10.0,
+                ..m.clone()
+            },
+        ),
+        // 丈はリブを含む: 既定のリブ 6 cm では 16〜56 cm
+        (
+            "below_waist",
+            TeeMeasurements {
+                below_waist: 150.0,
+                ..m.clone()
+            },
+        ),
+        (
+            "below_waist",
+            TeeMeasurements {
+                below_waist: 570.0,
+                ..m.clone()
+            },
+        ),
+        (
+            "sleeve_length",
+            TeeMeasurements {
+                sleeve_length: 170.0,
+                ..m.clone()
+            },
+        ),
+        (
+            "hem",
+            TeeMeasurements {
+                hem: 5.0,
+                ..m.clone()
+            },
+        ),
+        (
+            "hood_width",
+            TeeMeasurements {
+                hood_width: 190.0,
+                ..m.clone()
+            },
+        ),
+    ];
+    for (f, x) in bad_m {
+        assert_eq!(hoodie_pieces(&x, &o).unwrap_err().0, f);
+    }
+    let bad_o: [(&str, HoodieOptions); 6] = [
+        (
+            "hem_rib",
+            HoodieOptions {
+                hem_rib: 20.0,
+                ..o.clone()
+            },
+        ),
+        (
+            "cuff_rib",
+            HoodieOptions {
+                cuff_rib: 110.0,
+                ..o.clone()
+            },
+        ),
+        (
+            "hem_ratio",
+            HoodieOptions {
+                hem_ratio: 0.6,
+                ..o.clone()
+            },
+        ),
+        (
+            "cuff_ratio",
+            HoodieOptions {
+                cuff_ratio: 1.1,
+                ..o.clone()
+            },
+        ),
+        (
+            "front_zip",
+            HoodieOptions {
+                front_zip: 2.0,
+                ..o.clone()
+            },
+        ),
+        (
+            "kangaroo",
+            HoodieOptions {
+                kangaroo: f64::NAN,
+                ..o.clone()
+            },
+        ),
+    ];
+    for (f, x) in bad_o {
+        assert_eq!(hoodie_pieces(&m, &x).unwrap_err().0, f);
+    }
+    // ゆとりは T シャツより広い範囲（T シャツは 15 cm まで）
+    let wide = TeeMeasurements {
+        bust_ease: 300.0,
+        hip_ease: 300.0,
+        ..m.clone()
+    };
+    assert!(hoodie_pieces(&wide, &o).is_ok());
+    assert!(crate::tee::validate_tee(&wide).is_err());
+    // 丈の文は、リブを含む範囲を書く
+    let e = hoodie_pieces(
+        &TeeMeasurements {
+            below_waist: 150.0,
+            ..m.clone()
+        },
+        &o,
+    )
+    .unwrap_err();
+    assert!(e.1.contains("16.0〜56.0 cm"), "{}", e.1);
+    // 浅いフードは、3 枚はぎで足りなくなる奥行きを知らせる
+    let shallow = TeeMeasurements {
+        hood_width: 200.0,
+        neck_drop: 80.0,
+        ..m
+    };
+    let e = hoodie_pieces(
+        &shallow,
+        &HoodieOptions {
+            hood_gusset: 100.0,
+            ..o
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.0, "hood_width");
+}
+
+/// T シャツの製図は変わらない: 検査を分けても、`tee_pieces` は検査のあと同じ形を作る。
+#[test]
+fn tee_pieces_still_validates_before_building() {
+    let m = TeeMeasurements::default();
+    assert_eq!(
+        crate::tee::tee_pieces(&m).unwrap(),
+        crate::tee::tee_build(&m).unwrap()
+    );
+    let bad = TeeMeasurements {
+        bust_ease: 160.0,
+        ..m
+    };
+    assert_eq!(crate::tee::tee_pieces(&bad).unwrap_err().0, "bust_ease");
+}
