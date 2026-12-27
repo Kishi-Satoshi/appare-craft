@@ -490,3 +490,21 @@ fn allowances_have_upper_bounds() {
         )
     );
 }
+
+/// 短いベルトでも地の目線が消えない（208: ウエスト 5.7 cm 前後で長さが 0 になり用尺が止まった）。
+#[test]
+fn short_waistband_keeps_its_grain_line() {
+    let grain = |l: f64| {
+        let p = waistband_piece(Expr::mm(l), Expr::mm(60.0), Expr::mm(0.0));
+        let g = p.paths.iter().find(|q| q.role == Role::Grain).unwrap();
+        let v = pts(g);
+        (v[0].x.value, v[1].x.value)
+    };
+    // 20 cm 以上は今までどおり両端から 5 cm
+    assert_eq!(grain(200.0), (50.0, 150.0));
+    assert_eq!(grain(670.0), (50.0, 620.0));
+    for l in (40..200).map(f64::from) {
+        let (a, b) = grain(l);
+        assert!(a > 0.0 && b < l && (b - a - l / 2.0).abs() < 1e-9, "{l}");
+    }
+}

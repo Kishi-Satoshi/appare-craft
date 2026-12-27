@@ -258,3 +258,59 @@ fn hood_base_matches_half_neckline_and_rib_is_dropped() {
     };
     assert_eq!(tee_pieces(&deep).unwrap_err().0, "hood_width");
 }
+
+/// 袖丈が袖山の高さに近い袖でも、地の目線が消えない（208: 110 号・胸囲 67.2 cm で用尺が止まった）。
+#[test]
+fn short_underarm_sleeve_keeps_its_grain_line() {
+    // ふつうの袖は今までどおり（袖口の 4 cm 上から袖下まで）
+    assert_eq!(sleeve_grain(200.0, 100.0), (40.0, 100.0));
+    assert_eq!(sleeve_grain(190.0, 100.0), (40.0, 90.0));
+    for raglan in [0.0, 1.0] {
+        for bust in [770.0, 830.0, 920.0, 1000.0] {
+            let base = TeeMeasurements {
+                bust,
+                hip: bust + 80.0,
+                raglan,
+                ..TeeMeasurements::default()
+            };
+            let mut drawn = 0;
+            for len in (60..=400).step_by(3).map(f64::from) {
+                let Ok((ps, _)) = tee_pieces(&TeeMeasurements {
+                    sleeve_length: len,
+                    ..base.clone()
+                }) else {
+                    continue;
+                };
+                drawn += 1;
+                let sl = ps.iter().find(|p| p.name == "TeeSleeve").unwrap();
+                let g = sl.paths.iter().find(|p| p.role == Role::Grain).unwrap();
+                let pts = geom::control_points(g);
+                let (a, b) = (pts[0], pts[pts.len() - 1]);
+                assert_eq!(a.0, b.0, "bust {bust} len {len}");
+                assert!(b.1 - a.1 >= 49.9, "bust {bust} len {len}: {a:?} {b:?}");
+                // 袖口より上、袖山の頂点より下（袖の中心の線の上）
+                let ys: Vec<f64> = sl
+                    .paths
+                    .iter()
+                    .filter(|p| p.role == Role::Stitch)
+                    .flat_map(geom::control_points)
+                    .filter(|q| (q.0 - a.0).abs() < 1e-6)
+                    .map(|q| q.1)
+                    .collect();
+                let top = ys.iter().cloned().fold(f64::MIN, f64::max);
+                let cuff = sl
+                    .paths
+                    .iter()
+                    .filter(|p| p.role == Role::Stitch)
+                    .flat_map(geom::control_points)
+                    .map(|q| q.1)
+                    .fold(f64::MAX, f64::min);
+                assert!(
+                    a.1 > cuff + 10.0 && b.1 < top - 5.0,
+                    "bust {bust} len {len}"
+                );
+            }
+            assert!(drawn > 30, "bust {bust}: {drawn}");
+        }
+    }
+}

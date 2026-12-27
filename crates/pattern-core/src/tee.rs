@@ -571,6 +571,16 @@ fn cap_points(wb: f64, wf: f64, ch: f64, l: f64) -> [P; 7] {
     ]
 }
 
+/// 袖の地の目線の両端の高さ（袖口が 0、袖の中心の線の上）。ふつうは袖口の 4 cm 上から袖下の高さまで。
+/// 袖下が短い袖（袖丈が袖山の高さに近い）ではその間が無くなるので、下の端を袖下の半分まで下げ、
+/// 上の端を袖山の中へ伸ばして 5 cm の長さを取る（袖山の頂点の 1 cm 下まで）。
+fn sleeve_grain(l: f64, ch: f64) -> (f64, f64) {
+    let under = l - ch;
+    let g0 = 40.0_f64.min(under / 2.0);
+    let g1 = under.max((g0 + 50.0).min(l - 10.0));
+    (g0, g1)
+}
+
 /// 袖山の曲線の、後ろ半分と前半分の長さ。
 fn cap_halves(c: &[P; 7]) -> (f64, f64) {
     let pts = geom::spline_points(c, geom::PER);
@@ -1056,7 +1066,8 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     };
     let mut paths = sleeve_outline(Role::Stitch, 0.0);
     paths.extend(sleeve_outline(Role::AllowanceBase, hx));
-    paths.push(poly(Role::Grain, &[s((0.0, 40.0)), s((0.0, l - ch))], sx));
+    let (g0, g1) = sleeve_grain(l, ch);
+    paths.push(poly(Role::Grain, &[s((0.0, g0)), s((0.0, g1))], sx));
     let inner = s((0.0, l - ch - 20.0));
     if raglan {
         for (pts, double) in &rag_notches {
