@@ -405,6 +405,22 @@ const JACKET_POCKET_CF: f64 = 20.0;
 /// 底から裾の出来上がり線まで（mm、J-06。スカートの 30 mm より少し近い）
 const JACKET_POCKET_HEM: f64 = 25.0;
 
+/// 腰のポケットの口の高さ（ウエストから下へ、mm）: ジャケット 6 cm（J-06）、コート 10 cm（C-09）。
+/// 胸囲が婦人 5 号（77 cm）より小さい（子どもの号など）と、胸囲に比例して 5 mm 単位で上げる（仮の決め S-17。
+/// 丈の短い子どものジャケットでも、口から裾までにポケットの深さが入るように）。胸囲がなければ（送られなければ）そのまま
+fn hip_pocket_drop(id: &str, bust: f64) -> f64 {
+    let drop = if id == "coat" {
+        COAT_POCKET_DROP
+    } else {
+        JACKET_POCKET_DROP
+    };
+    if bust.is_finite() && bust > 0.0 && bust < 770.0 {
+        round5(drop * bust / 770.0)
+    } else {
+        drop
+    }
+}
+
 /// ダブルの前合わせの胸ポケット（J-58）: 前中心の側を空ける幅の元（mm。シングルの持ち出しの既定と同じ）。
 const DB_CHEST_CLEAR: f64 = 20.0;
 
@@ -560,11 +576,9 @@ fn add_pockets(
         // ダブルの前合わせ（J-58）: 口の端は重なり（前中心から持ち出しの幅）より脇の側に置く
         let cf_min = double_breasted(values).then_some(lapel::DB_EXTENSION);
         // コート（C-09）は口を下げる
-        let drop = if id == "coat" {
-            COAT_POCKET_DROP
-        } else {
-            JACKET_POCKET_DROP
-        };
+        let mut bust = f64::NAN;
+        read_into(values, [("bust", &mut bust)]);
+        let drop = hip_pocket_drop(id, bust);
         // フラップ（J-64）があれば、付け線の高さでも脇から離れる所を探す（付け線の高さと、そこでのダーツの幅も返す）
         let jacket_pocket_spot = |f: &Piece, w: f64, h: f64| {
             if flap {
@@ -4141,7 +4155,8 @@ fn coat_side_slit(
         [("pocket_width", &mut pw), ("pocket_depth", &mut ph)],
     );
     if pw != 0.0 {
-        let fit = m.below_waist - SIDE_SLIT_EXT - COAT_POCKET_DROP - ph - SIDE_SLIT_POCKET;
+        let fit =
+            m.below_waist - SIDE_SLIT_EXT - hip_pocket_drop("coat", m.bust) - ph - SIDE_SLIT_POCKET;
         if slit > fit + 1e-9 {
             return Err(fail(
                 F,
@@ -4175,6 +4190,26 @@ const JACKET_BUTTON_GAP: f64 = 150.0;
 const MEN_JACKET_EASE: f64 = 160.0;
 const MEN_JACKET_BELOW: f64 = 280.0;
 const MEN_JACKET_BUTTONS: f64 = 5.0;
+
+/// 子どものジャケット・コートの号の値（mm・個、仮の決め S-17・S-18）: 胸囲のゆとり、腰囲のゆとりの下限、
+/// ジャケットの丈（決まった長さ + 腰丈に掛ける割合）、コートの丈のパンツ丈に対する割合、袖丈と袖口に足す量（子どものシャツの長袖の式に）、
+/// ボタンの数、腰のパッチポケットの幅の胸囲（ゆとり込み）に対する割合
+const KID_JACKET_EASE: f64 = 150.0;
+const KID_COAT_EASE: f64 = 190.0;
+const KID_JACKET_HIP_EASE: f64 = 80.0;
+const KID_COAT_HIP_EASE: f64 = 140.0;
+const KID_JACKET_BELOW: (f64, f64) = (115.0, 0.5);
+const KID_COAT_LENGTH: f64 = 0.5;
+const KID_JACKET_SLEEVE: (f64, f64) = (10.0, 90.0);
+const KID_COAT_SLEEVE: (f64, f64) = (30.0, 120.0);
+const KID_JACKET_BUTTONS: f64 = 4.0;
+const KID_POCKET: f64 = 0.135;
+/// 子どものベストの号の値（仮の決め S-19）: 胸囲のゆとり、丈・V あき止まりの高さ・とがりの背丈に対する割合、ボタンの数
+const KID_VEST_EASE: f64 = 130.0;
+const KID_VEST_BELOW: f64 = 0.26;
+const KID_VEST_V: f64 = 0.26;
+const KID_VEST_POINT: f64 = 0.1;
+const KID_VEST_BUTTONS: f64 = 4.0;
 
 /// 送られなかった欄にジャケットの既定を足した値。
 fn with_jacket_defaults(id: &str, values: &Value) -> Value {
@@ -4990,6 +5025,95 @@ const KIDS_SIZES: [(&str, [f64; 13]); 6] = [
     ),
 ];
 
+/// 5 mm 単位に丸める。
+fn round5(x: f64) -> f64 {
+    (x / 5.0).round() * 5.0
+}
+
+/// 子どものジャケット・コートの号の値（仮の決め S-17・S-18）: 子どものシャツと同じダーツなしの箱型で、
+/// ゆとり・丈・袖・前あき・見返し・ラペル・ベンツを子どもの大きさに。`v` は子どもの表の行、号の名前 = 身長（cm）は丈から戻さず、
+/// 背丈・パンツ丈（ウエストから足首）・肩幅・胸囲から決める
+fn kid_jacket_row(id: &str, v: &[f64], put: &mut dyn FnMut(&str, f64)) {
+    let coat = id == "coat";
+    let ease = if coat { KID_COAT_EASE } else { KID_JACKET_EASE };
+    put("bust", v[0]);
+    put("waist", v[1]);
+    put("hip", v[2]);
+    put("shoulder_width", v[3]);
+    put("back_length", v[4]);
+    put("neck", v[5]);
+    put("bust_ease", ease);
+    // ウエスト・腰のゆとりは子どものシャツと同じ式（脇のしぼりを片身 14 mm に、裾は胸と同じ幅以上に）
+    put("waist_ease", (v[0] + ease - 56.0 - v[1]).round());
+    let hip_min = if coat {
+        KID_COAT_HIP_EASE
+    } else {
+        KID_JACKET_HIP_EASE
+    };
+    put("hip_ease", (v[0] + ease - v[2]).max(hip_min).round());
+    // 丈: ジャケットは 11.5 cm + 腰丈の半分（17.5〜20 cm。腰が隠れ、身頃原型の腰の高さ 20 cm を越えないので、
+    // どの号も同じ形の組み立てになってグレーディングで重ねられる）、コートはパンツ丈（ウエストから足首）の半分（ひざ上。動きやすく、裾を踏まない）
+    let below = if coat {
+        round5(KID_COAT_LENGTH * v[8])
+    } else {
+        round5(KID_JACKET_BELOW.0 + KID_JACKET_BELOW.1 * v[6])
+    };
+    put("below_waist", below);
+    // 袖丈は背丈から（子どものシャツの長袖 + 1 cm、コートはさらに 2 cm）、袖口は胸囲から
+    let (sl, cw) = if coat {
+        KID_COAT_SLEEVE
+    } else {
+        KID_JACKET_SLEEVE
+    };
+    put("sleeve_length", (1.6 * v[4] - 70.0 + sl).round());
+    put("cuff_width", (0.2 * v[0] + cw).round());
+    put("dartless", 1.0);
+    // 小さいボタン（直径 1.5〜1.8 cm）に合わせて持ち出しを狭く、見返しも肩幅に合わせて狭く
+    put("front_extension", if coat { 20.0 } else { 15.0 });
+    put("facing_width", if coat { 50.0 } else { 45.0 });
+    // ボタンの数は表の中で同じ（グレーディングで形の組み立てが変わらないように）
+    put("buttons", KID_JACKET_BUTTONS);
+    // ラペルの幅とゴージの高さは肩幅に比例（婦人 9 号の肩幅 38 cm で 7.5 cm・4 cm、欄の下限まで）
+    let lw = round5(lapel::LAPEL_WIDTH * v[3] / 380.0) + if coat { 5.0 } else { 0.0 };
+    put("lapel_width", lw.max(lapel::LAPEL_WIDTH_RANGE.0));
+    put(
+        "gorge_depth",
+        (lapel::GORGE_DEPTH * v[3] / 380.0)
+            .round()
+            .max(lapel::GORGE_DEPTH_RANGE.0),
+    );
+    if coat {
+        // コートの既定のベンツ（35 cm）は子どもの丈に入らない（100・110 は下限の 10 cm も入らない）。ひざ上の丈で
+        // 歩幅は足りるので、どの号もなし（号で付けたり外したりすると、グレーディングで形の組み立てが変わる）
+        put("back_vent", 0.0);
+        // 腰のパッチポケットの深さ（幅は見本が決める）
+        put("pocket_depth", round5(KID_POCKET * (v[0] + ease)) + 20.0);
+    }
+}
+
+/// 子どものベストの号の値（仮の決め S-19）
+fn kid_vest_row(v: &[f64], put: &mut dyn FnMut(&str, f64)) {
+    put("bust", v[0]);
+    put("waist", v[1]);
+    put("hip", v[2]);
+    put("shoulder_width", v[3]);
+    put("back_length", v[4]);
+    put("neck", v[5]);
+    put("bust_ease", KID_VEST_EASE);
+    put("waist_ease", (v[0] + KID_VEST_EASE - 56.0 - v[1]).round());
+    put("hip_ease", (v[0] + KID_VEST_EASE - v[2]).max(60.0).round());
+    put("below_waist", round5(KID_VEST_BELOW * v[4]));
+    put("vest_v", round5(KID_VEST_V * v[4]));
+    put("vest_point", round5(KID_VEST_POINT * v[4]));
+    put("buttons", KID_VEST_BUTTONS);
+    // 肩を狭める量は 5 mm（1 cm では 100 の裏地なしで肩の見返しが重なる）、袖ぐりを下げる量は大人（2 cm）の半分
+    put("shoulder_narrow", 5.0);
+    put("armhole_raise", -10.0);
+    // 見返し幅は 3 cm（裏地なしにしたとき、肩で衿ぐりと袖ぐりの見返しが重ならない幅。子どもの袖なし身頃 S-15 と同じ）
+    put("facing_width", 30.0);
+    put("dartless", 1.0);
+}
+
 /// 紳士・子どもの行の値を、アイテムの欄にある項目だけにする。
 fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Value {
     let mut vals = serde_json::Map::new();
@@ -5076,6 +5200,8 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
         // 紳士のジャケット（仮の決め J-20〜J-23）: ダーツなしの箱型（紳士のシャツと同じ考え方）で、
         // ゆとり・丈・袖をジャケットの値に。前の合わせ（着る人の左が上）は型紙の形を変えない
         // （前身頃は左右同じ形を 2 枚裁ち、ボタンホールを作る側が変わるだけ。作り方メモに書く）
+        "jacket" | "coat" if table == "k" => kid_jacket_row(id, v, &mut put),
+        "vest" if table == "k" => kid_vest_row(v, &mut put),
         "jacket" | "coat" => {
             // 紳士のコート（C-11）: 紳士のジャケットと同じ式で、ゆとり・丈・袖だけコートの値に（ボタンの数は既定のまま）
             let coat = id == "coat";
@@ -5255,10 +5381,13 @@ fn size_rows(id: &str) -> Vec<Value> {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
         }
     }
-    // 紳士のジャケット（仮の決め J-20。子どもの表はなし）。ベスト（W-11）も婦人・紳士の表
+    // 紳士のジャケット（仮の決め J-20）。ベスト（W-11）も婦人・紳士の表。子どもの表は S-17〜S-19
     if jacket_like(id) || is_vest(id) {
         for (n, v) in MEN_SIZES.iter() {
             rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
+        }
+        for (n, v) in KIDS_SIZES.iter() {
+            rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
         }
     }
     // 子どものワンピースとスカート（紳士の表はなし）
