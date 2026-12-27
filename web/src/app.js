@@ -178,6 +178,8 @@ const UNUSED = [
   ["hood_cord", () => !!figHeight("hoodie"), ["hood_cord"], "子どもの号では、フードのひもは付けません（首まわりのひもは引っかかるおそれがあります。JIS L 4129 の考え方）"],
   // ジョガーパンツのウエストのひも（仮の決め G-09）: 子どもの号では付けない（欄は読むだけにして、製図には 0 を送る）
   ["waist_cord", () => !!figHeight("jogger"), ["waist_cord"], "子どもの号では、ウエストのひもは付けません（外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）"],
+  // 裾のリブなし（スウェットパンツ、仮の決め G-18）: リブの幅と長さの比は使わない（欄は読むだけにして、製図には既定を送る）
+  ["no_rib", (v) => v >= 0.5, ["hem_rib", "leg_ratio"], "裾のリブを付けないので使いません（裾は 3 cm 折り返して縫います）"],
   ["hood", (v, all) => v >= 0.5 && !(all.tank >= 0.5), ["rib_width", "rib_ratio"], "フードを付けるので衿ぐりのリブは作りません"],
   ["front_extension", (v) => v === 0, ["buttons"], "持ち出しが 0 なので前あきとボタンはありません"],
   ["front_extension", (v) => v > 0, ["back_opening"], "前あきがあるので後ろあきは使いません"],
@@ -300,7 +302,7 @@ function redraft() {
   // パーカー（仮の決め H-06・H-05・H-08・H-12）: フードの付け線・リブ・ファスナー・ひもの長さ
   if (state.garment === "hoodie" && d.fit.hood_base != null) fi.push(`フードの付け線は衿ぐり（${cm1(d.fit.neckline)} cm）に合わせました。裾のリブは ${cm1(d.fit.hem_rib_length)} cm（身頃の裾 ${cm1(d.fit.hem_around)} cm に伸ばして付ける）、袖口のリブは ${cm1(d.fit.cuff_rib_length)} cm です。` + (d.fit.zip_length ? `オープンファスナーは ${cm1(d.fit.zip_length)} cm（長いものは上で切って止める）。` : "") + (d.fit.cord_length ? `フードのひもは ${cm1(d.fit.cord_length)} cm くらい。` : ""));
   // ジョガーパンツ（仮の決め G-05・G-07・G-08）: ウエストベルト・ゴム・裾のリブ・ひもの長さ
-  if (state.garment === "jogger" && d.fit.waist_opening != null) fi.push(`ウエストの開きは ${cm1(d.fit.waist_opening)} cm、ウエストベルトは前 ${cm1(d.fit.waistband_front)} cm・後ろ ${cm1(d.fit.waistband_back)} cm（脇ではぐ 2 枚）` + (d.fit.waistband_length < 0.9 * d.fit.waist_opening ? "（リブ。伸ばして付ける）" : "") + `、ゴムは ${cm1(d.fit.elastic_length)} cm（重ね 2 cm 別）です。裾のリブは片脚 ${cm1(d.fit.ankle_rib_length)} cm（伸ばして裾に付ける）。` + (d.fit.cord_length ? `ウエストのひもは ${cm1(d.fit.cord_length)} cm くらい。` : ""));
+  if (state.garment === "jogger" && d.fit.waist_opening != null) fi.push(`ウエストの開きは ${cm1(d.fit.waist_opening)} cm、ウエストベルトは前 ${cm1(d.fit.waistband_front)} cm・後ろ ${cm1(d.fit.waistband_back)} cm（脇ではぐ 2 枚）` + (d.fit.waistband_length < 0.9 * d.fit.waist_opening ? "（リブ。伸ばして付ける）" : "") + `、ゴムは ${cm1(d.fit.elastic_length)} cm（重ね 2 cm 別）です。` + (d.fit.ankle_rib_length != null ? `裾のリブは片脚 ${cm1(d.fit.ankle_rib_length)} cm（伸ばして裾に付ける）。` : "裾は 3 cm 折り返して縫う（リブなし）。") + (d.fit.cord_length ? `ウエストのひもは ${cm1(d.fit.cord_length)} cm くらい。` : ""));
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
   d.pieces = ap.pieces;
@@ -555,6 +557,8 @@ const SHAPE_TOGGLES = [
   ["hood_gusset", ["Hood", "HoodGusset"], "フード"],
   // ジョガーパンツ（仮の決め G-07・G-14）: ウエストベルト（前・後ろ）をリブにすると長さが変わる
   ["waist_rib", ["JoggerWaistFront", "JoggerWaistBack"], "ウエストベルト"],
+  // 裾のリブなし（仮の決め G-18・G-19）: 脚が裾の折り代つきの形（膝は 裾 + 4 cm）に変わり、裾のリブがなくなる
+  ["no_rib", ["FrontPants", "BackPants", "AnkleRib"], "脚と裾"],
   ["dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃"],
   ["puff_sleeve", ["Sleeve"], "袖"],
   ["puff_amount", ["Sleeve"], "袖"],
@@ -702,6 +706,9 @@ const STYLE_PRESETS = [
   ["ビッグシルエットのパーカー", "hoodie", { kangaroo: 1, bust_ease: 280, shoulder_drop: 60 }, "ニット・フードつき（2 枚はぎ）・前のポケット・裾と袖口はリブ・かぶって着る・身幅が広く（バストのゆとり 28 cm）肩を 6 cm 落とした形（フードのひもなし）"],
   // ジョガーパンツ（仮の決め G-01〜G-13）: 完成形の「ジョガーパンツ」は、アイテム「ジョガーパンツ（ニット）」に脇ポケットを付けた形。ひもは付けない
   ["ジョガーパンツ", "jogger", { seam_pocket: 1 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・膝から裾へ細くなる脚・裾はリブ・脇ポケット（ウエストのひもなし）"],
+  // スウェットパンツ・スウェットのショートパンツ（仮の決め G-18〜G-22）: 裾のリブなし（裾は折り返し）。裾の一周 40 cm のまっすぐな脚か、丈 45 cm・裾の一周 60 cm
+  ["スウェットパンツ", "jogger", { no_rib: 1, hem_width: 400, seam_pocket: 1 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・まっすぐな脚（裾の一周 40 cm）・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
+  ["スウェットのショートパンツ", "jogger", { no_rib: 1, length: 450, hem_width: 600, seam_pocket: 1 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・股下 12〜18 cm・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -719,6 +726,9 @@ const KID_STYLE = {
   "V ネックワンピース": [{ neck_v: (r) => Math.round(0.14 * r.back_length), cuff_width: null, sleeve_length: null }, "五分袖・浅い V ネック・裾が少し広がるギャザースカート・脇ポケット"],
   "ショートパンツ": [{ length: (r) => Math.round(0.45 * r.length), hem_width: (r) => Math.round(1.4 * r.hem_width) }, "股下 5〜8 cm・ゴムのウエスト・脇ポケット"],
   "キュロット": [{ length: (r) => Math.round(0.55 * r.length), hem_width: (r) => Math.round(1.5 * r.hem_width), crotch_ease: null, front_tuck: 15 }, "ひざ丈・裾の広いパンツ・前タック・脇ポケット"],
+  // 子どものスウェットパンツ・ショートパンツ（仮の決め G-22）: 裾の一周はヒップ × 0.48・0.7（5 mm 単位）、ショートの丈は号のパンツ丈（ジョガーの丈 + 2 cm）× 0.45
+  "スウェットパンツ": [{ hem_width: (r) => kidR5(0.48 * r.hip) }, "ゴムのウエスト・まっすぐな脚・裾は折り返し（リブなし）・脇ポケット（丈は号の値。ウエストのひもは付けません）"],
+  "スウェットのショートパンツ": [{ length: (r) => Math.round(0.45 * (r.length + 20)), hem_width: (r) => kidR5(0.7 * r.hip) }, "ゴムのウエスト・股下 6〜14 cm・裾は折り返し（リブなし）・脇ポケット（ウエストのひもは付けません）"],
   "ワイドパンツ": [{ hem_width: (r) => Math.round(1.8 * r.hem_width), front_tuck: 15 }, "裾の広いパンツ・前タック・脇ポケット・ベルト通し"],
   "ティアードスカート": [{ seam_pocket: 0 }, "3 段のギャザー・ゴムのウエスト・ひざ上の丈（脇ポケットなし）"],
   "フレアスカート": [{}, "ゆるやかなフレア（150 度）・脇ポケット・ベルト通し・ひざ上の丈"],
@@ -1619,15 +1629,18 @@ function silhouette(id, v, h, back, noPocket) {
   else if (id === "jogger") {
     // ジョガーパンツ（仮の決め G-01）: ゴムのウエスト、膝から裾のリブへ細くなる脚。リブは裾の一周 × 長さの比の幅で描く
     const len = n("length", 920), hx = fw(hip + n("hip_ease", 40)), cy = -(n("crotch_depth", 260) + n("crotch_ease", 15));
-    const rib = Math.max(0, Math.min(n("hem_rib", 60), (len + cy) / 2)), yr = -len + rib;
+    // 裾のリブなし（仮の決め G-18・G-21）: パンツと同じまっすぐな脚。裾の 3 cm 上に折り返しのステッチの線
+    const plain = on("no_rib");
+    const rib = plain ? 0 : Math.max(0, Math.min(n("hem_rib", 60), (len + cy) / 2)), yr = -len + rib;
     const hw = fw(n("hem_width", 300)), x0 = Math.max(hx / 2 + 8, hw + 14), rw = Math.min(hw * n("leg_ratio", 0.8), x0 - 4), xi = Math.max(4, x0 - hw);
-    const leg = [[0, 0], [wx0, 0], [hx, -Math.min(hd, -cy)], [x0 + hw, yr], [x0 + rw, yr], [x0 + rw, -len], [x0 - rw, -len], [x0 - rw, yr], [xi, yr], [4, cy]];
+    const leg = plain ? [[0, 0], [wx0, 0], [hx, -Math.min(hd, -cy)], [x0 + hw, -len], [xi, -len], [4, cy]] : [[0, 0], [wx0, 0], [hx, -Math.min(hd, -cy)], [x0 + hw, yr], [x0 + rw, yr], [x0 + rw, -len], [x0 - rw, -len], [x0 - rw, yr], [xi, yr], [4, cy]];
     for (const s of [1, -1]) garm.push(D(leg.map(([x, y]) => [s * x, y])));
     hemY = -len;
     const bw = n("belt_width", 40);
     line.push(wave(-wx0, -bw, wx0, -bw));
-    for (const s of [1, -1]) line.push(D([[s * xi, yr], [s * (x0 + hw), yr]], false));
-    notes.push(on("waist_rib") ? "ゴムのウエスト（リブ）" : "ゴムのウエスト", "裾はリブ");
+    if (plain) { const ys = -len + Math.min(30, (len + cy) / 2), ia = [[4, cy], [xi, -len]], oa = [leg[2], leg[3]]; for (const s of [1, -1]) line.push(D([[s * xAt(ia, ys), ys], [s * xAt(oa, ys), ys]], false)); }
+    else for (const s of [1, -1]) line.push(D([[s * xi, yr], [s * (x0 + hw), yr]], false));
+    notes.push(on("waist_rib") ? "ゴムのウエスト（リブ）" : "ゴムのウエスト", plain ? "裾は折り返し（リブなし）" : "裾はリブ");
     if (on("waist_cord") && !h) { if (!B) for (const s of [1, -1]) line.push(D([[s * 6, -bw / 2], [s * 14, -bw / 2 - 70]], false)); notes.push("ウエストのひも"); }
     const outer = [leg[1], leg[2], leg[3]];
     // ウエストベルトは脇ではぐ（仮の決め G-14）: 両脇にベルトの幅の短い縫い目
@@ -1645,7 +1658,8 @@ function silhouette(id, v, h, back, noPocket) {
       if (B) lowerPockets(outer, bw + 80 * kb, 0.5, Math.max(yr + 10, cy), pw, r5(140 * kb), "後ろポケット");
       else notes.push("後ろポケット");
     }
-    notes.push(`丈 ${(len / 10).toFixed(1)} cm（リブを含む）`, `裾のリブ（片脚）${(n("hem_width", 300) * n("leg_ratio", 0.8) / 10).toFixed(0)} cm`);
+    if (plain) notes.push(`丈 ${(len / 10).toFixed(1)} cm`, `裾まわり（片脚）${(n("hem_width", 300) / 10).toFixed(0)} cm`);
+    else notes.push(`丈 ${(len / 10).toFixed(1)} cm（リブを含む）`, `裾のリブ（片脚）${(n("hem_width", 300) * n("leg_ratio", 0.8) / 10).toFixed(0)} cm`);
   }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
@@ -1768,19 +1782,20 @@ function finishedSizes(id, geo, v) {
     }
   } else if (id === "jogger") {
     // ジョガーパンツ（仮の決め G-03・G-05・G-07）: 脚はリブの幅だけ短い。丈はリブを含む
-    const f = by("FrontPants"), b = by("BackPants"), wf = by("JoggerWaistFront"), wb = by("JoggerWaistBack"), ar = by("AnkleRib"), rib = v.hem_rib || 0;
+    const f = by("FrontPants"), b = by("BackPants"), wf = by("JoggerWaistFront"), wb = by("JoggerWaistBack"), ar = by("AnkleRib"), plain = v.no_rib >= 0.5, rib = plain ? 0 : v.hem_rib || 0;
     if (f && b) {
       const y = v.length - rib - v.hip_depth;
       row("ヒップ", 2 * (chord(f, y) + chord(b, y)), v.hip, "腰丈の高さ");
       const tip = (p) => { const pts = p.stitch; const t = pts.reduce((m, a) => (a[0] < m[0] ? a : m), pts[0]); return t[1] - 3; };
       row("わたり（片脚）", chord(f, tip(f)) + chord(b, tip(b)), null, "股の高さ");
-      row("裾回り（片脚）", hemLen(f) + hemLen(b), null, "脚の裾（リブを付ける線。リブで縮まる）");
+      // 裾のリブなし（仮の決め G-18・G-21）: 裾線がそのまま仕上がり。脇丈にリブは足さない
+      row("裾回り（片脚）", hemLen(f) + hemLen(b), null, plain ? "裾線の長さ" : "脚の裾（リブを付ける線。リブで縮まる）");
       if (ar) row("裾のリブ（片脚）", xmax(ar) - xmin(ar), null, "リブの長さ（一周、伸ばして裾に付ける）");
       // ウエストベルトは脇ではぐ前・後ろの 2 枚（仮の決め G-14）: 合わせた長さ
       if (wf && wb) row("ウエストベルト", xmax(wf) - xmin(wf) + xmax(wb) - xmin(wb), null, (v.waist_rib ? "リブの長さ（伸ばしてウエストに付け、ゴムで縮める）" : "ウエストの開き（ゴムで縮める）") + "。前 + 後ろ");
       // 斜めの脇ポケット（仮の決め G-15）は前の脇線が口で切れるので、後ろの脇線で測る
       const sl = v.side_pocket ? b.curves[1] : f.curves[1];
-      if (sl) row("脇丈", sl.len + rib, null, v.side_pocket ? "後ろの脇線（裾のリブを含む）" : "前の脇線（裾のリブを含む）");
+      if (sl) row("脇丈", sl.len + rib, null, (v.side_pocket ? "後ろの脇線" : "前の脇線") + (plain ? "" : "（裾のリブを含む）"));
     }
   } else if (id === "hoodie") {
     // パーカー（仮の決め H-16）: 前あきは前身頃が左右 2 枚。着丈と袖丈はリブを含む
@@ -2785,7 +2800,7 @@ function sewStepsOf(parts, garment, vals) {
     return st;
   }
   if (garment === "jogger") {
-    // ジョガーパンツ（仮の決め G-01〜G-17）。ニットなので T シャツと同じ縫い方
+    // ジョガーパンツ（仮の決め G-01〜G-22）。ニットなので T シャツと同じ縫い方
     st.splice(st.length - 1, 1, "ニット用の針（ボールポイント）と糸を使い、縫い合わせはロックミシン（4 本糸）か伸縮縫い（細かいジグザグ）にする。");
     const cord = any((p) => (p.labels || []).some((l) => /^EYELET/.test(l.en || "")));
     if (cord) st.push("ウエストベルトのひもの穴の印の裏に 2 cm 角の接着芯を貼り、ハトメを打つか、小さいボタンホールを作る（外側になる 1 枚だけ、2 か所）。");
@@ -2796,7 +2811,9 @@ function sewStepsOf(parts, garment, vals) {
     st.push(seamPocket ? "脇を縫う（ポケットの口を残し、袋布のまわりを続けて縫う）。" : "脇を縫う。");
     st.push("股下を縫う。");
     st.push("左右を合わせて股上を縫う（前から後ろまで続けて。伸ばしながら 2 度縫いにすると丈夫）。");
-    st.push("裾のリブを中表に輪にして縫い、外表に二つ折りにする。輪の縫い目を股下に、中央の印を脇に合わせ、リブを伸ばしながら脚の裾に縫い付ける。縫い代は脚の側に倒す。");
+    // 裾のリブなし（仮の決め G-18）: 裾は折り代の線で 1 回折って押さえる（T シャツの裾と同じ）
+    if (has("AnkleRib")) st.push("裾のリブを中表に輪にして縫い、外表に二つ折りにする。輪の縫い目を股下に、中央の印を脇に合わせ、リブを伸ばしながら脚の裾に縫い付ける。縫い代は脚の側に倒す。");
+    else st.push("裾を折り代の線（3 cm）で 1 回折り、ツインニードルかカバーステッチ（なければ伸縮縫い）で押さえる（ニットはほつれないので三つ折りにしなくてよい）。");
     st.push("前と後ろのウエストベルトを中表に合わせ、両脇を縫って輪にする（片方の脇の、内側になる半分にゴムの通し口を 3 cm 残す。" + (cord ? "ひもの穴は前のベルトの外側になる半分。" : "") + "）。外表に二つ折りにし、ベルトの縫い目をパンツの両脇に、中央の印を前中心・後ろ中心に合わせ、" + (on("waist_rib") ? "リブを伸ばしながら" : "") + "ウエストに縫い付ける。縫い代はパンツの側に倒す。");
     st.push("通し口からゴムを通し、端を 2 cm 重ねて縫い、通し口を閉じる。ゴムがねじれないように、後ろ中心と両脇で縫い目に落としミシンで留めるとよい。");
     if (cord) st.push("ひもを片方の穴から通してゴムの外側を一周させ、もう片方の穴へ出し、両端を結ぶかコードエンドを付ける（抜けないように後ろ中心で 1 か所縫い止めるとよい）。");

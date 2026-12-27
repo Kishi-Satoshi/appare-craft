@@ -719,14 +719,19 @@ pub fn pants_elastic(m: &PantsMeasurements) -> Result<Vec<Piece>, (String, Strin
 }
 
 /// ニットのゴムのウエストのパンツ（ジョガーパンツ、jogger.rs）の前パンツ・後ろパンツと、前・後ろのウエスト線の長さ（半身）。
-/// ゴム入りウエストと同じ形（ダーツなし）で、裾は折り代なし（リブを縫い付ける）、膝の半幅は 裾の半幅 + `knee_add`。
+/// ゴム入りウエストと同じ形（ダーツなし）で、膝の半幅は 裾の半幅 + `knee_add`。`plain_hem` なら裾は折り代なし
+/// （リブを縫い付ける）、でなければ裾の折り代つき（裾のリブなしのスウェットパンツ、G-18）。
 /// 値は確かめない（呼ぶ側で確かめる）。
-pub(crate) fn knit_legs(m: &PantsMeasurements, knee_add: f64) -> (Piece, Piece, f64, f64) {
+pub(crate) fn knit_legs(
+    m: &PantsMeasurements,
+    knee_add: f64,
+    plain_hem: bool,
+) -> (Piece, Piece, f64, f64) {
     let mut v = Vars::new(m);
     v.knee_add = knee_add;
     let (front_dx, back_dx) = layout_dx(&v, 110.0);
-    let front = piece_h(&v, true, &front_dx, true, true);
-    let back = piece_h(&v, false, &back_dx, true, true);
+    let front = piece_h(&v, true, &front_dx, true, plain_hem);
+    let back = piece_h(&v, false, &back_dx, true, plain_hem);
     let waist_len = |pc: &Piece| {
         let st: Vec<&Path> = pc.paths.iter().filter(|q| q.role == Role::Stitch).collect();
         crate::geom::length(&crate::geom::sample(st[2], crate::geom::PER))
