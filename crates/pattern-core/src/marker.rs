@@ -73,6 +73,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // （裾のリブ HemRib とフードのまち HoodGusset は 1 枚）
         "FrontHoodie" | "KangarooHalf" => (2, true),
         "CuffRib" => (2, false),
+        // ジョガーパンツ（G-05）: 裾のリブは同じ向きに 2 枚（ウエストベルト JoggerWaist は 1 枚）
+        "AnkleRib" => (2, false),
         // ベストの腰の箱ポケット（W-09）: 口布は左右 2 枚、袋布は左右 × 2 枚
         "VestWelt" => (2, true),
         "VestWeltBag" => (4, true),

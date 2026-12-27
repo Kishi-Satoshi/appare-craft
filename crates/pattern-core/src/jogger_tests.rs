@@ -1,0 +1,237 @@
+use super::*;
+use crate::geom;
+
+fn stitch(p: &Piece) -> Vec<geom::P> {
+    geom::contour(p, Role::Stitch, geom::PER)
+}
+
+fn bbox(c: &[geom::P]) -> (f64, f64, f64, f64) {
+    c.iter()
+        .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, q| {
+            (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1))
+        })
+}
+
+/// 既定（G-01〜G-07）: 前パンツ・後ろパンツ・ウエストベルト・裾のリブ。脚はリブの幅だけ短く、裾は折り代なし。
+#[test]
+fn default_pieces_and_lengths() {
+    let (m, o) = (default_measurements(), JoggerOptions::default());
+    let (ps, info) = jogger_pieces(&m, &o).unwrap();
+    let names: Vec<&str> = ps.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["FrontPants", "BackPants", "JoggerWaist", "AnkleRib"]
+    );
+    for p in &ps[..2] {
+        let b = bbox(&stitch(p));
+        assert!(b.1.abs() < 1e-9);
+        assert!(b.3 >= m.length - o.hem_rib + 10.0 - 1e-9);
+        // 裾に折り代の延長がない: 縫い代の元線は仕上がり線と同じ
+        let a = bbox(&geom::contour(p, Role::AllowanceBase, geom::PER));
+        assert!((a.1 - b.1).abs() < 1e-9 && (a.3 - b.3).abs() < 1e-9);
+        assert!(!p.paths.iter().any(|q| q.role == Role::Dart));
+        assert!(!geom::self_intersects(&stitch(p)));
+    }
+    assert_eq!(info.cuff_length, 240.0);
+    assert_eq!(info.elastic_length, 576.0);
+    assert_eq!(info.waistband_length, info.opening.round());
+    assert!(info.opening >= m.hip + 10.0);
+    assert_eq!(info.knee, 0.45 * 950.0);
+    assert_eq!(info.cord_length, 0.0);
+    let w = bbox(&stitch(&ps[2]));
+    assert!((w.2 - w.0 - info.waistband_length).abs() < 1e-9);
+    assert!((w.3 - w.1 - 2.0 * m.belt_width).abs() < 1e-9);
+    assert!(warnings_jogger(&m, &o).is_empty());
+}
+
+/// 膝（G-04）: 膝の高さの幅（前 + 後ろ）は max（0.45 ×（ヒップ + ゆとり）、裾 + 4 cm）。脚は膝から裾へ細くなる。
+#[test]
+fn knee_follows_the_hip_and_the_leg_tapers() {
+    for (hem, want) in [(300.0, 427.5), (240.0, 427.5), (400.0, 440.0)] {
+        let m = PantsMeasurements {
+            hem_width: hem,
+            ..default_measurements()
+        };
+        let o = JoggerOptions::default();
+        let (ps, info) = jogger_pieces(&m, &o).unwrap();
+        assert_eq!(info.knee, want);
+        // 膝の点そのものの高さを避ける（点の上では交点が数えられない）
+        let yk = 0.55 * (m.length - o.hem_rib - m.crotch_depth - m.crotch_ease) + 0.5;
+        let width_at = |p: &Piece, y: f64| {
+            let c = stitch(p);
+            let mut xs = Vec::new();
+            for i in 0..c.len() {
+                let (a, b) = (c[i], c[(i + 1) % c.len()]);
+                if (a.1 - y) * (b.1 - y) < 0.0 {
+                    xs.push(a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1));
+                }
+            }
+            xs.iter().cloned().fold(f64::MIN, f64::max)
+                - xs.iter().cloned().fold(f64::MAX, f64::min)
+        };
+        let knee = width_at(&ps[0], yk) + width_at(&ps[1], yk);
+        if hem == 240.0 {
+            // 裾が狭いと、膝は太もも（股の点・腰の脇）と裾を結ぶ直線までで止まる（P-04 と同じ決まり）
+            assert!(knee < want && knee > 400.0, "{hem}: {knee}");
+        } else {
+            assert!((knee - want).abs() < 1.0, "{hem}: {knee}");
+        }
+        let low = width_at(&ps[0], 1.0) + width_at(&ps[1], 1.0);
+        assert!((low - hem).abs() < 1.0 && low < knee, "{hem}: {low}");
+    }
+}
+
+/// ウエストベルト（G-07）: リブにすると開き × 0.8。合印は後ろの脇・前中心・前の脇。
+#[test]
+fn rib_waistband_is_shorter() {
+    let m = default_measurements();
+    let o = JoggerOptions {
+        waist_rib: 1.0,
+        ..JoggerOptions::default()
+    };
+    let (ps, info) = jogger_pieces(&m, &o).unwrap();
+    assert_eq!(
+        info.waistband_length,
+        (info.opening * WAIST_RIB_RATIO).round()
+    );
+    assert!(ps[2].labels[0].text_ja.contains("リブ"));
+    assert!(
+        ps[2]
+            .labels
+            .iter()
+            .any(|l| l.text_en.starts_with("ELASTIC"))
+    );
+    // 折り山 2 + 合印 3 か所 × 上下
+    let n = ps[2].paths.iter().filter(|p| p.role == Role::Notch).count();
+    assert_eq!(n, 8);
+}
+
+/// ひも（G-08・G-09）: 大人は穴の印 2 つとひもの長さ、子どもの大きさは付けずに注意。
+#[test]
+fn cord_only_for_adult_sizes() {
+    let o = JoggerOptions {
+        waist_cord: 1.0,
+        ..JoggerOptions::default()
+    };
+    let m = default_measurements();
+    let (ps, info) = jogger_pieces(&m, &o).unwrap();
+    assert_eq!(info.cord_length, 1140.0);
+    assert!(ps[2].labels.iter().any(|l| l.text_en == "EYELET"));
+    assert!(warnings_jogger(&m, &o).is_empty());
+    assert!(!child_sized(&m));
+    for kid in [
+        PantsMeasurements {
+            hip: 820.0,
+            ..default_measurements()
+        },
+        PantsMeasurements {
+            crotch_depth: 250.0,
+            ..default_measurements()
+        },
+    ] {
+        assert!(child_sized(&kid));
+        let (ps, info) = jogger_pieces(&kid, &o).unwrap();
+        assert_eq!(info.cord_length, 0.0);
+        assert!(!ps[2].labels.iter().any(|l| l.text_en == "EYELET"));
+        let w = warnings_jogger(&kid, &o);
+        assert!(
+            w.iter()
+                .any(|(k, r)| k == "waist_cord" && r.contains("JIS L 4129"))
+        );
+    }
+}
+
+#[test]
+fn rejects_out_of_range_values() {
+    let o = JoggerOptions::default();
+    let m = default_measurements();
+    let bad = |m: &PantsMeasurements, o: &JoggerOptions| jogger_pieces(m, o).unwrap_err().0;
+    assert_eq!(
+        bad(
+            &m,
+            &JoggerOptions {
+                hem_rib: 20.0,
+                ..o.clone()
+            }
+        ),
+        "hem_rib"
+    );
+    assert_eq!(
+        bad(
+            &m,
+            &JoggerOptions {
+                leg_ratio: 0.4,
+                ..o.clone()
+            }
+        ),
+        "leg_ratio"
+    );
+    assert_eq!(
+        bad(
+            &m,
+            &JoggerOptions {
+                waist_cord: f64::NAN,
+                ..o.clone()
+            }
+        ),
+        "waist_cord"
+    );
+    for (m, f) in [
+        (
+            PantsMeasurements {
+                hem_width: 190.0,
+                ..m.clone()
+            },
+            "hem_width",
+        ),
+        (
+            PantsMeasurements {
+                length: 430.0,
+                ..m.clone()
+            },
+            "length",
+        ),
+        (
+            PantsMeasurements {
+                hip_ease: 0.0,
+                ..m.clone()
+            },
+            "hip_ease",
+        ),
+        (
+            PantsMeasurements {
+                hip: f64::INFINITY,
+                ..m.clone()
+            },
+            "hip",
+        ),
+        (
+            PantsMeasurements {
+                seam_allowance: 0.0,
+                ..m.clone()
+            },
+            "seam_allowance",
+        ),
+    ] {
+        assert_eq!(bad(&m, &o), f);
+    }
+    // 使わない欄（ウエストのゆとり・裾の折り代）は何が入っていても同じ
+    let odd = PantsMeasurements {
+        waist_ease: f64::NAN,
+        hem_allowance: -5.0,
+        ..m.clone()
+    };
+    assert_eq!(
+        jogger_pieces(&odd, &o).unwrap().0,
+        jogger_pieces(&m, &o).unwrap().0
+    );
+}
+
+/// パンツ（pants.rs）は変わらない: 膝の半幅は裾 + 1 cm のまま、裾の折り代の延長もそのまま。
+#[test]
+fn woven_pants_are_untouched() {
+    let m = PantsMeasurements::default();
+    let ps = crate::pants::pants(&m).unwrap();
+    let a = bbox(&geom::contour(&ps[0], Role::AllowanceBase, geom::PER));
+    assert!((a.1 + (m.hem_allowance - m.seam_allowance)).abs() < 1e-9);
+}

@@ -97,6 +97,8 @@ struct Vars {
     eb: Expr,
     hem_q: Expr,
     drop: Expr,
+    /// 膝の半幅 − 裾の半幅（mm）。パンツは 10（P-04）、ジョガーパンツは腰まわりから決める（G-04）
+    knee_add: f64,
 }
 
 impl Vars {
@@ -119,6 +121,7 @@ impl Vars {
             eb: t.scale(0.7),
             hem_q: p("hem_width", m.hem_width).scale(0.25),
             drop: p("hem_allowance", m.hem_allowance) - p("seam_allowance", m.seam_allowance),
+            knee_add: 10.0,
         }
     }
 }
@@ -169,7 +172,7 @@ fn side_e(v: &Vars, front: bool, elastic: bool) -> Side {
     };
     let crease = (width.clone() - ext.clone()).scale(0.5) + Expr::mm(if front { 0.0 } else { 5.0 });
     let hem_half = v.hem_q.clone() + Expr::mm(if front { -10.0 } else { 10.0 });
-    let knee_half = hem_half.clone() + Expr::mm(10.0);
+    let knee_half = hem_half.clone() + Expr::mm(v.knee_add);
     let (center_top, take, dart, waist_side_x) = if elastic {
         let ct = if front {
             (Expr::mm(0.0), center_top.1)
@@ -455,6 +458,11 @@ const SQRT_HALF: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// 1 枚のパンツ。`dx` は x のずらし。
 fn piece(v: &Vars, front: bool, dx: &Expr, elastic: bool) -> Piece {
+    piece_h(v, front, dx, elastic, false)
+}
+
+/// `plain_hem` なら裾に折り代を付けない（裾の線がそのまま縫い代の元線。ジョガーパンツの裾はリブを縫い付ける、G-05）。
+fn piece_h(v: &Vars, front: bool, dx: &Expr, elastic: bool, plain_hem: bool) -> Piece {
     let s = side_e(v, front, elastic);
     let zero = || Expr::mm(0.0);
     let at = |x: Expr, y: Expr| pt(dx.clone() + x, y);
@@ -573,18 +581,26 @@ fn piece(v: &Vars, front: bool, dx: &Expr, elastic: bool) -> Piece {
         pts_of(&[hem_in.clone(), hem_out.clone()]),
     )];
     paths.extend(rest(Role::Stitch));
-    // 縫い代の元線: 最初に下げた裾の線（`sketch.offset` は最初の線と外の点で向きを決める）
-    paths.push(polyline(
-        Role::AllowanceBase,
-        pts_of(&[ext_in.clone(), ext_out.clone()]),
-    ));
-    paths.push(polyline(
-        Role::AllowanceBase,
-        pts_of(&[ext_out, hem_out.clone()]),
-    ));
-    let mut ab = rest(Role::AllowanceBase);
-    ab.push(polyline(Role::AllowanceBase, pts_of(&[hem_in, ext_in])));
-    paths.extend(ab);
+    if plain_hem {
+        paths.push(polyline(
+            Role::AllowanceBase,
+            pts_of(&[hem_in.clone(), hem_out.clone()]),
+        ));
+        paths.extend(rest(Role::AllowanceBase));
+    } else {
+        // 縫い代の元線: 最初に下げた裾の線（`sketch.offset` は最初の線と外の点で向きを決める）
+        paths.push(polyline(
+            Role::AllowanceBase,
+            pts_of(&[ext_in.clone(), ext_out.clone()]),
+        ));
+        paths.push(polyline(
+            Role::AllowanceBase,
+            pts_of(&[ext_out, hem_out.clone()]),
+        ));
+        let mut ab = rest(Role::AllowanceBase);
+        ab.push(polyline(Role::AllowanceBase, pts_of(&[hem_in, ext_in])));
+        paths.extend(ab);
+    }
     // ダーツ（ゴム入りウエストでは無し）
     let half = s.dart.clone().scale(0.5);
     let len = Expr::mm(if front { 80.0 } else { 110.0 });
@@ -700,6 +716,28 @@ pub fn pants_elastic(m: &PantsMeasurements) -> Result<Vec<Piece>, (String, Strin
         Expr::mm(0.0) - (belt_h + p("hem_allowance", m.hem_allowance) + Expr::mm(100.0)),
     );
     Ok(vec![front, back, belt])
+}
+
+/// ニットのゴムのウエストのパンツ（ジョガーパンツ、jogger.rs）の前パンツ・後ろパンツと、前・後ろのウエスト線の長さ（半身）。
+/// ゴム入りウエストと同じ形（ダーツなし）で、裾は折り代なし（リブを縫い付ける）、膝の半幅は 裾の半幅 + `knee_add`。
+/// 値は確かめない（呼ぶ側で確かめる）。
+pub(crate) fn knit_legs(m: &PantsMeasurements, knee_add: f64) -> (Piece, Piece, f64, f64) {
+    let mut v = Vars::new(m);
+    v.knee_add = knee_add;
+    let (front_dx, back_dx) = layout_dx(&v, 110.0);
+    let front = piece_h(&v, true, &front_dx, true, true);
+    let back = piece_h(&v, false, &back_dx, true, true);
+    let waist_len = |pc: &Piece| {
+        let st: Vec<&Path> = pc.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+        crate::geom::length(&crate::geom::sample(st[2], crate::geom::PER))
+    };
+    let (f, b) = (waist_len(&front), waist_len(&back));
+    (front, back, f, b)
+}
+
+/// 太ももの周り（片脚、mm）。jogger.rs の確かめ用。
+pub(crate) fn thigh_of(m: &PantsMeasurements) -> f64 {
+    thigh(m)
 }
 
 #[cfg(test)]

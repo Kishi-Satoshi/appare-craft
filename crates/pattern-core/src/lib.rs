@@ -15,6 +15,7 @@ pub mod fly;
 pub mod gather;
 pub mod geom;
 pub mod hoodie;
+pub mod jogger;
 pub mod lapel;
 pub mod marker;
 pub mod model;
