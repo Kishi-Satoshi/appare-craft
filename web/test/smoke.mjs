@@ -1744,7 +1744,84 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const t5 = await teeLook();
   check(/バストのゆとりは −4〜15 cm/.test(t0.perr) && t1.perr === "" && t1.ok && /身幅に比べて大きすぎます/.test(t2.perr), "T シャツの落とした肩: 落とすときだけゆとり 30 cm まで、身幅が足りないと理由を出す", JSON.stringify([t0.perr, t1.perr, t2.perr]));
   check(t3.off && /ラグラン袖には肩先がない/.test(t3.why) && t3.sent === 0 && /15 cm/.test(t3.perr) && t4.off && /袖なしでは肩を落としません/.test(t4.why) && t4.sent === 0 && !t5.off && t5.sent === 50 && t5.perr === "" && t5.cap < 60, "T シャツの落とした肩: ラグラン袖・袖なしでは欄を使わない（理由つき、0 を送る）", JSON.stringify([t3, t4, t5]));
+  // ---- 217: 211〜216 の残り ----
+  const applyStyle = async (nm) => { await tp.click("[data-tab=pat]"); await tp.click(`[data-style="${await tp.evaluate((nm) => __cad.STYLE_PRESETS.findIndex((x) => x[0] === nm), nm)}"]`); await tp.waitForTimeout(500); await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; })); };
+  const pick = async (id, size) => { await tp.click("[data-tab=pat]"); await tp.selectOption("#garment", id); await tp.waitForTimeout(300); await tp.selectOption("#size", size); await tp.waitForTimeout(400); await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; })); };
+  const cmOf = async (...ids) => { const o = []; for (const id of ids) o.push(await tp.inputValue("#f-" + id)); o.push((await tp.textContent("#perr")).trim()); return o.join(); };
+  // 完成形を切り替えたとき、前の完成形が決めたゆとりは残さない（V-15）。自分で直したゆとりは残る
+  {
+    const got = [];
+    await pick("hoodie", "9");
+    await applyStyle("ビッグシルエットのパーカー"); got.push(await cmOf("bust_ease", "shoulder_drop"));
+    await applyStyle("パーカー"); got.push(await cmOf("bust_ease", "shoulder_drop"));
+    await num("bust_ease", 22); await applyStyle("ジップパーカー"); got.push(await cmOf("bust_ease", "shoulder_drop"));
+    await applyStyle("ビッグシルエットのパーカー"); await applyStyle("ジップパーカー"); got.push(await cmOf("bust_ease", "shoulder_drop"));
+    check(got.join(" / ") === "28,6, / 16,0, / 22,0, / 16,0,", "完成形の切り替え: ビッグシルエットのゆとり 28 cm はパーカーに残らない（自分で直した 22 cm は残る）", got.join(" / "));
+    // 紳士・子どもの号は号の値（18・12 cm）、自分の寸法（胸囲を直した 9 号）は既定の 16 cm で、直した胸囲は残る
+    const rows = [];
+    for (const [size, big, plain] of [["M", "28,6,", "18,0,"], ["120", "20,2,", "12,0,"]]) {
+      await pick("hoodie", size);
+      await applyStyle("ビッグシルエットのパーカー"); const a = await cmOf("bust_ease", "shoulder_drop");
+      await applyStyle("パーカー"); const z = await cmOf("bust_ease", "shoulder_drop");
+      if (a !== big || z !== plain) rows.push(`${size}: ${a} → ${z}`);
+    }
+    await pick("hoodie", "9"); await num("bust", 85);
+    const cs = await tp.inputValue("#size");
+    await applyStyle("ビッグシルエットのパーカー"); const c1 = await cmOf("bust", "bust_ease");
+    await applyStyle("パーカー"); const c2 = await cmOf("bust", "bust_ease");
+    check(rows.length === 0 && cs === "custom" && c1 === "85,28," && c2 === "85,16,", "完成形の切り替え: 紳士・子ども・自分の寸法でも前の完成形のゆとりが残らない", JSON.stringify([rows, cs, c1, c2]));
+    await pick("tee", "9");
+    await applyStyle("ラグランパーカー"); const t1 = await cmOf("bust_ease");
+    await applyStyle("Tシャツ"); const t2 = await cmOf("bust_ease");
+    await num("bust_ease", 7); await applyStyle("ロングスリーブT"); const t3 = await cmOf("bust_ease");
+    check(t1 === "12," && t2 === "4," && t3 === "7,", "完成形の切り替え: ラグランパーカーのゆとり 12 cm は T シャツに残らない", JSON.stringify([t1, t2, t3]));
+  }
+  // グレーディング（V-16）: 肩を落とした T シャツ・パーカー、子どもの号のベスト・パーカーで、どの号も重なる
+  {
+    const grades = async () => { if (!(await tp.evaluate(() => __cad.state.grade))) await tp.click("#grade"); await tp.waitForTimeout(900); const g = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E" : g.mismatch ? "M" : "ok"}`).join(" ")); const why = await tp.evaluate(() => (document.getElementById("gwhy") || {}).textContent || ""); const tips = await tp.$$eval("#glegend span[title]", (xs) => xs.length); await tp.click("#grade"); await tp.waitForTimeout(300); return { g, why, tips }; };
+    const bad = [];
+    const want = { 9: "5:ok 7:ok 9:ok 11:ok 13:ok 15:ok", M: "S:ok M:ok L:ok XL:ok XXL:ok", 120: "100:ok 110:ok 120:ok 130:ok 140:ok 150:ok" };
+    for (const [id, size, style, set] of [["hoodie", "9", "ビッグシルエットのパーカー", {}], ["hoodie", "M", "ビッグシルエットのパーカー", {}], ["hoodie", "120", "ビッグシルエットのパーカー", {}], ["hoodie", "120", "ジップパーカー", {}], ["hoodie", "M", "ジップパーカー", { bust_ease: 28, shoulder_drop: 4 }], ["tee", "9", "Tシャツ", { bust_ease: 25, shoulder_drop: 4 }], ["tee", "M", "Tシャツ", { bust_ease: 25, shoulder_drop: 4 }], ["tee", "120", "Tシャツ", { bust_ease: 20, shoulder_drop: 2 }], ["vest", "120", "スーツのベスト", {}], ["vest", "120", null, { lining: 0 }]]) {
+      await pick(id, size);
+      if (style) await applyStyle(style);
+      for (const [k, x] of Object.entries(set)) { if (k === "lining") await flag(k, x); else await num(k, x); }
+      const e = (await tp.textContent("#perr")).trim(), r = await grades();
+      if (e || r.g !== want[size] || r.why || r.tips) bad.push(`${id} ${size} ${style || ""} ${JSON.stringify(set)}: ${e} ${r.g} ${r.why}`);
+    }
+    check(bad.length === 0, "グレーディング: 肩を落とした T シャツ・パーカー、子どもの号のベスト・パーカーでどの号も重なる", bad.join(" / "));
+    // 小さい号で肩を落とす量が身幅に入らないときは、その号を重ねず、理由を凡例に出す
+    await pick("hoodie", "13"); await applyStyle("パーカー"); await num("shoulder_drop", 4);
+    const e = (await tp.textContent("#perr")).trim(), r = await grades();
+    check(e === "" && r.g === "5:E 7:ok 9:ok 11:ok 13:ok 15:ok" && /^5 号が製図できない理由: 肩を落とす量が身幅に比べて大きすぎます（今のバストとゆとりでは 3\.9 cm まで/.test(r.why) && r.tips === 1, "グレーディング: 製図できない号は理由を凡例に出す", JSON.stringify([e, r]));
+  }
+  // 紳士のパーカーの丈は 25 cm（H-14。身頃の裾は腰の線の 1 cm 上）: 丈を 5 mm 変えても前身頃の線と点の数が同じ
+  {
+    await pick("hoodie", "M"); await applyStyle("パーカー");
+    const shape = () => tp.evaluate(() => __cad.state.draft.pieces[0].paths.map((q) => q.pts.length).join());
+    const b0 = await tp.inputValue("#f-below_waist"), s0 = await shape();
+    await num("below_waist", 25.5); const s1 = await shape(), e1 = (await tp.textContent("#perr")).trim();
+    check(b0 === "25" && s0 === s1 && e1 === "", "紳士のパーカーの丈 25 cm（裾は腰の線の 1 cm 上）", JSON.stringify([b0, s0, s1, e1]));
+  }
+  // 箱ポケットの口布の地の目線は 2 cm 以上（W-18）: 子どもの 100〜120 は 2 cm、大人は 2.4 cm のまま
+  {
+    const lens = [];
+    for (const size of ["100", "110", "120", "150", "9", "M"]) {
+      await pick("vest", size);
+      lens.push(await tp.evaluate(() => { const g = __cad.state.draft.pieces.find((q) => q.name === "VestWelt").paths.find((q) => q.role === "Grain").pts; return (g[1][1] - g[0][1]).toFixed(1); }));
+    }
+    check(lens.join() === "20.0,20.0,20.0,22.8,24.0,24.0", "ベストの箱ポケットの口布の地の目線は 2 cm 以上", lens.join());
+  }
   await tp.close();
+}
+// review_sheet.py（217）: --help・知らないオプション・.xlsx でない名前を、出力のファイル名にしない
+{
+  const { spawnSync } = await import("node:child_process");
+  const { readdirSync, existsSync } = await import("node:fs");
+  const tool = new URL("../tools/review_sheet.py", import.meta.url).pathname, dir = mkdtempSync(join(tmpdir(), "rs-"));
+  const run = (...a) => spawnSync("python3", [tool, ...a], { cwd: dir, encoding: "utf8" });
+  const h = run("--help"), bogus = run("--bogus"), none = run(), txt = run("out.txt"), two = run("a.xlsx", "b.xlsx"), left = readdirSync(dir).join();
+  const ok = run("ok.xlsx");
+  check(h.status === 0 && /Usage: python3 web\/tools\/review_sheet\.py OUT\.xlsx/.test(h.stdout) && bogus.status === 2 && /unknown option: --bogus/.test(bogus.stderr) && none.status === 2 && txt.status === 2 && two.status === 2 && left === "" && ok.status === 0 && /\d+ rows, \d+ notes -> ok\.xlsx/.test(ok.stdout) && existsSync(join(dir, "ok.xlsx")), "review_sheet.py の引数（--help・知らないオプション・.xlsx でない名前では何も書かない）", JSON.stringify([h.status, bogus.status, bogus.stderr.slice(0, 60), none.status, txt.status, two.status, left, ok.status, (ok.stderr || "").slice(-120)]));
 }
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();

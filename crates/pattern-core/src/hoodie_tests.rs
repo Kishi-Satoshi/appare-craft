@@ -29,7 +29,7 @@ fn rows() -> Vec<(String, TeeMeasurements, HoodieOptions)> {
             neck: nk,
             bust_ease: 180.0,
             hip_ease: (b + 180.0 - h).max(100.0),
-            below_waist: 260.0,
+            below_waist: 250.0,
             sleeve_length: 630.0 + (b - 860.0) / 4.0,
             cuff_width: 270.0 + (b - 860.0) / 8.0,
             hood_height: 360.0,

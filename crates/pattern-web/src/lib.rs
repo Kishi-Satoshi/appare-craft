@@ -1490,6 +1490,10 @@ const VEST_WELT_SPEC: WeltSpec = WeltSpec {
     ),
 };
 
+/// 箱ポケットの口布の地の目線の長さの下限（mm、仮の決め W-18）。子どもの号のベストでは、口布の高さに比例した長さ
+/// （高さの 1.2 倍）が 2 cm を下回り、矢印が読めなくなる
+const WELT_GRAIN_MIN: f64 = 20.0;
+
 /// 箱ポケットの口布と袋布（`chest_welt_pieces` の、決まり `spec` を選べる形）。
 fn welt_pieces(spec: &WeltSpec, w: f64, k: f64, seam: f64, low: f64) -> Vec<Piece> {
     let (hw, r) = (spec.h * k, spec.slope * w);
@@ -1523,19 +1527,28 @@ fn welt_pieces(spec: &WeltSpec, w: f64, k: f64, seam: f64, low: f64) -> Vec<Piec
             m(-left, y0 + hw),
         ]
     };
+    // 地の目線（W-18）: 口布の高さの 0.6〜1.8 倍。小さい胸囲で `WELT_GRAIN_MIN` より短くなるときは、まん中をそのままに
+    // この長さまで伸ばす（出来上がり線の 2 mm 内まで。矢印の頭が読める長さ）
+    let gx = w * 0.2 - left;
+    let grain = {
+        let (lo, hi) = (y0 + hw * 0.6, y0 + hw * 1.8);
+        if hi - lo >= WELT_GRAIN_MIN {
+            (lo, hi)
+        } else {
+            // x = 0.2 w での出来上がり線の下と上（下の辺と、折り返した上の辺）
+            let t = (gx - (a.0 - left)) / (b.0 - a.0);
+            let (bottom, ceil) = (y0 + 0.2 * r + 2.0, y0 + a.1 + (b.1 - a.1) * t - 2.0);
+            let half = (WELT_GRAIN_MIN / 2.0).min((ceil - bottom) / 2.0);
+            let mid = (y0 + hw * 1.2).clamp(bottom + half, ceil - half);
+            (mid - half, mid + half)
+        }
+    };
     let welt = Piece {
         name: spec.welt.0.into(),
         paths: vec![
             poly(Role::Stitch, outline(), true),
             poly(Role::AllowanceBase, outline(), true),
-            poly(
-                Role::Grain,
-                vec![
-                    m(w * 0.2 - left, y0 + hw * 0.6),
-                    m(w * 0.2 - left, y0 + hw * 1.8),
-                ],
-                false,
-            ),
+            poly(Role::Grain, vec![m(gx, grain.0), m(gx, grain.1)], false),
             // 折り山（わ）の両端に合印
             poly(
                 Role::Notch,
@@ -5255,9 +5268,11 @@ fn kid_vest_row(v: &[f64], put: &mut dyn FnMut(&str, f64)) {
     put("dartless", 1.0);
 }
 
-/// 紳士のパーカーの号の値（mm、仮の決め H-14）: 胸囲のゆとり、ウエストから下の丈（裾のリブを含む）、フードの高さと奥行き
+/// 紳士のパーカーの号の値（mm、仮の決め H-14）: 胸囲のゆとり、ウエストから下の丈（裾のリブを含む）、フードの高さと奥行き。
+/// 丈は 25 cm（217 で 26 cm から直した）: リブ 6 cm を引いた身頃の裾が、腰の線（ウエストの 20 cm 下）の 1 cm 上になる（婦人と同じ余裕。
+/// 26 cm では裾が腰の線ちょうどで、丈やリブを 1 mm 変えると脇線の組み立てが変わった）
 const MEN_HOODIE_EASE: f64 = 180.0;
-const MEN_HOODIE_BELOW: f64 = 260.0;
+const MEN_HOODIE_BELOW: f64 = 250.0;
 const MEN_HOODIE_HOOD: (f64, f64) = (360.0, 260.0);
 /// 子どものパーカーの号の値（仮の決め H-15）: 胸囲のゆとり（mm）、袖丈 ÷ 身長（袖口のリブを含む）、裾と袖口のリブの幅（mm）
 const KID_HOODIE_EASE: f64 = 120.0;
