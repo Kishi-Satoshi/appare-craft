@@ -14936,6 +14936,7 @@ fn jogger_meta_lists_only_the_fields_a_jogger_uses() {
             "crotch_ease",
             "seam_allowance",
             "belt_width",
+            "no_rib",
             "hem_rib",
             "leg_ratio",
             "waist_rib",
@@ -14963,6 +14964,7 @@ fn jogger_meta_lists_only_the_fields_a_jogger_uses() {
         ("belt_width", 40.0, "mm"),
         ("hem_rib", 60.0, "mm"),
         ("leg_ratio", 0.8, "ratio"),
+        ("no_rib", 0.0, "flag"),
         ("waist_rib", 0.0, "flag"),
         ("waist_cord", 0.0, "flag"),
         ("seam_pocket", 0.0, "flag"),
@@ -15128,6 +15130,128 @@ fn jogger_drafts_every_size_without_warnings_or_overlaps() {
             assert_eq!(x["ok"], true, "{x}");
         }
     }
+}
+
+/// 裾のリブなし（G-18〜G-22）: どの号でも、完成形「スウェットパンツ」「スウェットのショートパンツ」の値で注意なしに作れ、
+/// 裾のリブはなく、パーツが重ならず、線が交わらず、用尺が出る。既定（no_rib = 0）を送っても送らなくても同じ。
+#[test]
+fn jogger_without_rib_drafts_every_size_as_sweatpants_and_shorts() {
+    let g = jogger_meta();
+    assert_eq!(
+        draft_with("jogger", json!({"no_rib": 0.0})),
+        draft_ok("jogger")
+    );
+    let r5 = |x: f64| (x / 5.0).round() * 5.0;
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        let rv = |k: &str| row["values"][k].as_f64().unwrap();
+        // app.js の STYLE_PRESETS・KID_STYLE と同じ値（G-22）
+        let (long_hem, short_len, short_hem) = if kid {
+            (
+                r5(0.48 * rv("hip")),
+                (0.45 * (rv("length") + 20.0)).round(),
+                r5(0.7 * rv("hip")),
+            )
+        } else {
+            (400.0, 450.0, 600.0)
+        };
+        for extra in [
+            json!({"no_rib": 1.0, "hem_width": long_hem, "seam_pocket": 1.0}),
+            json!({"no_rib": 1.0, "hem_width": short_hem, "length": short_len, "seam_pocket": 1.0}),
+            json!({"no_rib": 1.0, "hem_width": long_hem, "side_pocket": 1.0, "back_pocket": 1.0,
+                "waist_rib": 1.0}),
+            json!({"no_rib": 1.0, "hem_width": short_hem, "length": short_len, "side_pocket": 1.0,
+                "back_pocket": 1.0, "hem_rib": 0.0, "leg_ratio": 9.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = call_json(json!({"op": "draft", "garment": "jogger", "values": v}));
+            assert_eq!(d["ok"], true, "{} {extra}: {d}", row["name"]);
+            assert_eq!(
+                d["warnings"].as_array().unwrap().len(),
+                0,
+                "{} {extra}: {}",
+                row["name"],
+                d["warnings"]
+            );
+            assert!(d["fit"]["ankle_rib_length"].is_null());
+            let hw = v["hem_width"].as_f64().unwrap();
+            assert_eq!(d["fit"]["knee_around"], json!(hw + 40.0));
+            let on = |k: &str| v[k].as_f64().unwrap() >= 0.5;
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{r}");
+            let parts = r["parts"].as_array().unwrap();
+            let names: Vec<&str> = parts.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            let mut want = vec![
+                "FrontPants",
+                "BackPants",
+                "JoggerWaistFront",
+                "JoggerWaistBack",
+            ];
+            if on("side_pocket") {
+                want.extend(["PocketBag", "SidePocketFacing"]);
+            }
+            if on("back_pocket") {
+                want.push("BackPocket");
+            }
+            if on("seam_pocket") {
+                want.push("SeamPocketBag");
+            }
+            assert_eq!(names, want, "{} {extra}", row["name"]);
+            for p in parts {
+                for role in ["stitch", "cut"] {
+                    assert!(
+                        !pattern_core::geom::self_intersects(&pts(&p[role])),
+                        "{} {extra}: {} の {role} が交わる",
+                        row["name"],
+                        p["name"]
+                    );
+                }
+            }
+            // 脚: 仕上がりの裾は y = 0、裁ち線は折り代 3 cm 下（G-18）。脇の上端は丈 + 1 cm 以上
+            for (i, p) in parts.iter().take(2).enumerate() {
+                let (st, cut) = (bbox(&pts(&p["stitch"])), bbox(&pts(&p["cut"])));
+                assert!(st[1].abs() < 1e-6, "{}", row["name"]);
+                assert!((cut[1] + 30.0).abs() < 1e-6, "{}: {}", row["name"], cut[1]);
+                if !(i == 0 && on("side_pocket")) {
+                    assert!(st[3] >= v["length"].as_f64().unwrap() + 10.0 - 1e-6);
+                }
+            }
+            let bb: Vec<[f64; 4]> = parts.iter().map(|p| bbox(&pts(&p["cut"]))).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                            || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0,
+                        "{} {extra}: {} と {} が重なる",
+                        row["name"],
+                        names[i],
+                        names[j]
+                    );
+                }
+            }
+            for (width, folded, one_way) in [
+                (1500.0, false, true),
+                (1500.0, true, false),
+                (1100.0, false, false),
+            ] {
+                let m = call_json(
+                    json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+                        "one_way": one_way, "folded": folded}),
+                );
+                assert_eq!(m["ok"], true, "{} {extra} {width}: {m}", row["name"]);
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+            assert_eq!(x["ok"], true, "{x}");
+        }
+    }
+    // リブありの決まりは変わらない: 裾 60 cm・股下 5 cm は裾のリブなしのときだけ
+    let r = call_json(json!({"op": "draft", "garment": "jogger",
+        "values": {"hem_width": 600.0, "length": 450.0}}));
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["field"], "hem_width");
 }
 
 /// 仕上がり（G-03〜G-05）: 婦人 9 号で、脇の線はパンツ丈 − リブの高さまで、裾はリブを付ける一周、膝は腰まわりの 0.45。

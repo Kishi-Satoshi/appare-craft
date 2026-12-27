@@ -1644,7 +1644,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   });
   const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
   const r = await look();
-  check(r.names.join() === "waist,hip,hip_depth,crotch_depth,length,hem_width,hip_ease,crotch_ease,seam_allowance,belt_width,hem_rib,leg_ratio,waist_rib,waist_cord,side_pocket,seam_pocket,back_pocket" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.hip_ease, r.v.length, r.v.hem_width, r.v.belt_width, r.v.hem_rib, r.v.leg_ratio, r.v.waist_rib, r.v.waist_cord, r.v.seam_pocket, r.v.side_pocket, r.v.back_pocket].join() === "40,920,300,40,60,0.8,0,0,0,0,0" && r.perr === "", "ジョガーパンツの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
+  check(r.names.join() === "waist,hip,hip_depth,crotch_depth,length,hem_width,hip_ease,crotch_ease,seam_allowance,belt_width,no_rib,hem_rib,leg_ratio,waist_rib,waist_cord,side_pocket,seam_pocket,back_pocket" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.hip_ease, r.v.length, r.v.hem_width, r.v.belt_width, r.v.hem_rib, r.v.leg_ratio, r.v.waist_rib, r.v.waist_cord, r.v.seam_pocket, r.v.side_pocket, r.v.back_pocket].join() === "40,920,300,40,60,0.8,0,0,0,0,0" && r.perr === "", "ジョガーパンツの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
   check(r.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:", "ジョガーパンツのパーツ（ウエストベルトは脇ではぐ前・後ろ 1 枚ずつ・裾のリブ 2 枚、芯なし）", r.parts);
   check(/^ゴムのウエスト,裾はリブ,丈 92\.0 cm（リブを含む）,裾のリブ（片脚）24 cm$/.test(r.notes) && /^後ろ姿,ゴムのウエスト/.test(r.notesB) && r.lines.join() === "5,5", "ジョガーパンツのイメージ図（ゴムのウエスト・ベルトの脇の縫い目・リブの線）", r.notes + " / " + r.lines);
   check(r.fin === "ヒップ,わたり（片脚）,裾回り（片脚）,裾のリブ（片脚）,ウエストベルト,脇丈" && r.f.join() === "950,581,300,240,940,934" && r.ease === "ヒップ:normal", "ジョガーパンツの仕上がり寸法（脇丈はリブを含む）", JSON.stringify([r.fin, r.f, r.ease]));
@@ -1692,6 +1692,39 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const q = await look();
     check(q.perr === "" && q.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:,SeamPocketBag:4:" && q.v.seam_pocket === 1 && q.v.side_pocket === 0 && q.v.back_pocket === 0 && q.v.waist_cord === 0 && q.v.waist_rib === 0 && !q.eyelet && !q.bad, `完成形「ジョガーパンツ」（${size}）: 脇ポケットつき・ひもなし`, JSON.stringify([q.perr, q.parts, q.v]));
   }
+  // 裾のリブなし（G-18〜G-22）: 完成形「スウェットパンツ」「スウェットのショートパンツ」。裾のリブはなく、裾は 3 cm の折り返し。リブの欄は使えない
+  const sw = await tp.evaluate(() => ["スウェットパンツ", "スウェットのショートパンツ"].map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1], !!__cad.KID_STYLE[n]]; }));
+  check(sw.every((x) => x[0] >= 0 && x[1] === "jogger" && x[2]), "完成形「スウェットパンツ」「スウェットのショートパンツ」はアイテム「ジョガーパンツ（ニット）」（子どもの号の差し替えあり）", JSON.stringify(sw));
+  const ribState = () => tp.evaluate(() => ({ off: ["hem_rib", "leg_ratio"].map((k) => document.getElementById("f-" + k).readOnly), why: (document.getElementById("un-hem_rib") || {}).textContent || "", raw: __cad.state.values.jogger, tog: (__cad.SHAPE_TOGGLES.find((x) => x[0] === "no_rib") || [])[1], unused: __cad.state.geo.parts.filter((q) => q.name === "FrontPants" || q.name === "BackPants").map((q) => Math.round(Math.min(...q.cut.map((a) => a[1])))) }));
+  const want = { "9": [[920, 400], [450, 600]], "M": [[970, 400], [450, 600]], "100": [[540, 270], [252, 390]], "150": [[890, 395], [410, 575]] };
+  for (const size of ["9", "M", "100", "150"]) for (const [j, short] of [[0, false], [1, true]]) {
+    await tp.selectOption("#size", size); await tp.waitForTimeout(400);
+    await tp.click(`[data-style="${sw[j][0]}"]`); await tp.waitForTimeout(700);
+    const q = await look(), u = await ribState(), nm = short ? "スウェットのショートパンツ" : "スウェットパンツ";
+    check(q.perr === "" && q.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,SeamPocketBag:4:" && q.v.no_rib === 1 && q.v.seam_pocket === 1 && q.v.waist_cord === 0 && !q.eyelet && !q.bad && [q.v.length, q.v.hem_width].join() === want[size][j].join(), `完成形「${nm}」（${size}）: 裾のリブなし・脇ポケットつき・注意なし（丈と裾の一周）`, JSON.stringify([q.perr, q.parts, q.v]));
+    check(u.off.join() === "true,true" && /裾のリブを付けないので使いません/.test(u.why) && u.unused.join() === "-30,-30", `「${nm}」（${size}）: リブの欄は使えない。裁ち線は裾の 3 cm 下`, JSON.stringify(u));
+    check(q.fin === "ヒップ,わたり（片脚）,裾回り（片脚）,ウエストベルト,脇丈" && q.f[2] === q.v.hem_width && Math.abs(q.f[5] - (q.v.length + 14)) <= 12 && q.ease === "ヒップ:normal", `「${nm}」（${size}）: 仕上がり寸法（裾のリブの行なし。裾回りは裾の一周、脇丈は丈のまま）`, JSON.stringify([q.fin, q.f, q.ease]));
+    check(new RegExp(`^ゴムのウエスト,裾は折り返し（リブなし）,脇ポケット,丈 ${(q.v.length / 10).toFixed(1)} cm,裾まわり（片脚）${(q.v.hem_width / 10).toFixed(0)} cm$`).test(q.notes) && /^後ろ姿,ゴムのウエスト,裾は折り返し（リブなし）/.test(q.notesB) && q.lines.join() === "7,5", `「${nm}」（${size}）: イメージ図（まっすぐな脚・裾の折り返しの線）`, q.notes + " / " + q.lines);
+    check(/裾は 3 cm 折り返して縫う（リブなし）。/.test(q.fit) && !/裾のリブは片脚/.test(q.fit) && q.spec.includes("裾を折り代の線（3 cm）で 1 回折り") && !q.spec.includes("裾のリブを中表") && q.spec.includes("前と後ろのウエストベルトを中表に合わせ") && q.chk === "前後の脇線の差（パンツ）,前後の股下線の差", `「${nm}」（${size}）: 合わせ込みの文・縫う順番（裾は折り返し）・縫い合わせのチェック`, q.fit + " / " + q.chk);
+  }
+  const ust = await ribState();
+  check(ust.tog.join() === "FrontPants,BackPants,AnkleRib", "裾のリブなしで形が変わるパーツ（SHAPE_TOGGLES）", JSON.stringify(ust.tog));
+  // 自分で丈を短く: 股下 5 cm から（パンツと同じ）。リブありに戻すと、今までどおり断る
+  await tp.selectOption("#size", "9"); await tp.waitForTimeout(400);
+  await tp.click(`[data-style="${sw[1][0]}"]`); await tp.waitForTimeout(700);
+  await tp.fill("#f-length", "32.5"); await tp.dispatchEvent("#f-length", "input"); await tp.waitForTimeout(600);
+  const s5 = await look();
+  await tp.fill("#f-length", "32.4"); await tp.dispatchEvent("#f-length", "input"); await tp.waitForTimeout(600);
+  const s4 = await tp.textContent("#perr");
+  check(s5.parts.startsWith("FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,SeamPocketBag") && !s5.bad && /股下 5 cm から/.test(s4), "裾のリブなしの丈は股下 5 cm から（パンツと同じ決まり）", s5.perr + " / " + s4);
+  await tp.fill("#f-length", "45"); await tp.dispatchEvent("#f-length", "input"); await tp.waitForTimeout(600);
+  await flag("no_rib", 0);
+  const back0 = await ribState();
+  check(/20〜50 cm/.test(await tp.textContent("#perr")) && back0.off.join() === "false,false", "リブありに戻すと、裾の一周 60 cm は今までどおり断る（リブの欄は使える）", await tp.textContent("#perr"));
+  // 完成形「ジョガーパンツ」に戻すと、裾のリブが戻る（前の完成形の値は残らない）
+  await tp.click(`[data-style="${ps[0][0]}"]`); await tp.waitForTimeout(700);
+  const jb = await look();
+  check(jb.perr === "" && jb.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:,SeamPocketBag:4:" && jb.v.no_rib === 0 && jb.v.hem_width === 300 && jb.v.length === 920 && jb.f.join() === "950,581,300,240,940,934", "完成形「ジョガーパンツ」に戻すと裾のリブ・丈・裾の一周が戻る", JSON.stringify([jb.perr, jb.parts, jb.v, jb.f]));
   // 範囲の外はエラーの文（cm）
   await tp.fill("#f-hem_width", "60"); await tp.dispatchEvent("#f-hem_width", "input"); await tp.waitForTimeout(600);
   check(/20〜50 cm/.test(await tp.textContent("#perr")), "裾の一周の範囲の文", await tp.textContent("#perr"));

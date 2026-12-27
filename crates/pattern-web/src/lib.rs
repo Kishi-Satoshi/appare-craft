@@ -3883,7 +3883,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked"
                 | "chest_welt" | "double_breasted" | "hip_flap" | "vest_welt"
                 | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
-                | "waist_cord" => "flag",
+                | "waist_cord" | "no_rib" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -7709,7 +7709,7 @@ fn draft(v: &Value) -> Res {
             }
             (ps, hoodie::warnings_hoodie(&m, &o))
         }
-        // ジョガーパンツ（仮の決め G-01〜G-17）: パンツのゴム入りウエストの形に、裾のリブ・二つ折りのウエストベルト（前・後ろ）を足す
+        // ジョガーパンツ（仮の決め G-01〜G-22）: パンツのゴム入りウエストの形に、裾のリブ（裾のリブなしでは折り代）・二つ折りのウエストベルト（前・後ろ）を足す
         "jogger" => {
             use pattern_core::jogger;
             let mut m = jogger::default_measurements();
@@ -7728,7 +7728,10 @@ fn draft(v: &Value) -> Res {
             fitv["waistband_front"] = json!(info.waistband_front);
             fitv["waistband_back"] = json!(info.waistband_back);
             fitv["elastic_length"] = json!(info.elastic_length);
-            fitv["ankle_rib_length"] = json!(info.cuff_length);
+            // 裾のリブなし（仮の決め G-18）では裾のリブの長さを出さない
+            if info.cuff_length > 0.0 {
+                fitv["ankle_rib_length"] = json!(info.cuff_length);
+            }
             fitv["knee_around"] = json!(info.knee);
             if info.cord_length > 0.0 {
                 fitv["cord_length"] = json!(info.cord_length);
@@ -7778,7 +7781,7 @@ fn draft(v: &Value) -> Res {
                     &mut ps[0],
                     (m.hip / 840.0).min(1.0),
                     m.hip_depth - 10.0,
-                    true,
+                    !jogger::plain_hem(&o),
                 )?;
                 place_side_pocket(&mut ps, bag, facing);
             }

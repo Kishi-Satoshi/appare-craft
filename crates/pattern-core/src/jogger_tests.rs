@@ -347,3 +347,179 @@ fn woven_pants_are_untouched() {
     let a = bbox(&geom::contour(&ps[0], Role::AllowanceBase, geom::PER));
     assert!((a.1 + (m.hem_allowance - m.seam_allowance)).abs() < 1e-9);
 }
+
+fn plain() -> JoggerOptions {
+    JoggerOptions {
+        no_rib: 1.0,
+        ..JoggerOptions::default()
+    }
+}
+
+/// 裾のリブなし（G-18・G-19）: 裾のリブは作らず、脚は丈いっぱい、裾は 3 cm の折り代。
+/// 脚の形はゴム入りウエストのパンツ（P-04）と同じ作り（膝 = 裾 + 4 cm）で、ウエストベルトはリブありと同じ。
+#[test]
+fn no_rib_gives_a_folded_hem_and_a_straight_leg() {
+    let m = PantsMeasurements {
+        hem_width: 400.0,
+        ..default_measurements()
+    };
+    let (ps, info) = jogger_pieces(&m, &plain()).unwrap();
+    let names: Vec<&str> = ps.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "FrontPants",
+            "BackPants",
+            "JoggerWaistFront",
+            "JoggerWaistBack"
+        ]
+    );
+    assert_eq!(info.cuff_length, 0.0);
+    assert_eq!(info.knee, 440.0);
+    let woven = crate::pants::pants_elastic(&PantsMeasurements {
+        hem_allowance: HEM_FOLD,
+        ..m.clone()
+    })
+    .unwrap();
+    for (p, w) in ps[..2].iter().zip(&woven) {
+        let b = bbox(&stitch(p));
+        assert!(b.1.abs() < 1e-9);
+        assert!(b.3 >= m.length + 10.0 - 1e-9);
+        let a = bbox(&geom::contour(p, Role::AllowanceBase, geom::PER));
+        assert!((a.1 + (HEM_FOLD - m.seam_allowance)).abs() < 1e-9);
+        assert!(!geom::self_intersects(&stitch(p)));
+        assert!(!p.paths.iter().any(|q| q.role == Role::Dart));
+        // 形はゴム入りウエストのパンツと同じ
+        assert_eq!(p.paths, w.paths);
+    }
+    // ウエストベルトは裾のリブの有無で変わらない（膝の幅が違っても、ウエスト線は同じ）
+    let (rb, ri) = jogger_pieces(&m, &JoggerOptions::default()).unwrap();
+    assert_eq!(ps[2], rb[2]);
+    assert_eq!(ps[3], rb[3]);
+    assert_eq!(info.opening, ri.opening);
+    assert!(warnings_jogger(&m, &plain()).is_empty());
+}
+
+/// 裾のリブなしではリブの欄を使わない（範囲の外でも通り、形も変わらない）。既定（リブあり）は今までどおり断る。
+#[test]
+fn no_rib_ignores_the_rib_fields() {
+    let m = PantsMeasurements {
+        hem_width: 400.0,
+        ..default_measurements()
+    };
+    let base = jogger_pieces(&m, &plain()).unwrap();
+    let odd = JoggerOptions {
+        hem_rib: 0.0,
+        leg_ratio: 3.0,
+        ..plain()
+    };
+    assert_eq!(jogger_pieces(&m, &odd).unwrap(), base);
+    let ribbed = JoggerOptions {
+        no_rib: 0.0,
+        ..odd.clone()
+    };
+    assert_eq!(validate_jogger(&m, &ribbed).unwrap_err().0, "hem_rib");
+    for bad in [0.5, 2.0, -1.0, f64::NAN] {
+        let o = JoggerOptions {
+            no_rib: bad,
+            ..JoggerOptions::default()
+        };
+        assert_eq!(validate_jogger(&m, &o).unwrap_err().0, "no_rib");
+    }
+}
+
+/// ショート丈（G-20）: 裾のリブなしなら、丈は 股上 + 股上のゆとり + 5 cm から（パンツと同じ）、裾の一周は 100 cm まで。
+/// リブありは今までどおり 股下 10 cm（リブを除く）・裾 20〜50 cm。
+#[test]
+fn no_rib_allows_shorts_with_the_pants_limits() {
+    let d = default_measurements();
+    let rise = d.crotch_depth + d.crotch_ease;
+    let m = PantsMeasurements {
+        length: 450.0,
+        hem_width: 600.0,
+        ..d.clone()
+    };
+    let (ps, _) = jogger_pieces(&m, &plain()).unwrap();
+    for p in &ps[..2] {
+        assert!(!geom::self_intersects(&stitch(p)));
+        assert!(!geom::self_intersects(&geom::contour(
+            p,
+            Role::AllowanceBase,
+            geom::PER
+        )));
+    }
+    assert!(warnings_jogger(&m, &plain()).is_empty());
+    assert_eq!(
+        validate_jogger(&m, &JoggerOptions::default())
+            .unwrap_err()
+            .0,
+        "hem_width"
+    );
+    let at = |length: f64, hem_width: f64| {
+        validate_jogger(
+            &PantsMeasurements {
+                length,
+                hem_width,
+                ..d.clone()
+            },
+            &plain(),
+        )
+    };
+    assert!(at(rise + 50.0, 600.0).is_ok());
+    assert_eq!(at(rise + 49.0, 600.0).unwrap_err().0, "length");
+    assert_eq!(at(450.0, 190.0).unwrap_err().0, "hem_width");
+    assert_eq!(at(450.0, 1010.0).unwrap_err().0, "hem_width");
+    // 股下に比べて広すぎる裾はパンツと同じに断る
+    assert_eq!(at(rise + 50.0, 1000.0).unwrap_err().0, "hem_width");
+    // 短い丈で裾が太ももより狭いと注意（パンツと同じ）
+    let narrow = PantsMeasurements {
+        length: 400.0,
+        hem_width: 420.0,
+        ..d.clone()
+    };
+    let w = warnings_jogger(&narrow, &plain());
+    assert!(
+        w.iter()
+            .any(|(k, r)| k == "hem_width" && r.contains("太もも")),
+        "{w:?}"
+    );
+}
+
+/// 裾のリブなしの注意（G-20）: 裾の一周がかかとの目安より狭いと注意。「脚が裾へ細くなりません」・リブの注意は出さない。
+#[test]
+fn no_rib_warns_about_a_hem_narrower_than_the_heel() {
+    let d = default_measurements();
+    let w = warnings_jogger(&d, &plain());
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].0 == "hem_width" && w[0].1.contains("かかと"));
+    let wide = PantsMeasurements {
+        hem_width: 420.0,
+        ..d.clone()
+    };
+    assert!(warnings_jogger(&wide, &plain()).is_empty());
+    assert_eq!(warnings_jogger(&wide, &JoggerOptions::default()).len(), 1);
+    // ひもは裾のリブなしでも大人だけ
+    let cord = JoggerOptions {
+        waist_cord: 1.0,
+        ..plain()
+    };
+    assert!(jogger_pieces(&wide, &cord).unwrap().1.cord_length > 0.0);
+    let kid = PantsMeasurements {
+        waist: 480.0,
+        hip: 560.0,
+        hip_depth: 120.0,
+        crotch_depth: 180.0,
+        length: 540.0,
+        hem_width: 270.0,
+        hip_ease: 60.0,
+        belt_width: 30.0,
+        ..d
+    };
+    let (_, info) = jogger_pieces(&kid, &cord).unwrap();
+    assert_eq!(info.cord_length, 0.0);
+    assert!(
+        warnings_jogger(&kid, &cord)
+            .iter()
+            .any(|(k, _)| k == "waist_cord")
+    );
+}

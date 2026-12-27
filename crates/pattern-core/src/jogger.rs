@@ -1,4 +1,5 @@
-//! ジョガーパンツ（ニットのゴムのウエストのパンツ。裾はリブ、仮の決め G-01〜G-17）。
+//! ジョガーパンツ（ニットのゴムのウエストのパンツ。裾はリブ、仮の決め G-01〜G-22）。
+//! 「裾のリブなし」（G-18〜G-22）にすると、裾を折り返して縫うスウェットパンツ（丈を短くするとショートパンツ）。
 //!
 //! 新しい製図式は作らず、パンツ（pants.rs）のゴム入りウエストの形（ダーツなし）を使う。違うのは:
 //! - ゆとりはニット向けに小さめ（ヒップ + 4 cm）
@@ -62,9 +63,17 @@ pub const BAND_GAP: f64 = 40.0;
 /// 股下（リブを除く）の下限（mm、G-03）。
 pub const INSEAM_MIN: f64 = 100.0;
 
+/// 裾のリブなし（スウェットパンツ）の裾の折り代（mm、仮の決め G-18）。1 回折ってカバーステッチかツインニードルで押さえる。
+/// パンツの裾の折り代の既定（P-05）と同じ。欄にはしない。
+pub const HEM_FOLD: f64 = 30.0;
+/// 裾のリブなしの膝の半幅 − 裾の半幅（mm、仮の決め G-19）。パンツ（P-04）と同じ = 膝の一周は 裾の一周 + 4 cm。
+pub const PLAIN_KNEE_ADD: f64 = 10.0;
+
 /// ジョガーパンツだけの設定（mm、ratio は比、flag は 0/1）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct JoggerOptions {
+    /// 裾のリブなし（0/1。1 はスウェットパンツ: 裾は折り返して縫い、脚は細くしない。G-18）。
+    pub no_rib: f64,
     pub hem_rib: f64,
     pub leg_ratio: f64,
     /// ウエストベルトをリブにする（0/1。0 は共布のゴム通し）。
@@ -76,6 +85,7 @@ pub struct JoggerOptions {
 impl Default for JoggerOptions {
     fn default() -> Self {
         JoggerOptions {
+            no_rib: 0.0,
             hem_rib: HEM_RIB,
             leg_ratio: LEG_RATIO,
             waist_rib: 0.0,
@@ -86,8 +96,13 @@ impl Default for JoggerOptions {
 
 impl JoggerOptions {
     /// 欄: 名前、値、日本語名。
-    pub fn fields(&self) -> [(&'static str, f64, &'static str); 4] {
+    pub fn fields(&self) -> [(&'static str, f64, &'static str); 5] {
         [
+            (
+                "no_rib",
+                self.no_rib,
+                "裾のリブなし（スウェットパンツ。裾は 3 cm 折り返して縫う。丈を短くするとショートパンツ）",
+            ),
             ("hem_rib", self.hem_rib, "裾のリブの幅（仕上がり）"),
             ("leg_ratio", self.leg_ratio, "裾のリブの長さ ÷ 裾の一周"),
             (
@@ -102,8 +117,9 @@ impl JoggerOptions {
             ),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 4] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 5] {
         [
+            ("no_rib", &mut self.no_rib),
             ("hem_rib", &mut self.hem_rib),
             ("leg_ratio", &mut self.leg_ratio),
             ("waist_rib", &mut self.waist_rib),
@@ -151,14 +167,32 @@ pub fn child_sized(m: &PantsMeasurements) -> bool {
     (m.hip < CHILD_HIP && m.crotch_depth < CHILD_CROTCH) || m.hip < CHILD_HIP_SURE
 }
 
+/// 裾のリブなしか（スウェットパンツ、G-18）。
+pub fn plain_hem(o: &JoggerOptions) -> bool {
+    o.no_rib >= 0.5
+}
+
 /// 脚を作るときの値: 丈からリブの幅を引く。裾の折り代は使わない（確かめを通る値にしておく）。
+/// 裾のリブなし（G-18）: 丈はそのまま、裾の折り代は 3 cm。
 fn leg_measurements(m: &PantsMeasurements, o: &JoggerOptions) -> PantsMeasurements {
+    if plain_hem(o) {
+        return PantsMeasurements {
+            waist_ease: PantsMeasurements::default().waist_ease,
+            hem_allowance: HEM_FOLD,
+            ..m.clone()
+        };
+    }
     PantsMeasurements {
         length: m.length - o.hem_rib,
         waist_ease: PantsMeasurements::default().waist_ease,
         hem_allowance: m.seam_allowance + 20.0,
         ..m.clone()
     }
+}
+
+/// 裾のリブなしの膝の一周（mm、G-19）: 裾の一周 + 4 cm（膝の点は股の点・腰の脇と裾を結ぶ直線より外へは出ない）。
+pub fn knee_plain(m: &PantsMeasurements) -> f64 {
+    m.hem_width + 4.0 * PLAIN_KNEE_ADD
 }
 
 /// 膝の一周（mm、G-04）。
@@ -178,7 +212,12 @@ pub fn validate_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Result<(), F
             return Err(fail(name, format!("{ja}が数値ではありません")));
         }
     }
-    if !(RIB_RANGE.0..=RIB_RANGE.1).contains(&o.hem_rib) {
+    if o.no_rib != 0.0 && o.no_rib != 1.0 {
+        return Err(fail("no_rib", "裾のリブなしは 0 か 1 にしてください"));
+    }
+    let plain = plain_hem(o);
+    // 裾のリブなし（G-18）ではリブの幅と長さの比は使わない（範囲も見ない）
+    if !plain && !(RIB_RANGE.0..=RIB_RANGE.1).contains(&o.hem_rib) {
         return Err(fail(
             "hem_rib",
             format!(
@@ -188,7 +227,7 @@ pub fn validate_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Result<(), F
             ),
         ));
     }
-    if !(RATIO_RANGE.0..=RATIO_RANGE.1).contains(&o.leg_ratio) {
+    if !plain && !(RATIO_RANGE.0..=RATIO_RANGE.1).contains(&o.leg_ratio) {
         return Err(fail(
             "leg_ratio",
             format!(
@@ -225,6 +264,13 @@ pub fn validate_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Result<(), F
             "crotch_ease",
             "股上のゆとりは 0〜10 cm にしてください",
         ));
+    }
+    if plain {
+        // 裾のリブなし（G-20）: 丈（股下 5 cm から）・裾の一周（20〜100 cm、股下に比べて広すぎない）はパンツの決まり
+        if m.seam_allowance <= 0.0 {
+            return Err(fail("seam_allowance", "縫い代は 0 より大きくしてください"));
+        }
+        return pants::validate_pants_e(&leg_measurements(m, o), true);
     }
     if !(HEM_RANGE.0..=HEM_RANGE.1).contains(&m.hem_width) {
         return Err(fail(
@@ -269,13 +315,27 @@ pub fn validate_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Result<(), F
 /// 製図はできるが、気を付けたい値。
 pub fn warnings_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Vec<Fail> {
     let d = leg_measurements(m, o);
+    let plain = plain_hem(o);
+    // 裾のリブなし（G-20）: 短い丈で裾が太ももより狭いときの注意はパンツと同じに出す
     let mut out: Vec<Fail> = pants::warnings_pants_e(&d, true)
         .into_iter()
-        .filter(|(k, _)| k != "hem_width")
+        .filter(|(k, _)| plain || k != "hem_width")
         .collect();
     let rib = (m.hem_width * o.leg_ratio).round();
     let heel = HEEL_RATIO * m.hip + HEEL_BASE;
-    if rib * RIB_STRETCH < heel {
+    if plain {
+        // 折り返した裾はリブほど伸びない: 裾の一周がかかとの目安より狭いと注意（G-20）
+        if m.hem_width < heel {
+            out.push(fail(
+                "hem_width",
+                format!(
+                    "裾の一周（{:.1} cm）は、かかと（目安 {:.0} cm）が通りにくい狭さです。裾の一周を大きくしてください",
+                    m.hem_width / 10.0,
+                    heel / 10.0
+                ),
+            ));
+        }
+    } else if rib * RIB_STRETCH < heel {
         out.push(fail(
             "leg_ratio",
             format!(
@@ -285,7 +345,7 @@ pub fn warnings_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Vec<Fail> {
             ),
         ));
     }
-    if m.hem_width > KNEE_RATIO * (m.hip + m.hip_ease) - 40.0 {
+    if !plain && m.hem_width > KNEE_RATIO * (m.hip + m.hip_ease) - 40.0 {
         out.push(fail(
             "hem_width",
             "裾の一周が膝まわりに近く、脚が裾へ細くなりません（ジョガーパンツらしくするには裾を狭く）",
@@ -312,7 +372,7 @@ pub struct JoggerInfo {
     pub waistband_back: f64,
     /// ゴムの長さ（重ねは別）。
     pub elastic_length: f64,
-    /// 裾のリブの長さ（片脚）。
+    /// 裾のリブの長さ（片脚。裾のリブなしは 0）。
     pub cuff_length: f64,
     /// 膝の一周。
     pub knee: f64,
@@ -320,15 +380,16 @@ pub struct JoggerInfo {
     pub cord_length: f64,
 }
 
-/// ジョガーパンツの型紙: 前パンツ、後ろパンツ、前ウエストベルト、後ろウエストベルト、裾のリブ。
+/// ジョガーパンツの型紙: 前パンツ、後ろパンツ、前ウエストベルト、後ろウエストベルト、裾のリブ（裾のリブなしでは作らない、G-18）。
 pub fn jogger_pieces(
     m: &PantsMeasurements,
     o: &JoggerOptions,
 ) -> Result<(Vec<Piece>, JoggerInfo), Fail> {
     validate_jogger(m, o)?;
     let d = leg_measurements(m, o);
-    let knee = knee_around(m);
-    let (front, back, wf, wb) = pants::knit_legs(&d, (knee - m.hem_width) / 4.0);
+    let plain = plain_hem(o);
+    let knee = if plain { knee_plain(m) } else { knee_around(m) };
+    let (front, back, wf, wb) = pants::knit_legs(&d, (knee - m.hem_width) / 4.0, !plain);
     let opening = 2.0 * (wf + wb);
     if opening < m.hip + 10.0 {
         return Err(fail(
@@ -349,6 +410,7 @@ pub fn jogger_pieces(
     let elastic_length = (ELASTIC_RATIO * m.waist).round();
     let rw = 2.0 * m.belt_width;
     let x0 = 20.0;
+    // 裾のリブなしでも同じ置き場所（裾の折り代 3 cm の下にまだ 7 cm 空く）
     let y0 = -(rw + seam + 100.0);
     let xb = x0 + waistband_front + 2.0 * seam + BAND_GAP;
     let kind = if rib { "リブ" } else { "共布" };
@@ -399,6 +461,19 @@ pub fn jogger_pieces(
         });
         cord_length = ((m.waist + 2.0 * CORD_TAIL) / 10.0).round() * 10.0;
     }
+    let info = |cuff_length: f64| JoggerInfo {
+        opening,
+        waistband_length,
+        waistband_front,
+        waistband_back,
+        elastic_length,
+        cuff_length,
+        knee,
+        cord_length,
+    };
+    if plain {
+        return Ok((vec![front, back, band, band_back], info(0.0)));
+    }
     let cuff_length = (m.hem_width * o.leg_ratio).round();
     let cw = 2.0 * o.hem_rib;
     let cuff = tee::rib_piece(
@@ -410,19 +485,7 @@ pub fn jogger_pieces(
         (x0, y0 - 2.0 * seam - 40.0 - cw),
         &[0.5],
     );
-    Ok((
-        vec![front, back, band, band_back, cuff],
-        JoggerInfo {
-            opening,
-            waistband_length,
-            waistband_front,
-            waistband_back,
-            elastic_length,
-            cuff_length,
-            knee,
-            cord_length,
-        },
-    ))
+    Ok((vec![front, back, band, band_back, cuff], info(cuff_length)))
 }
 
 #[cfg(test)]
