@@ -1916,6 +1916,62 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
 }
 // review_sheet.py（217）: --help・知らないオプション・.xlsx でない名前を、出力のファイル名にしない
 {
+  // カーディガン（D-01〜D-18）: ニットの前あき。前立てのリブ（ボタン穴の印）・裾と袖口のリブ。V ネックか丸首、ポケットを選べる
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  await tp.selectOption("#garment", "cardigan"); await tp.waitForTimeout(600);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "cardigan"), v = __cad.toSend(c.values.cardigan || {}), h = __cad.figHeight("cardigan");
+    const s = __cad.silhouette("cardigan", v, h), sb = __cad.silhouette("cardigan", v, h, true), fin = __cad.finishedSizes("cardigan", c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n"), band = c.geo.parts.find((q) => q.name === "CardiganBand");
+    const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.readOnly || e.disabled); };
+    return { names: g.fields.map((x) => x.name), rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), lines: [s.line.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "裾回り", "裾のリブ", "着丈", "前立て", "衿ぐりのリブ", "袖幅", "袖丈", "袖口のリブ"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, holes: band ? (band.notch || []).filter((n) => n.length === 2 && Math.abs(n[0][1] - n[1][1]) < 1e-6 && Math.abs(Math.abs(n[0][0] - n[1][0]) - (c.draft.fit.button_diameter + 3)) < 1e-6).length : -1, btn: band ? (band.labels || []).map((l) => l.en).join() : "", vOff: off("v_depth"), dOff: off("neck_drop"), why: ["v_depth", "neck_drop"].map((k) => (document.getElementById("un-" + k) || {}).textContent || "").join("|"), chk: __cad.checks(c.geo, "cardigan").map((x) => x[0]).join() };
+  });
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
+  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await tp.waitForTimeout(600); };
+  const r = await look();
+  check(r.names.join() === "bust,hip,back_length,shoulder_width,neck,bust_ease,hip_ease,seam_allowance,below_waist,v_neck,v_depth,neck_drop,neck_widen,armhole_drop,shoulder_drop,sleeve_length,cuff_width,band_width,band_ratio,band_buttons,hem_rib,hem_ratio,cuff_rib,cuff_ratio,cardigan_pocket" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.bust_ease, r.v.below_waist, r.v.sleeve_length, r.v.v_neck, r.v.v_depth, r.v.band_width, r.v.band_buttons, r.v.hem_rib, r.v.cardigan_pocket].join() === "100,220,580,1,220,30,5,50,0", "カーディガンの欄と既定（V ネック・前立て 3 cm・ボタン 5 個）、号は婦人・紳士・子ども", JSON.stringify(r.v));
+  check(r.parts === "FrontCardigan:2:,BackTee:1:,TeeSleeve:2:,CardiganBand:2:,HemRibBack:1:,HemRibFront:2:,CuffRib:2:" && r.perr === "", "カーディガンのパーツ（前身頃 2・前立て 2・裾のリブは後ろ 1 + 前 2、芯なし）", r.parts + " " + r.perr);
+  check(/^着丈（首の横から）61\.0 cm,胸まわりのゆとり 10\.0 cm,袖丈 58\.0 cm,V ネック（首の横から 22 cm）,前立て 3 cm・ボタン 5 個,裾と袖口はリブ$/.test(r.notes) && /^後ろ姿,.*V ネック（首の横から 22 cm）/.test(r.notesB) && r.lines.join() === "10,3", "カーディガンのイメージ図（V ネック・前立て・ボタン 5 個・リブの線）", r.notes + " / " + r.lines);
+  check(r.fin === "バスト,裾回り,裾のリブ,着丈,前立て,袖幅,袖丈,袖口のリブ" && r.f.filter((x) => !Number.isNaN(x)).join() === "930,956,835,600,706,395,580,176" && r.ease === "バスト:100:normal", "カーディガンの仕上がり寸法（バストはボタンを掛けた 1 周 = 胸囲 + 10 cm、着丈と袖丈はリブを含む）", r.fin + " " + r.f + " " + r.ease);
+  check(/前立ては 1 枚 70\.6 cm（後ろ中心ではぐ 2 枚。/.test(r.fit) && /裾のリブは合わせて 83\.5 cm（脇ではぐ後ろ 1 枚・前 2 枚。身頃の裾 92\.8 cm/.test(r.fit) && /ボタンは 5 個（9\.0 cm おき。直径 1\.5 cm くらい）/.test(r.fit), "カーディガンの合わせの文（前立て・リブ・ボタン）", r.fit);
+  check(r.holes === 5 && r.btn === "FRONT BAND,BUTTON" && r.dOff && !r.vOff && /V ネックでは使いません/.test(r.why), "前立てにボタン穴の印 5 つ。V ネックでは「前の衿ぐりを下げる量」は使わない欄", JSON.stringify([r.holes, r.btn, r.dOff, r.vOff, r.why]));
+  check(["ニット用の針", "裾のリブは、後ろ 1 枚の両端に前 2 枚を", "前立て 2 枚を、後ろ中心の端どうしで", "V の線は少しだけ、後ろの衿ぐりは伸ばしながら", "婦人は着る人の右の前立て"].every((k) => r.spec.includes(k)) && !/フード|ファスナー|ダーツ|子ども服の安全|ポケット/.test(r.spec) && !r.bad && r.chk === "", "カーディガンの作り方メモ（V ネック・婦人）", r.spec.slice(-300));
+  // 丸首 + ポケット + ボタン 7 個
+  await flag("v_neck", 0); await flag("cardigan_pocket", 1); await num("band_buttons", 7);
+  const z = await look();
+  check(z.parts === "FrontCardigan:2:,BackTee:1:,TeeSleeve:2:,CardiganPocket:2:,CardiganBand:2:,CardiganNeckRib:1:,HemRibBack:1:,HemRibFront:2:,CuffRib:2:" && z.perr === "" && z.holes === 7, "丸首・ポケット・ボタン 7 個（衿ぐりのリブ 1 枚・ポケット 2 枚、ボタン穴の印 7 つ）", z.parts + " " + z.perr + " " + z.holes);
+  check(z.fin === "バスト,裾回り,裾のリブ,着丈,前立て,衿ぐりのリブ,袖幅,袖丈,袖口のリブ" && z.f.join() === "930,956,835,600,547,405,395,580,176" && /前立ては 1 枚 54\.7 cm（裾のリブの下から衿ぐりのリブの上まで/.test(z.fit) && /衿ぐりのリブは 40\.5 cm（衿ぐり 47\.7 cm/.test(z.fit) && /ボタンは 7 個（8\.5 cm おき/.test(z.fit), "丸首の仕上がり寸法と合わせの文（前立てはまっすぐ、衿ぐりのリブ = 衿ぐり × 0.85）", z.f + " " + z.fit);
+  check(z.vOff && !z.dOff && /丸首なので使いません/.test(z.why) && /丸首（衿ぐりのリブ）,前立て 3 cm・ボタン 7 個,裾と袖口はリブ,ポケット（左右）$/.test(z.notes) && z.lines.join() === "14,3", "丸首では「V あき止まりの深さ」は使わない欄。イメージ図（丸首・ボタン 7 個・ポケット）", JSON.stringify([z.vOff, z.dOff, z.why, z.notes, z.lines]));
+  check(["ポケット（左右）の口は裏に伸び止めテープ", "衿ぐりのリブを外表に二つ折りにし", "上の端を衿ぐりのリブの上に"].every((k) => z.spec.includes(k)) && !z.spec.includes("後ろ中心の端どうし") && !z.bad, "丸首・ポケットの作り方メモ", z.spec.slice(-300));
+  // 号: 紳士と子ども
+  const sized = {};
+  for (const size of ["L", "100", "150"]) { await tp.selectOption("#size", size); await tp.waitForTimeout(600); sized[size] = await look(); }
+  check(Object.values(sized).every((q) => q.perr === "" && !q.bad && q.holes === 7) && sized.L.f[0] === 1080 && sized.L.ease === "バスト:140:normal" && sized.L.v.below_waist === 240 && sized.L.spec.includes("紳士は着る人の左の前立て") && !sized.L.spec.includes("子ども服の安全"), "紳士の号（ゆとり 14 cm・丈 24 cm、ボタン穴は左の前立て）", JSON.stringify([sized.L.perr, sized.L.f, sized.L.ease]));
+  check([sized["100"].v.band_width, sized["100"].v.hem_rib, sized["100"].v.cuff_rib, sized["100"].v.neck_widen, sized["100"].v.sleeve_length].join() === "25,40,40,0,330" && sized["100"].f[0] === 620 && sized["150"].v.sleeve_length === 495 && ["100", "150"].every((k) => sized[k].spec.includes("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける") && sized[k].spec.includes("女の子は着る人の右、男の子は左")), "子どもの号（前立て 2.5 cm・リブ 4 cm、作り方メモにボタンの安全のひとこと）", JSON.stringify(sized["100"].v));
+  // 完成形
+  const ps = await tp.evaluate(() => ["カーディガン", "丸首のカーディガン"].map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1]]; }));
+  const styled = [];
+  for (const size of ["9", "XXL", "100", "150"]) for (const k of [0, 1]) {
+    await tp.selectOption("#size", size); await tp.waitForTimeout(400);
+    await tp.click(`[data-style="${ps[k][0]}"]`); await tp.waitForTimeout(700);
+    const q = await look(); styled.push([size, k, q]);
+  }
+  check(ps.map((x) => x[1]).join() === "cardigan,cardigan" && ps.every((x) => x[0] >= 0), "完成形「カーディガン」「丸首のカーディガン」はアイテム「カーディガン（ニット）」", JSON.stringify(ps));
+  for (const [size, k, q] of styled) {
+    const want = k === 0 ? [1, 5, 1] : [0, 7, 0];
+    check(q.perr === "" && !q.bad && [q.v.v_neck, q.v.band_buttons, q.v.cardigan_pocket].join() === want.join() && q.holes === want[1] && q.parts.includes("CardiganPocket") === (k === 0) && q.parts.includes("CardiganNeckRib") === (k === 1), `完成形「${k === 0 ? "カーディガン" : "丸首のカーディガン"}」（${size}）: 注意なしで作れる`, q.perr + " " + q.parts);
+  }
+  // V あき止まりの深さは号の値（婦人 22 cm、紳士・子どもは背丈 × 0.58）。丸首では使わないので既定を送る
+  check(styled.filter((x) => x[1] === 0).map((x) => x[2].v.v_depth).join() === "220,280,145,205" && styled.filter((x) => x[1] === 1).every((x) => x[2].v.v_depth === 220), "V あき止まりの深さは号の値（9 号 22・XXL 28・100 14.5・150 20.5 cm）", styled.map((x) => x[2].v.v_depth).join());
+  // 範囲の外はエラーの文（cm）
+  await num("band_width", 6);
+  check(/前立ての幅は 2〜5 cm/.test(await tp.textContent("#perr")), "前立ての幅の範囲の文", await tp.textContent("#perr"));
+  check(terrs.length === 0, "カーディガン: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   const { spawnSync } = await import("node:child_process");
   const { readdirSync, existsSync } = await import("node:fs");
   const tool = new URL("../tools/review_sheet.py", import.meta.url).pathname, dir = mkdtempSync(join(tmpdir(), "rs-"));

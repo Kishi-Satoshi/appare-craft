@@ -73,6 +73,10 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // （裾のリブ HemRib とフードのまち HoodGusset は 1 枚）
         "FrontHoodie" | "KangarooHalf" => (2, true),
         "CuffRib" => (2, false),
+        // カーディガン（D-14）: 前身頃は左右 2 枚、前立ての帯とポケットは同じ形を 2 枚、
+        // 裾のリブは脇ではぐ後ろ HemRibBack 1 枚・前 HemRibFront 2 枚（衿ぐりのリブ CardiganNeckRib は 1 枚）
+        "FrontCardigan" => (2, true),
+        "CardiganBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // ジョガーパンツ（G-05）: 裾のリブは同じ向きに 2 枚（ウエストベルトは前 JoggerWaistFront・後ろ JoggerWaistBack が 1 枚ずつ、G-14）
         "AnkleRib" => (2, false),
         // ベストの腰の箱ポケット（W-09）: 口布は左右 2 枚、袋布は左右 × 2 枚
