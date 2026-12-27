@@ -69,6 +69,9 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         | "FrontJacketLining" | "BackJacketLining" | "SleeveLining" | "SeamPocketBagOne"
         | "PeplumFront" | "PeplumBack" | "TeeSleeve" | "Hood" | "PlacketOver" | "UpperSleeve"
         | "UnderSleeve" | "UpperSleeveLining" | "UnderSleeveLining" | "ChestWeltBag" => (2, true),
+        // ベストの腰の箱ポケット（W-09）: 口布は左右 2 枚、袋布は左右 × 2 枚
+        "VestWelt" => (2, true),
+        "VestWeltBag" => (4, true),
         // テーラードカラーの裏衿は後ろ中心ではぐ半身を左右 2 枚（J-39）。表衿（TailoredCollar）は輪で 1 枚（fold_counts）
         "TailoredUnderCollar" => (2, true),
         "PocketBag" | "SeamPocketBag" | "ShirtYoke" => (4, true),
@@ -135,6 +138,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "PlacketOver" => Some((2, true)),
         // 胸の箱ポケットの口布は 1 枚の全体に貼る（仮の決め J-53）
         "ChestFlap" | "ChestWelt" => Some((1, false)),
+        // ベストの腰の箱ポケットの口布（W-09）は左右 2 枚の全体に貼る
+        "VestWelt" => Some((2, true)),
         // テーラードカラーの衿は表衿・裏衿の両方に貼る（仮の決め J-36）。表衿は輪の半身なので、芯は半身を左右 2 枚（J-41）
         "TailoredCollar" | "TailoredUnderCollar" => Some((2, true)),
         _ => None,
