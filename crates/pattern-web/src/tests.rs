@@ -14405,6 +14405,7 @@ fn hoodie_meta_lists_only_the_fields_a_hoodie_uses() {
             "neck_drop",
             "neck_widen",
             "armhole_drop",
+            "shoulder_drop",
             "sleeve_length",
             "cuff_width",
             "hem_rib",
@@ -14440,6 +14441,7 @@ fn hoodie_meta_lists_only_the_fields_a_hoodie_uses() {
         ("hem_ratio", 0.85, "ratio"),
         ("cuff_ratio", 0.8, "ratio"),
         ("hood_gusset", 0.0, "mm"),
+        ("shoulder_drop", 0.0, "mm"),
         ("front_zip", 0.0, "flag"),
         ("kangaroo", 1.0, "flag"),
         ("hood_cord", 0.0, "flag"),
@@ -14695,4 +14697,112 @@ fn other_garments_ignore_the_new_hoodie_fields() {
         names,
         ["FrontTee", "BackTee", "TeeSleeve", "Hood", "KangarooPocket"]
     );
+}
+
+/// 落とした肩（仮の決め H-17〜H-19・T-14〜T-18）: 0 は欄を送らないときと同じ。完成形「ビッグシルエットのパーカー」の値
+/// （ゆとり 28 cm・肩 6 cm、子どもは 20 cm・2 cm・袖ぐりを下げる量 0）は、どの号でも注意なしに作れ、パーツの裁ち線が重ならない。
+#[test]
+fn drop_shoulder_zero_is_identical_and_big_silhouette_drafts_on_every_size() {
+    for id in ["hoodie", "tee"] {
+        assert_eq!(
+            draft_with(id, json!({"shoulder_drop": 0.0})),
+            draft_ok(id),
+            "{id}"
+        );
+    }
+    let g = hoodie_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        let big = if kid {
+            json!({"bust_ease": 200.0, "shoulder_drop": 20.0, "armhole_drop": 0.0})
+        } else {
+            json!({"bust_ease": 280.0, "shoulder_drop": 60.0})
+        };
+        for zip in [0.0, 1.0] {
+            let mut extra = big.clone();
+            extra["front_zip"] = json!(zip);
+            let v = coat_row_values(&g, row, &extra);
+            let d = call_json(json!({"op": "draft", "garment": "hoodie", "values": v}));
+            assert_eq!(d["ok"], true, "{} {extra}: {d}", row["name"]);
+            assert_eq!(
+                d["warnings"].as_array().unwrap().len(),
+                0,
+                "{}",
+                row["name"]
+            );
+            let mut flat = v.clone();
+            flat["shoulder_drop"] = json!(0.0);
+            let d0 = call_json(json!({"op": "draft", "garment": "hoodie", "values": flat}));
+            let f = |d: &Value, k: &str| d["fit"][k].as_f64().unwrap();
+            // 袖山は低くなり、衿ぐり・裾は変わらない
+            assert!(
+                f(&d, "cap_height") < f(&d0, "cap_height") - 15.0,
+                "{}",
+                row["name"]
+            );
+            assert_eq!(d["fit"]["neckline"], d0["fit"]["neckline"]);
+            assert_eq!(d["fit"]["hem_around"], d0["fit"]["hem_around"]);
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{r}");
+            let parts = r["parts"].as_array().unwrap();
+            let bb: Vec<[f64; 4]> = parts.iter().map(|p| bbox(&pts(&p["cut"]))).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                            || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0,
+                        "{} {extra}: {} と {} が重なる",
+                        row["name"],
+                        parts[i]["name"],
+                        parts[j]["name"]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 落とした肩は、袖なし・ラグラン袖と一緒には使えない（T-17）。範囲の外と身幅が足りないときは欄の名前つきで断る。
+#[test]
+fn drop_shoulder_refuses_combinations_with_reasons() {
+    for (id, v, word) in [
+        (
+            "tee",
+            json!({"shoulder_drop": 30.0, "bust_ease": 150.0, "tank": 1.0}),
+            "袖なし",
+        ),
+        (
+            "tee",
+            json!({"shoulder_drop": 30.0, "bust_ease": 150.0, "raglan": 1.0}),
+            "ラグラン袖",
+        ),
+        ("tee", json!({"shoulder_drop": 30.0}), "身幅"),
+        ("tee", json!({"shoulder_drop": 120.0}), "0〜10 cm"),
+        ("hoodie", json!({"shoulder_drop": 80.0}), "身幅"),
+        ("hoodie", json!({"shoulder_drop": -1.0}), "0〜10 cm"),
+        ("hoodie", json!({"shoulder_drop": "x"}), ""),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": id, "values": v}));
+        assert_eq!(r["ok"], false, "{id} {v}: {r}");
+        assert_eq!(r["field"], "shoulder_drop", "{id} {v}: {r}");
+        assert!(
+            r["reason"].as_str().unwrap().contains(word),
+            "{id} {v}: {r}"
+        );
+    }
+    // 袖なし・ラグラン袖でも、0 なら今までどおり
+    for extra in [json!({"tank": 1.0}), json!({"raglan": 1.0})] {
+        let r = call_json(json!({"op": "draft", "garment": "tee", "values": extra}));
+        assert_eq!(r["ok"], true, "{extra}: {r}");
+    }
+    // T シャツ: 肩を落とすときだけ、ゆとりを 30 cm まで入れられる（T-18）
+    let r = call_json(
+        json!({"op": "draft", "garment": "tee", "values": {"shoulder_drop": 60.0, "bust_ease": 280.0}}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let r = call_json(json!({"op": "draft", "garment": "tee", "values": {"bust_ease": 280.0}}));
+    assert_eq!(r["field"], "bust_ease", "{r}");
 }

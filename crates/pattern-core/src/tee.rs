@@ -42,6 +42,8 @@ pub struct TeeMeasurements {
     pub hood: f64,
     pub hood_height: f64,
     pub hood_width: f64,
+    /// 肩を落とす量（肩先を肩線の延長に沿って外へ出す長さ。0 でなし。仮の決め T-14）。
+    pub shoulder_drop: f64,
 }
 
 impl Default for TeeMeasurements {
@@ -68,6 +70,7 @@ impl Default for TeeMeasurements {
             hood: 0.0,
             hood_height: 350.0,
             hood_width: 240.0,
+            shoulder_drop: 0.0,
         }
     }
 }
@@ -91,12 +94,13 @@ impl TeeMeasurements {
         ]
     }
     /// 形（欄の「形」）。
-    pub fn style_fields(&self) -> [(&'static str, f64, &'static str); 13] {
+    pub fn style_fields(&self) -> [(&'static str, f64, &'static str); 14] {
         [
             ("below_waist", self.below_waist, "ウエストから裾までの丈"),
             ("neck_drop", self.neck_drop, "前の衿ぐりを下げる量"),
             ("neck_widen", self.neck_widen, "衿ぐりを広げる量"),
             ("armhole_drop", self.armhole_drop, "袖ぐりを下げる量"),
+            ("shoulder_drop", self.shoulder_drop, SHOULDER_DROP_JA),
             (
                 "sleeve_length",
                 self.sleeve_length,
@@ -124,7 +128,7 @@ impl TeeMeasurements {
             ),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 21] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 22] {
         [
             ("bust", &mut self.bust),
             ("hip", &mut self.hip),
@@ -147,6 +151,7 @@ impl TeeMeasurements {
             ("hood", &mut self.hood),
             ("hood_height", &mut self.hood_height),
             ("hood_width", &mut self.hood_width),
+            ("shoulder_drop", &mut self.shoulder_drop),
         ]
     }
 }
@@ -157,6 +162,19 @@ const HIP_DEPTH: f64 = 200.0;
 const SHOULDER_SLOPE: f64 = 0.36;
 /// 袖山の高さ = この係数 × (前 + 後ろの袖ぐり)。
 pub const TEE_CAP_RATIO: f64 = 0.22;
+/// 欄「肩を落とす量」の名前（T シャツとパーカーで同じ）。
+pub const SHOULDER_DROP_JA: &str = "肩を落とす量（肩先を肩線の延長へ出す。0 でなし。袖は落とした分だけ短く、袖山は低く、袖幅は広くなる）";
+/// 肩を落とす量の上限（mm。仮の決め T-15）: 大人の大きさ、子どもの大きさ（バスト 76 cm 未満か背丈 36 cm 未満）。
+pub const SHOULDER_DROP_MAX: f64 = 100.0;
+pub const SHOULDER_DROP_MAX_CHILD: f64 = 60.0;
+/// 肩を落とすときの、T シャツのゆとりの上限（mm。仮の決め T-18。落とさないときは 15 cm のまま）。
+pub const DROP_EASE_MAX: f64 = 300.0;
+/// 肩を落とすとき、袖ぐりの底を下げる量 ÷ 肩を落とす量（仮の決め T-14）。同じだけ下げると、袖ぐりの長さがほぼ変わらない。
+pub const DROP_ARMHOLE: f64 = 1.0;
+/// 肩を落とすとき、袖山の高さを低くする量 ÷ 肩を落とす量（仮の決め T-16）。
+pub const DROP_CAP: f64 = 1.0;
+/// 肩を落としたときの袖山の高さの下限 = この係数 × (前 + 後ろの袖ぐり)（仮の決め T-16）。
+pub const DROP_CAP_MIN: f64 = 0.07;
 /// 袖ぐりの合印の位置（脇から、袖ぐりの長さに対する割合）。
 pub(crate) const NOTCH_AT: f64 = 0.4;
 
@@ -186,7 +204,13 @@ pub(crate) fn half(m: &TeeMeasurements, front: bool) -> Half {
     let sx = m.shoulder_width / 2.0;
     // 肩線: 首の横 (nw0, snp_y) から肩先へ。衿ぐりを広げるときは首の横を肩線に沿って動かす
     let drop = SHOULDER_SLOPE * (sx - nw0);
-    let sp = (sx, snp_y - drop);
+    // 肩を落とす（T-14）: 肩先を肩線の延長（同じ傾き）に沿って外へ出し、袖ぐりの底を下げる。0 なら何も変わらない
+    let sd = m.shoulder_drop;
+    let slope_len = 1.0_f64.hypot(SHOULDER_SLOPE);
+    let sp = (
+        sx + sd / slope_len,
+        snp_y - drop - sd * SHOULDER_SLOPE / slope_len,
+    );
     let run = (sx - nw0).max(1.0);
     let t = (m.neck_widen / (run.hypot(drop))).min(0.5);
     let snp = (nw0 + t * (sx - nw0), snp_y - t * drop);
@@ -196,9 +220,9 @@ pub(crate) fn half(m: &TeeMeasurements, front: bool) -> Half {
         (0.0, m.back_length)
     };
     let neck_mid = (snp.0 * 0.6, center_top.1 + (snp.1 - center_top.1) * 0.25);
-    let yc = snp_y - (m.bust / 6.0 + 95.0 + m.armhole_drop);
+    let yc = snp_y - (m.bust / 6.0 + 95.0 + m.armhole_drop) - DROP_ARMHOLE * sd;
     let cross = (
-        sx - if front { 15.0 } else { 12.0 },
+        sp.0 - if front { 15.0 } else { 12.0 },
         yc + (sp.1 - yc) * 0.45,
     );
     let under = (q - 0.3 * (q - cross.0), yc + 0.25 * (cross.1 - yc));
@@ -361,6 +385,21 @@ pub(crate) fn half_lengths(h: &Half) -> (f64, f64) {
 
 /// 値を確かめる。
 pub fn validate_tee(m: &TeeMeasurements) -> Result<(), Fail> {
+    // 肩を落とすとき（T-18）は、身幅が要るので、ゆとりの上限を 30 cm に広げる（パーカーと同じ上限）
+    let dropped = m.shoulder_drop > 0.0;
+    let (ease_hi, bust_msg, hip_msg) = if dropped {
+        (
+            DROP_EASE_MAX,
+            "バストのゆとりは −4〜30 cm（肩を落とすとき）",
+            "ヒップのゆとりは −4〜30 cm（肩を落とすとき）",
+        )
+    } else {
+        (
+            150.0,
+            "バストのゆとりは −4〜15 cm",
+            "ヒップのゆとりは −4〜15 cm",
+        )
+    };
     let ranges: [(&str, f64, f64, f64, &str); 21] = [
         ("bust", m.bust, 500.0, 1500.0, "バストは 50〜150 cm"),
         ("hip", m.hip, 500.0, 1600.0, "ヒップは 50〜160 cm"),
@@ -379,20 +418,8 @@ pub fn validate_tee(m: &TeeMeasurements) -> Result<(), Fail> {
             "肩幅は 24〜52 cm",
         ),
         ("neck", m.neck, 250.0, 500.0, "首回りは 25〜50 cm"),
-        (
-            "bust_ease",
-            m.bust_ease,
-            -40.0,
-            150.0,
-            "バストのゆとりは −4〜15 cm",
-        ),
-        (
-            "hip_ease",
-            m.hip_ease,
-            -40.0,
-            150.0,
-            "ヒップのゆとりは −4〜15 cm",
-        ),
+        ("bust_ease", m.bust_ease, -40.0, ease_hi, bust_msg),
+        ("hip_ease", m.hip_ease, -40.0, ease_hi, hip_msg),
         (
             "seam_allowance",
             m.seam_allowance,
@@ -479,16 +506,80 @@ pub fn validate_tee(m: &TeeMeasurements) -> Result<(), Fail> {
             return Err(fail(f, format!("{msg}にしてください")));
         }
     }
+    validate_drop(m)?;
     validate_shape(m)
+}
+
+/// 子どもの大きさか（胸囲 76 cm 未満か背丈 36 cm 未満。パーカーの H-13 と同じ境）。
+pub fn child_sized(m: &TeeMeasurements) -> bool {
+    m.bust < 760.0 || m.back_length < 360.0
+}
+
+/// 肩を落とす量の検査（T-15・T-17）: 範囲（子どもの大きさは小さく）と、ラグラン袖との組み合わせ。パーカーも使う。
+pub(crate) fn validate_drop(m: &TeeMeasurements) -> Result<(), Fail> {
+    let d = m.shoulder_drop;
+    let child = child_sized(m);
+    let max = if child {
+        SHOULDER_DROP_MAX_CHILD
+    } else {
+        SHOULDER_DROP_MAX
+    };
+    if !d.is_finite() || d < 0.0 || d > max {
+        return Err(fail(
+            "shoulder_drop",
+            format!(
+                "肩を落とす量は 0〜{:.0} cm にしてください{}",
+                max / 10.0,
+                if child {
+                    "（子どもの大きさでは 6 cm まで）"
+                } else {
+                    ""
+                }
+            ),
+        ));
+    }
+    if d > 0.0 && m.raglan >= 0.5 {
+        return Err(fail(
+            "shoulder_drop",
+            "肩を落とす量はラグラン袖では使えません（ラグラン袖には肩先がありません。どちらかをやめてください）",
+        ));
+    }
+    Ok(())
 }
 
 /// 形の検査（欄の範囲のあと）: 袖ぐり・肩線・衿ぐりが作れるか。パーカー（hoodie.rs）も使う。
 pub(crate) fn validate_shape(m: &TeeMeasurements) -> Result<(), Fail> {
     let h = half(m, true);
+    let low0 = h.armpit.1 + DROP_ARMHOLE * m.shoulder_drop;
+    if m.shoulder_drop > 0.0 && h.armpit.1 < 60.0 && low0 >= 60.0 {
+        return Err(fail(
+            "shoulder_drop",
+            format!(
+                "肩を落とす量が大きすぎます（袖ぐりの底がウエストに近くなりすぎます。{:.1} cm までにするか、袖ぐりを下げる量を減らしてください）",
+                ((low0 - 60.0) / DROP_ARMHOLE).floor() / 10.0
+            ),
+        ));
+    }
     if h.armpit.1 < 60.0 {
         return Err(fail(
             "back_length",
             "背丈がバストに比べて短すぎます（袖ぐりがウエストに近すぎます）",
+        ));
+    }
+    if m.shoulder_drop > 0.0 && q(m) < h.sp.0 + 10.0 {
+        // 肩先が身幅（脇）の 1 cm 内まで。落とせる量は肩線に沿った長さに直す
+        let room = (q(m) - 10.0 - m.shoulder_width / 2.0) * 1.0_f64.hypot(SHOULDER_SLOPE);
+        return Err(fail(
+            "shoulder_drop",
+            if room >= 1.0 {
+                format!(
+                    "肩を落とす量が身幅に比べて大きすぎます（今のバストとゆとりでは {:.1} cm まで。バストのゆとりを足すと、もっと落とせます）",
+                    (room - 0.5).floor() / 10.0
+                )
+            } else {
+                "身幅が肩幅に近いので、肩を落とせません（バストのゆとりを足してください）"
+                    .to_string()
+            },
         ));
     }
     if q(m) < h.sp.0 + 10.0 {
@@ -551,7 +642,8 @@ pub struct TeeInfo {
 }
 
 /// 袖山の 7 点（後ろの袖下 → 頂点 → 前の袖下）。
-fn cap_points(wb: f64, wf: f64, ch: f64, l: f64) -> [P; 7] {
+/// `k` は丸みの倍率（ふつうは 1。肩を落として袖山を低くしたときは、低くした割合で丸みも小さくする）。
+fn cap_points(wb: f64, wf: f64, ch: f64, l: f64, k: f64) -> [P; 7] {
     let top = (0.0, l);
     let b = (-wb, l - ch);
     let f = (wf, l - ch);
@@ -567,11 +659,11 @@ fn cap_points(wb: f64, wf: f64, ch: f64, l: f64) -> [P; 7] {
     };
     [
         b,
-        on(b, top, 0.3, -3.0),
-        on(b, top, 0.72, 10.0),
+        on(b, top, 0.3, -3.0 * k),
+        on(b, top, 0.72, 10.0 * k),
         top,
-        on(f, top, 0.72, 12.0),
-        on(f, top, 0.3, -5.0),
+        on(f, top, 0.72, 12.0 * k),
+        on(f, top, 0.3, -5.0 * k),
         f,
     ]
 }
@@ -1005,23 +1097,36 @@ pub(crate) fn tee_build(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fa
     }
 
     // 袖
-    let ch = TEE_CAP_RATIO * (ahf + ahb);
-    let l = m.sleeve_length;
+    // 肩を落とすとき（T-16）: 袖山を落とした量だけ低くし（下限あり）、袖は落とした量だけ短く作る
+    // （袖丈の欄は元の肩先から袖口まで）。袖幅は下の合わせ方で、袖ぐりと袖山の長さが同じになるまで広がる
+    let sd = m.shoulder_drop;
+    let ch0 = TEE_CAP_RATIO * (ahf + ahb);
+    let ch = (ch0 - DROP_CAP * sd).max(DROP_CAP_MIN * (ahf + ahb));
+    let ck = ch / ch0;
+    let l = m.sleeve_length - sd;
     if l - ch < 30.0 {
         return Err(fail(
             "sleeve_length",
-            format!(
-                "袖丈が短すぎます（袖山の高さ {:.1} cm + 3 cm 以上にしてください）",
-                ch / 10.0
-            ),
+            if sd > 0.0 {
+                format!(
+                    "袖丈が短すぎます（袖山の高さ {:.1} cm + 肩を落とす量 {:.1} cm + 3 cm 以上にしてください）",
+                    ch / 10.0,
+                    sd / 10.0
+                )
+            } else {
+                format!(
+                    "袖丈が短すぎます（袖山の高さ {:.1} cm + 3 cm 以上にしてください）",
+                    ch / 10.0
+                )
+            },
         ));
     }
     let (mut wb, mut wf) = (ahb * 0.9, ahf * 0.9);
     for _ in 0..6 {
-        wb = solve_width(ahb, |w| cap_halves(&cap_points(w, wf, ch, l)).0);
-        wf = solve_width(ahf, |w| cap_halves(&cap_points(wb, w, ch, l)).1);
+        wb = solve_width(ahb, |w| cap_halves(&cap_points(w, wf, ch, l, ck)).0);
+        wf = solve_width(ahf, |w| cap_halves(&cap_points(wb, w, ch, l, ck)).1);
     }
-    let cap = cap_points(wb, wf, ch, l);
+    let cap = cap_points(wb, wf, ch, l, ck);
     let (cb, cf) = cap_halves(&cap);
     let half_cuff = m.cuff_width / 2.0;
     if half_cuff > wb.min(wf) - 5.0 {

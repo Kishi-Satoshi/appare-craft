@@ -328,6 +328,7 @@ pub fn validate_hoodie(m: &TeeMeasurements, o: &HoodieOptions) -> Result<(), Fai
             ),
         ));
     }
+    tee::validate_drop(&body_measurements(m, o))?;
     if o.hood_cord >= 0.5 && !child_sized(m) && m.hem - m.seam_allowance < CORD_FOLD_MIN {
         return Err(fail(
             "hem",
