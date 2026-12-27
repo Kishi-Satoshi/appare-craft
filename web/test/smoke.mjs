@@ -1644,7 +1644,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
   const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await tp.waitForTimeout(600); };
   const r = await look();
-  check(r.names.length === 25 && !["raglan", "hood", "tank", "rib_width", "rib_ratio"].some((k) => r.names.includes(k)) && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.bust_ease, r.v.below_waist, r.v.sleeve_length, r.v.hem_rib, r.v.cuff_rib, r.v.hem_ratio, r.v.cuff_ratio, r.v.hood_gusset, r.v.front_zip, r.v.kangaroo, r.v.hood_cord].join() === "160,250,600,60,60,0.85,0.8,0,0,1,0" && r.perr === "", "パーカーの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
+  check(r.names.length === 26 && r.names.includes("shoulder_drop") && r.v.shoulder_drop === 0 && !["raglan", "hood", "tank", "rib_width", "rib_ratio"].some((k) => r.names.includes(k)) && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.bust_ease, r.v.below_waist, r.v.sleeve_length, r.v.hem_rib, r.v.cuff_rib, r.v.hem_ratio, r.v.cuff_ratio, r.v.hood_gusset, r.v.front_zip, r.v.kangaroo, r.v.hood_cord].join() === "160,250,600,60,60,0.85,0.8,0,0,1,0" && r.perr === "", "パーカーの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
   check(r.parts === "FrontTee:1:,BackTee:1:,TeeSleeve:2:,Hood:2:,KangarooPocket:1:,HemRib:1:,CuffRib:2:", "パーカーのパーツ（フード 2 枚・ポケット・裾のリブ 1 枚・袖口のリブ 2 枚）", r.parts);
   check(/フード,裾と袖口はリブ,前のポケット/.test(r.notes) && !/ファスナー|ひも/.test(r.notes) && /フード/.test(r.notesB) && r.lines.join() === "5,3", "パーカーのイメージ図（フード・リブの線・ポケット）", r.notes + " / " + r.lines);
   check(r.fin === "バスト,裾回り,裾のリブ,着丈,袖幅,袖丈,袖口のリブ" && r.f.slice(0, 5).join() === "990,630,600,856,192" && r.ease === "バスト:normal", "パーカーの仕上がり寸法（着丈と袖丈はリブを含む）", JSON.stringify([r.fin, r.f, r.ease]));
@@ -1697,6 +1697,53 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await num("hood_gusset", 0); await num("below_waist", 12);
   const e2 = (await tp.textContent("#perr")).trim();
   check(/フードのまちの幅は 6〜10 cm（0 で 2 枚はぎ）/.test(e1) && /裾のリブ 6\.0 cm を含む）は 16\.0〜56\.0 cm/.test(e2), "パーカーの範囲の外は理由を出す", e1 + " / " + e2);
+  // 落とした肩（H-17〜H-19・T-14〜T-18）: 0 は今までと同じ。入れると袖山が低く・袖幅が広く・袖が短くなる。身幅が足りないときは落とせる量を言う
+  await num("below_waist", 25);
+  const sleeveOf = () => tp.evaluate(() => { const c = __cad.state, v = __cad.toSend(c.values.hoodie || {}), fin = __cad.finishedSizes("hoodie", c.geo, v), f = (l) => (fin.find((q) => q.label === l) || {}), s = __cad.silhouette("hoodie", v, __cad.figHeight("hoodie")); return { w: f("袖幅").finished, l: f("袖丈").finished, note: f("袖丈").note || "", cap: c.draft.fit.cap_height, ah: c.draft.fit.armhole_front + c.draft.fit.armhole_back, geo: JSON.stringify(c.geo.parts.map((q) => [q.name, q.stitch, q.cut, q.notch])), v, notes: s.notes.join(), lines: s.line.length, perr: document.getElementById("perr").textContent.trim(), ok: c.draftOk }; });
+  const d0 = await sleeveOf();
+  await num("shoulder_drop", 6);
+  const d6 = await sleeveOf();
+  await num("shoulder_drop", 4);
+  const d4 = await sleeveOf();
+  await num("shoulder_drop", 0);
+  const d00 = await sleeveOf();
+  check(/肩を落とす量が身幅に比べて大きすぎます（今のバストとゆとりでは 4\.9 cm まで/.test(d6.perr) && !d6.ok, "落とした肩: 身幅が足りないときは落とせる量を言う", d6.perr);
+  check(d4.perr === "" && d4.ok && d4.cap < d0.cap - 30 && d4.w > d0.w + 5 && Math.abs(d0.l - d4.l - 40) < 1.5 && /肩を落とした 4 cm の分/.test(d4.note) && /落とした肩 4 cm/.test(d4.notes) && d4.lines === d0.lines + 2 && !/落とした肩/.test(d0.notes), "落とした肩 4 cm: 袖山が低く・袖幅が広く・袖は 4 cm 短い（姿の絵に袖付けの線）", JSON.stringify([d4.perr, d0.cap, d4.cap, d0.w, d4.w, d0.l, d4.l, d4.note, d4.notes, d0.lines, d4.lines]));
+  check(d00.geo === d0.geo && d00.perr === "", "落とした肩を 0 に戻すと元の型紙と同じ");
+  const bi = await tp.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "ビッグシルエットのパーカー"));
+  const bigBad = [];
+  for (const size of ["5", "9", "15", "S", "XXL", "100", "120", "150"]) {
+    await tp.selectOption("#size", size); await tp.waitForTimeout(300);
+    await tp.click(`[data-style="${bi}"]`); await tp.waitForTimeout(500);
+    const msg = await tp.textContent("#msg"), q = await sleeveOf(), kid = /^1\d\d$/.test(size), l = await look();
+    // 比べる相手: 同じ値で、肩だけ落とさない製図
+    const plain = await tp.evaluate((v) => { const wOf = (d) => { const xs = d.pieces.find((x) => x.name === "TeeSleeve").paths.filter((x) => /^stitch$/i.test(x.role)).flatMap((x) => x.pts.map((a) => a[0])); return Math.max(...xs) - Math.min(...xs); }; const d = __cad.call({ op: "draft", garment: "hoodie", values: { ...v, shoulder_drop: 0 } }); return { cap: d.fit.cap_height, w: wOf(d), w1: wOf(__cad.state.draft), l: v.sleeve_length }; }, q.v);
+    if (!msg.startsWith("ビッグシルエットのパーカーにしました") || q.perr || !q.ok || q.v.shoulder_drop !== (kid ? 20 : 60) || (kid && q.v.armhole_drop !== 0) || q.v.bust_ease !== (kid ? 200 : 280) || q.v.hood_cord !== 0 || l.eyelet || l.bad || !(q.cap < plain.cap - 0.8 * q.v.shoulder_drop) || !(plain.w1 > plain.w + 15) || Math.abs(plain.l - q.l - q.v.shoulder_drop) > 1.5 || l.parts.replace(/:\d:/g, "") !== "FrontTee,BackTee,TeeSleeve,Hood,KangarooPocket,HemRib,CuffRib" || (kid && !/子どもの号に合わせて/.test(msg))) bigBad.push(`${size}: ${q.perr || msg.slice(0, 30)} ${JSON.stringify([q.v.shoulder_drop, q.v.bust_ease, plain.cap, q.cap, plain.w, plain.w1, plain.l, q.l])}`);
+  }
+  check(bi >= 0 && bigBad.length === 0, "完成形「ビッグシルエットのパーカー」（婦人・紳士・子どもの号: ゆとり 28 cm・肩 6 cm、子どもは 20 cm・2 cm）", bigBad.join(" / "));
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+  check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 400; }), "ビッグシルエットのパーカーの用尺");
+  await tp.click("[data-tab=pat]");
+  // T シャツ: ラグラン袖・袖なしでは欄を使わない（理由を出し、製図には 0 を送る）。落とすときだけゆとりを 30 cm まで入れられる
+  await tp.selectOption("#garment", "tee"); await tp.waitForTimeout(500);
+  await tp.selectOption("#size", "9"); await tp.waitForTimeout(400);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const teeLook = () => tp.evaluate(() => { const c = __cad.state, el = document.getElementById("f-shoulder_drop"); return { off: el.readOnly, why: (document.getElementById("un-shoulder_drop") || {}).textContent || "", sent: __cad.toSend(c.values.tee || {}).shoulder_drop, perr: document.getElementById("perr").textContent.trim(), ok: c.draftOk, cap: c.draft && c.draft.fit.cap_height, parts: c.geo.parts.map((q) => q.name).join() }; });
+  await num("bust_ease", 20);
+  const t0 = await teeLook();
+  await num("shoulder_drop", 5); await num("bust_ease", 20);
+  const t1 = await teeLook();
+  await num("bust_ease", 10);
+  const t2 = await teeLook();
+  await num("bust_ease", 20);
+  await flag("raglan", 1);
+  const t3 = await teeLook();
+  await flag("raglan", 0); await flag("tank", 1);
+  const t4 = await teeLook();
+  await flag("tank", 0);
+  const t5 = await teeLook();
+  check(/バストのゆとりは −4〜15 cm/.test(t0.perr) && t1.perr === "" && t1.ok && /身幅に比べて大きすぎます/.test(t2.perr), "T シャツの落とした肩: 落とすときだけゆとり 30 cm まで、身幅が足りないと理由を出す", JSON.stringify([t0.perr, t1.perr, t2.perr]));
+  check(t3.off && /ラグラン袖には肩先がない/.test(t3.why) && t3.sent === 0 && /15 cm/.test(t3.perr) && t4.off && /袖なしでは肩を落としません/.test(t4.why) && t4.sent === 0 && !t5.off && t5.sent === 50 && t5.perr === "" && t5.cap < 60, "T シャツの落とした肩: ラグラン袖・袖なしでは欄を使わない（理由つき、0 を送る）", JSON.stringify([t3, t4, t5]));
   await tp.close();
 }
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);

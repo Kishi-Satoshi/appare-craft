@@ -4805,6 +4805,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     ("neck_drop", m.neck_drop, "前の衿ぐりを下げる量"),
                     ("neck_widen", m.neck_widen, "衿ぐりを広げる量"),
                     ("armhole_drop", m.armhole_drop, "袖ぐりを下げる量"),
+                    // 落とした肩（仮の決め H-17）
+                    (
+                        "shoulder_drop",
+                        m.shoulder_drop,
+                        pattern_core::tee::SHOULDER_DROP_JA,
+                    ),
                     (
                         "sleeve_length",
                         m.sleeve_length,
@@ -7533,6 +7539,13 @@ fn draft(v: &Value) -> Res {
                     return Err(fail(
                         "tank",
                         "袖なしとラグラン袖は同時に使えません（どちらかをやめてください）",
+                    ));
+                }
+                // 落とした肩（仮の決め T-17）: 袖なしでは使えない（リブで包む袖ぐりは肩先が腕に落ちると浮く）
+                if m.shoulder_drop > 0.0 {
+                    return Err(fail(
+                        "shoulder_drop",
+                        "肩を落とす量は袖なしでは使えません（袖ぐりをリブで包むので、肩先は肩の上に置きます。どちらかをやめてください）",
                     ));
                 }
                 m.armhole_drop += 10.0;

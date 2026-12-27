@@ -214,10 +214,10 @@ fn raglan_lines_and_necklines_match() {
     let ch = TEE_CAP_RATIO * (ahf + ahb);
     let (mut wb, mut wf) = (ahb * 0.9, ahf * 0.9);
     for _ in 0..6 {
-        wb = solve_width(ahb, |w| cap_halves(&cap_points(w, wf, ch, 600.0)).0);
-        wf = solve_width(ahf, |w| cap_halves(&cap_points(wb, w, ch, 600.0)).1);
+        wb = solve_width(ahb, |w| cap_halves(&cap_points(w, wf, ch, 600.0, 1.0)).0);
+        wf = solve_width(ahf, |w| cap_halves(&cap_points(wb, w, ch, 600.0, 1.0)).1);
     }
-    let cap = cap_points(wb, wf, ch, 600.0);
+    let cap = cap_points(wb, wf, ch, 600.0, 1.0);
     let (rgf, rgb) = (raglan_half(&hf), raglan_half(&hb));
     let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, 600.0 - ch).unwrap();
     let low_b = spline_len(&sl.paths[0].1);
@@ -313,4 +313,258 @@ fn short_underarm_sleeve_keeps_its_grain_line() {
             assert!(drawn > 30, "bust {bust}: {drawn}");
         }
     }
+}
+
+/// 落とした肩（仮の決め T-14〜T-18）の見本: 13 号・ゆとり 14 cm。
+fn dropped(d: f64) -> TeeMeasurements {
+    TeeMeasurements {
+        bust_ease: 140.0,
+        hip_ease: 60.0,
+        shoulder_drop: d,
+        ..sized("13")
+    }
+}
+
+#[test]
+fn shoulder_drop_zero_is_the_same_pattern() {
+    // 0 は今までと同じ: 欄を足す前の式（肩先 = 肩幅の半分、袖山 = 0.22 × 袖ぐり）のまま
+    let m = TeeMeasurements::default();
+    assert_eq!(m.shoulder_drop, 0.0);
+    let h = half(&m, true);
+    assert_eq!(h.sp.0, m.shoulder_width / 2.0);
+    let (_, info) = tee_pieces(&m).unwrap();
+    assert_eq!(
+        info.cap_height,
+        TEE_CAP_RATIO * (info.armhole_front + info.armhole_back)
+    );
+}
+
+#[test]
+fn shoulder_drop_moves_the_shoulder_point_along_the_shoulder_line() {
+    let (m0, m) = (dropped(0.0), dropped(50.0));
+    for front in [true, false] {
+        let (a, b) = (half(&m0, front), half(&m, front));
+        // 肩先は肩線の延長の上を 5 cm
+        let d = (b.sp.0 - a.sp.0).hypot(b.sp.1 - a.sp.1);
+        assert!((d - 50.0).abs() < 1e-9, "{d}");
+        let slope = |p: P, q: P| (p.1 - q.1) / (q.0 - p.0);
+        assert!((slope(a.snp, a.sp) - slope(a.sp, b.sp)).abs() < 1e-9);
+        // 袖ぐりの底は同じ 5 cm 下がる。衿ぐりと脇・裾は変わらない
+        assert!((a.armpit.1 - b.armpit.1 - 50.0).abs() < 1e-9);
+        assert_eq!(
+            (a.snp, a.center_top, a.waist, a.hem),
+            (b.snp, b.center_top, b.waist, b.hem)
+        );
+        assert!(b.sp.0 + 10.0 <= b.armpit.0);
+    }
+}
+
+#[test]
+fn shoulder_drop_lowers_and_widens_the_sleeve_and_keeps_cap_equal_to_armhole() {
+    let width = |ps: &[Piece]| {
+        let c = geom::contour(
+            ps.iter().find(|p| p.name == "TeeSleeve").unwrap(),
+            Role::Stitch,
+            geom::PER,
+        );
+        let (lo, hi) = c
+            .iter()
+            .fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.0), a.1.max(q.0)));
+        let (ylo, yhi) = c
+            .iter()
+            .fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.1), a.1.max(q.1)));
+        (hi - lo, yhi - ylo)
+    };
+    let (p0, i0) = tee_pieces(&dropped(0.0)).unwrap();
+    let mut last = (width(&p0).0, i0.cap_height);
+    for d in [20.0, 40.0, 60.0] {
+        let m = dropped(d);
+        let (ps, info) = tee_pieces(&m).unwrap_or_else(|e| panic!("{d}: {e:?}"));
+        // ニットなのでいせなし: 袖山の半分の長さが前後の袖ぐりと合う
+        assert!(
+            (info.cap_front - info.armhole_front).abs() < 0.5,
+            "{d} {info:?}"
+        );
+        assert!(
+            (info.cap_back - info.armhole_back).abs() < 0.5,
+            "{d} {info:?}"
+        );
+        let (w, len) = width(&ps);
+        assert!(
+            w > last.0 && info.cap_height < last.1,
+            "{d}: {w} {info:?} {last:?}"
+        );
+        // 袖山は落とした量だけ低く（下限は袖ぐりの 0.07 倍）、袖は落とした量だけ短い
+        let ah = info.armhole_front + info.armhole_back;
+        let want = (TEE_CAP_RATIO * ah - d).max(DROP_CAP_MIN * ah);
+        assert!((info.cap_height - want).abs() < 1e-9);
+        assert!((len - (m.sleeve_length - d)).abs() < 0.5, "{d}: {len}");
+        last = (w, info.cap_height);
+        for p in &ps {
+            for role in [Role::Stitch, Role::AllowanceBase] {
+                let c = geom::contour(p, role, geom::PER);
+                assert!(!geom::self_intersects(&c), "{d} {}", p.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn shoulder_drop_ranges_and_combinations() {
+    let err = |m: &TeeMeasurements| tee_pieces(m).unwrap_err();
+    // 範囲: 0〜10 cm、子どもの大きさは 6 cm まで
+    for bad in [-1.0, 101.0, f64::NAN, f64::INFINITY] {
+        let e = err(&dropped(bad));
+        assert_eq!(e.0, "shoulder_drop", "{bad}");
+        assert!(e.1.contains("0〜10 cm"), "{e:?}");
+    }
+    let kid = TeeMeasurements {
+        bust: 600.0,
+        hip: 640.0,
+        back_length: 280.0,
+        shoulder_width: 290.0,
+        neck: 290.0,
+        bust_ease: 250.0,
+        hip_ease: 200.0,
+        below_waist: 150.0,
+        sleeve_length: 250.0,
+        cuff_width: 200.0,
+        ..TeeMeasurements::default()
+    };
+    assert!(child_sized(&kid));
+    let e = err(&TeeMeasurements {
+        shoulder_drop: 61.0,
+        ..kid.clone()
+    });
+    assert_eq!(e.0, "shoulder_drop");
+    assert!(e.1.contains("子どもの大きさでは 6 cm まで"), "{e:?}");
+    tee_pieces(&TeeMeasurements {
+        shoulder_drop: 40.0,
+        ..kid.clone()
+    })
+    .unwrap();
+    // 身幅が足りない: 落とせる量を言う。その量なら作れる
+    let e = err(&TeeMeasurements {
+        bust_ease: 40.0,
+        ..dropped(60.0)
+    });
+    assert_eq!(e.0, "shoulder_drop");
+    assert!(e.1.contains("3.4 cm まで"), "{e:?}");
+    tee_pieces(&TeeMeasurements {
+        bust_ease: 40.0,
+        ..dropped(34.0)
+    })
+    .unwrap();
+    // ゆとりの上限: 落とすときだけ 30 cm（T-18）
+    let wide = TeeMeasurements {
+        bust_ease: 280.0,
+        ..dropped(0.0)
+    };
+    assert!(err(&wide).1.contains("−4〜15 cm"));
+    tee_pieces(&TeeMeasurements {
+        shoulder_drop: 60.0,
+        ..wide.clone()
+    })
+    .unwrap();
+    assert!(
+        err(&TeeMeasurements {
+            bust_ease: 301.0,
+            ..dropped(60.0)
+        })
+        .1
+        .contains("−4〜30 cm")
+    );
+    // ラグラン袖とは使えない
+    let e = err(&TeeMeasurements {
+        raglan: 1.0,
+        ..dropped(30.0)
+    });
+    assert_eq!(e.0, "shoulder_drop");
+    assert!(e.1.contains("ラグラン袖"), "{e:?}");
+    // 袖丈: 落とした分を引いても袖下が 3 cm 残ること
+    let e = err(&TeeMeasurements {
+        sleeve_length: 120.0,
+        ..dropped(60.0)
+    });
+    assert_eq!(e.0, "sleeve_length");
+    assert!(e.1.contains("肩を落とす量 6.0 cm"), "{e:?}");
+    // 袖ぐりの底がウエストに近すぎる: 落とせる量を言う
+    let short = TeeMeasurements {
+        back_length: 330.0,
+        armhole_drop: 20.0,
+        ..dropped(60.0)
+    };
+    let e = err(&short);
+    assert_eq!(e.0, "shoulder_drop", "{e:?}");
+    assert!(e.1.contains("袖ぐりの底がウエストに近く"), "{e:?}");
+}
+
+/// 落とした肩をいろいろな値で: 作れるときは、袖山の前・後ろ半分が袖ぐりと合い（いせなし）、線が交わらない。
+#[test]
+fn shoulder_drop_sweep_keeps_cap_equal_to_armhole() {
+    let mut seed = 12345_u32;
+    let mut rnd = move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed as f64 / 4294967296.0
+    };
+    let mut ok = 0;
+    for _ in 0..1500 {
+        let bust = 520.0 + (rnd() * 90.0).round() * 10.0;
+        let m = TeeMeasurements {
+            bust,
+            hip: bust + 40.0 + (rnd() * 8.0).round() * 10.0,
+            back_length: (250.0 + 0.17 * (bust - 520.0) + rnd() * 40.0).round(),
+            shoulder_width: (260.0 + 0.3 * (bust - 520.0) + rnd() * 30.0).round(),
+            neck: (270.0 + 0.16 * (bust - 520.0)).round(),
+            bust_ease: (40.0 + rnd() * 260.0).round(),
+            hip_ease: (rnd() * 300.0).round(),
+            armhole_drop: (rnd() * 60.0).round(),
+            sleeve_length: (150.0 + rnd() * 500.0).round(),
+            cuff_width: (160.0 + rnd() * 200.0).round(),
+            shoulder_drop: (1.0 + rnd() * 99.0).round(),
+            hood: if rnd() < 0.3 { 1.0 } else { 0.0 },
+            ..TeeMeasurements::default()
+        };
+        let Ok((ps, info)) = tee_pieces(&m) else {
+            continue;
+        };
+        ok += 1;
+        assert!(
+            (info.cap_front - info.armhole_front).abs() < 0.5
+                && (info.cap_back - info.armhole_back).abs() < 0.5,
+            "{m:?} {info:?}"
+        );
+        let ah = info.armhole_front + info.armhole_back;
+        assert!(
+            info.cap_height >= DROP_CAP_MIN * ah - 1e-9 && info.cap_height < TEE_CAP_RATIO * ah
+        );
+        for p in &ps {
+            for role in [Role::Stitch, Role::AllowanceBase] {
+                let c = geom::contour(p, role, geom::PER);
+                assert!(!geom::self_intersects(&c), "{} {m:?}", p.name);
+            }
+        }
+    }
+    // 見本が片寄っていないこと
+    assert!(ok > 150, "{ok}");
+    // 大きく落とすと袖山は下限（袖ぐりの 0.07 倍）で止まる。それでも袖山と袖ぐりは合う
+    let m = TeeMeasurements {
+        bust_ease: 300.0,
+        hip_ease: 200.0,
+        back_length: 420.0,
+        sleeve_length: 500.0,
+        shoulder_drop: 100.0,
+        ..sized("13")
+    };
+    let (_, info) = tee_pieces(&m).unwrap();
+    let ah = info.armhole_front + info.armhole_back;
+    assert!(
+        (info.cap_height - DROP_CAP_MIN * ah).abs() < 1e-9,
+        "{info:?}"
+    );
+    assert!(
+        (info.cap_front - info.armhole_front).abs() < 0.5,
+        "{info:?}"
+    );
+    assert!((info.cap_back - info.armhole_back).abs() < 0.5, "{info:?}");
 }

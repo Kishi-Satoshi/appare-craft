@@ -588,3 +588,103 @@ fn tee_pieces_still_validates_before_building() {
     };
     assert_eq!(crate::tee::tee_pieces(&bad).unwrap_err().0, "bust_ease");
 }
+
+/// 落とした肩（仮の決め H-17〜H-19）: ビッグシルエット（ゆとり 28 cm・肩 6 cm、子どもは 20 cm・2 cm・袖ぐりを下げる量 0）がどの号でも作れ、
+/// 袖山と袖ぐりが合い、線が交わらない。
+#[test]
+fn drop_shoulder_big_silhouette_on_every_row() {
+    for (name, m, o) in rows() {
+        let kid = child_sized(&m);
+        let big = TeeMeasurements {
+            bust_ease: if kid { 200.0 } else { 280.0 },
+            shoulder_drop: if kid { 20.0 } else { 60.0 },
+            armhole_drop: if kid { 0.0 } else { m.armhole_drop },
+            ..m.clone()
+        };
+        for zip in [0.0, 1.0] {
+            let o = HoodieOptions {
+                front_zip: zip,
+                ..o.clone()
+            };
+            let (ps, info) = hoodie_pieces(&big, &o).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let (_, base) = hoodie_pieces(
+                &TeeMeasurements {
+                    shoulder_drop: 0.0,
+                    ..big.clone()
+                },
+                &o,
+            )
+            .unwrap();
+            let t = info.tee;
+            assert!((t.cap_front - t.armhole_front).abs() < 0.5, "{name} {t:?}");
+            assert!((t.cap_back - t.armhole_back).abs() < 0.5, "{name} {t:?}");
+            assert!(
+                t.cap_height < base.tee.cap_height - 0.8 * big.shoulder_drop,
+                "{name} {t:?}"
+            );
+            // 衿ぐり・フード・裾のリブ・ファスナーは変わらない
+            assert_eq!(
+                (
+                    info.neckline,
+                    info.hood_base,
+                    info.hem_rib_length,
+                    info.zip_length
+                ),
+                (
+                    base.neckline,
+                    base.hood_base,
+                    base.hem_rib_length,
+                    base.zip_length
+                ),
+                "{name}"
+            );
+            for p in &ps {
+                for role in [Role::Stitch, Role::AllowanceBase] {
+                    let c = geom::contour(p, role, geom::PER);
+                    assert!(!geom::self_intersects(&c), "{name} {}", p.name);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn drop_shoulder_errors_are_japanese_and_name_the_field() {
+    let m = default_measurements();
+    let o = HoodieOptions::default();
+    let err = |m: TeeMeasurements| hoodie_pieces(&m, &o).unwrap_err();
+    // 既定のゆとり 16 cm では 4.9 cm まで
+    let e = err(TeeMeasurements {
+        shoulder_drop: 60.0,
+        ..m.clone()
+    });
+    assert_eq!(e.0, "shoulder_drop");
+    assert!(e.1.contains("4.9 cm まで"), "{e:?}");
+    hoodie_pieces(
+        &TeeMeasurements {
+            shoulder_drop: 49.0,
+            ..m.clone()
+        },
+        &o,
+    )
+    .unwrap();
+    for bad in [-5.0, 100.5, f64::NAN] {
+        let e = err(TeeMeasurements {
+            shoulder_drop: bad,
+            bust_ease: 300.0,
+            ..m.clone()
+        });
+        assert_eq!(e.0, "shoulder_drop");
+        assert!(e.1.contains("0〜10 cm"), "{e:?}");
+    }
+    // ラグランの値が送られても、パーカーはセットイン袖なので落とせる
+    hoodie_pieces(
+        &TeeMeasurements {
+            raglan: 1.0,
+            shoulder_drop: 40.0,
+            ..m
+        },
+        &o,
+    )
+    .unwrap();
+}

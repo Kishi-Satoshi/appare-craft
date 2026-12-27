@@ -143,6 +143,9 @@ const UNUSED = [
   ["peplum", (v) => v === 0, ["peplum_sweep"], "ペプラムの丈が 0 なのでペプラムは作りません"],
   ["below_waist", (v) => v === 0, ["hip", "hip_ease", "top_hem"], "ウエスト丈なので腰囲と裾の折り代は使いません"],
   ["tank", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "raglan"], "袖なしなので袖は作りません（ラグラン袖も使えません）"],
+  // 落とした肩（仮の決め T-17）: 袖なし・ラグラン袖では使わない（欄は読むだけにして、製図には 0 を送る）
+  ["tank", (v) => v >= 0.5, ["shoulder_drop"], "袖なしでは肩を落としません（袖ぐりをリブで包むので、肩先は肩の上に置きます）"],
+  ["raglan", (v, all) => v >= 0.5 && !(all.tank >= 0.5), ["shoulder_drop"], "ラグラン袖には肩先がないので、肩を落とす量は使いません"],
   ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve", "puff_amount"], "袖なしなので袖は作りません"],
   ["dress_sleeveless", (v) => v < 0.5, ["facing_combined"], "袖つきなので袖ぐりの見返しはありません（一枚見返しは袖なしのときだけ）"],
   ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
@@ -539,6 +542,7 @@ const SHAPE_TOGGLES = [
   ["sleeve_vent", ["UpperSleeve", "UnderSleeve"], "袖口"],
   ["two_piece_sleeve", ["Sleeve", "SleeveLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining"], "袖"],
   ["tank", ["TeeSleeve", "FrontTee", "BackTee"], "袖と身頃"],
+  ["shoulder_drop", ["TeeSleeve", "FrontTee", "FrontHoodie", "BackTee"], "袖と身頃"],
   // パーカー（仮の決め H-07・H-08）: 前あきは前身頃・ポケットが左右に分かれ、まちを入れるとフードの脇が小さくなる
   ["front_zip", ["FrontTee", "FrontHoodie", "KangarooPocket", "KangarooHalf"], "前身頃とポケット"],
   ["hood_gusset", ["Hood", "HoodGusset"], "フード"],
@@ -685,6 +689,8 @@ const STYLE_PRESETS = [
   // パーカー（仮の決め H-01〜H-16）: 完成形の「パーカー」は、アイテム「パーカー」のかぶって着る形。ひもは付けない
   ["パーカー", "hoodie", { kangaroo: 1 }, "ニット・フードつき（2 枚はぎ）・前のポケット・裾と袖口はリブ・かぶって着る・ゆったり（フードのひもなし）"],
   ["ジップパーカー", "hoodie", { front_zip: 1, hood_gusset: 80, kangaroo: 1 }, "ニット・前あきのファスナー・フードは 3 枚はぎ（まち 8 cm）・左右の前のポケット・裾と袖口はリブ（フードのひもなし）"],
+  // 落とした肩（仮の決め H-17〜H-19）: バストのゆとり 28 cm、肩を 6 cm 落とす
+  ["ビッグシルエットのパーカー", "hoodie", { kangaroo: 1, bust_ease: 280, shoulder_drop: 60 }, "ニット・フードつき（2 枚はぎ）・前のポケット・裾と袖口はリブ・かぶって着る・身幅が広く（バストのゆとり 28 cm）肩を 6 cm 落とした形（フードのひもなし）"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -716,6 +722,8 @@ const KID_STYLE = {
   // 子どものパーカー（仮の決め H-13・H-15）: 丈・袖・リブ・フードは号の値。フードのひもは付けない。まちは 6 cm（欄の下限）
   "パーカー": [{}, "フードつき・前のポケット・裾と袖口はリブ（丈・袖・フードは号の値。フードのひもは付けません）"],
   "ジップパーカー": [{ hood_gusset: 60 }, "前あきのファスナー・フードは 3 枚はぎ（まち 6 cm）・裾と袖口はリブ（フードのひもは付けません）"],
+  // 子どものビッグシルエット（仮の決め H-19）: ゆとり 20 cm、肩は 2 cm 落とす。袖ぐりを下げる量は 0 にする（落とした分だけ袖ぐりの底が下がる。100 の号は底がウエストに近い）
+  "ビッグシルエットのパーカー": [{ bust_ease: 200, shoulder_drop: 20, armhole_drop: 0 }, "フードつき・前のポケット・裾と袖口はリブ・身幅が広く（バストのゆとり 20 cm）肩を 2 cm 落とした形（フードのひもは付けません）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
   "ボウタイブラウス": [{ sleeve_length: (r, n) => Math.round(3.3 * n), sleeve_elastic: 0, bow_tie: 0, below_waist: null }, "後ろあき・長袖（子どもの号では首のひもになるボウタイと、袖が細いので袖口ゴムは付けません）"],
   "パフ袖ブラウス": [{ sleeve_length: null }, "フラットカラー・前あき・袖口ゴムのパフスリーブ（袖丈は号の値）"],
@@ -1438,6 +1446,13 @@ function silhouette(id, v, h, back, noPocket) {
       const start = raglan ? [nwG + 10, NY - 5] : [sx, SY];
       const pts2 = [start, ...(n("puff_sleeve", 0) >= 0.5 ? [[sx + n("puff_amount", 30) * 0.6, SY - 20]] : []), out, inn, [chest + 5, AY]];
       for (const s of [1, -1]) garm.push(D(pts2.map(([x, y]) => [s * x, y])));
+      // 落とした肩（仮の決め T-14）: 外の形は同じ（袖丈は元の肩先から）。袖付けの線が腕の上へ下りる
+      const sd = tee && !raglan ? n("shoulder_drop", 0) : 0;
+      if (sd > 0) {
+        const el = Math.hypot(out[0] - sx, out[1] - SY) || 1, k = Math.min(sd, 0.8 * el) / el, q = [sx + (out[0] - sx) * k, SY + (out[1] - SY) * k];
+        for (const s of [1, -1]) line.push(D([[s * q[0], q[1]], [s * (chest + 5), AY]], false));
+        notes.push(`落とした肩 ${+(sd / 10).toFixed(1)} cm`);
+      }
       if (hoodie) for (const s of [1, -1]) { const t = Math.min(0.5, n("cuff_rib", 60) / L); line.push(D([[s * (out[0] - d[0] * L * t), out[1] - d[1] * L * t], [s * (inn[0] - d[0] * L * t), inn[1] - d[1] * L * t]], false)); }
       if (n("cuff_height", 0) > 0) for (const s of [1, -1]) { const t = n("cuff_height", 0) / L; line.push(D([[s * (out[0] - d[0] * L * t), out[1] - d[1] * L * t], [s * (inn[0] - d[0] * L * t), inn[1] - d[1] * L * t]], false)); }
       // 袖口のゴム（カフス・袖口のフレアがあるときは使えない欄なので既定値に戻っている）
@@ -1719,7 +1734,7 @@ function finishedSizes(id, geo, v) {
       const y = Math.min(cap.pts[0][1], cap.pts[cap.pts.length - 1][1]) - 2;
       row("袖幅", chord(sl, y), null, "袖山の下");
       const top = (sl.stitch || []).reduce((m, a) => (a[1] > m[1] ? a : m), sl.stitch[0]);
-      row("袖丈", vchord(sl, top[0]) + (v.cuff_rib || 0), null, "袖山から（袖口のリブを含む）");
+      row("袖丈", vchord(sl, top[0]) + (v.cuff_rib || 0), null, v.shoulder_drop > 0 ? `袖山から（袖口のリブを含む。肩を落とした ${+(v.shoulder_drop / 10).toFixed(1)} cm の分、袖丈の欄より短い）` : "袖山から（袖口のリブを含む）");
       if (cr) row("袖口のリブ", xmax(cr) - xmin(cr), null, "リブの長さ（一周、伸ばして袖口に付ける）");
     }
   } else {
@@ -1782,7 +1797,7 @@ function finishedSizes(id, geo, v) {
       const y = Math.min(cap.pts[0][1], cap.pts[cap.pts.length - 1][1]) - 2;
       row("袖幅", chord(sl, y), null, "袖山の下");
       const top = (sl.stitch || []).reduce((m, a) => (a[1] > m[1] ? a : m), sl.stitch[0]);
-      row("袖丈", vchord(sl, top[0]) + (v.cuff_height || 0), null, v.cuff_height ? "袖山から（カフスを含む）" : "袖山から");
+      row("袖丈", vchord(sl, top[0]) + (v.cuff_height || 0), null, v.cuff_height ? "袖山から（カフスを含む）" : id === "tee" && v.shoulder_drop > 0 ? `袖山から（肩を落とした ${+(v.shoulder_drop / 10).toFixed(1)} cm の分、袖丈の欄より短い）` : "袖山から");
     }
   }
   // ゆとりの目安（V-07）: 表に出す 0.5 cm 単位の値で分ける（mm）。織物の身頃・スカート・パンツと編み物の T シャツで別
