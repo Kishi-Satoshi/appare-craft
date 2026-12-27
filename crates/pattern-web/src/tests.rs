@@ -6486,8 +6486,9 @@ fn folded_marker_cuts_every_piece() {
             assert_eq!(l["folded"], false);
         }
     }
-    // パーカーの裾のリブ（85.6 cm）とジョガーパンツのウエストベルト（94.1 cm）も、地の目が幅の向きの長い帯なので二つ折りには入らない
-    assert!(too_wide <= 4, "{too_wide}");
+    // パーカーの裾のリブ（85.6 cm）も、地の目が幅の向きの長い帯なので二つ折りには入らない。
+    // ジョガーパンツのウエストベルトは脇ではぐ前・後ろの 2 枚なので入る（仮の決め G-14）
+    assert!(too_wide <= 3, "{too_wide}");
 }
 
 #[test]
@@ -14939,7 +14940,9 @@ fn jogger_meta_lists_only_the_fields_a_jogger_uses() {
             "leg_ratio",
             "waist_rib",
             "waist_cord",
+            "side_pocket",
             "seam_pocket",
+            "back_pocket",
         ]
     );
     let f = |n: &str| {
@@ -15002,6 +15005,8 @@ fn jogger_drafts_every_size_without_warnings_or_overlaps() {
             json!({"waist_cord": 1.0, "seam_pocket": 1.0}),
             json!({"waist_cord": 1.0, "waist_rib": 1.0, "leg_ratio": 1.0, "hem_rib": 30.0}),
             json!({"hem_rib": 100.0, "leg_ratio": 0.9, "belt_width": 50.0}),
+            json!({"side_pocket": 1.0, "back_pocket": 1.0}),
+            json!({"seam_pocket": 1.0, "back_pocket": 1.0, "waist_rib": 1.0, "waist_cord": 1.0}),
         ] {
             let v = coat_row_values(&g, row, &extra);
             let d = call_json(json!({"op": "draft", "garment": "jogger", "values": v}));
@@ -15033,12 +15038,16 @@ fn jogger_drafts_every_size_without_warnings_or_overlaps() {
                 v["leg_ratio"].as_f64().unwrap(),
             );
             assert_eq!(fit("ankle_rib_length"), (hw * lr).round());
+            // 前 + 後ろ（G-14）。それぞれ丸めるので、開き（× 0.8）と 1 mm まで違う
             let k = if on("waist_rib") { 0.8 } else { 1.0 };
-            assert_eq!(
-                fit("waistband_length"),
-                (fit("waist_opening") * k).round(),
+            assert!(
+                (fit("waistband_length") - fit("waist_opening") * k).abs() <= 1.0,
                 "{}",
                 row["name"]
+            );
+            assert_eq!(
+                fit("waistband_length"),
+                fit("waistband_front") + fit("waistband_back")
             );
             assert!(fit("waist_opening") >= v["hip"].as_f64().unwrap() + 10.0);
             let r = call_json(
@@ -15047,7 +15056,19 @@ fn jogger_drafts_every_size_without_warnings_or_overlaps() {
             assert_eq!(r["ok"], true, "{r}");
             let parts = r["parts"].as_array().unwrap();
             let names: Vec<&str> = parts.iter().map(|p| p["name"].as_str().unwrap()).collect();
-            let mut want = vec!["FrontPants", "BackPants", "JoggerWaist", "AnkleRib"];
+            let mut want = vec![
+                "FrontPants",
+                "BackPants",
+                "JoggerWaistFront",
+                "JoggerWaistBack",
+                "AnkleRib",
+            ];
+            if on("side_pocket") {
+                want.extend(["PocketBag", "SidePocketFacing"]);
+            }
+            if on("back_pocket") {
+                want.push("BackPocket");
+            }
             if on("seam_pocket") {
                 want.push("SeamPocketBag");
             }
@@ -15059,9 +15080,9 @@ fn jogger_drafts_every_size_without_warnings_or_overlaps() {
                     p["cutn"][1].as_bool().unwrap(),
                 );
                 let w = match p["name"].as_str().unwrap() {
-                    "FrontPants" | "BackPants" => (2, true),
-                    "SeamPocketBag" => (4, true),
-                    "AnkleRib" => (2, false),
+                    "FrontPants" | "BackPants" | "SidePocketFacing" => (2, true),
+                    "SeamPocketBag" | "PocketBag" => (4, true),
+                    "AnkleRib" | "BackPocket" => (2, false),
                     _ => (1, false),
                 };
                 assert_eq!((n, mirror), w, "{} {}", row["name"], p["name"]);
@@ -15095,6 +15116,14 @@ fn jogger_drafts_every_size_without_warnings_or_overlaps() {
                     "one_way": true, "folded": false}),
             );
             assert_eq!(m["ok"], true, "{} {extra}: {m}", row["name"]);
+            // ウエストベルトを脇ではいだので、二つ折りの 150 cm 幅にも、広げた 110 cm 幅にも入る（G-14。紳士 XXL も）
+            for (width, folded) in [(1500.0, true), (1100.0, false)] {
+                let m = call_json(
+                    json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+                        "one_way": false, "folded": folded}),
+                );
+                assert_eq!(m["ok"], true, "{} {extra} {width}: {m}", row["name"]);
+            }
             let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
             assert_eq!(x["ok"], true, "{x}");
         }
@@ -15144,14 +15173,23 @@ fn jogger_legs_follow_the_finished_lengths() {
     // リブの幅は 2 倍（二つ折り）
     let rb = bbox(&pts(&part("AnkleRib")["stitch"]));
     assert!((rb[2] - rb[0] - 240.0).abs() < 1e-6 && (rb[3] - rb[1] - 120.0).abs() < 1e-6);
-    let wb = bbox(&pts(&part("JoggerWaist")["stitch"]));
-    assert!((wb[3] - wb[1] - 80.0).abs() < 1e-6);
+    // ウエストベルトは前・後ろの 2 枚（G-14）: 幅は 2 倍、長さは fit の値
+    for (n, k) in [
+        ("JoggerWaistFront", "waistband_front"),
+        ("JoggerWaistBack", "waistband_back"),
+    ] {
+        let wb = bbox(&pts(&part(n)["stitch"]));
+        assert!((wb[3] - wb[1] - 80.0).abs() < 1e-6);
+        assert!((wb[2] - wb[0] - d["fit"][k].as_f64().unwrap()).abs() < 1e-6);
+        assert_eq!(cut_line_en(n), "CUT 1");
+    }
+    assert_eq!(d["fit"]["waistband_front"], 475.0);
+    assert_eq!(d["fit"]["waistband_back"], 465.0);
     // 丈とリブを変えても、脚は 丈 − リブ
     let d2 = draft_with("jogger", json!({"hem_rib": 80.0, "length": 900.0}));
     let top = |d: &Value| bbox(&piece_pts(d, "FrontPants", "Stitch"))[3];
     assert!((top(&d) - top(&d2) - 40.0).abs() < 1e-6);
     assert_eq!(cut_line_en("AnkleRib"), "CUT 2");
-    assert_eq!(cut_line_en("JoggerWaist"), "CUT 1");
 }
 
 /// ジョガーパンツにない欄（ウエストのゆとり・裾の折り代・パンツの形の欄）は送られても読まない。
@@ -15161,11 +15199,18 @@ fn jogger_ignores_fields_it_does_not_have() {
     let d = draft_with(
         "jogger",
         json!({"waist_ease": 99.0, "hem_allowance": 55.0, "elastic_waist": 0.0, "front_fly": 1.0,
-            "back_yoke": 80.0, "turn_up": 40.0, "hem_elastic": 1.0, "side_pocket": 1.0,
-            "back_pocket": 1.0, "pocket_width": 130.0, "front_tuck": 25.0, "belt_loops": 1.0,
+            "back_yoke": 80.0, "turn_up": 40.0, "hem_elastic": 1.0, "pocket_flap": 1.0,
+            "pocket_round": 1.0, "pocket_width": 130.0, "front_tuck": 25.0, "belt_loops": 1.0,
             "knee_lining": 1.0, "hem_slit": 80.0, "hem_ratio": 0.5, "cuff_rib": 90.0}),
     );
     assert_eq!(d, base);
+    // 後ろポケットを付けても、フラップ・丸い底の欄は読まない（G-15）
+    let bp = draft_with("jogger", json!({"back_pocket": 1.0}));
+    let d = draft_with(
+        "jogger",
+        json!({"back_pocket": 1.0, "pocket_flap": 1.0, "pocket_round": 1.0}),
+    );
+    assert_eq!(d, bp);
 }
 
 #[test]
@@ -15227,13 +15272,28 @@ fn jogger_cord_marks_are_for_adult_sizes_only() {
     assert_eq!(eyelets(&d), 1);
     assert_eq!(d["fit"]["cord_length"], 1140.0);
     assert_eq!(
-        marks(&d, "JoggerWaist") - marks(&base, "JoggerWaist"),
+        marks(&d, "JoggerWaistFront") - marks(&base, "JoggerWaistFront"),
         4,
         "穴の印は十字 2 つ"
     );
+    assert_eq!(
+        marks(&d, "JoggerWaistBack"),
+        marks(&base, "JoggerWaistBack")
+    );
+    // 小柄な大人（G-17）: ヒップか股上の片方だけが子どもの表の内なら、ひもを付けられる
     for v in [
-        json!({"waist_cord": 1.0, "hip": 820.0}),
+        json!({"waist_cord": 1.0, "hip": 820.0, "hip_ease": 60.0}),
         json!({"waist_cord": 1.0, "crotch_depth": 250.0}),
+        json!({"waist_cord": 1.0, "hip": 780.0, "hip_ease": 60.0, "waist": 560.0}),
+    ] {
+        let d = draft_with("jogger", v.clone());
+        assert_eq!(eyelets(&d), 1, "{v}");
+        assert!(d["fit"]["cord_length"].is_number());
+        assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{v}: {d}");
+    }
+    for v in [
+        json!({"waist_cord": 1.0, "hip": 820.0, "hip_ease": 60.0, "crotch_depth": 250.0}),
+        json!({"waist_cord": 1.0, "hip": 770.0, "hip_ease": 60.0, "waist": 560.0}),
     ] {
         let d = draft_with("jogger", v);
         assert_eq!(eyelets(&d), 0);
@@ -15258,6 +15318,154 @@ fn jogger_seam_pocket_reuses_the_pants_marks_and_bag() {
             .iter()
             .any(|p| p["name"] == "SeamPocketBag")
     );
+}
+
+/// 斜めの口の脇ポケット（G-15）: パンツと同じ作り。前パンツの脇の上を口で切り、袋布 4 枚と向こう布 2 枚。
+/// 縫い目の脇ポケットとは同時に使えない。子どもの号は口と袋布がヒップに合わせて小さい（B-32）。
+#[test]
+fn jogger_side_pocket_reuses_the_pants_pocket() {
+    let base = draft_ok("jogger");
+    let d = draft_with("jogger", json!({"side_pocket": 1.0}));
+    let names: Vec<&str> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "FrontPants",
+            "BackPants",
+            "JoggerWaistFront",
+            "JoggerWaistBack",
+            "AnkleRib",
+            "PocketBag",
+            "SidePocketFacing"
+        ]
+    );
+    // 前パンツ: 口の線が 1 本ふえ（出来上がり線・縫い代の元線とも）、後ろとベルト・リブは変わらない
+    let count = |d: &Value, role: &str| {
+        d["pieces"][0]["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["role"] == role)
+            .count()
+    };
+    for role in ["Stitch", "AllowanceBase"] {
+        assert_eq!(count(&d, role), count(&base, role) + 1, "{role}");
+    }
+    for i in 1..5 {
+        assert_eq!(d["pieces"][i], base["pieces"][i], "{i}");
+    }
+    // 口は脇を 17 cm、ウエストを 4 cm 切るまっすぐな線（裾の線ではない 2 点の出来上がり線）
+    let mouth: Vec<f64> = d["pieces"][0]["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["role"] == "Stitch" && p["pts"].as_array().unwrap().len() == 2)
+        .map(|p| pts(&p["pts"]))
+        .filter(|q| q[0].1 > 100.0 && q[1].1 > 100.0)
+        .map(|q| (q[1].0 - q[0].0).hypot(q[1].1 - q[0].1))
+        .collect();
+    assert_eq!(mouth.len(), 1);
+    assert!(mouth[0] > 160.0 && mouth[0] < 185.0, "{}", mouth[0]);
+    // 裁ち線は交わらず、縫い代は裾も 1 cm のまま
+    let r = render_of(&d);
+    for p in r["parts"].as_array().unwrap() {
+        for role in ["stitch", "cut"] {
+            assert!(
+                !pattern_core::geom::self_intersects(&pts(&p[role])),
+                "{} {role}",
+                p["name"]
+            );
+        }
+    }
+    let cb = bbox(&pts(&r["parts"][0]["cut"]));
+    assert!((cb[1] + 10.0).abs() < 0.5, "{}", cb[1]);
+    // 前のベルトの長さは変わらない（向こう布がウエストの脇を埋める）
+    assert_eq!(d["fit"]["waistband_front"], base["fit"]["waistband_front"]);
+    // 縫い目の脇ポケットと同時には使えない（パンツと同じ断り）
+    let r = call_json(
+        json!({"op": "draft", "garment": "jogger", "values": {"side_pocket": 1.0, "seam_pocket": 1.0}}),
+    );
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["field"], "seam_pocket");
+    let p = call_json(
+        json!({"op": "draft", "garment": "pants", "values": {"side_pocket": 1.0, "seam_pocket": 1.0}}),
+    );
+    assert_eq!(r["reason"], p["reason"]);
+    // 子どもの号: 袋布が小さい
+    let g = jogger_meta();
+    let area = |name: &str| {
+        let row = g["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .unwrap();
+        let v = coat_row_values(&g, row, &json!({"side_pocket": 1.0}));
+        let d = draft_with("jogger", v);
+        let b = bbox(&piece_pts(&d, "PocketBag", "Stitch"));
+        (b[2] - b[0]) * (b[3] - b[1])
+    };
+    assert!(
+        area("100") < 0.6 * area("9"),
+        "{} {}",
+        area("100"),
+        area("9")
+    );
+    assert!(area("130") < area("9"));
+}
+
+/// 後ろポケット（G-15）: パンツと同じパッチポケット（13 × 14 cm、2 枚）と後ろパンツの付け位置の印。
+/// 子どもの号は小さく（B-27）。脇ポケットのどちらとも一緒に使える。
+#[test]
+fn jogger_back_pocket_reuses_the_pants_patch_pocket() {
+    let base = draft_ok("jogger");
+    let d = draft_with("jogger", json!({"back_pocket": 1.0}));
+    assert_eq!(d["pieces"].as_array().unwrap().len(), 6);
+    assert_eq!(d["pieces"][5]["name"], "BackPocket");
+    assert_eq!(d["warnings"].as_array().unwrap().len(), 0);
+    // 付け位置の印は後ろパンツだけ
+    let n = |d: &Value, i: usize| d["pieces"][i]["paths"].as_array().unwrap().len();
+    assert!(n(&d, 1) > n(&base, 1));
+    assert_eq!(d["pieces"][0], base["pieces"][0]);
+    let size = |d: &Value| {
+        let b = bbox(&piece_pts(d, "BackPocket", "Stitch"));
+        (b[2] - b[0], b[3] - b[1])
+    };
+    // パンツの後ろポケットと同じ大きさ
+    let p = draft_with("pants", json!({"back_pocket": 1.0}));
+    assert_eq!(size(&d), size(&p));
+    assert!((size(&d).0 - 130.0).abs() < 1e-6);
+    let g = jogger_meta();
+    let row = g["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "100")
+        .unwrap();
+    let k = draft_with(
+        "jogger",
+        coat_row_values(&g, row, &json!({"back_pocket": 1.0})),
+    );
+    assert!((size(&k).0 - 85.0).abs() < 1e-6, "{:?}", size(&k));
+    assert_eq!(k["warnings"].as_array().unwrap().len(), 0, "{k}");
+    for extra in [
+        json!({"back_pocket": 1.0, "side_pocket": 1.0}),
+        json!({"back_pocket": 1.0, "seam_pocket": 1.0}),
+    ] {
+        let d = draft_with("jogger", extra.clone());
+        let names: Vec<&str> = d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"BackPocket"), "{extra}");
+    }
 }
 
 /// ほかのアイテムは、ジョガーパンツの欄を送られても変わらない。

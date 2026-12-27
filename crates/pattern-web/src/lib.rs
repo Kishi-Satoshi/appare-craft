@@ -2911,6 +2911,29 @@ fn flap_piece_scaled(w: f64, x0: f64, y0: f64, k: f64) -> Piece {
     }
 }
 
+/// 斜めの口の脇ポケットの袋布と向こう布を、すべてのパーツの右に並べて足す（袋布は 10 cm、向こう布はその 8 cm 右）。
+fn place_side_pocket(ps: &mut Vec<Piece>, mut bag: Piece, mut facing: Piece) {
+    let right = |pcs: &[&Piece]| {
+        pcs.iter()
+            .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
+            .map(|q| q.0)
+            .fold(f64::MIN, f64::max)
+    };
+    let left = |p: &Piece| {
+        geom::contour(p, Role::AllowanceBase, geom::PER)
+            .iter()
+            .map(|q| q.0)
+            .fold(f64::MAX, f64::min)
+    };
+    let r = right(&ps.iter().collect::<Vec<_>>());
+    let dx = r + 100.0 - left(&bag);
+    shift_x(&mut bag, dx);
+    let r = right(&[&bag]);
+    let dx = r + 80.0 - left(&facing);
+    shift_x(&mut facing, dx);
+    ps.extend([bag, facing]);
+}
+
 /// パンツの後ろポケット: 後ろパンツのウエストから 80 mm 下（ダーツの先にかかってもよい）に付け位置の印と、
 /// ポケットのパーツ（前のポケットの右、同じ高さ）。
 fn add_back_pocket(
@@ -4423,13 +4446,24 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "pocket",
         ));
     }
-    if [
-        "tight", "aline", "gather", "dress", "flare", "pleat", "jogger",
-    ]
-    .contains(&id)
-    {
+    if ["tight", "aline", "gather", "dress", "flare", "pleat"].contains(&id) {
         f.extend(fields_json(
             &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
+            "pocket",
+        ));
+    }
+    // ジョガーパンツのポケット（仮の決め G-12・G-15）: パンツと同じ 3 つ（フラップ・丸い底はなし）
+    if id == "jogger" {
+        f.extend(fields_json(
+            &[
+                ("side_pocket", 0.0, "脇ポケット（斜めの口）"),
+                ("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）"),
+                (
+                    "back_pocket",
+                    0.0,
+                    "後ろポケット（パッチ、13 × 14 cm。ヒップ 84 cm 未満は小さく）",
+                ),
+            ],
             "pocket",
         ));
     }
@@ -6512,27 +6546,9 @@ fn draft(v: &Value) -> Res {
             }
             if sp >= 0.5 {
                 // 子どもの小さい号では口と袋布をヒップに合わせて縮める（B-32）
-                let (mut bag, mut facing) =
+                let (bag, facing) =
                     side_pocket(&mut ps[0], (m.hip / 840.0).min(1.0), m.hip_depth - 10.0)?;
-                let right = |pcs: &[&Piece]| {
-                    pcs.iter()
-                        .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
-                        .map(|q| q.0)
-                        .fold(f64::MIN, f64::max)
-                };
-                let left = |p: &Piece| {
-                    geom::contour(p, Role::AllowanceBase, geom::PER)
-                        .iter()
-                        .map(|q| q.0)
-                        .fold(f64::MAX, f64::min)
-                };
-                let r = right(&ps.iter().collect::<Vec<_>>());
-                let dx = r + 100.0 - left(&bag);
-                shift_x(&mut bag, dx);
-                let r = right(&[&bag]);
-                let dx = r + 80.0 - left(&facing);
-                shift_x(&mut facing, dx);
-                ps.extend([bag, facing]);
+                place_side_pocket(&mut ps, bag, facing);
             }
             // 裾スリット: 前・後ろの脇（Stitch の 2 本目、裾 → ウエスト）に裾から長さの所でスリット止まりの合印
             let mut hs = 0.0;
@@ -7693,7 +7709,7 @@ fn draft(v: &Value) -> Res {
             }
             (ps, hoodie::warnings_hoodie(&m, &o))
         }
-        // ジョガーパンツ（仮の決め G-01〜G-13）: パンツのゴム入りウエストの形に、裾のリブ・二つ折りのウエストベルトを足す
+        // ジョガーパンツ（仮の決め G-01〜G-17）: パンツのゴム入りウエストの形に、裾のリブ・二つ折りのウエストベルト（前・後ろ）を足す
         "jogger" => {
             use pattern_core::jogger;
             let mut m = jogger::default_measurements();
@@ -7709,6 +7725,8 @@ fn draft(v: &Value) -> Res {
             let (mut ps, info) = jogger::jogger_pieces(&m, &o)?;
             fitv["waist_opening"] = json!(info.opening);
             fitv["waistband_length"] = json!(info.waistband_length);
+            fitv["waistband_front"] = json!(info.waistband_front);
+            fitv["waistband_back"] = json!(info.waistband_back);
             fitv["elastic_length"] = json!(info.elastic_length);
             fitv["ankle_rib_length"] = json!(info.cuff_length);
             fitv["knee_around"] = json!(info.knee);
@@ -7716,9 +7734,22 @@ fn draft(v: &Value) -> Res {
                 fitv["cord_length"] = json!(info.cord_length);
             }
             // 脇ポケット（縫い目）: パンツと同じ、前後の脇の上から口の両端の合印（袋布はあとで足す）
-            let mut spk = 0.0;
-            read_into(values, [("seam_pocket", &mut spk)]);
+            let (mut spk, mut sp, mut bp) = (0.0, 0.0, 0.0);
+            read_into(
+                values,
+                [
+                    ("seam_pocket", &mut spk),
+                    ("side_pocket", &mut sp),
+                    ("back_pocket", &mut bp),
+                ],
+            );
             if spk >= 0.5 {
+                if sp >= 0.5 {
+                    return Err(fail(
+                        "seam_pocket",
+                        "脇ポケット（縫い目）と脇ポケット（斜めの口）は同時に使えません",
+                    ));
+                }
                 let bad = || {
                     fail(
                         "seam_pocket",
@@ -7739,7 +7770,27 @@ fn draft(v: &Value) -> Res {
                     }
                 }
             }
-            (ps, jogger::warnings_jogger(&m, &o))
+            let mut w = jogger::warnings_jogger(&m, &o);
+            // 斜めの口の脇ポケット・後ろポケット（仮の決め G-15）: パンツの作りをそのまま使う（子どもの号はヒップに合わせて小さく、B-27・B-32）。
+            // 前パンツの裾は折り代の延長がない形。フラップ・丸い底の欄はない（送られても読まない）
+            if sp >= 0.5 {
+                let (bag, facing) = pattern_core::sidepocket::side_pocket_h(
+                    &mut ps[0],
+                    (m.hip / 840.0).min(1.0),
+                    m.hip_depth - 10.0,
+                    true,
+                )?;
+                place_side_pocket(&mut ps, bag, facing);
+            }
+            if bp >= 0.5 {
+                add_back_pocket(
+                    &json!({"back_pocket": 1.0, "hip": m.hip}),
+                    m.seam_allowance,
+                    &mut ps,
+                    &mut w,
+                )?;
+            }
+            (ps, w)
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
@@ -7938,7 +7989,7 @@ fn draft(v: &Value) -> Res {
         // 貼りポケットの底を丸く（前・後ろ・胸のポケット、フラップはそのまま）
         let mut rd = 0.0;
         read_into(values, [("pocket_round", &mut rd)]);
-        if rd >= 0.5 {
+        if rd >= 0.5 && id != "jogger" {
             for p in pieces
                 .iter_mut()
                 .filter(|p| ["Pocket", "BackPocket", "ChestPocket"].contains(&p.name.as_str()))

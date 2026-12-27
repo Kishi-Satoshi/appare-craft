@@ -96,6 +96,17 @@ fn stitch_idx(piece: &Piece, role: Role, k: usize) -> Option<usize> {
 /// `k` は体の大きさの倍率（ヒップ 84 cm 未満で ヒップ / 84、大人は 1、仮の決め B-32）で、口・袋布の長さを
 /// k 倍して 5 mm に丸める。`mouth_cap` は口の脇側の長さの上限（腰丈 − 1 cm、手で入れた値でも口がヒップの線より上に収まるように）。
 pub fn side_pocket(front: &mut Piece, k: f64, mouth_cap: f64) -> Result<(Piece, Piece), Fail> {
+    side_pocket_h(front, k, mouth_cap, false)
+}
+
+/// `plain_hem` は、裾に折り代の延長がない前パンツ（ジョガーパンツ、仮の決め G-15）。縫い代の元線の脇が
+/// 出来上がり線と同じ 2 本目にある（折り代のある裾は、下げた裾の線と裾の端の線の次の 3 本目）。
+pub fn side_pocket_h(
+    front: &mut Piece,
+    k: f64,
+    mouth_cap: f64,
+    plain_hem: bool,
+) -> Result<(Piece, Piece), Fail> {
     let k = k.clamp(0.3, 1.0);
     let r5 = |x: f64| (x * k / 5.0).round() * 5.0;
     let (mw, ms) = (
@@ -192,7 +203,11 @@ pub fn side_pocket(front: &mut Piece, k: f64, mouth_cap: f64) -> Result<(Piece, 
     };
     let new_waist = resample(&waist_rest, 3);
     for role in [Role::Stitch, Role::AllowanceBase] {
-        let k = if role == Role::Stitch { 1 } else { 2 };
+        let k = if role == Role::Stitch || plain_hem {
+            1
+        } else {
+            2
+        };
         let i = stitch_idx(front, role, k).ok_or_else(|| bad("前パンツの線が見つかりません"))?;
         front.paths[i] = spl(role, &new_side);
         front.paths[i + 1] = spl(role, &new_waist);

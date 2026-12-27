@@ -1631,7 +1631,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await tp.close();
 }
 {
-  // ジョガーパンツ（G-01〜G-13）: ニットのゴムのウエスト・裾のリブ・細くなる脚。リブのベルト・ひも（大人だけ）・脇ポケットを選べる
+  // ジョガーパンツ（G-01〜G-17）: ニットのゴムのウエスト・裾のリブ・細くなる脚。リブのベルト・ひも（大人だけ）・脇ポケット（縫い目か斜めの口）・後ろポケットを選べる
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
   await tp.selectOption("#garment", "jogger"); await tp.waitForTimeout(600);
@@ -1644,20 +1644,35 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   });
   const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
   const r = await look();
-  check(r.names.join() === "waist,hip,hip_depth,crotch_depth,length,hem_width,hip_ease,crotch_ease,seam_allowance,belt_width,hem_rib,leg_ratio,waist_rib,waist_cord,seam_pocket" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.hip_ease, r.v.length, r.v.hem_width, r.v.belt_width, r.v.hem_rib, r.v.leg_ratio, r.v.waist_rib, r.v.waist_cord, r.v.seam_pocket].join() === "40,920,300,40,60,0.8,0,0,0" && r.perr === "", "ジョガーパンツの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
-  check(r.parts === "FrontPants:2:,BackPants:2:,JoggerWaist:1:,AnkleRib:2:", "ジョガーパンツのパーツ（ウエストベルト 1 枚・裾のリブ 2 枚、芯なし）", r.parts);
-  check(/^ゴムのウエスト,裾はリブ,丈 92\.0 cm（リブを含む）,裾のリブ（片脚）24 cm$/.test(r.notes) && /^後ろ姿,ゴムのウエスト/.test(r.notesB) && r.lines.join() === "3,3", "ジョガーパンツのイメージ図（ゴムのウエスト・リブの線）", r.notes + " / " + r.lines);
-  check(r.fin === "ヒップ,わたり（片脚）,裾回り（片脚）,裾のリブ（片脚）,ウエストベルト,脇丈" && r.f.join() === "950,581,300,240,941,934" && r.ease === "ヒップ:normal", "ジョガーパンツの仕上がり寸法（脇丈はリブを含む）", JSON.stringify([r.fin, r.f, r.ease]));
-  check(/ウエストの開きは 94\.1 cm、ウエストベルトは 94\.1 cm、ゴムは 57\.6 cm（重ね 2 cm 別）です。裾のリブは片脚 24\.0 cm/.test(r.fit) && !/ひも|リブ。伸ばして付ける/.test(r.fit), "ジョガーパンツの合わせ込みの文", r.fit);
-  check(["ニット用の針", "裾のリブを中表に輪にして縫い", "ウエストベルトを中表に輪にして縫う", "通し口からゴムを通し"].every((k) => r.spec.includes(k)) && !/ひも|ポケット|ダーツ|前あき|裾を始末する/.test(r.spec) && !r.bad, "ジョガーパンツの縫う順番（リブ・ゴム通しのベルト）");
+  check(r.names.join() === "waist,hip,hip_depth,crotch_depth,length,hem_width,hip_ease,crotch_ease,seam_allowance,belt_width,hem_rib,leg_ratio,waist_rib,waist_cord,side_pocket,seam_pocket,back_pocket" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.hip_ease, r.v.length, r.v.hem_width, r.v.belt_width, r.v.hem_rib, r.v.leg_ratio, r.v.waist_rib, r.v.waist_cord, r.v.seam_pocket, r.v.side_pocket, r.v.back_pocket].join() === "40,920,300,40,60,0.8,0,0,0,0,0" && r.perr === "", "ジョガーパンツの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
+  check(r.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:", "ジョガーパンツのパーツ（ウエストベルトは脇ではぐ前・後ろ 1 枚ずつ・裾のリブ 2 枚、芯なし）", r.parts);
+  check(/^ゴムのウエスト,裾はリブ,丈 92\.0 cm（リブを含む）,裾のリブ（片脚）24 cm$/.test(r.notes) && /^後ろ姿,ゴムのウエスト/.test(r.notesB) && r.lines.join() === "5,5", "ジョガーパンツのイメージ図（ゴムのウエスト・ベルトの脇の縫い目・リブの線）", r.notes + " / " + r.lines);
+  check(r.fin === "ヒップ,わたり（片脚）,裾回り（片脚）,裾のリブ（片脚）,ウエストベルト,脇丈" && r.f.join() === "950,581,300,240,940,934" && r.ease === "ヒップ:normal", "ジョガーパンツの仕上がり寸法（脇丈はリブを含む）", JSON.stringify([r.fin, r.f, r.ease]));
+  check(/ウエストの開きは 94\.1 cm、ウエストベルトは前 47\.5 cm・後ろ 46\.5 cm（脇ではぐ 2 枚）、ゴムは 57\.6 cm（重ね 2 cm 別）です。裾のリブは片脚 24\.0 cm/.test(r.fit) && !/ひも|リブ。伸ばして付ける/.test(r.fit), "ジョガーパンツの合わせ込みの文", r.fit);
+  check(["ニット用の針", "裾のリブを中表に輪にして縫い", "前と後ろのウエストベルトを中表に合わせ、両脇を縫って輪にする", "通し口からゴムを通し"].every((k) => r.spec.includes(k)) && !/ひも|ポケット|ダーツ|前あき|裾を始末する/.test(r.spec) && !r.bad, "ジョガーパンツの縫う順番（リブ・ゴム通しのベルト）");
   check(r.chk === "前後の脇線の差（パンツ）,前後の股下線の差", "ジョガーパンツの縫い合わせのチェック", r.chk);
   // リブのベルト + ひも（大人）+ 脇ポケット
   await flag("waist_rib", 1); await flag("waist_cord", 1); await flag("seam_pocket", 1);
   const z = await look();
-  check(z.parts === "FrontPants:2:,BackPants:2:,JoggerWaist:1:,AnkleRib:2:,SeamPocketBag:4:" && z.perr === "" && z.eyelet, "リブのベルト・ひも・脇ポケット（袋布 4 枚、ひもの穴の印）", z.parts + " " + z.perr);
-  check(z.f[4] === 752 && z.f[0] === 950 && /ウエストベルトは 75\.2 cm（リブ。伸ばして付ける）/.test(z.fit) && /ウエストのひもは 114\.0 cm くらい/.test(z.fit), "リブのベルトは開き × 0.8。ひもの長さが出る", JSON.stringify(z.f) + z.fit);
-  check(/ゴムのウエスト（リブ）/.test(z.notes) && /ウエストのひも/.test(z.notes) && /脇ポケット/.test(z.notes) && z.lines.join() === "7,3", "イメージ図（リブのベルト・ひも・脇ポケット）", z.notes + " / " + z.lines);
+  check(z.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:,SeamPocketBag:4:" && z.perr === "" && z.eyelet, "リブのベルト・ひも・脇ポケット（袋布 4 枚、ひもの穴の印）", z.parts + " " + z.perr);
+  check(z.f[4] === 752 && z.f[0] === 950 && /ウエストベルトは前 38\.0 cm・後ろ 37\.2 cm（脇ではぐ 2 枚）（リブ。伸ばして付ける）/.test(z.fit) && /ウエストのひもは 114\.0 cm くらい/.test(z.fit), "リブのベルトは開き × 0.8。ひもの長さが出る", JSON.stringify(z.f) + z.fit);
+  check(/ゴムのウエスト（リブ）/.test(z.notes) && /ウエストのひも/.test(z.notes) && /脇ポケット/.test(z.notes) && z.lines.join() === "9,5", "イメージ図（リブのベルト・ひも・脇ポケット）", z.notes + " / " + z.lines);
   check(["ハトメを打つか", "脇ポケットを作る", "リブを伸ばしながらウエストに縫い付ける", "ひもを片方の穴から通して"].every((k) => z.spec.includes(k)) && !z.spec.includes("子ども服の安全") && !z.bad, "ひも・脇ポケットの縫う順番");
+  // 斜めの口の脇ポケット・後ろポケット（G-15・G-16）: パンツと同じ作り。縫い目の脇ポケットとは同時に使えない
+  await flag("side_pocket", 1);
+  const x2 = await look();
+  check(/脇ポケット（縫い目）と脇ポケット（斜めの口）は同時に使えません/.test(x2.perr), "縫い目の脇ポケットと斜めの脇ポケットは同時に使えない", x2.perr);
+  await flag("seam_pocket", 0); await flag("back_pocket", 1);
+  const y = await look();
+  check(y.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:,PocketBag:4:,SidePocketFacing:2:,BackPocket:2:" && y.perr === "" && y.eyelet && !y.bad, "斜めの脇ポケット（袋布 4 枚・向こう布 2 枚）と後ろポケット（2 枚）", y.parts + " " + y.perr);
+  check(/斜めの脇ポケット/.test(y.notes) && /後ろポケット/.test(y.notes) && /後ろポケット/.test(y.notesB) && /斜めの脇ポケット/.test(y.notesB) && y.lines.join() === "9,7", "イメージ図（前に斜めの口、後ろに後ろポケット）", y.notes + " / " + y.notesB + " / " + y.lines);
+  check(["後ろポケットの口の折り代の裏に伸び止めテープ", "斜めの脇ポケットを作る"].every((q) => y.spec.includes(q)) && !y.spec.includes("脇ポケットを作る（袋布を前後の脇の合印の間に付け") && y.fin === "ヒップ,わたり（片脚）,裾回り（片脚）,裾のリブ（片脚）,ウエストベルト,脇丈" && Math.abs(y.f[5] - z.f[5]) <= 6 && y.f[4] === 752, "斜めの脇ポケット・後ろポケットの縫う順番と仕上がり寸法（脇丈は後ろの脇線）", JSON.stringify([y.fin, y.f, z.f]));
+  check(y.chk === "前後の股下線の差", "斜めの脇ポケットのときの縫い合わせのチェック（脇線の差は見ない）", y.chk);
+  await tp.selectOption("#size", "100"); await tp.waitForTimeout(600);
+  const y1 = await look();
+  check(y1.perr === "" && y1.parts === y.parts && !y1.eyelet && !y1.bad && /後ろポケット/.test(y1.notesB), "子どもの号（100）でも斜めの脇ポケットと後ろポケットを作れる（小さく）", y1.parts + " " + y1.perr);
+  await tp.selectOption("#size", "9"); await tp.waitForTimeout(600);
+  await flag("side_pocket", 0); await flag("back_pocket", 0); await flag("seam_pocket", 1);
   // 子どもの号: ひもは付けない（欄は読むだけ、製図には送らない、穴の印なし、作り方メモに安全のひとこと）
   await tp.selectOption("#size", "120"); await tp.waitForTimeout(600);
   const k = await look();
@@ -1675,7 +1690,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     await tp.selectOption("#size", size); await tp.waitForTimeout(400);
     await tp.click(`[data-style="${ps[0][0]}"]`); await tp.waitForTimeout(700);
     const q = await look();
-    check(q.perr === "" && q.parts === "FrontPants:2:,BackPants:2:,JoggerWaist:1:,AnkleRib:2:,SeamPocketBag:4:" && q.v.seam_pocket === 1 && q.v.waist_cord === 0 && q.v.waist_rib === 0 && !q.eyelet && !q.bad, `完成形「ジョガーパンツ」（${size}）: 脇ポケットつき・ひもなし`, JSON.stringify([q.perr, q.parts, q.v]));
+    check(q.perr === "" && q.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:,SeamPocketBag:4:" && q.v.seam_pocket === 1 && q.v.side_pocket === 0 && q.v.back_pocket === 0 && q.v.waist_cord === 0 && q.v.waist_rib === 0 && !q.eyelet && !q.bad, `完成形「ジョガーパンツ」（${size}）: 脇ポケットつき・ひもなし`, JSON.stringify([q.perr, q.parts, q.v]));
   }
   // 範囲の外はエラーの文（cm）
   await tp.fill("#f-hem_width", "60"); await tp.dispatchEvent("#f-hem_width", "input"); await tp.waitForTimeout(600);

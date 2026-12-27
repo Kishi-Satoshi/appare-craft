@@ -1,11 +1,12 @@
-//! ジョガーパンツ（ニットのゴムのウエストのパンツ。裾はリブ、仮の決め G-01〜G-13）。
+//! ジョガーパンツ（ニットのゴムのウエストのパンツ。裾はリブ、仮の決め G-01〜G-17）。
 //!
 //! 新しい製図式は作らず、パンツ（pants.rs）のゴム入りウエストの形（ダーツなし）を使う。違うのは:
 //! - ゆとりはニット向けに小さめ（ヒップ + 4 cm）
 //! - 裾は折り代ではなくリブ（二つ折りの輪）。パンツ丈の欄はリブを含む仕上がりなので、脚はリブの幅だけ短く作る
 //! - 脚は膝から裾のリブへ細くなる（膝の幅は腰まわりから決める）
-//! - ウエストベルトは二つ折りの輪（共布のゴム通しか、リブ）。地の目は幅の向き
-//! - ウエストのひも: 大人だけの選択（子どもの大きさでは付けない。JIS L 4129 の考え方）
+//! - ウエストベルトは二つ折りの輪（共布のゴム通しか、リブ）。地の目は幅の向き。脇ではぐ前・後ろの 2 枚（G-14）
+//! - ウエストのひも: 大人だけの選択（子どもの大きさでは付けない。JIS L 4129 の考え方、G-09・G-17）
+//! - 後ろポケット・斜めの脇ポケットはパンツの作りを使う（pattern-web の draft、G-15）
 //!
 //! 座標は pants.rs と同じ（mm、脚の裾（リブを付ける線）が y = 0、上が +y）。
 
@@ -49,10 +50,15 @@ pub const ELASTIC_RATIO: f64 = 0.9;
 /// ウエストのひもの穴: 前中心から左右へ（mm）と、ひもが穴から出る片側の長さ（mm、仮の決め G-08）。
 pub const EYELET_OFF: f64 = 15.0;
 pub const CORD_TAIL: f64 = 250.0;
-/// 子どもの大きさとみなすヒップと股上（mm、これより小さいとウエストのひもを付けない。仮の決め G-09）。
+/// 子どもの大きさとみなすヒップと股上（mm、両方ともこれより小さいとウエストのひもを付けない。仮の決め G-09・G-17）。
 /// 子どもの表はヒップ 82 cm・股上 25 cm まで、婦人 5 号は 84 cm・26 cm。
 pub const CHILD_HIP: f64 = 830.0;
 pub const CHILD_CROTCH: f64 = 255.0;
+/// ヒップがこれより小さいと、股上にかかわらず子どもの大きさとみなす（mm、仮の決め G-17）。
+/// 子どもの表の 140 は 76 cm、150 は 82 cm。大人の号でいちばん小さい婦人 5 号は 84 cm。
+pub const CHILD_HIP_SURE: f64 = 780.0;
+/// ウエストベルトの前・後ろを並べるすき間（mm、縫い代の外から。仮の決め G-14）。
+pub const BAND_GAP: f64 = 40.0;
 /// 股下（リブを除く）の下限（mm、G-03）。
 pub const INSEAM_MIN: f64 = 100.0;
 
@@ -139,9 +145,10 @@ pub fn unused_field(name: &str) -> bool {
     matches!(name, "waist_ease" | "hem_allowance")
 }
 
-/// 子どもの大きさか（ウエストのひもを付けない、G-09）。
+/// 子どもの大きさか（ウエストのひもを付けない、G-09・G-17）: ヒップも股上も子どもの表の内か、ヒップが 78 cm 未満。
+/// どちらか片方だけが小さい（ヒップ 84 cm で股上 25 cm、ヒップ 80 cm で股上 26 cm など）のは小柄な大人として断らない。
 pub fn child_sized(m: &PantsMeasurements) -> bool {
-    m.hip < CHILD_HIP || m.crotch_depth < CHILD_CROTCH
+    (m.hip < CHILD_HIP && m.crotch_depth < CHILD_CROTCH) || m.hip < CHILD_HIP_SURE
 }
 
 /// 脚を作るときの値: 丈からリブの幅を引く。裾の折り代は使わない（確かめを通る値にしておく）。
@@ -287,7 +294,7 @@ pub fn warnings_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Vec<Fail> {
     if o.waist_cord >= 0.5 && child_sized(m) {
         out.push(fail(
             "waist_cord",
-            "子どもの大きさ（ヒップ 83 cm 未満か股上 25.5 cm 未満）では、ウエストのひもは付けません（外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）",
+            "子どもの大きさ（ヒップ 83 cm 未満で股上 25.5 cm 未満か、ヒップ 78 cm 未満）では、ウエストのひもは付けません（外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）",
         ));
     }
     out
@@ -298,8 +305,11 @@ pub fn warnings_jogger(m: &PantsMeasurements, o: &JoggerOptions) -> Vec<Fail> {
 pub struct JoggerInfo {
     /// ウエストの開き（前後のウエスト線の合計 × 2）。
     pub opening: f64,
-    /// ウエストベルトの長さ。
+    /// ウエストベルトの長さ（前 + 後ろ）。
     pub waistband_length: f64,
+    /// 前・後ろのウエストベルトの長さ（脇から脇、G-14）。
+    pub waistband_front: f64,
+    pub waistband_back: f64,
     /// ゴムの長さ（重ねは別）。
     pub elastic_length: f64,
     /// 裾のリブの長さ（片脚）。
@@ -310,7 +320,7 @@ pub struct JoggerInfo {
     pub cord_length: f64,
 }
 
-/// ジョガーパンツの型紙: 前パンツ、後ろパンツ、ウエストベルト、裾のリブ。
+/// ジョガーパンツの型紙: 前パンツ、後ろパンツ、前ウエストベルト、後ろウエストベルト、裾のリブ。
 pub fn jogger_pieces(
     m: &PantsMeasurements,
     o: &JoggerOptions,
@@ -331,33 +341,41 @@ pub fn jogger_pieces(
     }
     let seam = m.seam_allowance;
     let rib = o.waist_rib >= 0.5;
-    let waistband_length = if rib {
-        (opening * WAIST_RIB_RATIO).round()
-    } else {
-        opening.round()
-    };
+    // 脇ではぐ 2 枚（G-14）: 前は前のウエスト線 × 2、後ろは後ろのウエスト線 × 2（リブは × 0.8）。
+    // 1 枚の輪（開きの長さ）は、地の目が幅の向きなので二つ折りの 150 cm 幅・紳士 XXL の 110 cm 幅に入らない
+    let k = if rib { WAIST_RIB_RATIO } else { 1.0 };
+    let (waistband_front, waistband_back) = ((2.0 * wf * k).round(), (2.0 * wb * k).round());
+    let waistband_length = waistband_front + waistband_back;
     let elastic_length = (ELASTIC_RATIO * m.waist).round();
     let rw = 2.0 * m.belt_width;
     let x0 = 20.0;
     let y0 = -(rw + seam + 100.0);
-    // 合印: 両端が後ろ中心、後ろの脇・前中心・前の脇
+    let xb = x0 + waistband_front + 2.0 * seam + BAND_GAP;
+    let kind = if rib { "リブ" } else { "共布" };
+    // 合印: 両端が脇、中央が前中心（後ろは後ろ中心）
     let mut band = tee::rib_piece(
-        "JoggerWaist",
-        "WAISTBAND (ELASTIC CASING)",
-        if rib {
-            "ウエストベルト（リブ 1 枚、二つ折りの輪）"
-        } else {
-            "ウエストベルト（共布 1 枚、二つ折りの輪）"
-        },
-        waistband_length,
+        "JoggerWaistFront",
+        "FRONT WAISTBAND (ELASTIC CASING)",
+        &format!("前ウエストベルト（{kind} 1 枚、二つ折り）"),
+        waistband_front,
         rw,
         (x0, y0),
-        &[wb / opening, 0.5, (wb + 2.0 * wf) / opening],
+        &[0.5],
     );
-    // 名前は左寄りの上半分、ゴムの長さは右寄りの上半分（前中心のひもの穴の印と重ならないように）
-    band.labels[0].at = tee::ptp((x0 + 0.25 * waistband_length, y0 + 0.75 * rw), 0.0);
-    band.labels.push(Label {
-        at: tee::ptp((x0 + 0.78 * waistband_length, y0 + 0.75 * rw), 0.0),
+    let mut band_back = tee::rib_piece(
+        "JoggerWaistBack",
+        "BACK WAISTBAND (ELASTIC CASING)",
+        &format!("後ろウエストベルト（{kind} 1 枚、二つ折り）"),
+        waistband_back,
+        rw,
+        (xb, y0),
+        &[0.5],
+    );
+    // 名前は上半分（前中心・後ろ中心の合印を避けて左寄り）、ゴムの長さは後ろの下半分（前の下半分はひもの穴の印）
+    band.labels[0].at = tee::ptp((x0 + 0.3 * waistband_front, y0 + 0.75 * rw), 0.0);
+    band_back.labels[0].at = tee::ptp((xb + 0.3 * waistband_back, y0 + 0.75 * rw), 0.0);
+    band_back.labels.push(Label {
+        at: tee::ptp((xb + 0.5 * waistband_back, y0 + 0.25 * rw), 0.0),
         text_en: format!("ELASTIC {elastic_length:.0} MM"),
         text_ja: format!("ゴム {:.1} cm（重ね 2 cm 別）", elastic_length / 10.0),
         height: 5.0,
@@ -365,7 +383,7 @@ pub fn jogger_pieces(
     // ウエストのひも（大人だけ、G-08・G-09）: 前中心の左右、外側になる半分のまん中に穴の印
     let mut cord_length = 0.0;
     if o.waist_cord >= 0.5 && !child_sized(m) {
-        let (cx, ey, r) = (x0 + waistband_length / 2.0, y0 + rw / 4.0, 4.0);
+        let (cx, ey, r) = (x0 + waistband_front / 2.0, y0 + rw / 4.0, 4.0);
         for s in [-1.0, 1.0] {
             let ex = cx + s * EYELET_OFF;
             band.paths
@@ -393,10 +411,12 @@ pub fn jogger_pieces(
         &[0.5],
     );
     Ok((
-        vec![front, back, band, cuff],
+        vec![front, back, band, band_back, cuff],
         JoggerInfo {
             opening,
             waistband_length,
+            waistband_front,
+            waistband_back,
             elastic_length,
             cuff_length,
             knee,
