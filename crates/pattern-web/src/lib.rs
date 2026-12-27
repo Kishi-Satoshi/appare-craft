@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 16] = [
+const GARMENTS: [(&str, &str); 17] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -59,6 +59,7 @@ const GARMENTS: [(&str, &str); 16] = [
     ("jacket", "ジャケット"),
     ("coat", "コート"),
     ("vest", "ベスト"),
+    ("hoodie", "パーカー"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -3831,7 +3832,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
         .map(|(n, v, ja)| {
             let unit = match *n {
                 "sweep" | "peplum_sweep" => "deg",
-                "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" => "ratio",
+                "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" | "hem_ratio"
+                | "cuff_ratio" => "ratio",
                 "tiers" => "count",
                 "pleats" => "folds",
                 "buttons" | "lapel_buttons" => "pieces",
@@ -3843,7 +3845,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
                 | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked"
                 | "chest_welt" | "double_breasted" | "hip_flap" | "vest_welt"
-                | "vest_back_lining" | "vest_belt" => "flag",
+                | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4076,7 +4078,32 @@ fn boxes_touch(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
 /// - フレアスカート: 後ろスカート・前後の裏地の列（そのパーツと、その右のパーツ）が左の列にかかるときは右へ
 ///   （裾の折り代が大きいと、カーブした裾の折り代が横へ出る）
 /// - ベルト通しの布: ほかのパーツにかかるときは、すべてのパーツの右（100 mm 空ける）へ
+/// - パーカー: 上の列のパーツが左のパーツにかかるときは右へ（H-16）
 fn tidy_layout(id: &str, pieces: &mut [Piece], seam: f64) {
+    // パーカー（仮の決め H-16）: 上の列（前身頃・後ろ身頃・袖・フード・まち）は左から順に、裁ち線の外枠が左のパーツに
+    // かかるときだけ右へ（ヒップが胸囲よりずっと大きく丈が短いと、脇のカーブが裾より外へ出る）
+    if id == "hoodie" {
+        let (mut right, mut dx) = (f64::MIN, 0.0);
+        for p in pieces.iter_mut().filter(|p| {
+            matches!(
+                p.name.as_str(),
+                "FrontTee" | "FrontHoodie" | "BackTee" | "TeeSleeve" | "Hood" | "HoodGusset"
+            )
+        }) {
+            if dx != 0.0 {
+                shift_x(p, dx);
+            }
+            let Some(b) = cut_bbox(p, seam) else { continue };
+            if right > f64::MIN && b.0 - right < 1.0 {
+                let d = right + COLUMN_CLEAR - b.0;
+                shift_x(p, d);
+                dx += d;
+                right = b.2 + d;
+            } else {
+                right = right.max(b.2);
+            }
+        }
+    }
     if id == "bodice_sleeve_collar"
         && let Some(i) = pieces.iter().position(|p| p.name == "Collar")
         && let Some(c) = cut_bbox(&pieces[i], seam)
@@ -4757,6 +4784,56 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 "style",
             ));
         }
+        // パーカー（仮の決め H-01）: T シャツの採寸の欄（既定はパーカーの値）と、パーカーの形の欄
+        "hoodie" => {
+            let m = pattern_core::hoodie::default_measurements();
+            let mut body = fields_json(&m.body_fields(), "body");
+            for x in body.iter_mut() {
+                if x["name"] == "bust_ease" {
+                    x["ja"] = json!("バストのゆとり");
+                }
+            }
+            f.extend(body);
+            let o = pattern_core::hoodie::HoodieOptions::default().fields();
+            f.extend(fields_json(
+                &[
+                    (
+                        "below_waist",
+                        m.below_waist,
+                        "ウエストから裾までの丈（裾のリブを含む）",
+                    ),
+                    ("neck_drop", m.neck_drop, "前の衿ぐりを下げる量"),
+                    ("neck_widen", m.neck_widen, "衿ぐりを広げる量"),
+                    ("armhole_drop", m.armhole_drop, "袖ぐりを下げる量"),
+                    (
+                        "sleeve_length",
+                        m.sleeve_length,
+                        "袖丈（袖山の頂点から、袖口のリブを含む）",
+                    ),
+                    ("cuff_width", m.cuff_width, "袖口の一周（リブを付ける線）"),
+                    o[0],
+                    o[1],
+                    o[2],
+                    o[3],
+                    (
+                        "hood_height",
+                        m.hood_height,
+                        "フードの高さ（付け線から頭のてっぺん）",
+                    ),
+                    (
+                        "hood_width",
+                        m.hood_width,
+                        "フードの奥行き（前の端から後ろ）",
+                    ),
+                    o[4],
+                    ("hem", m.hem, "フードの前端の折り代"),
+                    o[5],
+                    o[6],
+                    o[7],
+                ],
+                "style",
+            ));
+        }
         _ => {
             f.extend(fields_json(&bodice.fields(), "body"));
             if id != "dress" {
@@ -5172,6 +5249,15 @@ fn kid_vest_row(v: &[f64], put: &mut dyn FnMut(&str, f64)) {
     put("dartless", 1.0);
 }
 
+/// 紳士のパーカーの号の値（mm、仮の決め H-14）: 胸囲のゆとり、ウエストから下の丈（裾のリブを含む）、フードの高さと奥行き
+const MEN_HOODIE_EASE: f64 = 180.0;
+const MEN_HOODIE_BELOW: f64 = 260.0;
+const MEN_HOODIE_HOOD: (f64, f64) = (360.0, 260.0);
+/// 子どものパーカーの号の値（仮の決め H-15）: 胸囲のゆとり（mm）、袖丈 ÷ 身長（袖口のリブを含む）、裾と袖口のリブの幅（mm）
+const KID_HOODIE_EASE: f64 = 120.0;
+const KID_HOODIE_SLEEVE: f64 = 3.4;
+const KID_HOODIE_RIB: f64 = 40.0;
+
 /// 紳士・子どもの行の値を、アイテムの欄にある項目だけにする。
 fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Value {
     let mut vals = serde_json::Map::new();
@@ -5258,6 +5344,46 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
         // 紳士のジャケット（仮の決め J-20〜J-23）: ダーツなしの箱型（紳士のシャツと同じ考え方）で、
         // ゆとり・丈・袖をジャケットの値に。前の合わせ（着る人の左が上）は型紙の形を変えない
         // （前身頃は左右同じ形を 2 枚裁ち、ボタンホールを作る側が変わるだけ。作り方メモに書く）
+        // パーカー（仮の決め H-14・H-15）: 紳士はゆとり・丈・袖・フードを大きく、子どもは身長（号の名前）から
+        "hoodie" => {
+            put("bust", v[0]);
+            put("hip", v[2]);
+            put("shoulder_width", v[3]);
+            put("back_length", v[4]);
+            put("neck", v[5]);
+            if table == "k" {
+                let n: f64 = name.parse().unwrap_or(100.0);
+                put("bust_ease", KID_HOODIE_EASE);
+                put(
+                    "hip_ease",
+                    (v[0] + KID_HOODIE_EASE - v[2]).max(40.0).round(),
+                );
+                // 丈は T シャツの丈 + 4 cm（リブ 4 cm を含む）。身頃の裾が腰の線（ウエストの 20 cm 下）を越えないので、
+                // どの号も脇線の組み立てが同じになり、グレーディングで重ねられる
+                put("below_waist", v[11] + 40.0);
+                // 衿ぐりは広げずに 3 cm 下げる（子どもの T シャツと同じ。広げると 100 で肩線が 6 cm より短くなる）
+                put("neck_drop", 30.0);
+                put("neck_widen", 0.0);
+                put("armhole_drop", 10.0);
+                put("sleeve_length", round5(KID_HOODIE_SLEEVE * n));
+                put("cuff_width", round5(0.3 * v[0]).max(160.0));
+                put("hem_rib", KID_HOODIE_RIB);
+                put("cuff_rib", KID_HOODIE_RIB);
+                put("hood_height", round5(280.0 + 0.8 * (n - 100.0)));
+                put("hood_width", round5(200.0 + 0.4 * (n - 100.0)));
+            } else {
+                put("bust_ease", MEN_HOODIE_EASE);
+                put(
+                    "hip_ease",
+                    (v[0] + MEN_HOODIE_EASE - v[2]).max(100.0).round(),
+                );
+                put("below_waist", MEN_HOODIE_BELOW);
+                put("sleeve_length", (630.0 + (v[0] - 860.0) / 4.0).round());
+                put("cuff_width", (270.0 + (v[0] - 860.0) / 8.0).round());
+                put("hood_height", MEN_HOODIE_HOOD.0);
+                put("hood_width", MEN_HOODIE_HOOD.1);
+            }
+        }
         "jacket" | "coat" if table == "k" => kid_jacket_row(id, v, &mut put),
         "vest" if table == "k" => kid_vest_row(v, &mut put),
         "jacket" | "coat" => {
@@ -5422,7 +5548,7 @@ fn size_rows(id: &str) -> Vec<Value> {
                 "flare" | "gather" => json!({"waist": w}),
                 "tight" | "aline" | "pants" | "pleat" => json!({"waist": w, "hip": h}),
                 "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
-                "tee" => json!({"hip": h, "bust": b, "shoulder_width": sw}),
+                "tee" | "hoodie" => json!({"hip": h, "bust": b, "shoulder_width": sw}),
                 _ if BODICE_ITEMS.contains(&id) || is_vest(id) => {
                     json!({"waist": w, "bust": b, "shoulder_width": sw, "hip": h})
                 }
@@ -5439,8 +5565,8 @@ fn size_rows(id: &str) -> Vec<Value> {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
         }
     }
-    // 紳士のジャケット（仮の決め J-20）。ベスト（W-11）も婦人・紳士の表。子どもの表は S-17〜S-19
-    if jacket_like(id) || is_vest(id) {
+    // 紳士のジャケット（仮の決め J-20）。ベスト（W-11）も婦人・紳士の表。子どもの表は S-17〜S-19。パーカーは H-14・H-15
+    if jacket_like(id) || is_vest(id) || id == "hoodie" {
         for (n, v) in MEN_SIZES.iter() {
             rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
         }
@@ -7454,6 +7580,39 @@ fn draft(v: &Value) -> Res {
             fitv["neckline"] = json!(info.neckline);
             fitv["rib_length"] = json!(info.rib_length);
             (ps, warnings_tee(&m))
+        }
+        // パーカー（仮の決め H-01〜H-16）: T シャツの身頃・袖・フードに、裾と袖口のリブ・前のポケット・前あきのファスナーを足す
+        "hoodie" => {
+            use pattern_core::hoodie;
+            let mut m = hoodie::default_measurements();
+            // ラグラン袖・フードの有無・衿ぐりのリブの欄はない（送られても読まない）
+            read_into(
+                values,
+                m.fields_mut()
+                    .into_iter()
+                    .filter(|(k, _)| !matches!(*k, "raglan" | "hood" | "rib_width" | "rib_ratio")),
+            );
+            let mut o = hoodie::HoodieOptions::default();
+            read_into(values, o.fields_mut());
+            let (ps, info) = hoodie::hoodie_pieces(&m, &o)?;
+            fitv["armhole_front"] = json!(info.tee.armhole_front);
+            fitv["armhole_back"] = json!(info.tee.armhole_back);
+            fitv["cap_height"] = json!(info.tee.cap_height);
+            fitv["neckline"] = json!(info.neckline);
+            fitv["hood_base"] = json!(info.hood_base);
+            fitv["hem_around"] = json!(info.hem_around);
+            fitv["hem_rib_length"] = json!(info.hem_rib_length);
+            fitv["cuff_rib_length"] = json!(info.cuff_rib_length);
+            if info.gusset_length > 0.0 {
+                fitv["gusset_length"] = json!(info.gusset_length);
+            }
+            if info.zip_length > 0.0 {
+                fitv["zip_length"] = json!(info.zip_length);
+            }
+            if info.cord_length > 0.0 {
+                fitv["cord_length"] = json!(info.cord_length);
+            }
+            (ps, hoodie::warnings_hoodie(&m, &o))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

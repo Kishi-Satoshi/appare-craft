@@ -69,6 +69,10 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         | "FrontJacketLining" | "BackJacketLining" | "SleeveLining" | "SeamPocketBagOne"
         | "PeplumFront" | "PeplumBack" | "TeeSleeve" | "Hood" | "PlacketOver" | "UpperSleeve"
         | "UnderSleeve" | "UpperSleeveLining" | "UnderSleeveLining" | "ChestWeltBag" => (2, true),
+        // パーカー（H-08・H-10）: 前あきの前身頃とポケットの半分は左右 2 枚、袖口のリブは同じ向きに 2 枚
+        // （裾のリブ HemRib とフードのまち HoodGusset は 1 枚）
+        "FrontHoodie" | "KangarooHalf" => (2, true),
+        "CuffRib" => (2, false),
         // ベストの腰の箱ポケット（W-09）: 口布は左右 2 枚、袋布は左右 × 2 枚
         "VestWelt" => (2, true),
         "VestWeltBag" => (4, true),
