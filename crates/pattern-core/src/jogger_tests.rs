@@ -20,7 +20,13 @@ fn default_pieces_and_lengths() {
     let names: Vec<&str> = ps.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(
         names,
-        ["FrontPants", "BackPants", "JoggerWaist", "AnkleRib"]
+        [
+            "FrontPants",
+            "BackPants",
+            "JoggerWaistFront",
+            "JoggerWaistBack",
+            "AnkleRib"
+        ]
     );
     for p in &ps[..2] {
         let b = bbox(&stitch(p));
@@ -34,13 +40,23 @@ fn default_pieces_and_lengths() {
     }
     assert_eq!(info.cuff_length, 240.0);
     assert_eq!(info.elastic_length, 576.0);
-    assert_eq!(info.waistband_length, info.opening.round());
+    // ウエストベルトは脇ではぐ前・後ろの 2 枚（G-14）。合わせた長さは開きと 1 mm 以内
+    assert_eq!(
+        info.waistband_length,
+        info.waistband_front + info.waistband_back
+    );
+    assert!((info.waistband_length - info.opening).abs() <= 1.0);
     assert!(info.opening >= m.hip + 10.0);
     assert_eq!(info.knee, 0.45 * 950.0);
     assert_eq!(info.cord_length, 0.0);
-    let w = bbox(&stitch(&ps[2]));
-    assert!((w.2 - w.0 - info.waistband_length).abs() < 1e-9);
-    assert!((w.3 - w.1 - 2.0 * m.belt_width).abs() < 1e-9);
+    for (p, len) in [
+        (&ps[2], info.waistband_front),
+        (&ps[3], info.waistband_back),
+    ] {
+        let w = bbox(&stitch(p));
+        assert!((w.2 - w.0 - len).abs() < 1e-9);
+        assert!((w.3 - w.1 - 2.0 * m.belt_width).abs() < 1e-9);
+    }
     assert!(warnings_jogger(&m, &o).is_empty());
 }
 
@@ -81,7 +97,7 @@ fn knee_follows_the_hip_and_the_leg_tapers() {
     }
 }
 
-/// ウエストベルト（G-07）: リブにすると開き × 0.8。合印は後ろの脇・前中心・前の脇。
+/// ウエストベルト（G-07・G-14）: リブにすると前・後ろとも × 0.8。合印は中央（前中心・後ろ中心）、両端が脇。
 #[test]
 fn rib_waistband_is_shorter() {
     let m = default_measurements();
@@ -90,20 +106,83 @@ fn rib_waistband_is_shorter() {
         ..JoggerOptions::default()
     };
     let (ps, info) = jogger_pieces(&m, &o).unwrap();
-    assert_eq!(
-        info.waistband_length,
-        (info.opening * WAIST_RIB_RATIO).round()
-    );
-    assert!(ps[2].labels[0].text_ja.contains("リブ"));
+    let plain = jogger_pieces(&m, &JoggerOptions::default()).unwrap().1;
+    assert!((info.waistband_front - plain.waistband_front * WAIST_RIB_RATIO).abs() <= 1.0);
+    assert!((info.waistband_back - plain.waistband_back * WAIST_RIB_RATIO).abs() <= 1.0);
+    assert!((info.waistband_length - info.opening * WAIST_RIB_RATIO).abs() <= 1.0);
+    for p in &ps[2..4] {
+        assert!(p.labels[0].text_ja.contains("リブ"));
+        // 折り山 2 + 合印 1 か所 × 上下
+        let n = p.paths.iter().filter(|q| q.role == Role::Notch).count();
+        assert_eq!(n, 4, "{}", p.name);
+    }
+    // ゴムの長さは後ろのベルトに書く
     assert!(
-        ps[2]
+        ps[3]
             .labels
             .iter()
             .any(|l| l.text_en.starts_with("ELASTIC"))
     );
-    // 折り山 2 + 合印 3 か所 × 上下
-    let n = ps[2].paths.iter().filter(|p| p.role == Role::Notch).count();
-    assert_eq!(n, 8);
+    assert!(
+        !ps[2]
+            .labels
+            .iter()
+            .any(|l| l.text_en.starts_with("ELASTIC"))
+    );
+}
+
+/// 脇ではぐ（G-14）: 前は前のウエスト線 × 2、後ろは後ろのウエスト線 × 2。横に並べて重ならず、
+/// 大きい体（ヒップ 104 cm + 6 cm、紳士 XXL）でも 1 枚が二つ折りの 150 cm 幅の使える幅（74 cm）より短い。
+#[test]
+fn waistband_is_split_at_the_side_seams() {
+    for (hip, waist, ease, hd, cd, length, hem) in [
+        (910.0, 640.0, 40.0, 180.0, 260.0, 920.0, 300.0),
+        (1040.0, 920.0, 60.0, 220.0, 310.0, 1010.0, 400.0),
+        (560.0, 480.0, 60.0, 120.0, 180.0, 540.0, 200.0),
+    ] {
+        let m = PantsMeasurements {
+            hip,
+            waist,
+            hip_ease: ease,
+            hip_depth: hd,
+            crotch_depth: cd,
+            length,
+            hem_width: hem,
+            ..default_measurements()
+        };
+        let (ps, info) = jogger_pieces(&m, &JoggerOptions::default()).unwrap();
+        let waist_len = |p: &Piece| {
+            let st: Vec<&crate::model::Path> =
+                p.paths.iter().filter(|q| q.role == Role::Stitch).collect();
+            geom::length(&geom::sample(st[2], geom::PER))
+        };
+        assert_eq!(info.waistband_front, (2.0 * waist_len(&ps[0])).round());
+        assert_eq!(info.waistband_back, (2.0 * waist_len(&ps[1])).round());
+        let (f, b) = (bbox(&stitch(&ps[2])), bbox(&stitch(&ps[3])));
+        // 縫い代を付けても重ならない
+        assert!(
+            b.0 - f.2 >= 2.0 * m.seam_allowance + BAND_GAP - 1e-9,
+            "{hip}"
+        );
+        assert!((f.1 - b.1).abs() < 1e-9 && (f.3 - b.3).abs() < 1e-9);
+        for len in [info.waistband_front, info.waistband_back] {
+            assert!(len + 2.0 * m.seam_allowance <= 740.0, "{hip}: {len}");
+        }
+        // 中央の合印（前中心・後ろ中心）
+        for (p, bb) in [(&ps[2], f), (&ps[3], b)] {
+            let mid = 0.5 * (bb.0 + bb.2);
+            let n = p
+                .paths
+                .iter()
+                .filter(|q| q.role == Role::Notch)
+                .filter(|q| {
+                    let c = geom::sample(q, geom::PER);
+                    (c[0].0 - mid).abs() < 1e-9 && (c[1].0 - mid).abs() < 1e-9
+                })
+                .count();
+            assert_eq!(n, 2, "{}", p.name);
+        }
+    }
 }
 
 /// ひも（G-08・G-09）: 大人は穴の印 2 つとひもの長さ、子どもの大きさは付けずに注意。
@@ -119,13 +198,46 @@ fn cord_only_for_adult_sizes() {
     assert!(ps[2].labels.iter().any(|l| l.text_en == "EYELET"));
     assert!(warnings_jogger(&m, &o).is_empty());
     assert!(!child_sized(&m));
+    // 穴の印は前のベルトだけ
+    assert!(!ps[3].labels.iter().any(|l| l.text_en == "EYELET"));
+    // 小柄な大人（G-17）: ヒップか股上の片方だけが子どもの表の内なら断らない
+    for (hip, crotch) in [
+        (820.0, 260.0),
+        (840.0, 250.0),
+        (780.0, 255.0),
+        (830.0, 240.0),
+    ] {
+        let small = PantsMeasurements {
+            hip,
+            crotch_depth: crotch,
+            hip_depth: 160.0,
+            ..default_measurements()
+        };
+        assert!(!child_sized(&small), "{hip} {crotch}");
+        let (ps, info) = jogger_pieces(&small, &o).unwrap();
+        assert!(info.cord_length > 0.0);
+        assert!(ps[2].labels.iter().any(|l| l.text_en == "EYELET"));
+        assert!(
+            !warnings_jogger(&small, &o)
+                .iter()
+                .any(|(k, _)| k == "waist_cord")
+        );
+    }
+    // 子どもの大きさ: ヒップも股上も子どもの表の内（150 は 82 cm・25 cm）か、ヒップが 78 cm 未満
     for kid in [
         PantsMeasurements {
             hip: 820.0,
+            crotch_depth: 250.0,
             ..default_measurements()
         },
         PantsMeasurements {
-            crotch_depth: 250.0,
+            hip: 829.0,
+            crotch_depth: 254.0,
+            ..default_measurements()
+        },
+        PantsMeasurements {
+            hip: 779.0,
+            hip_ease: 60.0,
             ..default_measurements()
         },
     ] {
