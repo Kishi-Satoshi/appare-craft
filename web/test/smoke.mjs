@@ -1472,6 +1472,47 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(sq.err === "" && sq.spec.every(Boolean) && sq.lab, "コートの脇のスリット（欄から入れて作り方メモに出る）", JSON.stringify(sq));
   await tp.close();
 }
+{
+  // ベスト（W-01〜）: 袖・衿・ベンツの欄がなく、V あき・とがった裾・腰の箱ポケット・裏地。完成形「スーツのベスト」が注意なし
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  await tp.selectOption("#garment", "vest"); await tp.waitForTimeout(500);
+  const r = await tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "vest"), v = __cad.toSend(c.values.vest || {}), names = g.fields.map((f) => f.name);
+    const s = __cad.silhouette("vest", v), sb = __cad.silhouette("vest", v, undefined, true), s0 = __cad.silhouette("vest", { ...v, vest_point: 0, vest_welt: 0 }), i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === "スーツのベスト");
+    const fin = __cad.finishedSizes("vest", c.geo, v), f = (l) => (fin.find((q) => q.label === l) || {}).finished;
+    const fb = c.geo.parts.find((q) => q.name === "FrontBodice"), low = fb.stitch.reduce((m, a) => (a[1] < m[1] ? a : m), fb.stitch[0]);
+    return { names, hidden: ["sleeve_length", "tailored_collar", "back_vent", "shoulder_pad", "pocket_width", "hip_flap", "top_hem", "two_piece_sleeve", "chest_pocket"].filter((k) => names.includes(k)), rows: g.sizes.map((x) => x.table).join(""), v: [v.below_waist, v.bust_ease, v.vest_point, v.buttons, v.lining, v.vest_welt, v.armhole_raise, v.shoulder_narrow, v.front_extension], parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`), notes: s.notes.join(), notesB: sb.notes.join(), lines: s.line.length - s0.line.length, i, id: i >= 0 && __cad.STYLE_PRESETS[i][1], grp: [...document.querySelectorAll("#styles .sg")].map((e) => e.textContent).includes("ベスト"), fin: [f("バスト"), f("着丈"), f("前丈")].map((x) => Math.round(x)), low: [Math.round(low[0]), Math.round(low[1])], perr: document.getElementById("perr").textContent.trim() };
+  });
+  check(r.names.length === 20 && r.hidden.length === 0 && r.rows === "wwwwwwmmmmm" && r.v.join() === "100,100,40,5,1,1,-20,20,15" && r.perr === "", "ベストの欄と既定（袖・衿・ベンツの欄なし、婦人・紳士の号）", JSON.stringify(r));
+  check(r.parts.join() === "FrontBodice:2:2,BackBodice:2:,BackFacing:2:2,FrontFacingLong:2:2,FrontJacketLining:2:,BackJacketLining:2:,VestWelt:2:2,VestWeltBag:4:", "ベストのパーツ（裏地 2 枚・口布 2 枚・袋布 4 枚、袖なし）", r.parts.join());
+  check(/V あき・前の裾は前中心でとがる（4.0 cm）/.test(r.notes) && /ボタン 5 個/.test(r.notes) && /腰の箱ポケット（左右）/.test(r.notes) && /裏地つき/.test(r.notes) && !/袖丈|V あき|箱ポケット/.test(r.notesB) && r.lines === 2, "ベストのイメージ図（V あき・とがり・ボタン・箱ポケット）", r.notes + " / " + r.notesB + " / " + r.lines);
+  check(r.fin[0] > 900 && r.fin[0] < 940 && r.fin[1] === 480 && r.fin[2] > r.fin[1] + 60 && r.low[0] === 0 && r.low[1] === -161, "ベストの仕上がり寸法（前丈は前中心のとがりの先まで）", JSON.stringify([r.fin, r.low]));
+  check(r.id === "vest" && r.grp, "完成形のグループ「ベスト」");
+  // すべての号で完成形が注意なしに当たり、作り方メモ・用尺（表地・裏地・芯）が出る
+  const bad = [];
+  for (const size of ["5", "9", "15", "S", "XXL"]) {
+    await tp.selectOption("#size", size); await tp.waitForTimeout(300);
+    await tp.click(`[data-style="${r.i}"]`); await tp.waitForTimeout(400);
+    const m = await tp.textContent("#msg"), e = (await tp.textContent("#perr")).trim();
+    const spec = await tp.evaluate(() => __cad.specHtml());
+    const lap = size === "S" || size === "XXL" ? "紳士の合わせ（着る人の左が上）" : "婦人の合わせ（着る人の右が上）";
+    if (!m.startsWith("スーツのベストにしました") || e || !spec.includes(lap) || !spec.includes("肩を通して前身頃を引き出して表に返し") || !spec.includes("腰の箱ポケットを作る（左右") || /袖を|袖口|NaN|undefined/.test(spec.replace(/<svg[\s\S]*?<\/svg>/g, ""))) bad.push(`${size}: ${e || m.slice(0, 40)}`);
+  }
+  check(bad.length === 0, "完成形「スーツのベスト」（婦人・紳士の号、作り方メモ）", bad.join(" / "));
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
+  check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 500 && m.length < 1600 && !!m.lining && !m.lining.error && !!m.fusible && !m.fusible.error; }), "ベストの用尺（表地・裏地・芯）", JSON.stringify(await tp.evaluate(() => { const m = __cad.state.marker; return m && [m.error, m.length, m.lining && m.lining.error, m.fusible && m.fusible.error]; })));
+  await tp.click("[data-tab=pat]");
+  // 裏地を切ると袖ぐりの見返し、箱ポケットを切ると口布と袋布がなくなる。とがり 0 でまっすぐな裾
+  const set = async (id, val) => { await tp.evaluate(([id, val]) => { const e = document.getElementById("f-" + id); if (e.type === "checkbox") { e.checked = !!val; e.dispatchEvent(new Event("change", { bubbles: true })); } else { e.value = String(val); e.dispatchEvent(new Event("input", { bubbles: true })); } }, [id, val]); await tp.waitForTimeout(700); };
+  await set("lining", 0); await set("vest_welt", 0); await set("vest_point", 0);
+  const u = await tp.evaluate(() => { const c = __cad.state, spec = __cad.specHtml(), fb = c.geo.parts.find((q) => q.name === "FrontBodice"), ys = fb.stitch.filter((a) => a[0] <= 0.01).map((a) => a[1]); return { parts: c.geo.parts.map((q) => q.name).join(), err: document.getElementById("perr").textContent.trim(), spec: ["袖ぐりの見返しの肩と脇を縫って輪にし", "細い三つ折り"].map((k) => spec.includes(k)), nolin: !spec.includes("裏地を縫う"), flat: Math.max(...ys.filter((y) => y < -100)) - Math.min(...ys) }; });
+  check(u.parts === "FrontBodice,BackBodice,BackFacing,FrontFacingLong,FrontArmFacing,BackArmFacing" && u.err === "" && u.spec.every(Boolean) && u.nolin && u.flat < 0.01, "ベストの裏地なし・ポケットなし・まっすぐな裾", JSON.stringify(u));
+  // 持ち出し 0 は理由つきで止まる
+  await set("front_extension", 0);
+  const e0 = (await tp.textContent("#perr")).trim();
+  check(/ベストには前あきの持ち出しが要ります/.test(e0), "ベストの持ち出し 0 は理由を出す", e0);
+  await tp.close();
+}
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
 await b.close();
 process.exit(failed ? 1 : 0);
