@@ -508,13 +508,17 @@ pub fn waistband_piece(l: Expr, h: Expr, y0: Expr) -> Piece {
         )
     };
     // 地の目線は横。ラベルと重ならないよう下半分の中央に引く。
+    // 両端から 5 cm 内まで。ベルトが 20 cm より短いとき（ウエストがごく小さい）は両端から長さの 1/4 内まで
+    // （5 cm のままだと、長さが 10 cm 前後で線が消えて用尺が止まる）
     let gy = y0.clone() + h.clone().scale(0.25);
+    let inset = if l.value < 200.0 {
+        l.clone().scale(0.25)
+    } else {
+        Expr::mm(50.0)
+    };
     let grain = polyline(
         Role::Grain,
-        vec![
-            pt(Expr::mm(50.0), gy.clone()),
-            pt(l.clone() - Expr::mm(50.0), gy),
-        ],
+        vec![pt(inset.clone(), gy.clone()), pt(l.clone() - inset, gy)],
         false,
     );
     let label = Label {

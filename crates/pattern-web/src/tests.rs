@@ -12796,3 +12796,76 @@ fn marker_errors_name_pieces_in_japanese() {
         "前身頃: 地の目線がありません"
     );
 }
+
+/// 208: T シャツの 110 号で胸囲を 67.2 cm にすると、袖下が 4 cm になって袖の地の目線が消え、用尺が止まった。
+#[test]
+fn tee_marker_with_a_short_underarm() {
+    let m = call_json(json!({"op": "meta"}));
+    let tee = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "tee")
+        .unwrap()
+        .clone();
+    for row in tee["sizes"].as_array().unwrap() {
+        let name = row["name"].as_str().unwrap();
+        let bust = row["values"]["bust"].as_f64().unwrap();
+        // 胸囲を 6 mm ずつ広げて、袖丈が足りなくなる（draft が断る）ところまで
+        let mut drawn = 0;
+        for k in 0..80 {
+            let mut v = row["values"].clone();
+            v["bust"] = json!(bust + 6.0 * f64::from(k));
+            let d = call_json(json!({"op": "draft", "garment": "tee", "values": v}));
+            if d["ok"] != true {
+                break;
+            }
+            drawn += 1;
+            let r = render_of(&d);
+            for p in r["parts"].as_array().unwrap() {
+                let g = pts(&p["grain"][0]);
+                let len = (g[1].0 - g[0].0).hypot(g[1].1 - g[0].1);
+                assert!(len >= 10.0, "{name} {k} {}: {len}", p["name"]);
+            }
+        }
+        assert!(drawn > 0, "{name}");
+    }
+    let row = tee["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "110")
+        .unwrap();
+    let mut v = row["values"].clone();
+    v["bust"] = json!(672.0);
+    let d = call_json(json!({"op": "draft", "garment": "tee", "values": v}));
+    let r = render_of(&d);
+    let sl = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "TeeSleeve")
+        .unwrap();
+    let g = pts(&sl["grain"][0]);
+    assert!((g[1].1 - g[0].1).abs() >= 49.9, "{g:?}");
+    let mk = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0, "one_way": false}),
+    );
+    assert_eq!(mk["ok"], true, "{mk}");
+}
+
+/// 208: ウエストをごく小さくするとウエストベルトの地の目線が消えて用尺が止まった（5.7 cm 前後）。
+#[test]
+fn waistband_marker_with_a_tiny_waist() {
+    for id in ["tight", "pants"] {
+        for waist in [50.0, 56.0, 57.0, 58.0, 100.0] {
+            let d = call_json(json!({"op": "draft", "garment": id, "values": {"waist": waist}}));
+            assert_eq!(d["ok"], true, "{id} {waist}: {d}");
+            let r = render_of(&d);
+            let m = call_json(
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0, "one_way": false}),
+            );
+            assert_eq!(m["ok"], true, "{id} {waist}: {m}");
+        }
+    }
+}
