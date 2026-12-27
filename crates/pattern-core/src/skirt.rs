@@ -12,6 +12,56 @@ pub const SEAM_ALLOWANCE_MAX: f64 = 30.0;
 /// スカート（タイト・A ライン・フレア・ギャザー・プリーツ）の裾の折り代の上限（mm、仮の決め K-13）。
 pub const HEM_ALLOWANCE_MAX: f64 = 150.0;
 
+/// ウエスト（体の寸法）の範囲（mm、仮の決め V-14）。スカート・パンツ・身頃で同じ。号の表は 48〜92 cm。
+pub const WAIST_RANGE: (f64, f64) = (400.0, 1500.0);
+/// ヒップ（体の寸法）の範囲（mm、仮の決め V-14）。タイト・A ライン・プリーツ・パンツで同じ。号の表は 56〜104 cm。
+pub const HIP_RANGE: (f64, f64) = (500.0, 2000.0);
+/// 腰丈（体の寸法）の範囲（mm、仮の決め V-14）。タイト・A ライン・パンツで同じ。号の表は 12〜22 cm。
+pub const HIP_DEPTH_RANGE: (f64, f64) = (80.0, 300.0);
+/// スカート（タイト・A ライン・プリーツ）のヒップのゆとりの上限（mm、仮の決め V-14）。既定は 4 cm。
+pub const SKIRT_HIP_EASE_MAX: f64 = 300.0;
+/// フレア・ギャザーのウエストのゆとりの上限（mm、仮の決め V-14）。既定は 1 cm。
+pub const WAIST_EASE_MAX: f64 = 200.0;
+/// ベルト幅の範囲（mm、仮の決め V-14）。スカートとパンツで同じ。既定は 3 cm。
+pub const BELT_WIDTH_RANGE: (f64, f64) = (10.0, 100.0);
+
+/// 値が範囲の外なら「（項目名）は A〜B mm にしてください」で止める（ブラウザ版は出口で cm に直す。V-13）。
+pub fn check_range_mm(
+    name: &str,
+    v: f64,
+    ja: &str,
+    (lo, hi): (f64, f64),
+) -> Result<(), (String, String)> {
+    if (lo..=hi).contains(&v) {
+        return Ok(());
+    }
+    let (lo, hi) = (Expr::mm(lo).text, Expr::mm(hi).text);
+    Err(err(name, format!("{ja}は {lo}〜{hi} mm にしてください")))
+}
+
+/// [`check_range_mm`] の、文を cm で書く版（ブラウザ版だけの製図: フレア・ギャザー・プリーツ）。
+pub fn check_range_cm(
+    name: &str,
+    v: f64,
+    ja: &str,
+    (lo, hi): (f64, f64),
+) -> Result<(), (String, String)> {
+    if (lo..=hi).contains(&v) {
+        return Ok(());
+    }
+    let (lo, hi) = (lo / 10.0, hi / 10.0);
+    Err(err(name, format!("{ja}は {lo}〜{hi} cm にしてください")))
+}
+
+/// 値が上限を超えたら「（項目名）は B mm 以下にしてください」で止める。
+pub fn check_max_mm(name: &str, v: f64, ja: &str, hi: f64) -> Result<(), (String, String)> {
+    if v <= hi {
+        return Ok(());
+    }
+    let hi = Expr::mm(hi).text;
+    Err(err(name, format!("{ja}は {hi} mm 以下にしてください")))
+}
+
 /// タイトスカートの採寸値と製図の設定（mm）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkirtMeasurements {
@@ -106,6 +156,12 @@ pub fn validate(m: &SkirtMeasurements) -> Result<(), (String, String)> {
             return Err(err(name, format!("{ja}は 0 より大きくしてください")));
         }
     }
+    // 体の寸法とベルト幅の範囲（V-14）。号の表・既定はどれも中
+    check_range_mm("waist", m.waist, "ウエスト", WAIST_RANGE)?;
+    check_range_mm("hip", m.hip, "ヒップ", HIP_RANGE)?;
+    check_range_mm("hip_depth", m.hip_depth, "腰丈", HIP_DEPTH_RANGE)?;
+    check_max_mm("hip_ease", m.hip_ease, "ヒップゆとり", SKIRT_HIP_EASE_MAX)?;
+    check_range_mm("belt_width", m.belt_width, "ベルト幅", BELT_WIDTH_RANGE)?;
     if m.waist + m.waist_ease >= m.hip + m.hip_ease {
         return Err(err(
             "waist",
@@ -114,9 +170,6 @@ pub fn validate(m: &SkirtMeasurements) -> Result<(), (String, String)> {
     }
     if m.hip_depth >= m.length {
         return Err(err("hip_depth", "腰丈はスカート丈より短くしてください"));
-    }
-    if m.hip > 2000.0 {
-        return Err(err("hip", "ヒップは 2000 mm 以下にしてください"));
     }
     // 地の目線は裾から 150 の高さから 丈 − 150 まで引くので、丈が短すぎると線にならない
     if m.length < 350.0 {

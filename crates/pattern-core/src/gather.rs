@@ -8,7 +8,9 @@
 use crate::expr::Expr;
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 use crate::sizes::SIZES;
-use crate::skirt::{HEM_ALLOWANCE_MAX, SEAM_ALLOWANCE_MAX};
+use crate::skirt::{
+    BELT_WIDTH_RANGE, HEM_ALLOWANCE_MAX, SEAM_ALLOWANCE_MAX, WAIST_EASE_MAX, check_range_cm,
+};
 
 /// ギャザースカートの採寸値と設定（mm。`gather`・`tier_gather` は倍率、`tiers` は段数）。
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +110,16 @@ pub fn validate_gather(m: &GatherMeasurements) -> Result<(), (String, String)> {
     if !(400.0..=1500.0).contains(&m.waist) {
         return Err(err("waist", "ウエストは 40〜150 cm にしてください"));
     }
+    if m.waist_ease > WAIST_EASE_MAX {
+        return Err(err(
+            "waist_ease",
+            format!(
+                "ウエストのゆとりは {} cm 以下にしてください",
+                WAIST_EASE_MAX / 10.0
+            ),
+        ));
+    }
+    check_range_cm("belt_width", m.belt_width, "ベルト幅", BELT_WIDTH_RANGE)?;
     if !(200.0..=1200.0).contains(&m.length) {
         return Err(err("length", "スカート丈は 20〜120 cm にしてください"));
     }

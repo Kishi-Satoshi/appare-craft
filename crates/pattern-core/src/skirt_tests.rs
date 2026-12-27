@@ -508,3 +508,40 @@ fn short_waistband_keeps_its_grain_line() {
         assert!(a > 0.0 && b < l && (b - a - l / 2.0).abs() < 1e-9, "{l}");
     }
 }
+
+/// 209（V-14）: 体の寸法とベルト幅の範囲。プラグイン版の文は mm のまま（ブラウザ版は出口で cm に直す）。
+#[test]
+fn body_measurements_have_ranges() {
+    let bad = |f: &dyn Fn(&mut SkirtMeasurements)| {
+        let mut m = SkirtMeasurements::default();
+        f(&mut m);
+        validate(&m).unwrap_err()
+    };
+    let e = |k: &str, r: &str| (k.to_string(), r.to_string());
+    let waist = e("waist", "ウエストは 400〜1500 mm にしてください");
+    assert_eq!(bad(&|m| m.waist = 0.01), waist);
+    assert_eq!(bad(&|m| m.waist = 399.9), waist);
+    let hip = e("hip", "ヒップは 500〜2000 mm にしてください");
+    assert_eq!(bad(&|m| m.hip = 2000.1), hip);
+    let depth = e("hip_depth", "腰丈は 80〜300 mm にしてください");
+    assert_eq!(bad(&|m| m.hip_depth = 79.9), depth);
+    assert_eq!(bad(&|m| m.hip_depth = 300.1), depth);
+    let ease = e("hip_ease", "ヒップゆとりは 300 mm 以下にしてください");
+    assert_eq!(bad(&|m| m.hip_ease = 300.1), ease);
+    let belt = e("belt_width", "ベルト幅は 10〜100 mm にしてください");
+    assert_eq!(bad(&|m| m.belt_width = 9.9), belt);
+    assert_eq!(bad(&|m| m.belt_width = 100.1), belt);
+    // 端の値と、プラグイン版の号の表（7・9・11 号）は通る
+    let mut m = SkirtMeasurements {
+        waist: 400.0,
+        hip: 500.0,
+        hip_depth: 80.0,
+        belt_width: 10.0,
+        ..Default::default()
+    };
+    assert_eq!(validate(&m), Ok(()));
+    for (_, w, h) in SIZES {
+        (m.waist, m.hip) = (w, h);
+        assert_eq!(validate(&m), Ok(()));
+    }
+}

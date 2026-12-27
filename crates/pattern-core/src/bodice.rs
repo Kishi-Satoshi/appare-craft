@@ -7,6 +7,7 @@ use crate::expr::Expr;
 use crate::geom::P;
 use crate::model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
 use crate::sizes::{BUST_SIZES, SIZES};
+use crate::skirt::{WAIST_RANGE, check_max_mm, check_range_mm};
 
 /// 身頃原型の採寸値と設定（mm）。
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +76,10 @@ impl Default for BodiceMeasurements {
 
 /// 腰の高さ（ウエストから、仮の決め）。
 pub const HIP_DEPTH: f64 = 200.0;
+/// 胸囲（体の寸法）の範囲（mm、仮の決め V-14）。号の表は 52〜102 cm。下限は T シャツ・腰囲と同じ 50 cm。
+pub const BUST_RANGE: (f64, f64) = (500.0, 2000.0);
+/// 胸囲のゆとりの上限（mm、仮の決め V-14）。既定は 10〜22 cm（コートの紳士）。
+pub const BUST_EASE_MAX: f64 = 500.0;
 /// ウエストから下へ伸ばす丈の範囲（mm）。
 pub const BELOW_WAIST_RANGE: (f64, f64) = (50.0, 400.0);
 /// コートのウエストから下の丈の上限（mm、仮の決め C-02。ひざ下〜ふくらはぎまで）。
@@ -375,9 +380,10 @@ pub fn validate_bodice(m: &BodiceMeasurements) -> Result<(), (String, String)> {
             return Err(err(name, format!("{ja}は 0 より大きくしてください")));
         }
     }
-    if m.bust > 2000.0 {
-        return Err(err("bust", "胸囲は 2000 mm 以下にしてください"));
-    }
+    // 体の寸法とゆとりの範囲（V-14）。号の表・既定はどれも中
+    check_range_mm("bust", m.bust, "胸囲", BUST_RANGE)?;
+    check_range_mm("waist", m.waist, "ウエスト", WAIST_RANGE)?;
+    check_max_mm("bust_ease", m.bust_ease, "胸囲のゆとり", BUST_EASE_MAX)?;
     if m.back_length > 800.0 {
         return Err(err("back_length", "背丈は 800 mm 以下にしてください"));
     }
