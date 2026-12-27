@@ -405,7 +405,10 @@ function legend() {
   const el = $("glegend");
   if (!state.grade || !state.grades) { el.hidden = true; return; }
   el.hidden = false;
-  el.innerHTML = state.grades.map((x) => `<span><i style="border-color:${gcolOf(x.size)}"></i>${esc(sizeLabel(x.size))}${x.error ? "（製図できません）" : x.mismatch ? "（点の編集なし）" : ""}</span>`).join("") +
+  // 製図できない号（肩を落とす量がその号の身幅に入らない、など）は、理由を凡例に出す（仮の決め V-16。最初の 1 つは文で、ほかは号の名前に重ねると出る）
+  const bad = state.grades.filter((x) => x.error);
+  el.innerHTML = state.grades.map((x) => `<span${x.error ? ` title="${esc(x.error)}"` : ""}><i style="border-color:${gcolOf(x.size)}"></i>${esc(sizeLabel(x.size))}${x.error ? "（製図できません）" : x.mismatch ? "（点の編集なし）" : ""}</span>`).join("") +
+    (bad.length ? `<span id="gwhy" style="flex-basis:100%;color:var(--cut)">${esc(sizeLabel(bad[0].size))}が製図できない理由: ${esc(bad[0].error)}${bad.length > 1 ? `（ほか ${bad.length - 1} つの号も製図できません。号で変わるのはサイズ表の項目だけなので、ほかの欄は今の値のままです）` : ""}</span>` : "") +
     `<span style="color:var(--mute)">基準: 各パーツの左下（仮）。号で変わるのはサイズ表の項目だけ</span>`;
 }
 
@@ -757,6 +760,15 @@ function stylePreset(i) {
   // （体の寸法の欄だけ。丈・裾幅などは号の値から計算し直すので、見本を何度当てても同じになる）
   if (custom) for (const k of Object.keys(rv)) if (KEEP_ON_STYLE.has(k) && Number.isFinite(old[k])) rv[k] = old[k];
   const values = { ...given };
+  // 残す値のうち、このアイテムのほかの完成形が決めた値（ビッグシルエットのゆとり 28 cm など。子どもの号では差し替えの値）のままのものは、
+  // 残さずに号の値・既定へ戻す（仮の決め V-15。前の完成形の値が次の完成形に残らない）。自分で直した値（どの完成形の値とも違う）は残す
+  const madeBy = (k) => STYLE_PRESETS.some(([nm, pid, gv]) => {
+    if (pid !== id) return false;
+    const kx = row && row.table === "k" ? (KID_STYLE[nm] || [{}])[0][k] : undefined;
+    return (kx == null ? gv[k] : typeof kx === "function" ? kx(rv, Number(row.name)) : kx) === old[k];
+  });
+  const stale = new Set(Object.keys(old).filter((k) => KEEP_ON_STYLE.has(k) && !PROFILE_KEYS.includes(k) && Number.isFinite(old[k]) && madeBy(k)));
+  if (custom && row) for (const k of stale) if (k in row.values) rv[k] = row.values[k];
   const kid = row && row.table === "k" && KID_STYLE[name];
   if (kid) for (const [k, x] of Object.entries(kid[0])) {
     if (x === null) delete values[k];
@@ -766,7 +778,7 @@ function stylePreset(i) {
   const refuse = kid && kid[2] && kid[2](rv, Number(row.name));
   if (refuse) { msg(`${name}を当てられませんでした（${refuse}）。`, true); return; }
   snapshot();
-  for (const f of g.fields) if (KEEP_ON_STYLE.has(f.name) && Number.isFinite(old[f.name])) keep[f.name] = old[f.name];
+  for (const f of g.fields) if (KEEP_ON_STYLE.has(f.name) && Number.isFinite(old[f.name]) && !stale.has(f.name)) keep[f.name] = old[f.name];
   // 紳士・子どもの号のときは、その号の値（スカート丈・袖丈など）を見本が決めない所に残す（大人の既定に戻さない）
   if (row && row.table && row.table !== "w") for (const [k, x] of Object.entries(rv)) if (!(k in values)) keep[k] = x;
   // 子どものスカートでは、見本の丈・ひだも子どもの号の値にする（大人の丈では足首より長くなる）

@@ -2,6 +2,9 @@
 """Make the pattern-maker review sheet (.xlsx) from docs/provisional-decisions.md.
 
 Usage: python3 web/tools/review_sheet.py OUT.xlsx
+       python3 web/tools/review_sheet.py --help
+
+OUT must end in .xlsx. Options other than -h/--help are refused (nothing is written).
 
 Only sections 1-5 go in (the rows a pattern maker answers). The appendices
 are generated tables and stay in the markdown file. The code-location column
@@ -163,7 +166,18 @@ def build(out):
     print(f"{len(rows)} rows, {len(notes)} notes -> {out}")
 
 
+def main(argv):
+    """引数は出力の .xlsx を 1 つだけ。--help や知らないオプションを、出力のファイル名にしない。"""
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__.strip())
+        return 0
+    if len(argv) != 1 or argv[0].startswith("-") or not argv[0].lower().endswith(".xlsx"):
+        what = "unknown option" if argv and argv[0].startswith("-") else "expected exactly one OUT.xlsx"
+        print(f"review_sheet.py: {what}: {' '.join(argv) or '(no arguments)'}\n\n{__doc__.strip()}", file=sys.stderr)
+        return 2
+    build(argv[0])
+    return 0
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit(__doc__)
-    build(sys.argv[1])
+    sys.exit(main(sys.argv[1:]))

@@ -14454,7 +14454,7 @@ fn hoodie_meta_lists_only_the_fields_a_hoodie_uses() {
     assert_eq!(rows.len(), 17);
     let row = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap()["values"].clone();
     assert_eq!(row("M")["bust_ease"], 180.0);
-    assert_eq!(row("M")["below_waist"], 260.0);
+    assert_eq!(row("M")["below_waist"], 250.0);
     assert_eq!(row("M")["sleeve_length"], 640.0);
     assert_eq!(row("100")["hem_rib"], 40.0);
     assert_eq!(row("100")["neck_widen"], 0.0);
@@ -14805,4 +14805,95 @@ fn drop_shoulder_refuses_combinations_with_reasons() {
     assert_eq!(r["ok"], true, "{r}");
     let r = call_json(json!({"op": "draft", "garment": "tee", "values": {"bust_ease": 280.0}}));
     assert_eq!(r["field"], "bust_ease", "{r}");
+}
+
+/// 婦人・紳士のパーカーの号（217）: 身頃の裾（丈 − 裾のリブ）は腰の線（ウエストの 20 cm 下）の 1 cm 上。
+/// 丈かリブを 5 mm 変えても脇線の組み立て（線の数と点の数）が変わらない。紳士の 26 cm は裾が腰の線ちょうどだった
+#[test]
+fn adult_hoodie_rows_keep_the_body_hem_clear_of_the_hip_line() {
+    let g = hoodie_meta();
+    let shape = |v: &Value| -> Vec<usize> {
+        let d = call_json(json!({"op": "draft", "garment": "hoodie", "values": v}));
+        assert_eq!(d["ok"], true, "{d}");
+        d["pieces"][0]["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["pts"].as_array().unwrap().len())
+            .collect()
+    };
+    for row in g["sizes"].as_array().unwrap() {
+        if row["table"] == "k" {
+            continue;
+        }
+        let v = coat_row_values(&g, row, &json!({}));
+        let (below, rib) = (
+            v["below_waist"].as_f64().unwrap(),
+            v["hem_rib"].as_f64().unwrap(),
+        );
+        assert_eq!(below - rib, 190.0, "{}", row["name"]);
+        let base = shape(&v);
+        for (k, x) in [
+            ("below_waist", below + 5.0),
+            ("below_waist", below - 5.0),
+            ("hem_rib", rib - 5.0),
+            ("hem_rib", rib + 5.0),
+        ] {
+            let mut w = v.clone();
+            w[k] = json!(x);
+            assert_eq!(shape(&w), base, "{} {k}={x}", row["name"]);
+        }
+    }
+}
+
+/// 箱ポケットの口布の地の目線（W-18）: どの号のベストでも 2 cm 以上で、出来上がり線の中。
+/// 大人の号（高さの 1.2 倍 = 2.4 cm）は変わらない。子どもの 100〜120 は 1.7〜1.9 cm だった
+#[test]
+fn vest_welt_grain_line_is_at_least_two_centimetres_in_every_size() {
+    let m = call_json(json!({"op": "meta"}));
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "vest")
+        .unwrap()
+        .clone();
+    let mut kids = 0;
+    for row in g["sizes"].as_array().unwrap() {
+        let v = coat_row_values(&g, row, &json!({"vest_welt": 1.0}));
+        let d = call_json(json!({"op": "draft", "garment": "vest", "values": v}));
+        assert_eq!(d["ok"], true, "{d}");
+        let grain = piece_pts(&d, "VestWelt", "Grain");
+        let ring = piece_pts(&d, "VestWelt", "Stitch");
+        assert_eq!(grain.len(), 2, "{}", row["name"]);
+        let len = grain[1].1 - grain[0].1;
+        assert!((grain[0].0 - grain[1].0).abs() < 1e-9);
+        if row["table"] == "k" {
+            kids += 1;
+            assert!(len >= 20.0 - 1e-9, "{}: {len}", row["name"]);
+        } else {
+            assert!((len - 24.0).abs() < 1e-9, "{}: {len}", row["name"]);
+        }
+        // 出来上がり線（6 角形）の中: 地の目線の x での下の辺と上の辺の間に、1.5 mm 以上の余裕
+        let x = grain[0].0;
+        let at = |p: (f64, f64), q: (f64, f64)| p.1 + (q.1 - p.1) * (x - p.0) / (q.0 - p.0);
+        let (lo, hi) = (at(ring[0], ring[1]), at(ring[4], ring[3]));
+        assert!(
+            grain[0].1 >= lo + 1.5 && grain[1].1 <= hi - 1.5,
+            "{}: {grain:?} in {lo}..{hi}",
+            row["name"]
+        );
+    }
+    assert_eq!(kids, 6);
+    // 子どもの 100（倍率 0.7）: 高さの 1.2 倍では 1.68 cm。まん中はそのままに 2 cm
+    let kid = g["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "100")
+        .unwrap();
+    let v = coat_row_values(&g, kid, &json!({"vest_welt": 1.0}));
+    let d = call_json(json!({"op": "draft", "garment": "vest", "values": v}));
+    let grain = piece_pts(&d, "VestWelt", "Grain");
+    assert!((grain[1].1 - grain[0].1 - 20.0).abs() < 1e-9, "{grain:?}");
 }
