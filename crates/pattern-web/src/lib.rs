@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 17] = [
+const GARMENTS: [(&str, &str); 18] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -60,6 +60,7 @@ const GARMENTS: [(&str, &str); 17] = [
     ("coat", "コート"),
     ("vest", "ベスト"),
     ("hoodie", "パーカー"),
+    ("jogger", "ジョガーパンツ（ニット）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -3846,7 +3847,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
             let unit = match *n {
                 "sweep" | "peplum_sweep" => "deg",
                 "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" | "hem_ratio"
-                | "cuff_ratio" => "ratio",
+                | "cuff_ratio" | "leg_ratio" => "ratio",
                 "tiers" => "count",
                 "pleats" => "folds",
                 "buttons" | "lapel_buttons" => "pieces",
@@ -3858,7 +3859,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "sleeve_placket" | "back_fold" | "front_placket" | "button_down" | "tank"
                 | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked"
                 | "chest_welt" | "double_breasted" | "hip_flap" | "vest_welt"
-                | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" => "flag",
+                | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
+                | "waist_cord" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4421,7 +4423,11 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "pocket",
         ));
     }
-    if ["tight", "aline", "gather", "dress", "flare", "pleat"].contains(&id) {
+    if [
+        "tight", "aline", "gather", "dress", "flare", "pleat", "jogger",
+    ]
+    .contains(&id)
+    {
         f.extend(fields_json(
             &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
             "pocket",
@@ -4772,6 +4778,18 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             }
         }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
+        // ジョガーパンツ（仮の決め G-01）: パンツの採寸の欄（ウエストのゆとりと裾の折り代はなし）と、リブ・ウエストの欄
+        "jogger" => {
+            use pattern_core::jogger;
+            f.extend(fields_json(
+                &jogger::body_fields(&jogger::default_measurements()),
+                "body",
+            ));
+            f.extend(fields_json(
+                &jogger::JoggerOptions::default().fields(),
+                "style",
+            ));
+        }
         "flare" => {
             f.extend(fields_json(&FlareMeasurements::default().fields(), "body"));
             f.extend(fields_json(
@@ -5279,6 +5297,18 @@ const KID_HOODIE_EASE: f64 = 120.0;
 const KID_HOODIE_SLEEVE: f64 = 3.4;
 const KID_HOODIE_RIB: f64 = 40.0;
 
+/// 紳士のジョガーパンツの号の値（mm、仮の決め G-10）: ヒップのゆとり、パンツの表の丈から引く分（足首の丈に）、表の裾幅から引く分
+const MEN_JOGGER_EASE: f64 = 60.0;
+const MEN_JOGGER_SHORTER: f64 = 30.0;
+const MEN_JOGGER_NARROWER: f64 = 100.0;
+/// 子どものジョガーパンツの号の値（仮の決め G-11）: ヒップのゆとり（mm）、パンツの表の丈から引く分（mm）、裾の一周 ÷ ヒップ、
+/// 裾のリブの幅とウエストベルトの幅（mm）
+const KID_JOGGER_EASE: f64 = 60.0;
+const KID_JOGGER_SHORTER: f64 = 20.0;
+const KID_JOGGER_HEM: f64 = 0.36;
+const KID_JOGGER_RIB: f64 = 40.0;
+const KID_JOGGER_BELT: f64 = 30.0;
+
 /// 紳士・子どもの行の値を、アイテムの欄にある項目だけにする。
 fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Value {
     let mut vals = serde_json::Map::new();
@@ -5365,6 +5395,27 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
         // 紳士のジャケット（仮の決め J-20〜J-23）: ダーツなしの箱型（紳士のシャツと同じ考え方）で、
         // ゆとり・丈・袖をジャケットの値に。前の合わせ（着る人の左が上）は型紙の形を変えない
         // （前身頃は左右同じ形を 2 枚裁ち、ボタンホールを作る側が変わるだけ。作り方メモに書く）
+        // ジョガーパンツ（仮の決め G-10・G-11）: パンツの表の値から、丈は足首まで、裾はリブを付ける細さに
+        "jogger" => {
+            put("waist", v[1]);
+            put("hip", v[2]);
+            put("hip_depth", v[6]);
+            put("crotch_depth", v[7]);
+            if table == "k" {
+                put("hip_ease", KID_JOGGER_EASE);
+                put("length", v[8] - KID_JOGGER_SHORTER);
+                put(
+                    "hem_width",
+                    round5(KID_JOGGER_HEM * v[2]).max(pattern_core::jogger::HEM_RANGE.0),
+                );
+                put("hem_rib", KID_JOGGER_RIB);
+                put("belt_width", KID_JOGGER_BELT);
+            } else {
+                put("hip_ease", MEN_JOGGER_EASE);
+                put("length", v[8] - MEN_JOGGER_SHORTER);
+                put("hem_width", v[9] - MEN_JOGGER_NARROWER);
+            }
+        }
         // パーカー（仮の決め H-14・H-15）: 紳士はゆとり・丈・袖・フードを大きく、子どもは身長（号の名前）から
         "hoodie" => {
             put("bust", v[0]);
@@ -5567,7 +5618,7 @@ fn size_rows(id: &str) -> Vec<Value> {
         .map(|&(n, w, h, b, sw)| {
             let values = match id {
                 "flare" | "gather" => json!({"waist": w}),
-                "tight" | "aline" | "pants" | "pleat" => json!({"waist": w, "hip": h}),
+                "tight" | "aline" | "pants" | "pleat" | "jogger" => json!({"waist": w, "hip": h}),
                 "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
                 "tee" | "hoodie" => json!({"hip": h, "bust": b, "shoulder_width": sw}),
                 _ if BODICE_ITEMS.contains(&id) || is_vest(id) => {
@@ -5587,7 +5638,7 @@ fn size_rows(id: &str) -> Vec<Value> {
         }
     }
     // 紳士のジャケット（仮の決め J-20）。ベスト（W-11）も婦人・紳士の表。子どもの表は S-17〜S-19。パーカーは H-14・H-15
-    if jacket_like(id) || is_vest(id) || id == "hoodie" {
+    if jacket_like(id) || is_vest(id) || id == "hoodie" || id == "jogger" {
         for (n, v) in MEN_SIZES.iter() {
             rows.push(table_row(id, n, "m", format!("紳士 {n}"), v));
         }
@@ -7642,6 +7693,54 @@ fn draft(v: &Value) -> Res {
             }
             (ps, hoodie::warnings_hoodie(&m, &o))
         }
+        // ジョガーパンツ（仮の決め G-01〜G-13）: パンツのゴム入りウエストの形に、裾のリブ・二つ折りのウエストベルトを足す
+        "jogger" => {
+            use pattern_core::jogger;
+            let mut m = jogger::default_measurements();
+            // ウエストのゆとり・裾の折り代の欄はない（送られても読まない）
+            read_into(
+                values,
+                m.fields_mut()
+                    .into_iter()
+                    .filter(|(k, _)| !jogger::unused_field(k)),
+            );
+            let mut o = jogger::JoggerOptions::default();
+            read_into(values, o.fields_mut());
+            let (mut ps, info) = jogger::jogger_pieces(&m, &o)?;
+            fitv["waist_opening"] = json!(info.opening);
+            fitv["waistband_length"] = json!(info.waistband_length);
+            fitv["elastic_length"] = json!(info.elastic_length);
+            fitv["ankle_rib_length"] = json!(info.cuff_length);
+            fitv["knee_around"] = json!(info.knee);
+            if info.cord_length > 0.0 {
+                fitv["cord_length"] = json!(info.cord_length);
+            }
+            // 脇ポケット（縫い目）: パンツと同じ、前後の脇の上から口の両端の合印（袋布はあとで足す）
+            let mut spk = 0.0;
+            read_into(values, [("seam_pocket", &mut spk)]);
+            if spk >= 0.5 {
+                let bad = || {
+                    fail(
+                        "seam_pocket",
+                        "パンツの脇が短いので脇ポケットを付けられません",
+                    )
+                };
+                for p in ps.iter_mut().take(2) {
+                    let mut line = p
+                        .paths
+                        .iter()
+                        .filter(|q| q.role == Role::Stitch)
+                        .nth(1)
+                        .map(|q| geom::sample(q, geom::PER))
+                        .ok_or_else(bad)?;
+                    line.reverse();
+                    if !marks_at(p, &line, &[SEAM_POCKET.0, SEAM_POCKET.1]) {
+                        return Err(bad());
+                    }
+                }
+            }
+            (ps, jogger::warnings_jogger(&m, &o))
+        }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
     let seam = values
@@ -7812,7 +7911,7 @@ fn draft(v: &Value) -> Res {
             }
         }
         if [
-            "tight", "aline", "gather", "dress", "pants", "flare", "pleat",
+            "tight", "aline", "gather", "dress", "pants", "flare", "pleat", "jogger",
         ]
         .contains(&id)
         {
