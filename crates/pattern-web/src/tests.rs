@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 18] = [
+const ALL: [&str; 19] = [
+    "cardigan",
     "jogger",
     "hoodie",
     "jacket",
@@ -41,11 +42,18 @@ const ALL: [&str; 18] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 18);
+    assert_eq!(g.len(), 19);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
-        let n = if ["tee", "pants", "bodice_sleeve_shirt", "hoodie", "jogger"]
-            .contains(&x["id"].as_str().unwrap())
+        let n = if [
+            "tee",
+            "pants",
+            "bodice_sleeve_shirt",
+            "hoodie",
+            "jogger",
+            "cardigan",
+        ]
+        .contains(&x["id"].as_str().unwrap())
         {
             17
         } else if [
@@ -15602,5 +15610,302 @@ fn other_garments_ignore_the_new_jogger_fields() {
             json!({"leg_ratio": 0.6, "waist_rib": 1.0, "waist_cord": 1.0}),
         );
         assert_eq!(d, base, "{id}");
+    }
+}
+
+fn cardigan_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "cardigan")
+        .unwrap()
+        .clone()
+}
+
+/// 欄（D-01）: T シャツの採寸と、カーディガンの形。ラグラン袖・フード・衿ぐりのリブ・折り代の欄はない。
+#[test]
+fn cardigan_meta_lists_only_the_fields_a_cardigan_uses() {
+    let g = cardigan_meta();
+    assert_eq!(g["ja"], "カーディガン（ニット）");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "bust",
+            "hip",
+            "back_length",
+            "shoulder_width",
+            "neck",
+            "bust_ease",
+            "hip_ease",
+            "seam_allowance",
+            "below_waist",
+            "v_neck",
+            "v_depth",
+            "neck_drop",
+            "neck_widen",
+            "armhole_drop",
+            "shoulder_drop",
+            "sleeve_length",
+            "cuff_width",
+            "band_width",
+            "band_ratio",
+            "band_buttons",
+            "hem_rib",
+            "hem_ratio",
+            "cuff_rib",
+            "cuff_ratio",
+            "cardigan_pocket",
+        ]
+    );
+    let of = |n: &str| f.iter().find(|x| x["name"] == n).unwrap();
+    for (n, unit, def) in [
+        ("v_neck", "flag", 1.0),
+        ("cardigan_pocket", "flag", 0.0),
+        ("band_ratio", "ratio", 0.85),
+        ("hem_ratio", "ratio", 0.9),
+        ("band_buttons", "pieces", 5.0),
+        ("band_width", "mm", 30.0),
+        ("v_depth", "mm", 220.0),
+        ("bust_ease", "mm", 100.0),
+        ("below_waist", "mm", 220.0),
+        ("sleeve_length", "mm", 580.0),
+    ] {
+        assert_eq!(of(n)["unit"], unit, "{n}");
+        assert_eq!(of(n)["default"], def, "{n}");
+    }
+    // 号: 婦人 6・紳士 5・子ども 6。紳士と子どもは V あき止まり = 背丈 × 0.58（5 mm 単位）、子どもは前立て 2.5 cm・リブ 4 cm
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwmmmmmkkkkkk");
+    for r in rows {
+        let v = &r["values"];
+        match r["table"].as_str().unwrap() {
+            "w" => assert!(v.get("v_depth").is_none() && v.get("band_width").is_none()),
+            t => {
+                let bl = v["back_length"].as_f64().unwrap();
+                assert_eq!(v["v_depth"], ((0.58 * bl) / 5.0).round() * 5.0);
+                assert_eq!(v.get("band_width").is_some(), t == "k");
+                assert_eq!(v["bust_ease"], if t == "k" { 100.0 } else { 140.0 });
+                if t == "k" {
+                    assert_eq!(v["hem_rib"], 40.0);
+                    assert_eq!(v["cuff_rib"], 40.0);
+                    assert_eq!(v["band_width"], 25.0);
+                    assert_eq!(v["neck_widen"], 0.0);
+                }
+            }
+        }
+    }
+}
+
+/// どの号でも（D-15・D-16）、V ネック・丸首・ポケットの組み合わせが注意なしに作れ、パーツが重ならず、
+/// 110 cm 幅と 150 cm 幅（一方向）に並ぶ。二つ折りの 150 cm 幅は、紳士の V ネック（前立て 78〜83 cm）だけ入らない（D-07）。
+#[test]
+fn cardigan_drafts_every_size_without_warnings_or_overlaps() {
+    let g = cardigan_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"cardigan_pocket": 1.0}),
+            json!({"v_neck": 0.0, "band_buttons": 7.0}),
+            json!({"v_neck": 0.0, "band_buttons": 7.0, "cardigan_pocket": 1.0, "band_width": 40.0}),
+            json!({"shoulder_drop": 15.0, "hem_ratio": 1.0, "cuff_ratio": 0.6, "band_ratio": 0.7}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = call_json(json!({"op": "draft", "garment": "cardigan", "values": v}));
+            assert_eq!(d["ok"], true, "{} {extra}: {d}", row["name"]);
+            assert_eq!(
+                d["warnings"].as_array().unwrap().len(),
+                0,
+                "{} {extra}: {}",
+                row["name"],
+                d["warnings"]
+            );
+            let on = |k: &str| v[k].as_f64().unwrap() >= 0.5;
+            let (vn, pk) = (on("v_neck"), on("cardigan_pocket"));
+            let fit = &d["fit"];
+            assert_eq!(fit["neck_rib_length"].is_number(), !vn);
+            assert_eq!(fit["pocket_width"].is_number(), pk);
+            assert_eq!(fit["band_buttons"].as_f64(), v["band_buttons"].as_f64());
+            let pitch = fit["button_pitch"].as_f64().unwrap();
+            assert!(
+                (55.0..=115.0).contains(&pitch),
+                "{} {extra} {pitch}",
+                row["name"]
+            );
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{r}");
+            let parts = r["parts"].as_array().unwrap();
+            let names: Vec<&str> = parts.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            let mut want = vec!["FrontCardigan", "BackTee", "TeeSleeve"];
+            if pk {
+                want.push("CardiganPocket");
+            }
+            want.push("CardiganBand");
+            if !vn {
+                want.push("CardiganNeckRib");
+            }
+            want.extend(["HemRibBack", "HemRibFront", "CuffRib"]);
+            assert_eq!(names, want, "{} {extra}", row["name"]);
+            // 枚数（D-14）: 芯はなし
+            for p in parts {
+                let (n, mirror) = (
+                    p["cutn"][0].as_u64().unwrap(),
+                    p["cutn"][1].as_bool().unwrap(),
+                );
+                let w = match p["name"].as_str().unwrap() {
+                    "FrontCardigan" | "TeeSleeve" => (2, true),
+                    "CardiganBand" | "CardiganPocket" | "HemRibFront" | "CuffRib" => (2, false),
+                    _ => (1, false),
+                };
+                assert_eq!((n, mirror), w, "{} {}", row["name"], p["name"]);
+                assert!(p["fusn"].is_null(), "{}", p["name"]);
+            }
+            let bb: Vec<[f64; 4]> = parts.iter().map(|p| bbox(&pts(&p["cut"]))).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                            || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0,
+                        "{} {extra}: {} と {} が重なる",
+                        row["name"],
+                        names[i],
+                        names[j]
+                    );
+                }
+            }
+            for (width, one_way, folded) in [
+                (1500.0, true, false),
+                (1100.0, false, false),
+                (1500.0, true, true),
+            ] {
+                let m = call_json(
+                    json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+                        "one_way": one_way, "folded": folded}),
+                );
+                let long_band = fit["band_length"].as_f64().unwrap() > 740.0;
+                if folded && long_band {
+                    assert_eq!(row["table"], "m", "{} {extra}", row["name"]);
+                    assert!(vn);
+                    assert!(m["reason"].as_str().unwrap_or("").contains("前立て"), "{m}");
+                } else {
+                    assert_eq!(
+                        m["ok"], true,
+                        "{} {extra} {width} {folded}: {m}",
+                        row["name"]
+                    );
+                }
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+            assert_eq!(x["ok"], true, "{x}");
+        }
+    }
+}
+
+/// 既定（D-02〜D-08）: 婦人 9 号。身幅はボタンを掛けて バスト + 10 cm、前立て・リブの長さは比のとおり。
+#[test]
+fn cardigan_default_lengths_follow_the_ratios() {
+    let d = draft_ok("cardigan");
+    let fit = &d["fit"];
+    let f = |k: &str| fit[k].as_f64().unwrap();
+    assert!((f("front_edge") - 344.9).abs() < 0.1, "{fit}");
+    assert_eq!(f("band_length"), 706.0);
+    assert_eq!(f("cuff_rib_length"), 176.0);
+    assert!((f("hem_rib_length") - 0.9 * f("hem_around")).abs() <= 1.5);
+    assert_eq!(fit["band_buttons"], 5);
+    assert_eq!(f("button_diameter"), 15.0);
+    assert!((f("button_pitch") - 90.0).abs() < 1.0);
+    // 丈と袖丈はリブを含む: リブを太くすると身頃の裾が上がり、欄の丈は変わらない
+    let d2 = draft_with("cardigan", json!({"hem_rib": 80.0}));
+    assert!((d2["fit"]["front_edge"].as_f64().unwrap() - (f("front_edge") - 30.0)).abs() < 1e-6);
+    // 前立ての幅を変えると前端が動く（幅の半分）。ボタンを掛けた身幅は変わらない
+    let d3 = draft_with("cardigan", json!({"band_width": 50.0}));
+    let x0 = |d: &Value| {
+        d["pieces"][0]["paths"][0]["pts"][0][0]
+            .as_f64()
+            .or_else(|| d["pieces"][0]["paths"][0]["pts"][0]["x"].as_f64())
+    };
+    if let (Some(a), Some(b)) = (x0(&d), x0(&d3)) {
+        assert!((a - 15.0).abs() < 1e-6 && (b - 25.0).abs() < 1e-6);
+    }
+    assert!((d3["fit"]["hem_around"].as_f64().unwrap() - (f("hem_around") - 20.0)).abs() < 1e-6);
+}
+
+/// カーディガンにない欄（フード・ラグラン・衿ぐりのリブ・折り代・パーカーの欄）は読まない。使わない側の衿ぐりの欄も読まない。
+#[test]
+fn cardigan_ignores_fields_it_does_not_have() {
+    let base = draft_ok("cardigan");
+    let d = draft_with(
+        "cardigan",
+        json!({"hood": 1.0, "raglan": 1.0, "rib_width": 40.0, "rib_ratio": 0.7, "hem": 50.0,
+            "hood_height": 400.0, "hood_width": 300.0, "kangaroo": 1.0, "front_zip": 1.0,
+            "hood_cord": 1.0, "tank": 1.0, "buttons": 9.0, "pocket_round": 1.0, "neck_drop": 90.0}),
+    );
+    assert_eq!(d, base);
+    let crew = draft_with("cardigan", json!({"v_neck": 0.0}));
+    assert_eq!(
+        draft_with("cardigan", json!({"v_neck": 0.0, "v_depth": 5.0})),
+        crew
+    );
+    assert_ne!(crew, base);
+}
+
+/// ほかのアイテムはカーディガンの欄を読まない。
+#[test]
+fn other_garments_ignore_the_new_cardigan_fields() {
+    for id in [
+        "tee",
+        "hoodie",
+        "jogger",
+        "jacket",
+        "vest",
+        "bodice_sleeve",
+        "dress",
+        "pants",
+        "tight",
+    ] {
+        let base = draft_with(id, json!({}));
+        let d = draft_with(
+            id,
+            json!({"band_width": 50.0, "band_ratio": 0.7, "v_neck": 0.0, "v_depth": 300.0,
+                "band_buttons": 9.0, "cardigan_pocket": 1.0}),
+        );
+        assert_eq!(d, base, "{id}");
+    }
+}
+
+/// 作れない値は欄の名前つきで断る（D-09・D-10・D-13）。
+#[test]
+fn cardigan_rejects_values_it_cannot_draft() {
+    for (v, field, word) in [
+        (json!({"v_depth": 90.0}), "v_depth", "10.0〜"),
+        (json!({"v_depth": 600.0}), "v_depth", "5 cm 上"),
+        (json!({"band_buttons": 10.0}), "band_buttons", "個以下"),
+        (json!({"band_buttons": 2.5}), "band_buttons", "整数"),
+        (json!({"band_width": 60.0}), "band_width", "2〜5 cm"),
+        (json!({"band_ratio": 1.2}), "band_ratio", "0.7〜1.0"),
+        (json!({"bust_ease": 0.0}), "bust_ease", "2〜30 cm"),
+        (json!({"below_waist": 100.0}), "below_waist", "リブ"),
+        (
+            json!({"below_waist": 150.0, "v_depth": 420.0, "band_buttons": 2.0, "cardigan_pocket": 1.0}),
+            "cardigan_pocket",
+            "ポケットが入りません",
+        ),
+        (
+            json!({"v_neck": 0.0, "neck_drop": 130.0}),
+            "neck_drop",
+            "0〜12 cm",
+        ),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "cardigan", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+        assert!(r["reason"].as_str().unwrap().contains(word), "{v}: {r}");
     }
 }
