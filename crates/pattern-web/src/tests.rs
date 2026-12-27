@@ -13092,12 +13092,15 @@ fn vest_meta_lists_only_the_fields_a_vest_uses() {
             "hip",
             "hip_ease",
             "vest_point",
+            "vest_v",
             "armhole_raise",
             "shoulder_narrow",
             "front_extension",
             "buttons",
             "facing_width",
             "lining",
+            "vest_back_lining",
+            "vest_belt",
             "vest_welt",
         ]
     );
@@ -13126,14 +13129,26 @@ fn vest_meta_lists_only_the_fields_a_vest_uses() {
     assert_eq!(unit("vest_welt"), "flag");
     assert_eq!(unit("lining"), "flag");
     assert_eq!(unit("vest_point"), "mm");
-    // 号の表は婦人 6 + 紳士 5。紳士はダーツなし・丈 11 cm
+    // V あき止まりの高さ・後ろ身頃を裏地の布で裁つ・後ろのベルト（W-14・W-16・W-17）
+    assert_eq!(unit("vest_v"), "mm");
+    assert_eq!(unit("vest_back_lining"), "flag");
+    assert_eq!(unit("vest_belt"), "flag");
+    assert_eq!(
+        (def("vest_v"), def("vest_back_lining"), def("vest_belt")),
+        (100.0, 1.0, 0.0)
+    );
+    // 号の表は婦人 6 + 紳士 5。紳士はダーツなし・丈 11 cm・V あき止まり 14 cm
     let rows = g["sizes"].as_array().unwrap();
     assert_eq!(rows.iter().filter(|r| r["table"] == "w").count(), 6);
     assert_eq!(rows.iter().filter(|r| r["table"] == "m").count(), 5);
+    for r in rows.iter().filter(|r| r["table"] == "w") {
+        assert!(r["values"].get("vest_v").is_none());
+    }
     for r in rows.iter().filter(|r| r["table"] == "m") {
         assert_eq!(r["values"]["dartless"], 1.0);
         assert_eq!(r["values"]["below_waist"], MEN_VEST_BELOW);
         assert_eq!(r["values"]["bust_ease"], MEN_VEST_EASE);
+        assert_eq!(r["values"]["vest_v"], MEN_VEST_V);
         assert!(r["values"].get("sleeve_length").is_none());
     }
     // 送らなかった欄は既定になる（既定をぜんぶ送ったときと同じ型紙）
@@ -13167,6 +13182,9 @@ fn vest_drafts_every_size_without_warnings_or_overlaps() {
             json!({"dartless": 1.0, "vest_point": 0.0}),
             json!({"lining": 0.0, "vest_welt": 0.0, "buttons": 6.0, "below_waist": 150.0, "vest_point": 80.0}),
             json!({"front_extension": 30.0, "buttons": 3.0, "below_waist": 60.0, "vest_point": 10.0}),
+            json!({"vest_belt": 1.0}),
+            json!({"vest_belt": 1.0, "vest_back_lining": 0.0, "dartless": 1.0, "vest_v": 60.0, "buttons": 4.0}),
+            json!({"vest_belt": 1.0, "lining": 0.0, "dartless": 0.0, "vest_v": 150.0}),
         ] {
             let v = coat_row_values(&g, row, &extra);
             let d = call_json(json!({"op": "draft", "garment": "vest", "values": v}));
@@ -13195,12 +13213,16 @@ fn vest_drafts_every_size_without_warnings_or_overlaps() {
             if welt {
                 want.extend(["VestWelt", "VestWeltBag"]);
             }
+            if v["vest_belt"].as_f64().unwrap() >= 0.5 {
+                want.extend(["VestBeltTongue", "VestBeltBuckle"]);
+            }
             assert_eq!(names, want, "{} {extra}", row["name"]);
             // 枚数と芯: 前身頃・見返し・口布は芯つき、後ろ身頃と裏地は芯なし
             for p in parts {
                 let (n, f) = (p["cutn"][0].as_u64().unwrap(), p["fusn"][0].as_u64());
                 let (wn, wf) = match p["name"].as_str().unwrap() {
                     "VestWeltBag" => (4, None),
+                    "VestBeltTongue" | "VestBeltBuckle" => (1, None),
                     "BackBodice" | "FrontJacketLining" | "BackJacketLining" => (2, None),
                     _ => (2, Some(2)),
                 };
@@ -13239,8 +13261,9 @@ fn vest_drafts_every_size_without_warnings_or_overlaps() {
     }
 }
 
-/// 前身頃の形（W-04〜W-06）: V あきは首の横から前端までまっすぐで胸の線の少し下で止まり、裾は前中心がいちばん低く、
-/// ボタンは V あき止まりの 1.5 cm 下から前端の裾の 2 cm 上までに等分。袖ぐりは脇を 2 cm 下げ、肩を 2 cm 狭める。
+/// 前身頃の形（W-04〜W-06・W-14・W-15）: V あきは首の横から V あき止まり（ウエストの線から 10 cm、紳士は 14 cm 上）まで
+/// まっすぐで、裾は前中心がいちばん低く、ボタンは V あき止まりの高さから前端の裾の 2 cm 上までに等分。
+/// 袖ぐりは脇を 2 cm 下げ、肩を 2 cm 狭める。
 #[test]
 fn vest_front_has_a_v_opening_a_pointed_hem_and_even_buttons() {
     let g = vest_meta();
@@ -13261,13 +13284,19 @@ fn vest_front_has_a_v_opening_a_pointed_hem_and_even_buttons() {
             v["back_length"].as_f64().unwrap(),
         );
         let yc = bl - bust / 4.0;
-        assert!((cf.1 - yc - 30.0).abs() < 1e-3, "{}", row["name"]);
+        let want = if row["table"] == "m" { 140.0 } else { 100.0 };
+        assert!((vs.1 - want).abs() < 1e-6, "{} {}", row["name"], vs.1);
+        // 胸の線の 5〜10 cm 下で止まり、衿ぐりの前中心（V の線が前中心を通る所）はその少し上
         assert!(
-            vs.1 < yc && vs.1 > yc - 80.0,
-            "{} {} {yc}",
+            vs.1 < yc - 49.0 && vs.1 > yc - 100.0 && cf.1 > vs.1 + 20.0 && cf.1 < yc + 30.0,
+            "{} {} {} {yc}",
             row["name"],
-            vs.1
+            vs.1,
+            cf.1
         );
+        assert_eq!(neck.len(), 3);
+        let c1 = (neck[1].0 - snp.0) * (vs.1 - snp.1) - (neck[1].1 - snp.1) * (vs.0 - snp.0);
+        assert!(c1.abs() < 1e-3 && neck[0] == cf, "{}", row["name"]);
         // 裾: 脇 → とがりの先（前中心）→ 前端の裾
         let n = hem.len();
         let (side, point) = (hem[0], hem[n - 2]);
@@ -13288,9 +13317,17 @@ fn vest_front_has_a_v_opening_a_pointed_hem_and_even_buttons() {
             .collect();
         ys.sort_by(|a, b| b.total_cmp(a));
         assert_eq!(ys.len(), 5, "{}", row["name"]);
-        assert!((ys[0] - (vs.1 - 15.0)).abs() < 1e-6 && (ys[4] - (eb.1 + 20.0)).abs() < 1e-6);
+        assert!((ys[0] - vs.1).abs() < 1e-6 && (ys[4] - (eb.1 + 20.0)).abs() < 1e-6);
         let pitch = ys[0] - ys[1];
         assert!(ys.windows(2).all(|w| (w[0] - w[1] - pitch).abs() < 1e-6) && pitch >= 35.0);
+        assert!((45.0..=70.0).contains(&pitch), "{} {pitch}", row["name"]);
+        // 前見返しと前の裏地も同じ V の線（見返しの前端は身頃の前端と同じ形）
+        let fac = piece_paths(&d, "FrontFacingLong", "Stitch");
+        let dy = fac[0][0].1 - edge[0].1;
+        assert_eq!(fac[0].len(), 3);
+        for (a, b) in fac[0].iter().zip(edge.iter()) {
+            assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1 - dy).abs() < 1e-6);
+        }
         // 脇線の長さは前後で同じ
         let b = piece_paths(&d, "BackBodice", "Stitch");
         assert!(
@@ -13396,15 +13433,23 @@ fn vest_rejects_values_it_cannot_draft() {
         (json!({"vest_point": "x"}), "vest_point"),
         (json!({"armhole_raise": -40.0}), "armhole_raise"),
         (json!({"shoulder_narrow": 40.0}), "shoulder_narrow"),
-        (
-            json!({"neck": 600.0, "bust": 700.0, "waist": 560.0, "hip": 760.0, "shoulder_width": 340.0}),
-            "neck",
-        ),
+        (json!({"vest_v": 30.0}), "vest_v"),
+        (json!({"vest_v": 180.0}), "vest_v"),
+        (json!({"vest_v": "x"}), "vest_v"),
+        (json!({"vest_v": 40.0, "buttons": 6.0}), "buttons"),
     ] {
         let e = draft_any("vest", v.clone());
         assert_eq!(e["ok"], false, "{v}");
         assert_eq!(e["field"], field, "{v}: {e}");
         assert!(!e["reason"].as_str().unwrap().is_empty());
+    }
+    // V あき止まりの範囲は 4 cm から胸の線まで（婦人 9 号は 17.25 cm）
+    let e = draft_any("vest", json!({"vest_v": 180.0}));
+    assert!(e["reason"].as_str().unwrap().contains("4〜17.2 cm"), "{e}");
+    for vh in [40.0, 172.5] {
+        let d = draft_with("vest", json!({"vest_v": vh, "buttons": 3.0}));
+        let f = piece_paths(&d, "FrontBodice", "Stitch");
+        assert!((f[0][1].1 - vh).abs() < 1e-6);
     }
     // ボタンは 2〜8 個
     for n in [2.0, 8.0] {
@@ -13507,4 +13552,271 @@ fn chest_welt_pieces_keep_their_names_and_sizes() {
     assert_eq!(marker::cut_counts("VestWeltBag"), (4, true));
     assert_eq!(marker::fusible_counts("VestWelt"), Some((2, true)));
     assert_eq!(marker::fusible_counts("VestWeltBag"), None);
+}
+
+/// 後ろ身頃を裏地の布で裁つ（W-16）: 既定はオン。型紙の線は変えず、後ろ身頃のラベルに印を足すだけ。
+/// 用尺は、表地から後ろ身頃を外して裏地に数える。裏地を付けないときは使わない（後ろも表地）。
+#[test]
+fn vest_back_in_lining_cloth_moves_the_back_to_the_lining_marker() {
+    let g = vest_meta();
+    let tagged = |d: &Value, name: &str| {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["en"].as_str().unwrap().contains("LINING CLOTH"))
+    };
+    let strip = |d: &Value| {
+        let mut d = d.clone();
+        for p in d["pieces"].as_array_mut().unwrap() {
+            p["labels"] = json!(null);
+        }
+        d
+    };
+    for row in g["sizes"].as_array().unwrap() {
+        let on = draft_with("vest", coat_row_values(&g, row, &json!({})));
+        let off = draft_with(
+            "vest",
+            coat_row_values(&g, row, &json!({"vest_back_lining": 0.0})),
+        );
+        assert!(tagged(&on, "BackBodice") && !tagged(&off, "BackBodice"));
+        for n in [
+            "FrontBodice",
+            "BackFacing",
+            "FrontJacketLining",
+            "BackJacketLining",
+        ] {
+            assert!(!tagged(&on, n), "{n}");
+        }
+        // 線はどれも同じ（ラベルだけが違う）
+        assert_eq!(strip(&on), strip(&off), "{}", row["name"]);
+        let render = |d: &Value| {
+            call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            )
+        };
+        let (ron, roff) = (render(&on), render(&off));
+        let used = |r: &Value, lining: bool| -> (f64, usize) {
+            let m = call_json(
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+                    "one_way": false, "folded": false, "lining": lining}),
+            );
+            assert_eq!(m["ok"], true, "{m}");
+            (
+                m["length"].as_f64().unwrap(),
+                m["placed"].as_array().map_or(0, |a| a.len()),
+            )
+        };
+        let (shell_on, shell_off) = (used(&ron, false), used(&roff, false));
+        let (lin_on, lin_off) = (used(&ron, true), used(&roff, true));
+        assert!(
+            shell_on.0 < shell_off.0 - 100.0,
+            "{} {shell_on:?} {shell_off:?}",
+            row["name"]
+        );
+        assert!(
+            lin_on.0 > lin_off.0 + 100.0,
+            "{} {lin_on:?} {lin_off:?}",
+            row["name"]
+        );
+        // 後ろ身頃の 2 枚が表地から裏地へ移る（枚数の合計は同じ）
+        assert_eq!(shell_on.1 + 2, shell_off.1, "{}", row["name"]);
+        assert_eq!(lin_on.1, lin_off.1 + 2, "{}", row["name"]);
+        // 枚数（左右対称の 2 枚）と芯なしはそのまま
+        let b = ron["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "BackBodice")
+            .unwrap();
+        assert_eq!(b["cutn"], json!([2, true, false]));
+        assert!(b["fusn"].is_null());
+    }
+    // 裏地を付けないときは後ろも表地（印なし。オンでもオフでも同じ型紙）
+    let a = draft_with("vest", json!({"lining": 0.0, "vest_back_lining": 1.0}));
+    let b = draft_with("vest", json!({"lining": 0.0, "vest_back_lining": 0.0}));
+    assert!(!tagged(&a, "BackBodice"));
+    assert_eq!(a, b);
+}
+
+/// 後ろのベルト（尾錠つき、W-17）: ベルト 2 本と、後ろ身頃のウエストの高さの付け位置の印（コの字）。
+/// 身頃・見返し・裏地の線は変わらず、ベルトは後ろ身頃と同じ布（裏地の布で裁つときはラベルに書く）。
+#[test]
+fn vest_back_belt_adds_two_straps_and_a_mark_on_the_back() {
+    use pattern_core::vest::{BELT_BOX, BELT_WIDTH, belt_lengths};
+    let g = vest_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"dartless": 1.0}),
+            json!({"dartless": 0.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let mut vb = v.clone();
+            vb["vest_belt"] = json!(1.0);
+            let (off, on) = (draft_with("vest", v.clone()), draft_with("vest", vb));
+            assert_eq!(on["warnings"].as_array().unwrap().len(), 0);
+            let (po, pn) = (
+                off["pieces"].as_array().unwrap(),
+                on["pieces"].as_array().unwrap(),
+            );
+            assert_eq!(pn.len(), po.len() + 2);
+            // ベルトのほかは、後ろ身頃に印が 1 本増えるだけ
+            for (a, b) in po.iter().zip(pn.iter()) {
+                if a["name"] == "BackBodice" {
+                    let (xa, xb) = (
+                        a["paths"].as_array().unwrap(),
+                        b["paths"].as_array().unwrap(),
+                    );
+                    assert_eq!(xb.len(), xa.len() + 1);
+                    assert_eq!(&xb[..xa.len()], &xa[..]);
+                    assert_eq!(a["labels"], b["labels"]);
+                } else {
+                    assert_eq!(a, b);
+                }
+            }
+            // 印: コの字（脇の側があいている）、ウエストの高さをまん中に幅 2 cm、後ろ身頃の線の中
+            let mark = piece_paths(&on, "BackBodice", "Notch")
+                .into_iter()
+                .find(|c| c.len() == 4)
+                .unwrap();
+            let x = mark[1].0;
+            assert_eq!(
+                mark,
+                vec![
+                    (x + BELT_BOX, BELT_WIDTH / 2.0),
+                    (x, BELT_WIDTH / 2.0),
+                    (x, -BELT_WIDTH / 2.0),
+                    (x + BELT_BOX, -BELT_WIDTH / 2.0)
+                ]
+            );
+            let ring = piece_pts(&on, "BackBodice", "Stitch");
+            let (cb, side) = ring
+                .iter()
+                .fold((f64::MAX, f64::MIN), |b, q| (b.0.min(q.0), b.1.max(q.0)));
+            assert!(
+                x > cb + 60.0 && x + BELT_BOX + 10.0 < side,
+                "{}",
+                row["name"]
+            );
+            // ダーツがあれば印はダーツの脇の側の線から、長さはダーツの後ろ中心の側の線から後ろ中心まで
+            let darts: Vec<f64> = piece_paths(&on, "BackBodice", "Dart")
+                .iter()
+                .flatten()
+                .filter(|q| q.1.abs() < 1e-6)
+                .map(|q| q.0)
+                .collect();
+            let waist: Vec<f64> = ring
+                .windows(2)
+                .filter(|w| (w[0].1 > 0.0) != (w[1].1 > 0.0))
+                .map(|w| w[0].0 + (0.0 - w[0].1) / (w[1].1 - w[0].1) * (w[1].0 - w[0].0))
+                .collect();
+            let cb0 = waist.iter().copied().fold(f64::MAX, f64::min);
+            let side0 = waist.iter().copied().fold(f64::MIN, f64::max);
+            let reach = if darts.is_empty() {
+                assert_eq!(v["dartless"], 1.0);
+                assert!((x - (cb0 + side0) / 2.0).abs() < 0.5, "{}", row["name"]);
+                x - cb0
+            } else {
+                let (a, b) = (
+                    darts.iter().copied().fold(f64::MAX, f64::min),
+                    darts.iter().copied().fold(f64::MIN, f64::max),
+                );
+                assert!((x - b).abs() < 1e-6 && b - a > 5.0);
+                a - cb0
+            };
+            // ベルト: 幅は二つ折りで 4 cm、長さは決まりどおり。ほかのパーツの下に並ぶ
+            let want = belt_lengths(reach);
+            let bb = |n: &str| bbox(&piece_pts(&on, n, "Stitch"));
+            let (t, k) = (bb("VestBeltTongue"), bb("VestBeltBuckle"));
+            assert!(
+                (t[2] - t[0] - want.0).abs() < 0.5,
+                "{} {t:?} {want:?}",
+                row["name"]
+            );
+            assert!(
+                (k[2] - k[0] - want.1).abs() < 0.5,
+                "{} {k:?} {want:?}",
+                row["name"]
+            );
+            assert!(((t[2] - t[0]) - (k[2] - k[0]) - 60.0).abs() < 1e-6);
+            for r in [t, k] {
+                assert!((r[3] - r[1] - 2.0 * BELT_WIDTH).abs() < 1e-6);
+            }
+            let low = po
+                .iter()
+                .map(|p| p["name"].as_str().unwrap())
+                .map(|n| bbox(&piece_pts(&off, n, "Stitch"))[1])
+                .fold(f64::MAX, f64::min);
+            assert!(t[3] < low - 100.0 && k[0] > t[2] + 100.0);
+            // 布: 後ろ身頃と同じ
+            let en = |n: &str| {
+                pn.iter().find(|p| p["name"] == n).unwrap()["labels"][0]["en"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            };
+            assert_eq!(en("VestBeltTongue"), "VEST BELT TONGUE (LINING CLOTH)");
+            assert_eq!(en("VestBeltBuckle"), "VEST BELT BUCKLE (LINING CLOTH)");
+        }
+    }
+    // 後ろを表地で裁つとき・裏地なしのときは、ベルトも表地（表地の用尺に入る）
+    for extra in [
+        json!({"vest_belt": 1.0, "vest_back_lining": 0.0}),
+        json!({"vest_belt": 1.0, "lining": 0.0}),
+    ] {
+        let d = draft_with("vest", extra.clone());
+        let r = call_json(
+            json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+        );
+        for p in r["parts"].as_array().unwrap() {
+            let n = p["name"].as_str().unwrap();
+            if n.starts_with("VestBelt") {
+                assert!(!p["labels"][0]["en"].as_str().unwrap().contains("LINING"));
+                assert_eq!(p["cutn"], json!([1, false, false]));
+                assert!(p["fusn"].is_null());
+            }
+        }
+        let count = |parts: &Value| {
+            let m = call_json(
+                json!({"op": "marker", "parts": parts, "fabric_width": 1100.0,
+                    "one_way": false, "folded": false, "lining": false}),
+            );
+            assert_eq!(m["ok"], true, "{m}");
+            m["placed"].as_array().map_or(0, |a| a.len())
+        };
+        let mut no = extra.clone();
+        no["vest_belt"] = json!(0.0);
+        let d0 = draft_with("vest", no);
+        let r0 = call_json(
+            json!({"op": "render", "seam": d0["seam"], "pieces": d0["pieces"], "counts": true}),
+        );
+        assert_eq!(count(&r["parts"]), count(&r0["parts"]) + 2, "{extra}");
+    }
+}
+
+/// ほかのアイテムは、ベストの新しい欄（W-14〜W-17）を送られても読まない。
+#[test]
+fn other_garments_ignore_the_new_vest_fields() {
+    for id in [
+        "jacket",
+        "coat",
+        "bodice",
+        "bodice_sleeve",
+        "dress",
+        "tight",
+        "pants",
+    ] {
+        let base = draft_with(id, json!({}));
+        let d = draft_with(
+            id,
+            json!({"vest_v": 60.0, "vest_back_lining": 1.0, "vest_belt": 1.0}),
+        );
+        assert_eq!(d, base, "{id}");
+    }
 }

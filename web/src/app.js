@@ -148,6 +148,8 @@ const UNUSED = [
   ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
   ["bodice_lining", (v) => v >= 0.5, ["facing_width", "facing_combined"], "身頃に裏地を付けたので見返しは作りません"],
   ["facing_width", (v) => v === 0, ["facing_combined"], "見返し幅が 0 なので見返しを作りません"],
+  // ベストの後ろ身頃を裏地の布で裁つ（仮の決め W-16）: 裏地を付けるときだけ
+  ["lining", (v) => v < 0.5, ["vest_back_lining"], "裏地を付けないので、後ろ身頃も表地で裁ちます"],
   ["turn_up", (v) => v !== 0, ["hem_allowance"], "ダブル裾の幅から折り代を決めます"],
   ["turn_up", (v) => v !== 0, ["hem_elastic"], "ダブル裾には裾ゴムを使いません"],
   ["hem_slit", (v) => v !== 0, ["hem_elastic"], "裾スリットがあるので裾ゴムは使いません"],
@@ -658,7 +660,7 @@ const STYLE_PRESETS = [
   ["テーラードジャケット", "jacket", { tailored_collar: 1, lapel_buttons: 2, pocket_width: 130, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "テーラードカラー（ラペルと上衿、刻みつきのラペル）・前あきは 2 つボタン（ウエストをまん中に 10 cm おき、1 個目の 1.5 cm 上から折り返す）・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
   ["ダブルのジャケット", "jacket", { tailored_collar: 1, lapel_peaked: 1, double_breasted: 1, pocket_width: 100, pocket_depth: 140, lining: 1, shoulder_pad: 10, back_vent: 180, two_piece_sleeve: 1, sleeve_vent: 90 }, "テーラードカラー（ピークドラペル）・ダブルの前合わせ（持ち出し 6 cm、ボタンは 2 列 × 2 段）・長袖（2 枚袖・袖口のあき 9 cm）・腰が隠れる丈・腰のパッチポケット（幅 10 cm）・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 18 cm"],
   ["チェスターコート", "coat", { pocket_width: 160, chest_pocket: 1, chest_welt: 1, lining: 1, shoulder_pad: 10, two_piece_sleeve: 1, sleeve_vent: 90 }, "テーラードカラー（刻みつきのラペル、幅 8.5 cm）・前あきは 3 つボタン（ウエストをまん中に 10 cm おき）・ひざ丈（ウエストから下 婦人 60 cm・紳士 68 cm）・上着の上に着るゆとり・長袖（2 枚袖・袖口のあき 9 cm）・腰のパッチポケット（16 × 18 cm）・胸の箱ポケット・裏地（身頃と袖）・肩パッド 1 cm・後ろのベンツ 35 cm"],
-  ["スーツのベスト", "vest", { buttons: 5, vest_point: 40, lining: 1, vest_welt: 1 }, "袖なし・衿なし・V あき（胸の線の少し下まで）・前あきはボタン 5 個・前の裾は前中心でとがる・腰の箱ポケット（左右）・裏地（前後の身頃。袖ぐりと裾は裏地と縫って返す）"],
+  ["スーツのベスト", "vest", { buttons: 5, vest_point: 40, lining: 1, vest_back_lining: 1, vest_belt: 0, vest_welt: 1 }, "袖なし・衿なし・深い V あき（ウエストの 10 cm 上まで、紳士は 14 cm 上まで）・前あきはボタン 5 個（1 個目は V あき止まり）・前の裾は前中心でとがる・腰の箱ポケット（左右）・裏地（前後の身頃。袖ぐりと裾は裏地と縫って返す）・後ろ身頃は裏地の布で裁つ"],
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
@@ -1148,13 +1150,15 @@ function cutText(c) {
 const bareJa = (s) => s.replace(/（[^（）]*）$/, "");
 // 芯の枚数の書き方: 裾・袖口だけに貼るパーツ（ジャケットの後ろ身頃・袖、J-14）は「帯」と添える
 const fusText = (r) => r.fusn ? `${r.fusn[0]} 枚${(r.labels || []).some((l) => /^FUSE (HEM|VENT) /.test(l.en || "")) ? "（帯）" : ""}` : "";
+// 裏地の布で裁つ表のパーツ（ベストの後ろ身頃・後ろのベルト、仮の決め W-16）: ラベルの英字で見分ける
+const liningCloth = (r) => (r.labels || []).some((l) => /LINING CLOTH/.test(l.en || ""));
 function cutList(parts) {
   let h = `<h2>裁断の一覧</h2><table id="cutlist" class="kv" style="display:table;width:100%;font-size:13px"><tr><th style="text-align:left">パーツ</th><th style="text-align:right">枚数</th><th style="text-align:right">芯</th><th style="text-align:center">出力</th></tr>`;
   let total = 0, ftotal = 0;
   for (const r of parts) {
     total += (r.cutn || [1])[0];
     ftotal += r.fusn ? r.fusn[0] : 0;
-    h += `<tr><td>${esc(bareJa(r.ja))}</td><td style="text-align:right">${cutText(r.cutn)}</td><td style="text-align:right">${fusText(r)}</td><td style="text-align:center"><input type="checkbox" data-out="${esc(r.name)}" aria-label="${esc(bareJa(r.ja))}を出力する" ${skipped(r.name) ? "" : "checked"}></td></tr>`;
+    h += `<tr><td>${esc(bareJa(r.ja))}${liningCloth(r) ? "（裏地の布）" : ""}</td><td style="text-align:right">${cutText(r.cutn)}</td><td style="text-align:right">${fusText(r)}</td><td style="text-align:center"><input type="checkbox" data-out="${esc(r.name)}" aria-label="${esc(bareJa(r.ja))}を出力する" ${skipped(r.name) ? "" : "checked"}></td></tr>`;
   }
   h += `<tr><td><b>合計</b></td><td style="text-align:right"><b>${total} 枚</b></td><td style="text-align:right"><b>${ftotal ? `${ftotal} 枚` : ""}</b></td><td></td></tr></table><div class="outbtns"><button type="button" class="tb" data-outall="1">すべて出力</button><button type="button" class="tb" data-outall="0">出力しない</button><span class="hint">チェックを外したパーツは PDF・DXF・SVG に出しません（用尺とメモは全部）。</span></div>`;
   return h + `<p class="hint">「芯」は接着芯を貼る枚数です（見返し・ベルト・表衿・カフス全体・フラップの表側など、仮の決め）。用尺の計算と同じ枚数です。${parts.some((r) => (r.labels || []).some((l) => /^FUSE /.test(l.en || ""))) ? "ジャケットは前身頃の全体と、後ろ身頃の裾・袖口の帯（裁ち端から折り代 + 1 cm、「帯」と書いた行）にも貼ります（仮の決め J-14）。" : ""}左右対称の 2 枚は半身のパーツで、中心にあきがなければ中心を「わ」にして 1 枚で裁つこともできます。</p>`;
@@ -1270,8 +1274,8 @@ function silhouette(id, v, h, back, noPocket) {
     const tc = jacketLike(id) && on("tailored_collar") && n("front_extension", 0) > 0, db = tc && on("double_breasted"), tcN = tc ? lapelStyle(n("lapel_buttons", 0)) || (db ? 2 : 0) : 0, tcBtn = lapelButtonYs(tcN), tcY = tcN ? tcBtn[0] + 15 : bl - bust / 4, tcW = tc ? n("lapel_width", 75) : 75, tcP = tc && on("lapel_peaked"), tcG = tc ? n("gorge_depth", 40) : 40;
     // ダブルの前合わせ（J-59）: 上前の前端は前中心から 6 cm 向こう、ボタンは前中心の左右 4 cm の 2 列。左右の折り返り線が前中心で交わる高さまで V に開く
     const dbX = db ? 60 * PK : 0, dbO = 40 * PK, tcR = [nwG - 12, NY + 6], tcA = db ? tcY + (tcR[1] - tcY) * dbX / (tcR[0] + dbX) : tcY;
-    // ベスト（仮の決め W-04〜W-06・W-09）: 前は胸の線の 3 cm 上（前中心）まで V に開き、前端の重なりはその少し下から。裾は前中心でとがる
-    const vest = id === "vest", vY = bl - bust / 4 + 30, vExt = n("front_extension", 15), vPt = vest && !B ? n("vest_point", 0) : 0;
+    // ベスト（仮の決め W-04〜W-06・W-09・W-14）: 前は首の横から V あき止まり（前端の上、ウエストの線から「V あき止まりの高さ」）へまっすぐ開く。裾は前中心でとがる
+    const vest = id === "vest", vExt = n("front_extension", 15), vS = Math.min(n("vest_v", 100), bl - bust / 4), vY = vS + vExt * (NY - vS) / (nwG + vExt), vPt = vest && !B ? n("vest_point", 0) : 0;
     const pts = [[0, tc && !B ? tcA : vest && !B ? vY : NY - cd]];
     if (!B && n("neck_square", 0) > 0) pts.push([nwG, NY - cd]);
     else if (!vee && !(tc && !B) && !(vest && !B)) pts.push([nwG * 0.55, NY - cd * 0.88], [nwG * 0.88, NY - cd * 0.5]); // 丸首は曲線に近づける
@@ -1296,8 +1300,8 @@ function silhouette(id, v, h, back, noPocket) {
     if (vPt > 0) hemY -= vPt;
     garm.push(D(mir(vPt > 0 ? pts : pts.slice(0, -1))));
     if (vest && !B) {
-      // 前中心の線と、V あき止まりの下から前端の裾の上までのボタン（型紙と同じ決まり）
-      const vs = vY - vExt * (NY - vY) / nwG, eb = hemY + 0.75 * vPt, nb = Math.max(2, Math.round(n("buttons", 5))), y0 = vs - 15, y1 = eb + 20;
+      // 前中心の線と、V あき止まりの高さから前端の裾の上までのボタン（型紙と同じ決まり、W-15）
+      const eb = hemY + 0.75 * vPt, nb = Math.max(2, Math.round(n("buttons", 5))), y0 = vS, y1 = eb + 20;
       line.push(D([[0, vY], [0, hemY]], false));
       for (let k = 0; k < nb; k++) line.push(`M-4 ${(-(y0 - k * (y0 - y1) / (nb - 1))).toFixed(1)}h8`);
       notes.push("V あき" + (vPt > 0 ? `・前の裾は前中心でとがる（${(vPt / 10).toFixed(1)} cm）` : ""), `ボタン ${nb} 個`);
@@ -1308,6 +1312,15 @@ function silhouette(id, v, h, back, noPocket) {
         notes.push("腰の箱ポケット（左右）");
       }
       if (on("lining")) notes.push("裏地つき");
+    }
+    if (vest && B) {
+      // 後ろ姿（W-16・W-17）: 後ろ身頃を裏地の布で裁つ注記と、ウエストの高さの後ろのベルト（左右の付け位置から後ろ中心の尾錠へ）
+      if (on("lining") && on("vest_back_lining")) notes.push("後ろ身頃は裏地の布");
+      if (on("vest_belt")) {
+        const bx = wx * 0.55;
+        line.push(D([[-bx, 10], [bx, 10], [bx, -10], [-bx, -10]]), D([[-9, 14], [9, 14], [9, -14], [-9, -14]]));
+        notes.push("後ろのベルト（尾錠）");
+      }
     }
     if (!vest && !B && n("front_extension", 0) > 0) {
       if (db) { for (const y of tcBtn) for (const x of [-dbO, dbO]) line.push(`M${(x - 4).toFixed(1)} ${(-y).toFixed(1)}h8`); line.push(D([[-dbX, tcY], [-dbX, hemY]], false)); }
@@ -2657,6 +2670,9 @@ function sewSteps(parts, garment, vals) {
       const lap = (sizeRow(garment) || {}).table, nb = Math.round(v("buttons")) || 5;
       if (darts) st.push("ダーツを縫う（表）。");
       if (has("VestWelt")) st.push("腰の箱ポケットを作る（左右。前身頃に芯を貼り、ダーツを縫ったあと。口の印はダーツを縫った形で合わせる）。口布は芯を貼り、合印の線で中表に二つ折りにして両端を縫い、表に返す。前身頃の表の口の印に、口布の付け側（下の辺、わを下へ向ける）と袋布の 1 枚を重ねて、口の線を端から端まで縫う。その 1 cm 上に、もう 1 枚の袋布を口の線と平行に縫う（両端は口の端の 3 mm 内で止める）。2 本の縫い目のまん中を切り、両端は縫い止まりへ三角に切り込む。縫い代を 5 mm に切りそろえ、袋布を裏へ引き出して、口布を上へ起こす。口布の両端を身頃に押さえ（ミシンか、まつる）、裏で袋布 2 枚の底をそろえてまわりを縫い合わせる（袋布の底が裾にかかるときは、裾の 1 cm 上で切りそろえる）。");
+      const backLin = any((p) => p.name === "BackBodice" && (p.labels || []).some((l) => l.en === "LINING CLOTH"));
+      if (backLin) st.unshift("後ろ身頃（表）は裏地の布で裁つ（型紙は表の後ろ身頃のまま。" + (has("VestBeltTongue") ? "後ろのベルトも裏地の布で裁つ。" : "") + "用尺は裏地に数えています。すべりやすい布なので、裁つ前に地の目を通す）。");
+      if (has("VestBeltTongue")) st.push("後ろのベルトを作る（2 本）。合印の線で中表に二つ折りにして、長い辺と付け側でない方の端を縫い（剣先の側は端をとがらせて縫ってもよい）、表に返してアイロンで整える（出来上がりの幅 2 cm）。尾錠の側は、端を尾錠に通して合印（端から 3 cm）で折り返し、縫い止める。後ろ身頃（表）の" + (darts ? "ダーツを縫ったあと、" : "") + "ウエストの付け位置の印（コの字。あいている側が脇）に、ベルトの付け側の端から合印までの 2 cm を重ねて四角く縫い止める（左右に 1 本ずつ、ベルトは後ろ中心へ向ける）。剣先の側を尾錠に通して締める。");
       st.push("表の後ろ中心を縫い（縫い代は割る）、肩を縫う。");
       if (jl) {
         st.push("裏地を縫う: " + (on("dartless") ? "" : "ダーツの位置は縦の印の 2 本を合わせてタックにたたみ（印の長さ＝上下 2 cm ずつだけ縫う）、") + "左右の後ろ中心を縫い、上端と裾の合印（もとの後ろ中心）で折って片側へ倒す（きせ 1 cm、ゆとりになる）。前見返しと後ろ見返しを肩で縫い、裏地の前の端と後ろの上の端を、見返しの内側の端と中表に縫う（縫い代は裏地側へ倒す）。裏地の肩も縫う。");
@@ -2670,7 +2686,7 @@ function sewSteps(parts, garment, vals) {
         st.push(has("FrontArmFacing") ? "袖ぐりの見返しの肩と脇を縫って輪にし、袖ぐりに中表に合わせて縫い、切り込みを入れて表に返す。見返しの端は肩と脇の縫い代に留める。" : "袖ぐりは、バイアス布などで始末する。");
         st.push("裾は 0.5 cm 幅の細い三つ折りにして縫う（前のとがりの角は、縫い代を斜めに折ってから三つ折りにする。前見返しは裾で中表に縫って返してから）。");
       }
-      st.push(`前あきにボタンホールを作り、ボタンを ${nb} 個付ける（型紙の印の位置。1 個目は V あき止まりの 1.5 cm 下）。` + (lap === "m" ? "紳士の合わせ（着る人の左が上）: ボタンホールは着る人の左の前身頃に、ボタンは右の前身頃に付ける（左右の前身頃は同じ形）。" : lap === "w" ? "婦人の合わせ（着る人の右が上）: ボタンホールは着る人の右の前身頃に、ボタンは左の前身頃に付ける（左右の前身頃は同じ形）。" : ""));
+      st.push(`前あきにボタンホールを作り、ボタンを ${nb} 個付ける（型紙の印の位置。1 個目は V あき止まりの高さ）。` + (lap === "m" ? "紳士の合わせ（着る人の左が上）: ボタンホールは着る人の左の前身頃に、ボタンは右の前身頃に付ける（左右の前身頃は同じ形）。" : lap === "w" ? "婦人の合わせ（着る人の右が上）: ボタンホールは着る人の右の前身頃に、ボタンは左の前身頃に付ける（左右の前身頃は同じ形）。" : ""));
       return st;
     }
     if (darts) st.push("ダーツを縫う。");
@@ -2803,7 +2819,7 @@ function specHtml() {
   if (ed.length) h += `<p class="note">点を手で直したパーツ: ${esc(ed.join("、"))}</p>`;
   h += `<h2>裁断の一覧</h2><table><tr><th>パーツ</th><th class="n">枚数</th><th class="n">接着芯</th></tr>`;
   let total = 0;
-  for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}</td><td class="n">${esc(cutText(r.cutn))}</td><td class="n">${fusText(r)}</td></tr>`; }
+  for (const r of parts) { total += (r.cutn || [1])[0]; h += `<tr><td>${esc(bareJa(r.ja))}${liningCloth(r) ? "（裏地の布）" : ""}</td><td class="n">${esc(cutText(r.cutn))}</td><td class="n">${fusText(r)}</td></tr>`; }
   h += `<tr><td><b>合計</b></td><td class="n"><b>${total} 枚</b></td><td></td></tr></table>`;
   h += `<h2>縫う順番（あらまし）</h2><ol>${sewSteps(parts, state.garment, vals).map((t) => `<li>${esc(t)}</li>`).join("")}</ol><p class="note">一般的な順番の目安で、仮の決めです。生地や縫い方で前後します。</p>`;
   h += `<h2>用尺の目安</h2><table><tr><th>生地幅</th><th class="n">向き自由</th><th class="n">一方向の柄</th></tr>`;
