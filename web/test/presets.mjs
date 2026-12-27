@@ -59,6 +59,7 @@ for (let i = 0; i < n; i++) {
   await p.click("#grade"); await p.waitForTimeout(300);
 }
 // 紳士・子どもの号でも、すべての見本が注意なしに当たる（子どもは KID_STYLE で差し替え）
+const refused = [];
 for (let i = 0; i < n; i++) {
   const [name, id] = await p.evaluate((i) => __cad.STYLE_PRESETS[i], i);
   const rows = await p.evaluate((id) => __cad.state.meta.garments.find((g) => g.id === id).sizes.filter((r) => r.table !== "w").map((r) => r.name), id);
@@ -69,6 +70,13 @@ for (let i = 0; i < n; i++) {
     await p.selectOption("#size", r); await p.waitForTimeout(250);
     await p.click(`[data-style="${i}"]`); await p.waitForTimeout(300);
     const m = await p.textContent("#msg"), e = (await p.textContent("#perr")).trim();
+    // 子どもの号で作れない見本（ダブルのジャケットの 100、S-20）は、理由を出して何も変えない
+    // （欄は前の号で当てた見本のままなので、製図の注意は見ない）
+    const why = await p.evaluate(([i, id, r]) => {
+      const nm = __cad.STYLE_PRESETS[i][0], k = __cad.KID_STYLE[nm], row = __cad.state.meta.garments.find((g) => g.id === id).sizes.find((x) => x.name === r);
+      return (row.table === "k" && k && k[2] && k[2](row.values, Number(r))) || "";
+    }, [i, id, r]);
+    if (why) { if (!m.startsWith(`${name}を当てられませんでした（${why}`)) bad.push(`${r}: 断る文が出ない ${e || m.slice(0, 60)}`); refused.push(`${name} ${r}`); continue; }
     if (!m.startsWith(`${name}にしました`) || e) bad.push(`${r}: ${e || m.slice(0, 60)}`);
     // 見本が付けるもの（子どもの差し替えで 0 にしていないもの）が、使えない欄として 0 に戻されていない
     const lost = await p.evaluate(([i, id]) => {
@@ -80,6 +88,7 @@ for (let i = 0; i < n; i++) {
   check(bad.length === 0, `${name}: 紳士・子どもの ${rows.length} 号で当たる`, bad.join(" / "));
   if (await p.evaluate((nm) => !!__cad.KID_STYLE[nm], name)) check(/子どもの号に合わせて/.test(await p.textContent("#msg")), `${name}: 子どもの号のひとこと`);
 }
+check(refused.join() === "ダブルのジャケット 100", "子どもの号で断る見本はダブルのジャケットの 100 だけ（S-20）", refused.join());
 check(errs.length === 0, `コンソールエラーなし`, errs.join(" / "));
 await b.close();
 process.exit(failed ? 1 : 0);

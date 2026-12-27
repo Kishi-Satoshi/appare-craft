@@ -59,8 +59,8 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
         {
             12
         } else if jacket_like(x["id"].as_str().unwrap()) || is_vest(x["id"].as_str().unwrap()) {
-            // 婦人 6 + 紳士 5（J-20、ベストは W-11）
-            11
+            // 婦人 6 + 紳士 5（J-20、ベストは W-11）+ 子ども 6（S-17〜S-19）
+            17
         } else {
             6
         };
@@ -6749,15 +6749,8 @@ fn jacket_drafts_every_size_without_warnings() {
 
 #[test]
 fn jacket_hip_pockets_fit_every_size() {
-    // 腰のポケット 13 × 14 cm（J-06）: 全号で印が 3 本増え、警告なし。右の角の印はダーツの幅だけ脇へ
-    let m = call_json(json!({"op": "meta"}));
-    let g = m["garments"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["id"] == "jacket")
-        .unwrap()
-        .clone();
+    // 腰のポケット 13 × 14 cm（J-06）: 大人の全号で印が 3 本増え、警告なし。右の角の印はダーツの幅だけ脇へ
+    let g = jacket_meta().0;
     let front = |d: &Value| {
         d["pieces"]
             .as_array()
@@ -6803,15 +6796,27 @@ fn jacket_hip_pockets_fit_every_size() {
     }
 }
 
+/// 子どもの号（S-17〜S-19）を除いた号だけにする。大人の号の検査（大人の大きさの値を当てる）で使う。
+/// 子どもの号は `kid_*` の検査で確かめる
+fn adult_sizes(mut g: Value) -> Value {
+    g["sizes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|r| r["table"] != "k");
+    g
+}
+
 fn jacket_meta() -> (Value, serde_json::Map<String, Value>) {
     let m = call_json(json!({"op": "meta"}));
-    let g = m["garments"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["id"] == "jacket")
-        .unwrap()
-        .clone();
+    let g = adult_sizes(
+        m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == "jacket")
+            .unwrap()
+            .clone(),
+    );
     let defaults = g["fields"]
         .as_array()
         .unwrap()
@@ -10738,13 +10743,15 @@ fn jacket_double_breasted_pockets() {
 fn coat_meta() -> (Value, Value) {
     let m = call_json(json!({"op": "meta"}));
     let find = |id: &str| {
-        m["garments"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|x| x["id"] == id)
-            .unwrap()
-            .clone()
+        adult_sizes(
+            m["garments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["id"] == id)
+                .unwrap()
+                .clone(),
+        )
     };
     (find("coat"), find("jacket"))
 }
@@ -13049,13 +13056,15 @@ fn size_rows_sit_inside_the_ranges() {
 
 fn vest_meta() -> Value {
     let m = call_json(json!({"op": "meta"}));
-    m["garments"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["id"] == "vest")
-        .unwrap()
-        .clone()
+    adult_sizes(
+        m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == "vest")
+            .unwrap()
+            .clone(),
+    )
 }
 
 fn bbox(c: &[(f64, f64)]) -> [f64; 4] {
@@ -13819,4 +13828,287 @@ fn other_garments_ignore_the_new_vest_fields() {
         );
         assert_eq!(d, base, "{id}");
     }
+}
+
+/// 子どもの号（S-17〜S-19）の行。
+fn kid_rows(id: &str) -> Vec<Value> {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id)
+        .unwrap()["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["table"] == "k")
+        .cloned()
+        .collect()
+}
+
+/// 子どもの号で見本を当てたときの値（app.js の KID_STYLE と同じ式、S-17・S-18・S-20）。
+fn kid_style(row: &Value, style: &str) -> Value {
+    let r = &row["values"];
+    let f = |k: &str| r[k].as_f64().unwrap();
+    let r5 = |x: f64| (x / 5.0).round() * 5.0;
+    let pocket = r5(0.135 * (f("bust") + f("bust_ease"))).max(90.0);
+    let mut v = r.clone();
+    let mut set = |k: &str, x: f64| v[k] = json!(x);
+    for k in ["lining", "two_piece_sleeve"] {
+        set(k, 1.0);
+    }
+    set("shoulder_pad", 0.0);
+    set("sleeve_vent", 60.0);
+    set("pocket_width", pocket);
+    if style == "coat" {
+        for k in ["chest_pocket", "chest_welt"] {
+            set(k, 1.0);
+        }
+        return v;
+    }
+    set("pocket_depth", pocket.min(110.0));
+    set("back_vent", r5(0.55 * f("below_waist")).max(100.0));
+    if style != "plain" {
+        set("tailored_collar", 1.0);
+    }
+    if style == "tailored" {
+        set("lapel_buttons", 2.0);
+    }
+    if style == "double" {
+        set("lapel_peaked", 1.0);
+        set("double_breasted", 1.0);
+        set("facing_width", 60.0);
+        set("lapel_width", f("lapel_width").max(60.0));
+        set("pocket_width", (pocket - 20.0).max(80.0));
+    }
+    v
+}
+
+/// 製図して、注意がなく、裁ち線どうしが交わらないことを確かめる。パーツごとの線の点の数（形の組み立て）を返す。
+fn kid_draft_clean(id: &str, what: &str, v: &Value) -> Vec<String> {
+    let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+    assert_eq!(d["ok"], true, "{id} {what}: {d}");
+    assert_eq!(
+        d["warnings"].as_array().unwrap().len(),
+        0,
+        "{id} {what}: {}",
+        d["warnings"]
+    );
+    let r = render_of(&d);
+    let parts: Vec<(String, Vec<(f64, f64)>)> = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["name"].as_str().unwrap().to_string(), pts(&p["cut"])))
+        .collect();
+    for i in 0..parts.len() {
+        for j in i + 1..parts.len() {
+            let (xi, xj, yi, yj) = (
+                span_206(&parts[i].1, 0),
+                span_206(&parts[j].1, 0),
+                span_206(&parts[i].1, 1),
+                span_206(&parts[j].1, 1),
+            );
+            let apart = xi.1 < xj.0 || xj.1 < xi.0 || yi.1 < yj.0 || yj.1 < yi.0;
+            assert!(
+                apart || !cuts_cross(&parts[i].1, &parts[j].1),
+                "{id} {what}: {} x {}",
+                parts[i].0,
+                parts[j].0
+            );
+        }
+    }
+    // 用尺（表地・裏地・接着芯）も並ぶ
+    for (lining, fusible) in [(false, false), (true, false), (false, true)] {
+        let m = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+            "one_way": false, "folded": false, "lining": lining, "fusible": fusible}),
+        );
+        assert!(
+            m["ok"] == true
+                || m["reason"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("ありません")),
+            "{id} {what} {lining} {fusible}: {}",
+            m["reason"]
+        );
+    }
+    d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            format!(
+                "{}:{}",
+                p["name"].as_str().unwrap(),
+                p["paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|q| q["pts"].as_array().unwrap().len().to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn kid_jacket_coat_vest_rows() {
+    // 子どものジャケット・コート・ベスト（S-17〜S-19）: 100〜150 の 6 号。値は子どもの表から決める
+    for id in ["jacket", "coat", "vest"] {
+        let rows = kid_rows(id);
+        let names: Vec<&str> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["100", "110", "120", "130", "140", "150"], "{id}");
+        for r in &rows {
+            assert_eq!(
+                r["label"],
+                format!("子ども {}", r["name"].as_str().unwrap())
+            );
+            assert_eq!(r["values"]["dartless"], 1.0);
+            // 肩パッド・首や裾のひもの欄は号の値にない（肩パッドは見本でも 0）
+            assert!(r["values"].get("shoulder_pad").is_none());
+        }
+    }
+    let of = |id: &str, n: usize, k: &str| kid_rows(id)[n]["values"][k].as_f64().unwrap();
+    // ジャケット: ゆとり 15 cm、丈 17.5〜20 cm、袖丈はシャツ + 1 cm、ボタン 4 個、持ち出し 1.5 cm、ラペルは肩幅に比例
+    for (n, below, sleeve, cuff, lapel, gorge) in [
+        (0, 175.0, 340.0, 194.0, 55.0, 30.0),
+        (5, 200.0, 500.0, 238.0, 70.0, 38.0),
+    ] {
+        assert_eq!(of("jacket", n, "bust_ease"), 150.0);
+        assert_eq!(of("jacket", n, "below_waist"), below);
+        assert_eq!(of("jacket", n, "sleeve_length"), sleeve);
+        assert_eq!(of("jacket", n, "cuff_width"), cuff);
+        assert_eq!(of("jacket", n, "lapel_width"), lapel);
+        assert_eq!(of("jacket", n, "gorge_depth"), gorge);
+        assert_eq!(of("jacket", n, "buttons"), 4.0);
+        assert_eq!(of("jacket", n, "front_extension"), 15.0);
+        assert_eq!(of("jacket", n, "facing_width"), 45.0);
+    }
+    // コート: ゆとり 19 cm、丈はパンツ丈の半分（ひざ上）、ベンツなし、ポケットの深さは号の値
+    for (n, below, sleeve, depth) in [(0, 280.0, 360.0, 115.0), (5, 455.0, 520.0, 145.0)] {
+        assert_eq!(of("coat", n, "bust_ease"), 190.0);
+        assert_eq!(of("coat", n, "below_waist"), below);
+        assert_eq!(of("coat", n, "sleeve_length"), sleeve);
+        assert_eq!(of("coat", n, "back_vent"), 0.0);
+        assert_eq!(of("coat", n, "pocket_depth"), depth);
+        assert_eq!(of("coat", n, "front_extension"), 20.0);
+    }
+    // ベスト: ゆとり 13 cm、丈と V あき止まりは背丈の 0.26 倍、ボタン 4 個、肩を狭める量・袖ぐり・見返しは小さく
+    for (n, below, point) in [(0, 65.0, 25.0), (5, 90.0, 35.0)] {
+        assert_eq!(of("vest", n, "bust_ease"), 130.0);
+        assert_eq!(of("vest", n, "below_waist"), below);
+        assert_eq!(of("vest", n, "vest_v"), below);
+        assert_eq!(of("vest", n, "vest_point"), point);
+        assert_eq!(of("vest", n, "buttons"), 4.0);
+        assert_eq!(of("vest", n, "shoulder_narrow"), 5.0);
+        assert_eq!(of("vest", n, "armhole_raise"), -10.0);
+        assert_eq!(of("vest", n, "facing_width"), 30.0);
+    }
+}
+
+#[test]
+fn kid_jacket_and_coat_draft_every_size_and_style() {
+    // どの号も、既定と見本（子どもの差し替え後）と形の組み合わせが注意なしで製図でき、裁ち線が交わらず、
+    // 同じ見本なら号によらず形の組み立てが同じ（グレーディングで重ねられる）
+    let extras = [
+        json!({}),
+        json!({"lining": 0.0}),
+        json!({"hip_flap": 1.0, "pocket_round": 1.0}),
+        json!({"two_piece_sleeve": 0.0, "sleeve_vent": 0.0, "back_vent": 0.0}),
+    ];
+    for (id, styles) in [
+        ("jacket", &["plain", "tailored", "double"][..]),
+        ("coat", &["coat"][..]),
+    ] {
+        let rows = kid_rows(id);
+        let mut base: Option<Vec<String>> = None;
+        for row in &rows {
+            let s = kid_draft_clean(id, &format!("{} 既定", row["name"]), &row["values"]);
+            assert_eq!(base.get_or_insert(s.clone()), &s, "{id} {}", row["name"]);
+        }
+        for style in styles {
+            for extra in &extras {
+                let mut base: Option<Vec<String>> = None;
+                for row in &rows {
+                    let name = row["name"].as_str().unwrap();
+                    let mut v = kid_style(row, style);
+                    for (k, x) in extra.as_object().unwrap() {
+                        v[k] = x.clone();
+                    }
+                    if *style == "double" && name == "100" {
+                        // 100 はダブルを作れない（見返し 6 cm が前身頃に入らない、S-20）。理由つきで断る
+                        let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+                        assert_eq!(d["ok"], false, "{d}");
+                        assert_eq!(d["field"], "facing_width");
+                        assert!(d["reason"].as_str().unwrap().contains("見返し幅"), "{d}");
+                        continue;
+                    }
+                    let s = kid_draft_clean(id, &format!("{name} {style} {extra}"), &v);
+                    assert_eq!(
+                        base.get_or_insert(s.clone()),
+                        &s,
+                        "{id} {name} {style} {extra}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn kid_vest_drafts_every_size() {
+    let rows = kid_rows("vest");
+    for extra in [
+        json!({}),
+        json!({"lining": 0.0}),
+        json!({"vest_welt": 0.0, "vest_point": 0.0}),
+        json!({"vest_back_lining": 0.0}),
+        json!({"buttons": 3.0}),
+    ] {
+        let mut base: Option<Vec<String>> = None;
+        for row in &rows {
+            let mut v = row["values"].clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let s = kid_draft_clean("vest", &format!("{} {extra}", row["name"]), &v);
+            assert_eq!(base.get_or_insert(s.clone()), &s, "{} {extra}", row["name"]);
+        }
+    }
+}
+
+#[test]
+fn hip_pocket_mouth_rises_only_for_small_chests() {
+    // 腰のポケットの口の高さ（S-17）: 胸囲 77 cm（婦人 5 号）以上と、胸囲が送られないときは今までどおり
+    for b in [770.0, 830.0, 1020.0, f64::NAN, 0.0] {
+        assert_eq!(hip_pocket_drop("jacket", b), JACKET_POCKET_DROP);
+        assert_eq!(hip_pocket_drop("coat", b), COAT_POCKET_DROP);
+    }
+    assert_eq!(hip_pocket_drop("jacket", 520.0), 40.0);
+    assert_eq!(hip_pocket_drop("jacket", 740.0), 60.0);
+    assert_eq!(hip_pocket_drop("jacket", 680.0), 55.0);
+    assert_eq!(hip_pocket_drop("coat", 520.0), 70.0);
+    assert_eq!(hip_pocket_drop("coat", 740.0), 95.0);
+    // 子ども 100 のジャケット: 口はウエストの 4 cm 下（前身頃の角の印は口の 3 mm 内側）
+    let row = &kid_rows("jacket")[0];
+    let v = kid_style(row, "plain");
+    let d = draft_with("jacket", v);
+    let front = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "FrontBodice")
+        .unwrap();
+    let top = front["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["role"] == "Notch" && q["pts"].as_array().unwrap().len() == 3)
+        .flat_map(|q| pts(&q["pts"]))
+        .filter(|p| (p.1 + 40.0 + 3.0).abs() < 1e-6)
+        .count();
+    assert!(top >= 2, "{}", front["paths"]);
 }

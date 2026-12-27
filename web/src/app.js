@@ -272,6 +272,12 @@ function redraft() {
     if (state.garment === "dress" && figHeight("dress") && v.sash >= 0.5 && (v.sash_tail ?? 550) > 310 && !d.warnings.some((w) => w.field === "sash_tail"))
       d.warnings.push({ field: "sash_tail", reason: "子ども服の腰ひもは、ほどいた端が結ぶ所から 36 cm 以下が目安です（結んだ先を 31 cm 以下に）" });
   }
+  // 子どもの号のベスト: 後ろのベルト（尾錠）は背中で引っかかるおそれがあるので注意を出す（子ども服の安全の考え方 JIS L 4129、仮の決め S-19）
+  {
+    const v = state.values[state.garment] || {};
+    if (state.garment === "vest" && figHeight("vest") && v.vest_belt >= 0.5)
+      d.warnings.push({ field: "vest_belt", reason: "子どもの号では、後ろのベルト（尾錠）は付けないのが目安です（背中のベルトやひもは遊具などに引っかかるおそれがあります）" });
+  }
   $("perr").textContent = d.warnings.map((w) => w.reason).join("／");
   const fi = [];
   state.puff = !!d.fit.puff;
@@ -664,8 +670,14 @@ const STYLE_PRESETS = [
   ["タンクトップ", "tee", { tank: 1, armhole_drop: 20, neck_drop: 40, neck_widen: 20 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）・広く深い衿ぐり・細めの肩"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
-// 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。
+// 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
 // 大人の大きさの値（V の深さ・袖口・裾幅・丈・胸ポケットなど）をそのまま当てないため
+// 子どものジャケット・コートの見本の値（仮の決め S-17・S-18。5 mm 単位）
+const kidR5 = (x) => Math.round(x / 5) * 5;
+const kidPocket = (r) => Math.max(90, kidR5(0.135 * (r.bust + r.bust_ease)));
+// 深さは幅と同じで 11 cm まで（ジャケットの丈 17.5〜20 cm に、口の高さと裾までの 2.5 cm を残して入る）
+const kidPocketDepth = (r) => Math.min(110, kidPocket(r));
+const kidVent = (r) => Math.max(100, kidR5(0.55 * r.below_waist));
 const KID_STYLE = {
   "シャツ": [{ below_waist: null, buttons: null }, "長袖・カフス・腰丈・小さめの胸ポケット"],
   "ノースリーブワンピース": [{ skirt_flare: 60 }, "裾が広がるスカート・脇ポケット・共布ベルト"],
@@ -688,6 +700,15 @@ const KID_STYLE = {
   "ボウタイブラウス": [{ sleeve_length: (r, n) => Math.round(3.3 * n), sleeve_elastic: 0, bow_tie: 0, below_waist: null }, "後ろあき・長袖（子どもの号では首のひもになるボウタイと、袖が細いので袖口ゴムは付けません）"],
   "パフ袖ブラウス": [{ sleeve_length: null }, "フラットカラー・前あき・袖口ゴムのパフスリーブ（袖丈は号の値）"],
   "タンクトップ": [{ armhole_drop: null, neck_drop: null, neck_widen: 0 }, "ニット・袖なし（袖ぐりと衿ぐりはリブ）"],
+  // 子どものジャケット・コート・ベスト（仮の決め S-17〜S-20）: 肩パッドなし、腰のパッチポケットは胸囲（ゆとり込み）の 0.135 倍（9 cm 以上）の
+  // 正方形に近い形（深さは 11 cm まで）、後ろのベンツは丈の 0.55 倍（10 cm 以上）、袖口のあきは 6 cm（欄の下限。号で変えるとボタンの数が変わり、グレーディングで重ねられない）。ラペルの幅・ゴージ・見返し・丈・袖は号の値
+  "ノーカラージャケット": [{ shoulder_pad: 0, pocket_width: kidPocket, pocket_depth: kidPocketDepth, back_vent: kidVent, sleeve_vent: 60 }, "衿なし・前あき（ボタン 4 個）・2 枚袖・腰のパッチポケット・裏地・後ろのベンツ（肩パッドなし。ポケット・ベンツ・袖口のあきは小さく）"],
+  "テーラードジャケット": [{ shoulder_pad: 0, pocket_width: kidPocket, pocket_depth: kidPocketDepth, back_vent: kidVent, sleeve_vent: 60 }, "テーラードカラー（ラペルの幅は号の値）・2 つボタン・2 枚袖・腰のパッチポケット・裏地・後ろのベンツ（肩パッドなし。ポケット・ベンツ・袖口のあきは小さく）"],
+  // ダブルは見返し幅 6 cm 以上（内側の列のボタンを受ける）とラペルの幅 6 cm 以上（衿先がピークの上の辺にかからない）が要る。
+  // 100 は前身頃が小さく見返し 6 cm が入らないので当てない（3 つめは当てられない理由。仮の決め S-20）
+  "ダブルのジャケット": [{ shoulder_pad: 0, facing_width: 60, lapel_width: (r) => Math.max(60, r.lapel_width), pocket_width: (r) => Math.max(80, kidPocket(r) - 20), pocket_depth: kidPocketDepth, back_vent: kidVent, sleeve_vent: 60 }, "ピークドラペル・ダブルの前合わせ・2 枚袖・腰のパッチポケット・裏地・後ろのベンツ（肩パッドなし。見返し幅 6 cm、ポケット・ベンツ・袖口のあきは小さく）", (r, n) => n < 110 && "子ども 100 ではダブルの前合わせを作れません。重なり 12 cm と、内側の列のボタンを受ける見返し 6 cm が前身頃に入りません。110 以上の号か、テーラードジャケットを使ってください"],
+  "チェスターコート": [{ shoulder_pad: 0, pocket_width: kidPocket, sleeve_vent: 60 }, "テーラードカラー・3 つボタン・ひざ上の丈・2 枚袖・腰のパッチポケット・小さめの胸の箱ポケット・裏地（肩パッドと後ろのベンツはなし。首や裾のひもは付けません）"],
+  "スーツのベスト": [{ buttons: null, vest_point: null }, "袖なし・衿なし・V あき・ボタン 4 個・前の裾のとがり・腰の箱ポケット・裏地（丈・V あき・とがりは号の値。後ろのベルトは付けません）"],
   "ボタンダウンシャツ": [{ shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null, sleeve_placket: 0 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・小さめの胸ポケット（袖口はカフスなしの号の値なので剣ボロなし）"],
 };
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
@@ -712,6 +733,9 @@ function stylePreset(i) {
     if (x === null) delete values[k];
     else values[k] = typeof x === "function" ? x(rv, Number(row.name)) : x;
   }
+  // 子どもの号で作れない見本（ダブルのジャケットの 100 など）は、理由を出して何も変えない
+  const refuse = kid && kid[2] && kid[2](rv, Number(row.name));
+  if (refuse) { msg(`${name}を当てられませんでした（${refuse}）。`, true); return; }
   snapshot();
   for (const f of g.fields) if (KEEP_ON_STYLE.has(f.name) && Number.isFinite(old[f.name])) keep[f.name] = old[f.name];
   // 紳士・子どもの号のときは、その号の値（スカート丈・袖丈など）を見本が決めない所に残す（大人の既定に戻さない）
@@ -1352,7 +1376,7 @@ function silhouette(id, v, h, back, noPocket) {
       notes.push(`後ろのベンツ ${(n("back_vent", 0) / 10).toFixed(1)} cm`);
     }
     if (!B && jacketLike(id) && below > 0) {
-      const hp = lowerPockets(pts.slice(pts.findIndex((q) => q[1] === 0 && q[0] === wx), -1), id === "coat" ? 100 : 60, 0.5, hemY + 25, undefined, undefined, "腰のパッチポケット", (db ? 68 : 20) * PK);
+      const hp = lowerPockets(pts.slice(pts.findIndex((q) => q[1] === 0 && q[0] === wx), -1), bust < 770 ? Math.round((id === "coat" ? 100 : 60) * bust / 770 / 5) * 5 : id === "coat" ? 100 : 60, 0.5, hemY + 25, undefined, undefined, "腰のパッチポケット", (db ? 68 : 20) * PK);
       // 腰のポケットのフラップ（J-63）: 口の 1.5 cm 上から、口をまたいで下へ（倍率はポケット幅 ÷ 13 cm、0.8〜1.2）。目安
       if (hp && on("hip_flap")) {
         const [x0, y, w] = hp, k = Math.min(1.2, Math.max(0.8, n("pocket_width", 0) / 130)) * PK, yt = y + 15 * k, yb = yt - 55 * k;
@@ -2562,6 +2586,13 @@ $("svgsave").addEventListener("click", () => {
 });
 // 縫う順番のあらまし（一般的な順番の目安、仮の決め）。パーツの名前と値から並べる
 function sewSteps(parts, garment, vals) {
+  const st = sewStepsOf(parts, garment, vals);
+  // 子どもの号のジャケット・コート・ベスト（仮の決め S-17〜S-19）: 子ども服の安全の考え方（JIS L 4129 ほか）をひとこと
+  if ((jacketLike(garment) || garment === "vest") && figHeight(garment))
+    st.push("子ども服の安全: ボタンなどの小さな部品は、取れて口に入れないようにしっかり付ける（力ボタンや丈夫な糸で）。首まわり・裾・背中に、引っかかるひもやコードは付けない（JIS L 4129 の考え方）。");
+  return st;
+}
+function sewStepsOf(parts, garment, vals) {
   const has = (n) => parts.some((p) => p.name === n), pre = (n) => parts.some((p) => p.name.startsWith(n));
   const longFacing = () => has("FrontFacingLong") || has("FrontFacingRight");
   const any = (f) => parts.some(f), on = (k) => (vals[k] || 0) >= 0.5, v = (k) => vals[k] || 0;

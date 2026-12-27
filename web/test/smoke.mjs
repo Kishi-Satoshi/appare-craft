@@ -267,12 +267,14 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     const r = await p.evaluate(() => {
       const [, id, values] = __cad.STYLE_PRESETS.find((x) => x[0] === "ダブルのジャケット");
       const g = __cad.state.meta.garments.find((x) => x.id === id), out = [];
-      for (const s of g.sizes) {
+      // 子どもの号（S-20）は見本の値を差し替えて当てるので、ここでは大人の号だけ
+      const sizes = g.sizes.filter((s) => s.table !== "k");
+      for (const s of sizes) {
         const d = __cad.call({ op: "draft", garment: id, values: { ...s.values, ...values } });
         const ps = d.ok ? d.pieces.map((q) => q.name) : [];
         if (!d.ok || d.warnings.length || !["TailoredCollar", "TailoredUnderCollar", "FrontFacingLong", "FrontJacketLining", "BackJacketLining", "UpperSleeve", "UnderSleeve", "Pocket"].every((n) => ps.includes(n))) out.push(`${s.name}: ${d.reason || d.warnings.map((w) => w.reason).join("/")} ${ps}`);
       }
-      return { n: g.sizes.length, on: values.double_breasted === 1 && values.lapel_peaked === 1 && values.tailored_collar === 1, out };
+      return { n: sizes.length, on: values.double_breasted === 1 && values.lapel_peaked === 1 && values.tailored_collar === 1, out };
     });
     check(r.n === 11 && r.on && r.out.length === 0, "完成形「ダブルのジャケット」は全号（婦人 6・紳士 5）で警告なし", r.out.join(" | "));
   }
@@ -1124,7 +1126,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   const darts = () => p.evaluate(() => __cad.state.geo.parts.filter((q) => q.name === "FrontBodice" || q.name === "BackBodice").reduce((s, q) => s + q.darts.filter((d) => d.length > 2).length, 0));
   const fin = () => p.evaluate(() => { const c = __cad.state, r = __cad.finishedSizes("jacket", c.geo, __cad.toSend(c.values.jacket || {})), g = (l) => r.find((x) => x.label === l) || {}; return { bust: g("バスト").finished, ease: g("バスト").ease, ki: g("着丈").finished, so: g("袖丈").finished }; });
   const w0 = await p.evaluate(() => JSON.stringify(__cad.state.draft.pieces));
-  check(await p.evaluate(() => { const s = __cad.state.meta.garments.find((g) => g.id === "jacket").sizes; return s.filter((r) => r.table === "m").map((r) => r.name).join() === "S,M,L,XL,XXL" && s.filter((r) => r.table === "w").length === 6 && !s.some((r) => r.table === "k"); }) && (await p.$$eval("#size optgroup", (o) => o.map((x) => x.label).join())) === "婦人,紳士", "ジャケットの号は婦人と紳士");
+  check(await p.evaluate(() => { const s = __cad.state.meta.garments.find((g) => g.id === "jacket").sizes; return s.filter((r) => r.table === "m").map((r) => r.name).join() === "S,M,L,XL,XXL" && s.filter((r) => r.table === "w").length === 6 && s.filter((r) => r.table === "k").map((r) => r.name).join() === "100,110,120,130,140,150"; }) && (await p.$$eval("#size optgroup", (o) => o.map((x) => x.label).join())) === "婦人,紳士,子ども（身長 cm）", "ジャケットの号は婦人・紳士・子ども（S-17）");
   check((await darts()) > 0 && (await p.evaluate(() => __cad.specHtml())).includes("婦人の合わせ（着る人の右が上）"), "婦人のジャケットはダーツあり、メモに婦人の合わせ");
   await p.selectOption("#size", "M"); await p.waitForTimeout(500);
   const f = await fin(), memo = await p.evaluate(() => __cad.specHtml());
@@ -1423,7 +1425,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const s = __cad.silhouette("coat", v), sb = __cad.silhouette("coat", v, undefined, true), i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === "チェスターコート");
     return { same: names("coat") === names("jacket"), rows: g("coat").sizes.length, v: [v.below_waist, v.bust_ease, v.tailored_collar, v.lapel_buttons, v.back_vent], parts: c.geo.parts.map((q) => q.name), notes: s.notes.join() + sb.notes.join(), i, id: i >= 0 && __cad.STYLE_PRESETS[i][1] };
   });
-  check(r.same && r.rows === 11 && r.v.join() === "600,200,1,3,350" && r.parts.includes("TailoredCollar") && /テーラードカラー/.test(r.notes) && /後ろのベンツ 35.0 cm/.test(r.notes) && (await tp.textContent("#perr")).trim() === "", "コートの既定（ジャケットと同じ欄・テーラードカラー・ベンツ）", JSON.stringify(r));
+  check(r.same && r.rows === 17 && r.v.join() === "600,200,1,3,350" && r.parts.includes("TailoredCollar") && /テーラードカラー/.test(r.notes) && /後ろのベンツ 35.0 cm/.test(r.notes) && (await tp.textContent("#perr")).trim() === "", "コートの既定（ジャケットと同じ欄・テーラードカラー・ベンツ）", JSON.stringify(r));
   // 裾広がり（C-14〜C-19）: コートだけの欄（既定 0）。6 cm で前後の脇が腰から下で 6 cm 外へ出て長さは同じ、裏地も付いてくる。イメージ図にも出る
   const fl = await tp.evaluate(() => {
     const c = __cad.state, g = (id) => c.meta.garments.find((x) => x.id === id), f = g("coat").fields.find((x) => x.name === "hem_flare"), v = { ...__cad.toSend(c.values.coat || {}), lining: 1 };
@@ -1483,7 +1485,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const fb = c.geo.parts.find((q) => q.name === "FrontBodice"), low = fb.stitch.reduce((m, a) => (a[1] < m[1] ? a : m), fb.stitch[0]);
     return { names, hidden: ["sleeve_length", "tailored_collar", "back_vent", "shoulder_pad", "pocket_width", "hip_flap", "top_hem", "two_piece_sleeve", "chest_pocket"].filter((k) => names.includes(k)), rows: g.sizes.map((x) => x.table).join(""), v: [v.below_waist, v.bust_ease, v.vest_point, v.buttons, v.lining, v.vest_welt, v.armhole_raise, v.shoulder_narrow, v.front_extension, v.vest_v, v.vest_back_lining, v.vest_belt], parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`), notes: s.notes.join(), notesB: sb.notes.join(), lines: s.line.length - s0.line.length, i, id: i >= 0 && __cad.STYLE_PRESETS[i][1], grp: [...document.querySelectorAll("#styles .sg")].map((e) => e.textContent).includes("ベスト"), fin: [f("バスト"), f("着丈"), f("前丈")].map((x) => Math.round(x)), low: [Math.round(low[0]), Math.round(low[1])], perr: document.getElementById("perr").textContent.trim() };
   });
-  check(r.names.length === 23 && r.hidden.length === 0 && r.rows === "wwwwwwmmmmm" && r.v.join() === "100,100,40,5,1,1,-20,20,15,100,1,0" && r.perr === "", "ベストの欄と既定（袖・衿・ベンツの欄なし、婦人・紳士の号）", JSON.stringify(r));
+  check(r.names.length === 23 && r.hidden.length === 0 && r.rows === "wwwwwwmmmmmkkkkkk" && r.v.join() === "100,100,40,5,1,1,-20,20,15,100,1,0" && r.perr === "", "ベストの欄と既定（袖・衿・ベンツの欄なし、婦人・紳士・子どもの号）", JSON.stringify(r));
   check(r.parts.join() === "FrontBodice:2:2,BackBodice:2:,BackFacing:2:2,FrontFacingLong:2:2,FrontJacketLining:2:,BackJacketLining:2:,VestWelt:2:2,VestWeltBag:4:", "ベストのパーツ（裏地 2 枚・口布 2 枚・袋布 4 枚、袖なし）", r.parts.join());
   check(/V あき・前の裾は前中心でとがる（4.0 cm）/.test(r.notes) && /ボタン 5 個/.test(r.notes) && /腰の箱ポケット（左右）/.test(r.notes) && /裏地つき/.test(r.notes) && !/袖丈|V あき|箱ポケット|ベルト/.test(r.notesB) && /後ろ身頃は裏地の布/.test(r.notesB) && r.lines === 2, "ベストのイメージ図（V あき・とがり・ボタン・箱ポケット）", r.notes + " / " + r.notesB + " / " + r.lines);
   check(r.fin[0] > 900 && r.fin[0] < 940 && r.fin[1] === 480 && r.fin[2] > r.fin[1] + 60 && r.low[0] === 0 && r.low[1] === -161, "ベストの仕上がり寸法（前丈は前中心のとがりの先まで）", JSON.stringify([r.fin, r.low]));
@@ -1550,6 +1552,62 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await set("front_extension", 0);
   const e0 = (await tp.textContent("#perr")).trim();
   check(/ベストには前あきの持ち出しが要ります/.test(e0), "ベストの持ち出し 0 は理由を出す", e0);
+  await tp.close();
+}
+{
+  // 子どものジャケット・コート・ベスト（S-17〜S-20）: 子どもの号が選べ、見本は子どもの大きさの値で注意なしに当たる
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  const tv = (id) => tp.evaluate((id) => __cad.toSend(__cad.state.values[id] || {}), id);
+  const pick = async (id, size) => { await tp.click("[data-tab=pat]"); await tp.selectOption("#garment", id); await tp.waitForTimeout(300); await tp.selectOption("#size", size); await tp.waitForTimeout(400); };
+  const style = async (name) => { await tp.click("[data-tab=pat]"); const i = await tp.evaluate((n) => __cad.STYLE_PRESETS.findIndex((x) => x[0] === n), name); await tp.click(`[data-style="${i}"]`); await tp.waitForTimeout(600); return [await tp.textContent("#msg"), (await tp.textContent("#perr")).trim()]; };
+  for (const id of ["jacket", "coat", "vest"]) {
+    await pick(id, "9");
+    const opts = await tp.$$eval("#size option", (o) => o.map((x) => x.value).join(","));
+    check(opts === "5,7,9,11,13,15,S,M,L,XL,XXL,100,110,120,130,140,150,custom", `${id}: 婦人・紳士・子どもの号`, opts);
+    const bad = [];
+    for (const size of ["100", "110", "120", "130", "140", "150"]) { await pick(id, size); const e = (await tp.textContent("#perr")).trim(); if (e || !(await tp.evaluate(() => __cad.state.draftOk))) bad.push(`${size}: ${e}`); }
+    check(bad.length === 0, `${id}: 子どもの 6 号が注意なしで製図できる`, bad.join(" / "));
+    check(await tp.evaluate((id) => __cad.figHeight(id), id) === 1500, `${id}: 子どもの体つきのイメージ`);
+  }
+  // 大人の号では見本は今までどおり（肩パッド 1 cm・ポケット 13 × 14 cm・ベンツ 18 cm）
+  await pick("jacket", "9");
+  let [m, e] = await style("テーラードジャケット"), v = await tv("jacket");
+  check(m.startsWith("テーラードジャケットにしました") && !/子どもの号/.test(m) && !e && v.shoulder_pad === 10 && v.pocket_width === 130 && v.pocket_depth === 140 && v.back_vent === 180 && v.sleeve_vent === 90, "大人の号のテーラードジャケットは今までどおり", JSON.stringify(v));
+  // 子ども 100: 肩パッドなし、ポケット 9 × 9 cm、ベンツ 10 cm、袖口のあき 6 cm、ラペル 5.5 cm、丈 17.5 cm
+  await pick("jacket", "100");
+  [m, e] = await style("テーラードジャケット"); v = await tv("jacket");
+  check(/子どもの号に合わせて/.test(m) && !e && v.shoulder_pad === 0 && v.pocket_width === 90 && v.pocket_depth === 90 && v.back_vent === 100 && v.sleeve_vent === 60 && v.lapel_width === 55 && v.below_waist === 175 && v.lapel_buttons === 2 && v.two_piece_sleeve === 1 && v.lining === 1, "子ども 100 のテーラードジャケット（子どもの大きさの値）", JSON.stringify(v) + e);
+  const memo = await tp.evaluate(() => __cad.specHtml());
+  check(/子ども服の安全: ボタンなどの小さな部品/.test(memo) && /ひもやコードは付けない/.test(memo) && !/NaN|undefined|Infinity/.test(memo.replace(/<svg[\s\S]*?<\/svg>/g, "")), "子どもの号の作り方メモに安全のひとこと");
+  await tp.click("#grade"); await tp.waitForTimeout(900);
+  const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`).join(" "));
+  check(gr === "100:ok 110:ok 120:ok 130:ok 140:ok 150:ok", "子どものテーラードジャケットのグレーディング（6 号が同じ形の組み立て）", gr);
+  await tp.click("#grade"); await tp.waitForTimeout(300);
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
+  check(await tp.evaluate(() => { const k = __cad.state.marker; return !!k && !k.error && k.length > 300 && k.length < 1500 && !!k.lining && !k.lining.error && !!k.fusible && !k.fusible.error; }), "子ども 100 のジャケットの用尺（表地・裏地・芯）", JSON.stringify(await tp.evaluate(() => { const k = __cad.state.marker; return k && [k.error, k.length]; })));
+  // ダブルのジャケット: 100 は理由を出して何も変えない、110 からは見返し 6 cm で当たる
+  const before = JSON.stringify(await tv("jacket"));
+  [m, e] = await style("ダブルのジャケット");
+  check(m.startsWith("ダブルのジャケットを当てられませんでした（子ども 100 ではダブルの前合わせを作れません") && JSON.stringify(await tv("jacket")) === before && !e, "子ども 100 のダブルのジャケットは理由を出して当てない", m);
+  await pick("jacket", "110");
+  [m, e] = await style("ダブルのジャケット"); v = await tv("jacket");
+  check(m.startsWith("ダブルのジャケットにしました") && !e && v.double_breasted === 1 && v.facing_width === 60 && v.lapel_width === 60 && v.shoulder_pad === 0, "子ども 110 のダブルのジャケット", JSON.stringify(v) + e);
+  // チェスターコート 150: ひざ上の丈、ベンツと肩パッドなし
+  await pick("coat", "150");
+  [m, e] = await style("チェスターコート"); v = await tv("coat");
+  check(/ひもは付けません/.test(m) && !e && v.below_waist === 455 && v.back_vent === 0 && v.shoulder_pad === 0 && v.pocket_width === 125 && v.pocket_depth === 145 && v.sleeve_vent === 60 && v.chest_welt === 1, "子ども 150 のチェスターコート", JSON.stringify(v) + e);
+  // スーツのベスト 120: ボタン 4 個・丈は号の値。後ろのベルトを付けると安全の目安の注意
+  await pick("vest", "120");
+  [m, e] = await style("スーツのベスト"); v = await tv("vest");
+  check(/子どもの号に合わせて/.test(m) && !e && v.buttons === 4 && v.below_waist === 75 && v.vest_point === 30 && v.bust_ease === 130 && !v.vest_belt, "子ども 120 のスーツのベスト", JSON.stringify(v) + e);
+  await tp.evaluate(() => { const el = document.getElementById("f-vest_belt"); el.checked = true; el.dispatchEvent(new Event("input", { bubbles: true })); }); await tp.waitForTimeout(700);
+  e = (await tp.textContent("#perr")).trim();
+  check(/後ろのベルト（尾錠）は付けないのが目安/.test(e) && await tp.evaluate(() => __cad.state.draftOk), "子どものベストの後ろのベルトは注意を出す（製図はできる）", e);
+  await pick("vest", "9");
+  await tp.evaluate(() => { const el = document.getElementById("f-vest_belt"); el.checked = true; el.dispatchEvent(new Event("input", { bubbles: true })); }); await tp.waitForTimeout(700);
+  check((await tp.textContent("#perr")).trim() === "", "大人の号のベストの後ろのベルトは注意なし", await tp.textContent("#perr"));
+  check(terrs.length === 0, "子どものジャケット・コート・ベスト: エラーなし", terrs.join(" / "));
   await tp.close();
 }
 check(errs.length === 0, `コンソールエラーなし ${errs.join(" / ")}`);
