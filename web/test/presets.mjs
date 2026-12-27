@@ -70,7 +70,7 @@ for (let i = 0; i < n; i++) {
     await p.selectOption("#size", r); await p.waitForTimeout(250);
     await p.click(`[data-style="${i}"]`); await p.waitForTimeout(300);
     const m = await p.textContent("#msg"), e = (await p.textContent("#perr")).trim();
-    // 子どもの号で作れない見本（ダブルのジャケットの 100、S-20）は、理由を出して何も変えない
+    // 子どもの号で作れない見本があれば、理由を出して何も変えない（今はない。ダブルのジャケットの 100 は S-21 で当たるようになった）
     // （欄は前の号で当てた見本のままなので、製図の注意は見ない）
     const why = await p.evaluate(([i, id, r]) => {
       const nm = __cad.STYLE_PRESETS[i][0], k = __cad.KID_STYLE[nm], row = __cad.state.meta.garments.find((g) => g.id === id).sizes.find((x) => x.name === r);
@@ -88,7 +88,7 @@ for (let i = 0; i < n; i++) {
   check(bad.length === 0, `${name}: 紳士・子どもの ${rows.length} 号で当たる`, bad.join(" / "));
   if (await p.evaluate((nm) => !!__cad.KID_STYLE[nm], name)) check(/子どもの号に合わせて/.test(await p.textContent("#msg")), `${name}: 子どもの号のひとこと`);
 }
-check(refused.join() === "ダブルのジャケット 100", "子どもの号で断る見本はダブルのジャケットの 100 だけ（S-20）", refused.join());
+check(refused.join() === "", "子どもの号で断る見本はない（ダブルのジャケットの 100 も当たる、S-21）", refused.join());
 check(errs.length === 0, `コンソールエラーなし`, errs.join(" / "));
 await b.close();
 process.exit(failed ? 1 : 0);

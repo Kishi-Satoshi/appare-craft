@@ -177,7 +177,7 @@ const UNUSED = [
   // テーラードカラーのボタンの型・ラペルの幅（仮の決め J-43・J-44）、ラペルの型・ゴージの高さ（J-47・J-48）
   ["tailored_collar", (v) => v < 0.5, ["lapel_buttons", "lapel_width", "lapel_peaked", "gorge_depth", "double_breasted"], "テーラードカラーにするときに使えます"],
   // ダブルの前合わせ（仮の決め J-55・J-56）: 持ち出しは 6 cm に決まり、ボタンは「ボタンの型」（段の数）で決まる
-  ["double_breasted", (v, all) => v >= 0.5 && all.tailored_collar >= 0.5, ["front_extension"], "ダブルの前合わせでは持ち出しは 6 cm に決まります"],
+  ["double_breasted", (v, all) => v >= 0.5 && all.tailored_collar >= 0.5, ["front_extension"], (all) => `ダブルの前合わせでは持ち出しは ${dbExt(all.shoulder_width) / 10} cm に決まります`],
   ["double_breasted", (v, all) => v >= 0.5 && all.tailored_collar >= 0.5, ["buttons"], "ダブルの前合わせでは、ボタンの型（段の数。0 は 2 段）でボタンの数と位置が決まります"],
   ["lapel_buttons", (v, all) => v > 0 && all.tailored_collar >= 0.5 && all.front_extension > 0, ["buttons"], "テーラードカラーのボタンの型で、ボタンの数と位置が決まります"],
   ["chest_pocket", (v) => v < 0.5, ["chest_flap", "chest_welt"], "胸ポケットを付けるときに使えます"],
@@ -191,7 +191,14 @@ const UNUSED = [
 ];
 // テーラードカラーのボタンの型（仮の決め J-43。lapel.rs の style_button_heights と同じ）: 1〜3 個をウエストをまん中に 10 cm おき。0 は今までどおり（胸の高さから折り返す）
 const lapelStyle = (v) => (Number.isInteger(v) && v >= 1 && v <= 3 ? v : 0);
-const lapelButtonYs = (k) => Array.from({ length: k }, (_, i) => 100 * (k - 1) / 2 - 100 * i);
+const lapelButtonYs = (k, pitch = 100) => Array.from({ length: k }, (_, i) => pitch * (k - 1) / 2 - pitch * i);
+// 子どもの衿とラペルの釣り合い（仮の決め S-21。lib.rs の kid_lapel_scale・lapel_pitch・db_len と同じ）: 肩幅が 37 cm より小さいと
+// ダブルの前合わせの幅（持ち出し 6 cm は 5 mm 単位に切り下げ、前端から外の列まで 2 cm は 5 mm 単位に丸める）を肩幅に比例して小さく、背丈が 38 cm より短いと
+// ボタンの型のボタンの間隔（10 cm）を背丈に比例して 5 mm 単位で狭く（どちらも 0.65 倍まで）。大人の号は変わらない
+const kidLapelK = (sh) => (Number.isFinite(sh) && sh < 370 ? Math.max(0.65, sh / 370) : 1);
+const lapelPitch = (bl) => (Number.isFinite(bl) && bl < 380 ? Math.round(100 * Math.max(0.65, bl / 380) / 5) * 5 : 100);
+const dbLen = (adult, sh) => (kidLapelK(sh) === 1 ? adult : Math.round(adult * kidLapelK(sh) / 5) * 5);
+const dbExt = (sh) => (kidLapelK(sh) === 1 ? 60 : Math.floor(60 * kidLapelK(sh) / 5 + 1e-9) * 5);
 // 袖口のあきの飾りボタンの数（片袖、仮の決め J-30。twopiece.rs の vent_buttons と同じ）: 袖口から 3.5 cm、1.8 cm おき、あき止まりの 1.5 cm 下まで、4 個まで
 const ventButtons = (len) => (len > 0 ? Math.max(0, Math.min(4, Math.floor((len - 15 - 35) / 18 + 1e-9) + 1)) : 0);
 // 今の値で使われない欄と理由（元の欄が今のアイテムにあるものだけ）
@@ -199,7 +206,7 @@ function unusedOf(vals) {
   const out = {};
   for (const [src, cond, targets, why] of UNUSED) {
     if (!(src in vals) || !Number.isFinite(vals[src]) || !cond(vals[src], vals)) continue;
-    for (const t of targets) if (t in vals && !out[t]) out[t] = why;
+    for (const t of targets) if (t in vals && !out[t]) out[t] = typeof why === "function" ? why(vals) : why;
   }
   return out;
 }
@@ -704,9 +711,10 @@ const KID_STYLE = {
   // 正方形に近い形（深さは 11 cm まで）、後ろのベンツは丈の 0.55 倍（10 cm 以上）、袖口のあきは 6 cm（欄の下限。号で変えるとボタンの数が変わり、グレーディングで重ねられない）。ラペルの幅・ゴージ・見返し・丈・袖は号の値
   "ノーカラージャケット": [{ shoulder_pad: 0, pocket_width: kidPocket, pocket_depth: kidPocketDepth, back_vent: kidVent, sleeve_vent: 60 }, "衿なし・前あき（ボタン 4 個）・2 枚袖・腰のパッチポケット・裏地・後ろのベンツ（肩パッドなし。ポケット・ベンツ・袖口のあきは小さく）"],
   "テーラードジャケット": [{ shoulder_pad: 0, pocket_width: kidPocket, pocket_depth: kidPocketDepth, back_vent: kidVent, sleeve_vent: 60 }, "テーラードカラー（ラペルの幅は号の値）・2 つボタン・2 枚袖・腰のパッチポケット・裏地・後ろのベンツ（肩パッドなし。ポケット・ベンツ・袖口のあきは小さく）"],
-  // ダブルは見返し幅 6 cm 以上（内側の列のボタンを受ける）とラペルの幅 6 cm 以上（衿先がピークの上の辺にかからない）が要る。
-  // 100 は前身頃が小さく見返し 6 cm が入らないので当てない（3 つめは当てられない理由。仮の決め S-20）
-  "ダブルのジャケット": [{ shoulder_pad: 0, facing_width: 60, lapel_width: (r) => Math.max(60, r.lapel_width), pocket_width: (r) => Math.max(80, kidPocket(r) - 20), pocket_depth: kidPocketDepth, back_vent: kidVent, sleeve_vent: 60 }, "ピークドラペル・ダブルの前合わせ・2 枚袖・腰のパッチポケット・裏地・後ろのベンツ（肩パッドなし。見返し幅 6 cm、ポケット・ベンツ・袖口のあきは小さく）", (r, n) => n < 110 && "子ども 100 ではダブルの前合わせを作れません。重なり 12 cm と、内側の列のボタンを受ける見返し 6 cm が前身頃に入りません。110 以上の号か、テーラードジャケットを使ってください"],
+  // ダブルは、内側の列のボタンを受ける見返し幅（= 持ち出し。子どもの肩幅では 4〜5.5 cm、仮の決め S-21）が要る。どの号も 5.5 cm にする
+  // （号で変えると、グレーディングでほかの号の見返しが足りなくなる。100 の前身頃にも入る）。ラペルの幅は号の値。
+  // 重なりが肩幅に比例して小さくなったので、100 でも当てられる（S-20 の「100 は当てない」は S-21 でやめた）
+  "ダブルのジャケット": [{ shoulder_pad: 0, facing_width: 55, pocket_width: (r) => Math.max(80, kidPocket(r) - 20), pocket_depth: kidPocketDepth, back_vent: kidVent, sleeve_vent: 60 }, "ピークドラペル・ダブルの前合わせ（重なりは肩幅に合わせて小さく）・2 枚袖・腰のパッチポケット・裏地・後ろのベンツ（肩パッドなし。見返し幅 5.5 cm、ポケット・ベンツ・袖口のあきは小さく）"],
   "チェスターコート": [{ shoulder_pad: 0, pocket_width: kidPocket, sleeve_vent: 60 }, "テーラードカラー・3 つボタン・ひざ上の丈・2 枚袖・腰のパッチポケット・小さめの胸の箱ポケット・裏地（肩パッドと後ろのベンツはなし。首や裾のひもは付けません）"],
   "スーツのベスト": [{ buttons: null, vest_point: null }, "袖なし・衿なし・V あき・ボタン 4 個・前の裾のとがり・腰の箱ポケット・裏地（丈・V あき・とがりは号の値。後ろのベルトは付けません）"],
   "ボタンダウンシャツ": [{ shirt_yoke: null, below_waist: null, shirttail: null, buttons: null, front_yoke: null, back_fold: null, cuff_height: null, sleeve_placket: 0 }, "ボタンダウン・表前立て・ヨーク・ボックスプリーツ・小さめの胸ポケット（袖口はカフスなしの号の値なので剣ボロなし）"],
@@ -1295,9 +1303,9 @@ function silhouette(id, v, h, back, noPocket) {
     const wE = waist + n("waist_ease", 30), wFin = id !== "dress" && n("dartless", 0) >= 0.5 ? wE + (2 / 3) * (bust + ease - wE) : wE;
     const wx = tee ? Math.max(chest - 10, fw(hip + n("hip_ease", 20)) * 0.97) : fw(wFin);
     // テーラードカラー（J-32）: 前は折り返り止まり（胸の高さ）まで V に開く。ボタンの型（J-43、1〜3 個）ではボタンをウエストをまん中に 10 cm おき、折り返り止まりは 1 個目の 1.5 cm 上
-    const tc = jacketLike(id) && on("tailored_collar") && n("front_extension", 0) > 0, db = tc && on("double_breasted"), tcN = tc ? lapelStyle(n("lapel_buttons", 0)) || (db ? 2 : 0) : 0, tcBtn = lapelButtonYs(tcN), tcY = tcN ? tcBtn[0] + 15 : bl - bust / 4, tcW = tc ? n("lapel_width", 75) : 75, tcP = tc && on("lapel_peaked"), tcG = tc ? n("gorge_depth", 40) : 40;
+    const tc = jacketLike(id) && on("tailored_collar") && n("front_extension", 0) > 0, db = tc && on("double_breasted"), tcN = tc ? lapelStyle(n("lapel_buttons", 0)) || (db ? 2 : 0) : 0, tcBtn = lapelButtonYs(tcN, lapelPitch(bl)), tcY = tcN ? tcBtn[0] + 15 : bl - bust / 4, tcW = tc ? n("lapel_width", 75) : 75, tcP = tc && on("lapel_peaked"), tcG = tc ? n("gorge_depth", 40) : 40;
     // ダブルの前合わせ（J-59）: 上前の前端は前中心から 6 cm 向こう、ボタンは前中心の左右 4 cm の 2 列。左右の折り返り線が前中心で交わる高さまで V に開く
-    const dbX = db ? 60 * PK : 0, dbO = 40 * PK, tcR = [nwG - 12, NY + 6], tcA = db ? tcY + (tcR[1] - tcY) * dbX / (tcR[0] + dbX) : tcY;
+    const dbX = db ? dbExt(sw) * PK : 0, dbO = (dbExt(sw) - dbLen(20, sw)) * PK, tcR = [nwG - 12, NY + 6], tcA = db ? tcY + (tcR[1] - tcY) * dbX / (tcR[0] + dbX) : tcY;
     // ベスト（仮の決め W-04〜W-06・W-09・W-14）: 前は首の横から V あき止まり（前端の上、ウエストの線から「V あき止まりの高さ」）へまっすぐ開く。裾は前中心でとがる
     const vest = id === "vest", vExt = n("front_extension", 15), vS = Math.min(n("vest_v", 100), bl - bust / 4), vY = vS + vExt * (NY - vS) / (nwG + vExt), vPt = vest && !B ? n("vest_point", 0) : 0;
     const pts = [[0, tc && !B ? tcA : vest && !B ? vY : NY - cd]];
@@ -2805,8 +2813,8 @@ function sewStepsOf(parts, garment, vals) {
     } else if (longFacing() && jacketLike(garment) && has("TailoredCollar") && v("double_breasted") >= 0.5) {
       // ダブルの前合わせ（仮の決め J-60）
       const rows = lapelStyle(v("lapel_buttons")) || 2, top = jacketLap === "m" ? "紳士の合わせで、上前（上に重なる前身頃）は着る人の左。" : jacketLap === "w" ? "婦人の合わせで、上前（上に重なる前身頃）は着る人の右。" : "";
-      st.push(`ダブルの前合わせのボタン: 2 列 × ${rows} 段（型紙の印の位置。ウエストをまん中に 10 cm おき。左右の前身頃は同じ形）。${top}上前には、外の列（前端から 2 cm の横線の印）にボタンホールを作り、内の列（十字の印）に飾りのボタンを付ける。下前には、内の列（十字の印）にボタンを付けて、上前のボタンホールを掛ける。下前の前端は内側で留める: 下前の外の列のいちばん上の印にボタンホールを作り、上前の見返しの側の、内の列のいちばん上の印の所に小さいボタンを付ける。折り返り止まりは 1 段目の 1.5 cm 上で、そこから上は折り返すのでボタンは付けない。`);
-    } else if (longFacing()) st.push("前あきにボタンホールを作り、ボタンを付ける。" + (has("TailoredCollar") && lapelStyle(v("lapel_buttons")) ? `テーラードカラーのボタンは ${lapelStyle(v("lapel_buttons"))} 個（型紙の印の位置。ウエストをまん中に 10 cm おき）。折り返り止まりは 1 個目のボタンの 1.5 cm 上で、そこから上は折り返すのでボタンは付けない。` : "") + (jacketLike(garment) ? jacketLap === "m" ? "紳士の合わせ（着る人の左が上）: ボタンホールは着る人の左の前身頃に、ボタンは右の前身頃に付ける（左右の前身頃は同じ形）。" : jacketLap === "w" ? "婦人の合わせ（着る人の右が上）: ボタンホールは着る人の右の前身頃に、ボタンは左の前身頃に付ける（左右の前身頃は同じ形）。" : "" : ""));
+      st.push(`ダブルの前合わせのボタン: 2 列 × ${rows} 段（型紙の印の位置。ウエストをまん中に ${lapelPitch(vals.back_length) / 10} cm おき。左右の前身頃は同じ形）。${top}上前には、外の列（前端から ${dbLen(20, vals.shoulder_width) / 10} cm の横線の印）にボタンホールを作り、内の列（十字の印）に飾りのボタンを付ける。下前には、内の列（十字の印）にボタンを付けて、上前のボタンホールを掛ける。下前の前端は内側で留める: 下前の外の列のいちばん上の印にボタンホールを作り、上前の見返しの側の、内の列のいちばん上の印の所に小さいボタンを付ける。折り返り止まりは 1 段目の 1.5 cm 上で、そこから上は折り返すのでボタンは付けない。`);
+    } else if (longFacing()) st.push("前あきにボタンホールを作り、ボタンを付ける。" + (has("TailoredCollar") && lapelStyle(v("lapel_buttons")) ? `テーラードカラーのボタンは ${lapelStyle(v("lapel_buttons"))} 個（型紙の印の位置。ウエストをまん中に ${lapelPitch(vals.back_length) / 10} cm おき）。折り返り止まりは 1 個目のボタンの 1.5 cm 上で、そこから上は折り返すのでボタンは付けない。` : "") + (jacketLike(garment) ? jacketLap === "m" ? "紳士の合わせ（着る人の左が上）: ボタンホールは着る人の左の前身頃に、ボタンは右の前身頃に付ける（左右の前身頃は同じ形）。" : jacketLap === "w" ? "婦人の合わせ（着る人の右が上）: ボタンホールは着る人の右の前身頃に、ボタンは左の前身頃に付ける（左右の前身頃は同じ形）。" : "" : ""));
     else if (on("back_opening")) st.push("後ろ中心をあき止まりから下を縫う。あきは見返しのある所は見返しと一緒に、その下は縫い代を折ってステッチで始末し、衿ぐりの上にループとボタンを付ける。");
     else if (garment !== "dress") st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
   }
@@ -3077,5 +3085,5 @@ $("profdel").addEventListener("click", profileDelete);
 $("profname").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); profileSave(); } });
 profilePane();
 $("styles").addEventListener("click", (e) => { const b = e.target.closest("[data-style]"); if (b) stylePreset(+b.dataset.style); });
-window.__cad = { state, checks, finishedSizes, toSend, migrateHemFold, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, SHAPE_TOGGLES, KID_STYLE, KEEP_ON_STYLE, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
+window.__cad = { state, checks, finishedSizes, toSend, migrateHemFold, silhouette, figHeight, silhouetteSvg, toScreen, specHtml, call, STYLE_PRESETS, SHAPE_TOGGLES, KID_STYLE, KEEP_ON_STYLE, lapelPitch, dbLen, dbExt, docOf, applyDoc, PROFILE_STORE, shareEncode, shareDecode }; // 動作確認用
 }

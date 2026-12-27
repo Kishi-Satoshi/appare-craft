@@ -82,6 +82,72 @@ const HALF_AT: [usize; 6] = [0, 2, 10, 20, 30, 40];
 /// 折り返り線の長さの下限: ゴージ線が折り返り線を横切る点から折り返り止まりまで（mm）。
 const ROLL_MIN: f64 = 100.0;
 
+/// 衿とラペルの決まった長さ（mm）。既定は大人の値（上の定数そのまま）。
+/// 子どもの号では体に合わせて小さくした値を渡す（`scaled`、仮の決め S-21）。
+/// ピークドラペルの先の形（`PEAK_RISE`・`PEAK_COLLAR_END`）とすき間の下限はここに入れない（どの大きさでも同じ。
+/// 小さくすると、衿先がラペルの上の辺にかかる組み合わせが増える）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LapelDims {
+    /// 衿腰（`STAND`）。
+    pub stand: f64,
+    /// 衿幅（`FALL`）。
+    pub fall: f64,
+    /// 折り返り線の上の端を首の側へ延ばす長さ（`ROLL_IN` = 衿腰 − 5）。
+    pub roll_in: f64,
+    /// ゴージ線がラペルの先へ下がる分（`GORGE_DROP`）。
+    pub gorge_drop: f64,
+    /// ラペルの先から衿の終わりまで（`NOTCH`）。
+    pub notch: f64,
+    /// 衿の前の端の長さ（`COLLAR_END`）。
+    pub collar_end: f64,
+    /// ラペルの外回りのふくらみ（`LAPEL_BULGE`）。
+    pub bulge: f64,
+    /// 折り返り線の長さの下限（`ROLL_MIN`）。
+    pub roll_min: f64,
+}
+
+impl Default for LapelDims {
+    fn default() -> Self {
+        LapelDims {
+            stand: STAND,
+            fall: FALL,
+            roll_in: ROLL_IN,
+            gorge_drop: GORGE_DROP,
+            notch: NOTCH,
+            collar_end: COLLAR_END,
+            bulge: LAPEL_BULGE,
+            roll_min: ROLL_MIN,
+        }
+    }
+}
+
+impl LapelDims {
+    /// 大人の値を `k` 倍して 1 mm 単位に丸めた値（折り返り線の上の端は 衿腰 − 5 mm のまま）。`k` = 1 は大人の値そのまま。
+    /// ピークドラペル（`peaked`）は、ラペルの先から衿の終わりまで（`NOTCH`）も大人の値のまま（先の形を変えない）。
+    pub fn scaled(k: f64, peaked: bool) -> Self {
+        if k == 1.0 || !k.is_finite() || k <= 0.0 {
+            return Self::default();
+        }
+        let r = |x: f64| (x * k).round();
+        let stand = r(STAND);
+        LapelDims {
+            stand,
+            fall: r(FALL),
+            roll_in: stand - (STAND - ROLL_IN),
+            gorge_drop: r(GORGE_DROP),
+            notch: if peaked { NOTCH } else { r(NOTCH) },
+            collar_end: r(COLLAR_END),
+            bulge: r(LAPEL_BULGE),
+            roll_min: r(ROLL_MIN),
+        }
+    }
+
+    /// 衿の付け線の後ろ（円弧）で向きが変わる角度（ラジアン）。`tilt()` の、衿腰と衿幅を選べる形。
+    pub fn tilt(&self) -> f64 {
+        std::f64::consts::FRAC_PI_2 * (self.fall - self.stand) / (self.fall + self.stand)
+    }
+}
+
 /// ラペルの形の選び方（J-44・J-47・J-48）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LapelSpec {
@@ -91,6 +157,8 @@ pub struct LapelSpec {
     pub gorge_depth: f64,
     /// ピークドラペル（剣衿）にする。`false` は刻みつき（ノッチドラペル）。
     pub peaked: bool,
+    /// 衿とラペルの決まった長さ（既定は大人の値）。
+    pub dims: LapelDims,
 }
 
 impl Default for LapelSpec {
@@ -99,6 +167,7 @@ impl Default for LapelSpec {
             width: LAPEL_WIDTH,
             gorge_depth: GORGE_DEPTH,
             peaked: false,
+            dims: LapelDims::default(),
         }
     }
 }
@@ -122,6 +191,8 @@ pub struct Lapel {
     pub cf_neck: P,
     /// ピークドラペル（剣衿）かどうか。
     pub peaked: bool,
+    /// 衿とラペルの決まった長さ（衿のパーツも同じ値で作る）。
+    pub dims: LapelDims,
     /// 折り返り線の座標: 原点（肩線を延ばした点）、t の向き、n の向き。
     origin: P,
     d: P,
@@ -180,7 +251,7 @@ impl Lapel {
     /// ピークドラペルは、衿先がラペルの先より `PEAK_ABOVE_TIP` 以上下（折り返り線に沿って）になる長さまでにする。
     pub fn collar_end(&self) -> (f64, f64) {
         if !self.peaked {
-            return (NOTCH_ANGLE_DEG, COLLAR_END);
+            return (NOTCH_ANGLE_DEG, self.dims.collar_end);
         }
         let (nt, pk) = (self.frame(self.notch), self.frame(self.peak));
         let up = -((pk.1 - nt.1).atan2(pk.0 - nt.0) + PEAK_GAP_DEG.to_radians()).cos();
@@ -237,10 +308,13 @@ pub fn tilt() -> f64 {
 /// ボタンの型（J-43）のボタンの高さ（上から、前身頃の座標）。`waist_y` はウエストの前中心の高さ。
 /// ウエストをまん中に `BUTTON_PITCH` おき: 1 個 = ウエスト、2 個 = ±5 cm、3 個 = +10・0・−10 cm。
 pub fn style_button_heights(style: usize, waist_y: f64) -> Vec<f64> {
-    let top = waist_y + BUTTON_PITCH * (style.max(1) - 1) as f64 / 2.0;
-    (0..style.max(1))
-        .map(|k| top - BUTTON_PITCH * k as f64)
-        .collect()
+    style_button_heights_pitch(style, waist_y, BUTTON_PITCH)
+}
+
+/// `style_button_heights` の、ボタンの間隔 `pitch` を選べる形（子どもの号、仮の決め S-21）。
+pub fn style_button_heights_pitch(style: usize, waist_y: f64, pitch: f64) -> Vec<f64> {
+    let top = waist_y + pitch * (style.max(1) - 1) as f64 / 2.0;
+    (0..style.max(1)).map(|k| top - pitch * k as f64).collect()
 }
 
 /// ボタン位置の印（ボタン穴の線: 前中心の外 2 mm から内へ 12 mm の横線）かどうか。
@@ -281,6 +355,11 @@ const DB_CROSS: f64 = 5.0;
 /// ダブルの前合わせのボタンの列: 前中心から列までの距離（外の列は前端の側 = x の負の側、内の列はその左右対称）。
 pub fn double_button_offset(ext: f64) -> f64 {
     ext - DB_BUTTON_IN
+}
+
+/// `double_button_offset` の、前端から外の列まで `button_in` を選べる形（子どもの号、仮の決め S-21）。
+pub fn double_button_offset_in(ext: f64, button_in: f64) -> f64 {
+    ext - button_in
 }
 
 /// 前身頃のボタン位置の印を、ダブルの前合わせの 2 列の印に置き換える（J-56）。`ys` は段の高さ、`off` は前中心から列まで。
@@ -407,7 +486,8 @@ fn tailored_front_in(
     let brk = (bottom.0, break_y);
     let sl = (sp.0 - snp.0).hypot(sp.1 - snp.1);
     let u = ((sp.0 - snp.0) / sl, (sp.1 - snp.1) / sl);
-    let origin = (snp.0 - ROLL_IN * u.0, snp.1 - ROLL_IN * u.1);
+    let dm = spec.dims;
+    let origin = (snp.0 - dm.roll_in * u.0, snp.1 - dm.roll_in * u.1);
     let rl = (brk.0 - origin.0).hypot(brk.1 - origin.1);
     let d = ((brk.0 - origin.0) / rl, (brk.1 - origin.1) / rl);
     // n は前端の外（x の負の側）へ
@@ -421,6 +501,7 @@ fn tailored_front_in(
         peak: snp,
         cf_neck,
         peaked: spec.peaked,
+        dims: dm,
         origin,
         d,
         n,
@@ -428,10 +509,10 @@ fn tailored_front_in(
     let s = l.frame(snp);
     let g = (s.0 + spec.gorge_depth, s.1);
     // ゴージ線の先（刻みつきのラペルの先）
-    let on_gorge = (g.0 + GORGE_DROP, width);
+    let on_gorge = (g.0 + dm.gorge_drop, width);
     let gl = (on_gorge.0 - g.0).hypot(on_gorge.1 - g.1);
     let gu = ((on_gorge.0 - g.0) / gl, (on_gorge.1 - g.1) / gl);
-    let notch = (on_gorge.0 - NOTCH * gu.0, on_gorge.1 - NOTCH * gu.1);
+    let notch = (on_gorge.0 - dm.notch * gu.0, on_gorge.1 - dm.notch * gu.1);
     // ピークドラペル: 衿の終わりはそのまま、ラペルの先だけ肩の側へ上げる（幅は同じ）
     let peak = if spec.peaked {
         // 折り返したラペルの先（折り返り線で写すと n = −幅）が肩線に近づきすぎないように、上げる分を抑える
@@ -447,7 +528,7 @@ fn tailored_front_in(
     };
     // ゴージ線が折り返り線（n = 0）を横切る t
     let cross = g.0 + (on_gorge.0 - g.0) * (-g.1) / (on_gorge.1 - g.1);
-    if s.1 >= -5.0 || notch.1 <= 10.0 || rl - cross < ROLL_MIN {
+    if s.1 >= -5.0 || notch.1 <= 10.0 || rl - cross < dm.roll_min {
         return Err(err(
             "折り返り線が短すぎて、ラペルを作れません（丈か持ち出しを確かめてください）",
         ));
@@ -471,8 +552,8 @@ fn tailored_front_in(
         out
     };
     let mid = (
-        b.0 + 0.5 * (pk.0 - b.0) + LAPEL_BULGE * out.0,
-        b.1 + 0.5 * (pk.1 - b.1) + LAPEL_BULGE * out.1,
+        b.0 + 0.5 * (pk.0 - b.0) + dm.bulge * out.0,
+        b.1 + 0.5 * (pk.1 - b.1) + dm.bulge * out.1,
     );
     const PER: usize = 6;
     let lead = 0.25 * cl;
@@ -570,7 +651,8 @@ fn full(half: &[P]) -> Vec<P> {
 
 /// 付け線の後ろを円弧にした衿の右半分。円弧の終わり（首の横）で、付け線は折り返り線に平行（ゴージの角へまっすぐ）。
 fn half(l: &Lapel, back_neck: f64) -> Half {
-    let th = tilt();
+    let th = l.dims.tilt();
+    let (stand, fall) = (l.dims.stand, l.dims.fall);
     let r = back_neck / th;
     // 中心 (0, −r)、半径 r + k の円の、後ろ中心から角度 a の点
     let on = |a: f64, k: f64| ((r + k) * a.sin(), -r + (r + k) * a.cos());
@@ -589,7 +671,7 @@ fn half(l: &Lapel, back_neck: f64) -> Half {
     let a = (pk.1 - nt.1).atan2(pk.0 - nt.0) + gap.to_radians();
     Half {
         arc: vec![(0.0, 0.0), on(th / 2.0, 0.0), snp],
-        outer: [(0.0, STAND + FALL), on(th / 2.0, STAND + FALL)],
+        outer: [(0.0, stand + fall), on(th / 2.0, stand + fall)],
         gorge: to(l.gorge),
         notch: nt,
         tip: (nt.0 + end * a.cos(), nt.1 + end * a.sin()),
@@ -660,8 +742,8 @@ fn right_half(full_pts: &[P]) -> Vec<P> {
 fn half_lines(l: &Lapel, back_neck: f64, turn: f64) -> HalfLines {
     let h = half(l, back_neck);
     let snp = h.arc[h.arc.len() - 1];
-    let w = STAND + FALL;
-    let th = tilt();
+    let w = l.dims.stand + l.dims.fall;
+    let th = l.dims.tilt();
     let r = back_neck / th;
     let mid = |k: f64| ((r + k) * (th / 2.0).sin(), -r + (r + k) * (th / 2.0).cos());
     // 外回りの衿先での向き（裏衿の線で測る）から、外への向きを出す
@@ -675,7 +757,7 @@ fn half_lines(l: &Lapel, back_neck: f64, turn: f64) -> HalfLines {
     let tip = (h.tip.0 + nrm.0 * turn, h.tip.1 + nrm.1 * turn);
     let mut outer = right_half(&full(&[(0.0, w + turn), mid(w + turn), tip]));
     outer.reverse();
-    let roll = geom::spline_points(&full(&[(0.0, STAND), h.roll_snp, h.roll_end]), 4);
+    let roll = geom::spline_points(&full(&[(0.0, l.dims.stand), h.roll_snp, h.roll_end]), 4);
     HalfLines {
         lapel_top: [h.notch, h.peak],
         arc: right_half(&full(&h.arc)),
@@ -714,7 +796,7 @@ fn collar_piece(
     paths.extend(outline(Role::AllowanceBase));
     // 合印: 首の横（付け線から直角に 5 mm 内へ。付け線はここで曲線から直線になじむので角にならない）、折り返り線
     let snp = hl.front[0];
-    let (c, s) = (tilt().cos(), tilt().sin());
+    let (c, s) = (l.dims.tilt().cos(), l.dims.tilt().sin());
     paths.push(poly(
         Role::Notch,
         &mvs(&[snp, (snp.0 + SNP_NOTCH * s, snp.1 + SNP_NOTCH * c)]),
@@ -759,7 +841,10 @@ pub fn tailored_collar(
         &[(gx, cy + 0.2 * hl.width), (gx, cy + 0.8 * hl.width)],
     ));
     piece.labels.push(Label {
-        at: pt((cx + 0.45 * hl.front[0].0, cy + STAND + 0.35 * FALL)),
+        at: pt((
+            cx + 0.45 * hl.front[0].0,
+            cy + l.dims.stand + 0.35 * l.dims.fall,
+        )),
         text_en: format!("UPPER COLLAR{}", crate::shirtyoke::FOLD_TAG),
         text_ja: "表衿（わ）".into(),
         height: 6.0,
@@ -787,7 +872,10 @@ pub fn tailored_under_collar(
         .paths
         .push(poly(Role::Grain, &[(gx - d, gy - d), (gx + d, gy + d)]));
     piece.labels.push(Label {
-        at: pt((cx + 0.45 * hl.front[0].0, cy + STAND + 0.35 * FALL)),
+        at: pt((
+            cx + 0.45 * hl.front[0].0,
+            cy + l.dims.stand + 0.35 * l.dims.fall,
+        )),
         text_en: "UNDER COLLAR (BIAS)".into(),
         text_ja: "裏衿（バイアス）".into(),
         height: 6.0,

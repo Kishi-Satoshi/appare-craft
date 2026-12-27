@@ -13847,7 +13847,7 @@ fn kid_rows(id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// 子どもの号で見本を当てたときの値（app.js の KID_STYLE と同じ式、S-17・S-18・S-20）。
+/// 子どもの号で見本を当てたときの値（app.js の KID_STYLE と同じ式、S-17・S-18・S-20・S-21）。
 fn kid_style(row: &Value, style: &str) -> Value {
     let r = &row["values"];
     let f = |k: &str| r[k].as_f64().unwrap();
@@ -13878,8 +13878,8 @@ fn kid_style(row: &Value, style: &str) -> Value {
     if style == "double" {
         set("lapel_peaked", 1.0);
         set("double_breasted", 1.0);
-        set("facing_width", 60.0);
-        set("lapel_width", f("lapel_width").max(60.0));
+        // 見返し幅はどの号も 5.5 cm（内の列のボタンを受ける幅 = 持ち出し 4〜5.5 cm 以上、S-21）。ラペルの幅は号の値
+        set("facing_width", 55.0);
         set("pocket_width", (pocket - 20.0).max(80.0));
     }
     v
@@ -14038,14 +14038,7 @@ fn kid_jacket_and_coat_draft_every_size_and_style() {
                     for (k, x) in extra.as_object().unwrap() {
                         v[k] = x.clone();
                     }
-                    if *style == "double" && name == "100" {
-                        // 100 はダブルを作れない（見返し 6 cm が前身頃に入らない、S-20）。理由つきで断る
-                        let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
-                        assert_eq!(d["ok"], false, "{d}");
-                        assert_eq!(d["field"], "facing_width");
-                        assert!(d["reason"].as_str().unwrap().contains("見返し幅"), "{d}");
-                        continue;
-                    }
+                    // 100 のダブルも作れる（重なりと見返しが肩幅に比例して小さくなった、S-21）
                     let s = kid_draft_clean(id, &format!("{name} {style} {extra}"), &v);
                     assert_eq!(
                         base.get_or_insert(s.clone()),
@@ -14111,4 +14104,261 @@ fn hip_pocket_mouth_rises_only_for_small_chests() {
         .filter(|p| (p.1 + 40.0 + 3.0).abs() < 1e-6)
         .count();
     assert!(top >= 2, "{}", front["paths"]);
+}
+
+/// 前身頃のボタン穴の線（横の印。`x0` から 12 mm）の高さ（上から）。
+fn hole_ys_214(d: &Value, x0: f64) -> Vec<f64> {
+    let front = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "FrontBodice")
+        .unwrap();
+    let mut ys: Vec<f64> = front["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["role"] == "Notch")
+        .map(|q| pts(&q["pts"]))
+        .filter(|c| {
+            c.len() == 2
+                && (c[0].0 - x0).abs() < 1e-6
+                && (c[1].0 - x0 - 12.0).abs() < 1e-6
+                && (c[0].1 - c[1].1).abs() < 1e-9
+        })
+        .map(|c| c[0].1)
+        .collect();
+    ys.sort_by(|a, b| b.total_cmp(a));
+    ys
+}
+
+/// 子どもの号ごとの衿とラペルの値（S-21）: 号、衿腰、衿幅、刻み、衿先、ゴージ線の下がり、ボタンの間隔、ダブルの持ち出し、前端から外の列まで。
+const KID_LAPEL_214: [(&str, [f64; 8]); 6] = [
+    ("100", [18.0, 28.0, 25.0, 22.0, 21.0, 65.0, 40.0, 15.0]),
+    ("110", [19.0, 30.0, 26.0, 24.0, 23.0, 70.0, 45.0, 15.0]),
+    ("120", [20.0, 32.0, 28.0, 26.0, 24.0, 75.0, 45.0, 15.0]),
+    ("130", [22.0, 35.0, 30.0, 28.0, 26.0, 80.0, 50.0, 15.0]),
+    ("140", [23.0, 37.0, 32.0, 29.0, 28.0, 85.0, 55.0, 20.0]),
+    ("150", [24.0, 39.0, 34.0, 31.0, 29.0, 90.0, 55.0, 20.0]),
+];
+
+#[test]
+fn kid_lapel_scale_leaves_adult_sizes_alone() {
+    // 子どもの衿とラペルの釣り合い（S-21）: 肩幅 37 cm 以上・背丈 38 cm 以上と、値がないときは大人の値そのまま
+    for sh in [370.0, 380.0, 470.0, 600.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(kid_lapel_scale(sh), 1.0);
+        for peaked in [false, true] {
+            assert_eq!(lapel_dims(sh, peaked), lapel::LapelDims::default());
+        }
+        assert_eq!(db_extension(sh).to_bits(), lapel::DB_EXTENSION.to_bits());
+        for x in [
+            lapel::DB_EXTENSION,
+            lapel::DB_BUTTON_IN,
+            lapel::DB_BUTTON_CLEAR,
+            DB_CHEST_CLEAR,
+        ] {
+            assert_eq!(db_len(x, sh).to_bits(), x.to_bits());
+        }
+    }
+    for bl in [380.0, 440.0, 480.0, f64::NAN] {
+        assert_eq!(lapel_pitch(bl), lapel::BUTTON_PITCH);
+    }
+    assert!(shoulder_of(&json!({})).is_nan());
+    // 大人の号（婦人・紳士）と既定はどれも大人の側、子どもの号はどれも子どもの側
+    let m = call_json(json!({"op": "meta"}));
+    for id in ["jacket", "coat"] {
+        let g = m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap();
+        let def = |k: &str| {
+            g["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == k)
+                .unwrap()["default"]
+                .as_f64()
+                .unwrap()
+        };
+        assert!(def("shoulder_width") >= KID_LAPEL_SHOULDER);
+        assert!(def("back_length") >= KID_LAPEL_BACK);
+        for r in g["sizes"].as_array().unwrap() {
+            let get = |k: &str| r["values"][k].as_f64().unwrap_or(def(k));
+            let kid = r["table"] == "k";
+            assert_eq!(get("shoulder_width") < KID_LAPEL_SHOULDER, kid, "{r}");
+            assert_eq!(get("back_length") < KID_LAPEL_BACK, kid, "{r}");
+        }
+        // 子どもの号の値（1 mm 単位、ボタンの間隔とダブルの幅は 5 mm 単位）
+        for (row, (name, want)) in kid_rows(id).iter().zip(KID_LAPEL_214) {
+            assert_eq!(row["name"], name);
+            let (sh, bl) = (
+                row["values"]["shoulder_width"].as_f64().unwrap(),
+                row["values"]["back_length"].as_f64().unwrap(),
+            );
+            let d = lapel_dims(sh, false);
+            assert_eq!(
+                [d.stand, d.fall, d.notch, d.collar_end, d.gorge_drop],
+                want[..5],
+                "{name}"
+            );
+            assert_eq!(d.roll_in, d.stand - 5.0);
+            assert_eq!(lapel_dims(sh, true).notch, lapel::NOTCH);
+            assert_eq!(lapel_pitch(bl), want[5], "{name}");
+            assert_eq!(db_extension(sh), want[6], "{name}");
+            assert_eq!(db_len(lapel::DB_BUTTON_IN, sh), want[7], "{name}");
+        }
+    }
+    // 比例の下限は 0.65 倍
+    assert_eq!(kid_lapel_scale(100.0), KID_LAPEL_MIN);
+    assert_eq!(lapel_pitch(100.0), 65.0);
+    assert_eq!(db_extension(0.0), 35.0);
+    assert_eq!(db_extension(277.5), 45.0);
+}
+
+#[test]
+fn kid_tailored_collar_and_buttons_follow_the_size() {
+    // 子どもの号のテーラードカラー（S-21）: 衿の後ろ中心の幅は 衿腰 + 衿幅、ボタンの型のボタンはウエストをまん中に
+    // 背丈に合わせた間隔、折り返り止まりは 1 個目の 1.5 cm 上
+    for id in ["jacket", "coat"] {
+        for (row, (name, want)) in kid_rows(id).iter().zip(KID_LAPEL_214) {
+            for style in 1..=lapel::STYLE_BUTTONS_MAX {
+                for peaked in [0.0, 1.0] {
+                    let mut v = row["values"].clone();
+                    v["tailored_collar"] = json!(1.0);
+                    v["lapel_buttons"] = json!(style as f64);
+                    v["lapel_peaked"] = json!(peaked);
+                    let tag = format!("{id} {name} {style} {peaked}");
+                    let d = call_json(json!({"op": "draft", "garment": id, "values": v}));
+                    if d["ok"] != true {
+                        // 小さい号のピークドラペルは、衿先がラペルの上の辺にかかる組み合わせだけ理由つきで断る
+                        assert!(
+                            peaked > 0.5 && (name == "100" || name == "110"),
+                            "{tag}: {d}"
+                        );
+                        assert_eq!(d["field"], "tailored_collar", "{tag}");
+                        assert!(d["reason"].as_str().unwrap().contains("衿先"), "{tag}: {d}");
+                        continue;
+                    }
+                    let ys = hole_ys_214(&d, -2.0);
+                    assert_eq!(ys.len(), style, "{tag}");
+                    for w in ys.windows(2) {
+                        assert!((w[0] - w[1] - want[5]).abs() < 1e-9, "{tag} {ys:?}");
+                    }
+                    let mid = (ys[0] + ys[style - 1]) / 2.0;
+                    let edge = piece_pts(&d, "FrontBodice", "Stitch");
+                    assert!(
+                        edge.iter()
+                            .any(|q| (q.1 - ys[0] - lapel::BREAK_ABOVE_BUTTON).abs() < 1e-6),
+                        "{tag}"
+                    );
+                    // ウエストの前中心がまん中（号・ボタンの数によらず同じ高さ）
+                    let one = {
+                        let mut z = v.clone();
+                        z["lapel_buttons"] = json!(1.0);
+                        z["lapel_peaked"] = json!(0.0);
+                        hole_ys_214(&draft_with(id, z), -2.0)[0]
+                    };
+                    assert!((mid - one).abs() < 1e-9, "{tag}");
+                    for (c, turn) in [
+                        ("TailoredCollar", lapel::TURN_COLLAR),
+                        ("TailoredUnderCollar", 0.0),
+                    ] {
+                        let cb = piece_pts(&d, c, "Stitch");
+                        assert!((cb[0].0 - cb[1].0).abs() < 1e-9, "{tag} {c}");
+                        assert!(
+                            (cb[0].1 - cb[1].1 - want[0] - want[1] - turn).abs() < 1e-9,
+                            "{tag} {c}: {}",
+                            cb[0].1 - cb[1].1
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // 大人の号は今までどおり 10 cm おき、衿の幅は 2.5 + 4 cm
+    let d = draft_with(
+        "jacket",
+        json!({"tailored_collar": 1.0, "lapel_buttons": 3.0}),
+    );
+    let ys = hole_ys_214(&d, -2.0);
+    assert_eq!(ys.len(), 3);
+    assert!((ys[0] - ys[1] - lapel::BUTTON_PITCH).abs() < 1e-9);
+    let cb = piece_pts(&d, "TailoredUnderCollar", "Stitch");
+    assert!((cb[0].1 - cb[1].1 - lapel::STAND - lapel::FALL).abs() < 1e-9);
+}
+
+#[test]
+fn kid_double_breasted_fits_every_size() {
+    // 子どもの号のダブルの前合わせ（S-21）: 持ち出し・列の位置・見返し幅の下限が肩幅に合わせて小さくなり、100 でも作れる
+    for id in ["jacket", "coat"] {
+        let mut shapes: Vec<Option<Vec<String>>> = vec![None; 8];
+        for (row, (name, want)) in kid_rows(id).iter().zip(KID_LAPEL_214) {
+            let (ext, off) = (want[6], want[6] - want[7]);
+            // 見返し幅はどの号も 5.5 cm で足りる（見本の値）
+            let fw = 55.0;
+            assert!(fw >= ext, "{name}");
+            for style in 0..=lapel::STYLE_BUTTONS_MAX {
+                for peaked in [0.0, 1.0] {
+                    let mut v = row["values"].clone();
+                    v["tailored_collar"] = json!(1.0);
+                    v["double_breasted"] = json!(1.0);
+                    v["lapel_buttons"] = json!(style as f64);
+                    v["lapel_peaked"] = json!(peaked);
+                    v["facing_width"] = json!(fw);
+                    let tag = format!("{id} {name} {style} {peaked}");
+                    let shape = kid_draft_clean(id, &tag, &v);
+                    // 同じ形の組み合わせなら号によらず形の組み立てが同じ（グレーディングで重ねられる）
+                    let slot = &mut shapes[style * 2 + peaked as usize];
+                    assert_eq!(slot.get_or_insert(shape.clone()), &shape, "{tag}");
+                    let d = draft_with(id, v.clone());
+                    // 前端は前中心から持ち出しの幅、外の列（ボタン穴）は前端から want[7]、内の列はその左右対称
+                    let edge = piece_pts(&d, "FrontBodice", "Stitch");
+                    assert!((edge[0].0 + ext).abs() < 1e-9, "{tag}: {}", edge[0].0);
+                    let rows = if style == 0 { lapel::DB_ROWS } else { style };
+                    let ys = hole_ys_214(&d, -off - 2.0);
+                    assert_eq!(ys.len(), rows, "{tag}");
+                    for w in ys.windows(2) {
+                        assert!((w[0] - w[1] - want[5]).abs() < 1e-9, "{tag}");
+                    }
+                    // 内の列のボタン（十字の横）は見返しの内側の線より want[7] 以上、前端の側
+                    let front = d["pieces"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|p| p["name"] == "FrontBodice")
+                        .unwrap();
+                    let crosses = front["paths"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|q| q["role"] == "Notch")
+                        .map(|q| pts(&q["pts"]))
+                        .filter(|c| {
+                            c.len() == 2
+                                && (c[0].0 - off + 5.0).abs() < 1e-6
+                                && (c[1].0 - off - 5.0).abs() < 1e-6
+                        })
+                        .count();
+                    assert_eq!(crosses, rows, "{tag}");
+                    assert!(fw >= off + want[7], "{tag}");
+                    // 見返し幅が足りないと、その号の幅で理由を返す
+                    let mut z = v.clone();
+                    z["facing_width"] = json!(ext - 5.0);
+                    let e = call_json(json!({"op": "draft", "garment": id, "values": z}));
+                    assert_eq!(e["ok"], false, "{tag}");
+                    assert_eq!(e["field"], "facing_width", "{tag}: {e}");
+                    assert!(
+                        e["reason"]
+                            .as_str()
+                            .unwrap()
+                            .contains(&format!("{:.0} cm 以上", ext / 10.0)),
+                        "{tag}: {e}"
+                    );
+                }
+            }
+        }
+    }
 }

@@ -449,6 +449,7 @@ fn gorge_height_and_peaked_lapel_keep_the_collar_matching() {
                     width,
                     gorge_depth,
                     peaked,
+                    dims: LapelDims::default(),
                 };
                 let (mut fn_, mut fp) = (plain.clone(), plain.clone());
                 let ln = tailored_front_spec(&mut fn_, y, spec(false))
@@ -629,4 +630,105 @@ fn double_breasted_front_buttons_lapel_and_facing() {
     let before = closed.clone();
     assert!(!set_buttons_double(&mut closed, &[0.0], off));
     assert_eq!(closed, before);
+}
+
+#[test]
+fn scaled_dims_keep_adult_values_and_match_the_collar_at_child_sizes() {
+    // 衿とラペルの決まった長さ（S-21）: 既定と 1 倍は大人の定数そのまま
+    let d = LapelDims::default();
+    assert_eq!(
+        (d.stand, d.fall, d.roll_in, d.gorge_drop, d.notch),
+        (STAND, FALL, ROLL_IN, GORGE_DROP, NOTCH)
+    );
+    assert_eq!(
+        (d.collar_end, d.bulge, d.roll_min),
+        (COLLAR_END, LAPEL_BULGE, ROLL_MIN)
+    );
+    assert_eq!(d.tilt().to_bits(), tilt().to_bits());
+    assert_eq!(LapelSpec::default().dims, d);
+    for peaked in [false, true] {
+        assert_eq!(LapelDims::scaled(1.0, peaked), d);
+        assert_eq!(LapelDims::scaled(f64::NAN, peaked), d);
+        assert_eq!(LapelDims::scaled(0.0, peaked), d);
+    }
+    // 子ども 100（肩幅 26 cm ÷ 37 cm）: 1 mm 単位。折り返り線の上の端は 衿腰 − 5 mm
+    let k = LapelDims::scaled(260.0 / 370.0, false);
+    assert_eq!((k.stand, k.fall, k.roll_in), (18.0, 28.0, 13.0));
+    assert_eq!((k.gorge_drop, k.notch, k.collar_end), (21.0, 25.0, 22.0));
+    assert_eq!((k.bulge, k.roll_min), (5.0, 70.0));
+    // ピークドラペルは先の形（刻みの位置）を大人のままにする
+    assert_eq!(LapelDims::scaled(260.0 / 370.0, true).notch, NOTCH);
+    // ボタンの間隔と、ダブルの列を選べる形は、大人の値で今までと同じ
+    assert_eq!(
+        style_button_heights_pitch(3, 0.0, 65.0),
+        vec![65.0, 0.0, -65.0]
+    );
+    for n in 1..=STYLE_BUTTONS_MAX {
+        assert_eq!(
+            style_button_heights_pitch(n, -15.0, BUTTON_PITCH),
+            style_button_heights(n, -15.0)
+        );
+    }
+    assert_eq!(
+        double_button_offset_in(DB_EXTENSION, DB_BUTTON_IN),
+        double_button_offset(DB_EXTENSION)
+    );
+    assert_eq!(double_button_offset_in(40.0, 15.0), 25.0);
+    // 子どもの大きさの身頃: 衿の付け線は衿ぐりと同じ長さ、後ろ中心の幅は 衿腰 + 衿幅（表衿は返りの分だけ広い）
+    for (name, bust, sh, bl, neck) in [
+        ("100", 520.0, 260.0, 250.0, 270.0),
+        ("130", 640.0, 320.0, 300.0, 300.0),
+        ("150", 740.0, 360.0, 350.0, 320.0),
+    ] {
+        let m = BodiceMeasurements {
+            bust,
+            waist: bust - 56.0,
+            back_length: bl,
+            shoulder_width: sh,
+            neck,
+            bust_ease: 150.0,
+            below_waist: 180.0,
+            top_hem: 40.0,
+            ..BodiceMeasurements::default()
+        };
+        let ps = bodice_block_opening(&m, 0.0, 0.0, 15.0, 2, 0.0).unwrap();
+        let (plain, back) = (ps[0].clone(), ps[1].clone());
+        let bn = back_neck(&back);
+        for peaked in [false, true] {
+            let dims = LapelDims::scaled(sh / 370.0, peaked);
+            let mut f = plain.clone();
+            let l = tailored_front_spec(
+                &mut f,
+                bl - bust / 4.0,
+                LapelSpec {
+                    width: 60.0,
+                    gorge_depth: 35.0,
+                    peaked,
+                    dims,
+                },
+            )
+            .unwrap_or_else(|e| panic!("{name} {peaked}: {e:?}"));
+            assert_eq!(l.dims, dims);
+            if !peaked {
+                let d = (l.peak.0 - l.notch.0).hypot(l.peak.1 - l.notch.1);
+                assert!((d - dims.notch).abs() < 1e-6, "{name}: {d}");
+                assert_eq!(l.collar_end().1, dims.collar_end);
+            }
+            let up = tailored_collar(&l, bn, 1000.0, 300.0).unwrap();
+            let un = tailored_under_collar(&l, bn, 2000.0, 300.0).unwrap();
+            for (c, turn) in [(&up, TURN_COLLAR), (&un, 0.0)] {
+                let (cb, sg, gn) = collar_attach_lengths(c).unwrap();
+                assert!((cb - bn).abs() < 0.3, "{name}: {cb} {bn}");
+                assert!((cb + sg + gn - bn - l.front_neck_length()).abs() < 0.3);
+                let st: Vec<&Path> = c.paths.iter().filter(|p| p.role == Role::Stitch).collect();
+                let cbl = geom::control_points(st[0]);
+                assert!(
+                    (cbl[0].1 - cbl[1].1 - dims.stand - dims.fall - turn).abs() < 1e-9,
+                    "{name}"
+                );
+                let ring = geom::contour(c, Role::Stitch, geom::PER);
+                assert!(!geom::self_intersects(&ring), "{name}");
+            }
+        }
+    }
 }

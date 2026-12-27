@@ -1586,13 +1586,33 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await tp.click("#grade"); await tp.waitForTimeout(300);
   await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
   check(await tp.evaluate(() => { const k = __cad.state.marker; return !!k && !k.error && k.length > 300 && k.length < 1500 && !!k.lining && !k.lining.error && !!k.fusible && !k.fusible.error; }), "子ども 100 のジャケットの用尺（表地・裏地・芯）", JSON.stringify(await tp.evaluate(() => { const k = __cad.state.marker; return k && [k.error, k.length]; })));
-  // ダブルのジャケット: 100 は理由を出して何も変えない、110 からは見返し 6 cm で当たる
-  const before = JSON.stringify(await tv("jacket"));
-  [m, e] = await style("ダブルのジャケット");
-  check(m.startsWith("ダブルのジャケットを当てられませんでした（子ども 100 ではダブルの前合わせを作れません") && JSON.stringify(await tv("jacket")) === before && !e, "子ども 100 のダブルのジャケットは理由を出して当てない", m);
-  await pick("jacket", "110");
+  // ダブルのジャケット（S-21）: 100 でも当たる。持ち出し 4 cm・外の列は前端から 1.5 cm・ボタンは 6.5 cm おき・見返しとラペルの幅は号の値
   [m, e] = await style("ダブルのジャケット"); v = await tv("jacket");
-  check(m.startsWith("ダブルのジャケットにしました") && !e && v.double_breasted === 1 && v.facing_width === 60 && v.lapel_width === 60 && v.shoulder_pad === 0, "子ども 110 のダブルのジャケット", JSON.stringify(v) + e);
+  const dbShape = () => tp.evaluate(() => { const d = __cad.state.draft, fr = d.pieces.find((q) => q.name === "FrontBodice"), nt = fr.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && q.pts[0][1] === q.pts[1][1]), x = fr.paths.find((q) => q.role === "Stitch").pts[0][0], off = -x - __cad.dbLen(20, __cad.state.values.jacket.shoulder_width), ys = nt.filter((q) => Math.abs(q.pts[0][0] + off + 2) < 1e-6 && Math.abs(q.pts[1][0] + off - 10) < 1e-6).map((q) => q.pts[0][1]).sort((a, b) => b - a), cb = d.pieces.find((q) => q.name === "TailoredUnderCollar").paths.find((q) => q.role === "Stitch").pts; return { x, off, rows: ys.length, pitch: ys[0] - ys[1], inner: nt.filter((q) => Math.abs(q.pts[0][0] - off + 5) < 1e-6).length, collar: cb[0][1] - cb[1][1], warn: d.warnings.length, un: (document.querySelector("#un-front_extension") || {}).textContent || "" }; });
+  let ds = await dbShape();
+  check(m.startsWith("ダブルのジャケットにしました") && /子どもの号に合わせて/.test(m) && !e && v.double_breasted === 1 && v.facing_width === 55 && v.lapel_width === 55 && v.shoulder_pad === 0, "子ども 100 のダブルのジャケットが当たる（見返し 5.5 cm・ラペルの幅は号の値）", m + JSON.stringify(v) + e);
+  check(ds.x === -40 && ds.off === 25 && ds.rows === 2 && ds.inner === 2 && ds.pitch === 65 && ds.collar === 46 && ds.warn === 0 && /持ち出しは 4 cm に決まります/.test(ds.un), "子ども 100 のダブル: 持ち出し 4 cm・列は前中心の左右 2.5 cm・ボタン 6.5 cm おき・衿の幅 1.8 + 2.8 cm", JSON.stringify(ds));
+  const memoDb = await tp.evaluate(() => __cad.specHtml());
+  check(memoDb.includes("ウエストをまん中に 6.5 cm おき") && memoDb.includes("外の列（前端から 1.5 cm の横線の印）") && !/NaN|undefined|Infinity/.test(memoDb.replace(/<svg[\s\S]*?<\/svg>/g, "")), "子ども 100 のダブルの作り方メモ（ボタンの間隔と列の位置は子どもの値）");
+  const silDb = await tp.evaluate(() => { const a = __cad.silhouette("jacket", __cad.toSend(__cad.state.values.jacket)); return { note: a.notes.join(), bad: /NaN/.test(a.garm.join() + a.line.join()) }; });
+  check(silDb.note.includes("ダブルの前合わせ（ボタン 2 列 × 2 段）") && !silDb.bad, "子ども 100 のダブルのイメージ図", silDb.note);
+  await tp.click("#grade"); await tp.waitForTimeout(900);
+  const grDb = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`).join(" "));
+  await tp.click("#grade"); await tp.waitForTimeout(300);
+  check(grDb === "100:ok 110:ok 120:ok 130:ok 140:ok 150:ok", "子ども 100 のダブルのジャケットのグレーディング（6 号が同じ形の組み立て）", grDb);
+  // 子どもの 6 号とも、app.js の式（lapelPitch・dbLen）と製図（wasm）が同じ値
+  const mirror = [];
+  for (const size of ["100", "110", "120", "130", "140", "150"]) {
+    await pick("jacket", size); [m, e] = await style("ダブルのジャケット"); ds = await dbShape();
+    const want = await tp.evaluate(() => { const x = __cad.state.values.jacket; return [__cad.dbExt(x.shoulder_width), __cad.lapelPitch(x.back_length), 55, x.facing_width]; });
+    if (!m.startsWith("ダブルのジャケットにしました") || e || ds.warn || ds.x !== -want[0] || ds.pitch !== want[1] || ds.rows !== 2 || ds.inner !== 2 || want[2] !== want[3] || want[0] > 55) mirror.push(`${size}: ${e || m.slice(0, 30)} ${JSON.stringify(ds)} ${want}`);
+  }
+  check(mirror.length === 0, "子どもの 6 号のダブルのジャケット: 持ち出しとボタンの間隔が app.js の式と製図で同じ・注意なし", mirror.join(" / "));
+  check(await tp.evaluate(() => __cad.dbExt(370) === 60 && __cad.dbExt(380) === 60 && __cad.dbLen(20, undefined) === 20 && __cad.dbExt(NaN) === 60 && __cad.dbExt(undefined) === 60 && __cad.dbLen(20, 470) === 20 && __cad.lapelPitch(380) === 100 && __cad.lapelPitch(undefined) === 100 && __cad.lapelPitch(450) === 100 && __cad.dbExt(260) === 40 && __cad.dbExt(360) === 55 && __cad.dbLen(20, 260) === 15 && __cad.lapelPitch(250) === 65 && __cad.lapelPitch(0) === 65), "大人の肩幅・背丈（と値がないとき）は 6 cm・2 cm・10 cm のまま");
+  // 子ども 100 のコート（既定は 3 つボタン）: ボタンは 6.5 cm おきで、折り返り止まりはウエストの 8 cm 上（10 cm おきでは 11.5 cm 上で、ラペルが短かった）
+  await pick("coat", "100");
+  const c100 = await tp.evaluate(() => { const d = __cad.state.draft, fr = d.pieces.find((q) => q.name === "FrontBodice"), ys = fr.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && q.pts[0][0] === -2 && q.pts[1][0] === 10).map((q) => q.pts[0][1]).sort((a, b) => b - a), roll = fr.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && q.pts[0][1] !== q.pts[1][1] && Math.hypot(q.pts[0][0] - q.pts[1][0], q.pts[0][1] - q.pts[1][1]) > 60)[0]; return { ys: ys.map((y) => y - ys[1]), brk: roll ? roll.pts[0][1] - ys[1] : null, len: roll ? Math.hypot(roll.pts[0][0] - roll.pts[1][0], roll.pts[0][1] - roll.pts[1][1]) : 0, warn: d.warnings.length }; });
+  check(c100.ys.join() === "65,0,-65" && c100.brk === 80 && c100.len > 150 && c100.warn === 0 && (await tp.textContent("#perr")).trim() === "", "子ども 100 のコート: ボタン 6.5 cm おき・折り返り止まりはウエストの 8 cm 上", JSON.stringify(c100));
   // チェスターコート 150: ひざ上の丈、ベンツと肩パッドなし
   await pick("coat", "150");
   [m, e] = await style("チェスターコート"); v = await tv("coat");
