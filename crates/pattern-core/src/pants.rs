@@ -6,7 +6,9 @@
 use crate::expr::Expr;
 use crate::model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
 use crate::sizes::{SIZES, size};
-use crate::skirt::waistband_piece;
+use crate::skirt::{
+    BELT_WIDTH_RANGE, HIP_DEPTH_RANGE, HIP_RANGE, WAIST_RANGE, check_range_mm, waistband_piece,
+};
 
 /// パンツの採寸値と設定（mm）。
 #[derive(Debug, Clone, PartialEq)]
@@ -218,9 +220,11 @@ pub fn validate_pants_e(m: &PantsMeasurements, elastic: bool) -> Result<(), (Str
             return Err(err(name, format!("{ja}は 0 より大きくしてください")));
         }
     }
-    if m.hip > 2000.0 {
-        return Err(err("hip", "ヒップは 2000 mm 以下にしてください"));
-    }
+    // 体の寸法とベルト幅の範囲（V-14）。号の表・既定はどれも中
+    check_range_mm("waist", m.waist, "ウエスト", WAIST_RANGE)?;
+    check_range_mm("hip", m.hip, "ヒップ", HIP_RANGE)?;
+    check_range_mm("hip_depth", m.hip_depth, "腰丈", HIP_DEPTH_RANGE)?;
+    check_range_mm("belt_width", m.belt_width, "ベルト幅", BELT_WIDTH_RANGE)?;
     if !elastic && m.hip + m.hip_ease < m.waist + m.waist_ease + 120.0 {
         return Err(err(
             "waist",

@@ -10,6 +10,7 @@ use crate::bodice::{BodiceMeasurements, armhole_points, validate_bodice};
 use crate::expr::Expr;
 use crate::geom::{self, P};
 use crate::model::{Curve, Label, ParamDef, Path, Piece, Pt, Role};
+use crate::skirt::check_max_mm;
 
 /// 袖の採寸値と設定（mm）。縫い代は身頃の `seam_allowance` を使う。
 #[derive(Debug, Clone, PartialEq)]
@@ -207,6 +208,8 @@ fn err(field: &str, reason: impl Into<String>) -> (String, String) {
 /// 製図できない値を、項目名と理由で返す。身頃の採寸値も検証する。
 /// 袖下の長さ（袖丈 − 袖山の高さ）の下限（mm）。短めの半袖まで。
 pub const MIN_UNDERARM: f64 = 80.0;
+/// 袖丈の上限（mm、仮の決め V-14）。号の表は 67 cm まで。
+pub const SLEEVE_LENGTH_MAX: f64 = 900.0;
 
 pub fn validate_sleeve(
     m: &BodiceMeasurements,
@@ -256,6 +259,7 @@ pub fn validate_sleeve(
             ),
         ));
     }
+    check_max_mm("sleeve_length", o.sleeve_length, "袖丈", SLEEVE_LENGTH_MAX)?;
     let max_half = s.back_half.min(s.front_half);
     let half = o.cuff_width / 2.0;
     if !(60.0..=max_half).contains(&half) {

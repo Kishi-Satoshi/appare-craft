@@ -12855,17 +12855,191 @@ fn tee_marker_with_a_short_underarm() {
 }
 
 /// 208: ウエストをごく小さくするとウエストベルトの地の目線が消えて用尺が止まった（5.7 cm 前後）。
+/// 209 からはウエストが 40 cm 未満だと製図の前に止まる。下限の 40 cm では用尺まで通る。
 #[test]
 fn waistband_marker_with_a_tiny_waist() {
     for id in ["tight", "pants"] {
-        for waist in [50.0, 56.0, 57.0, 58.0, 100.0] {
+        for waist in [50.0, 57.0, 399.0] {
             let d = call_json(json!({"op": "draft", "garment": id, "values": {"waist": waist}}));
-            assert_eq!(d["ok"], true, "{id} {waist}: {d}");
-            let r = render_of(&d);
-            let m = call_json(
-                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0, "one_way": false}),
-            );
-            assert_eq!(m["ok"], true, "{id} {waist}: {m}");
+            assert_eq!(d["field"], "waist", "{id} {waist}: {d}");
+            assert_eq!(d["reason"], "ウエストは 40〜150 cm にしてください");
+        }
+        let d = call_json(json!({"op": "draft", "garment": id, "values": {"waist": 400.0}}));
+        assert_eq!(d["ok"], true, "{id}: {d}");
+        let r = render_of(&d);
+        let m = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0, "one_way": false}),
+        );
+        assert_eq!(m["ok"], true, "{id}: {m}");
+    }
+}
+
+/// 209（V-14）: 上限・下限のなかった採寸値・ゆとり・ベルト幅・袖丈は、項目名と cm の範囲を言って止める。
+/// 範囲の端の値は今までどおり通る。
+#[test]
+fn measurements_have_ranges_in_cm() {
+    let draft = |id: &str, k: &str, v: f64| {
+        call_json(json!({"op": "draft", "garment": id, "values": {k: v}}))
+    };
+    let waist = "ウエストは 40〜150 cm にしてください";
+    let hip = "ヒップは 50〜200 cm にしてください";
+    let depth = "腰丈は 8〜30 cm にしてください";
+    let belt = "ベルト幅は 1〜10 cm にしてください";
+    let bust = "胸囲は 50〜200 cm にしてください";
+    let bust_ease = "胸囲のゆとりは 50 cm 以下にしてください";
+    let sleeve = "袖丈は 90 cm 以下にしてください";
+    let skirt_ease = "ヒップゆとりは 30 cm 以下にしてください";
+    let waist_ease = "ウエストのゆとりは 20 cm 以下にしてください";
+    // (アイテム, 欄, 止まる値, 文)
+    let bad: [(&[&str], &str, &[f64], &str); 13] = [
+        (
+            &["tight", "aline", "pants", "bodice", "dress", "jacket"],
+            "waist",
+            &[0.01, 399.0, 1501.0],
+            waist,
+        ),
+        (
+            &["tight", "aline", "pants", "pleat"],
+            "hip",
+            &[499.0, 2001.0],
+            hip,
+        ),
+        (
+            &["tight", "aline", "pants"],
+            "hip_depth",
+            &[0.01, 79.0, 301.0],
+            depth,
+        ),
+        (
+            &["tight", "aline", "flare", "gather", "pleat", "pants"],
+            "belt_width",
+            &[0.01, 9.0, 101.0, 7e7],
+            belt,
+        ),
+        (&["tight", "aline"], "hip_ease", &[301.0, 7e7], skirt_ease),
+        (
+            &["pleat"],
+            "hip_ease",
+            &[301.0, 7e7],
+            "ヒップのゆとりは 0〜30 cm にしてください",
+        ),
+        (
+            &["flare", "gather"],
+            "waist_ease",
+            &[201.0, 7e7],
+            waist_ease,
+        ),
+        (
+            &["bodice", "bodice_sleeve", "dress", "coat"],
+            "bust",
+            &[499.0, 2001.0],
+            bust,
+        ),
+        (
+            &["bodice", "bodice_sleeve_shirt", "jacket"],
+            "bust_ease",
+            &[501.0, 7e7],
+            bust_ease,
+        ),
+        (
+            &["bodice_sleeve", "dress", "jacket", "coat"],
+            "sleeve_length",
+            &[901.0, 7e7],
+            sleeve,
+        ),
+        (&["bodice_sleeve_collar"], "sleeve_length", &[901.0], sleeve),
+        (&["bodice_sleeve_flat"], "sleeve_length", &[901.0], sleeve),
+        (&["bodice_sleeve_shirt"], "sleeve_length", &[901.0], sleeve),
+    ];
+    for (ids, k, vals, msg) in bad {
+        for id in ids {
+            for &v in vals {
+                let d = draft(id, k, v);
+                assert_eq!(d["field"], k, "{id} {k} {v}: {d}");
+                assert_eq!(d["reason"], msg, "{id} {k} {v}");
+            }
         }
     }
+    // 端の値は通る（ほかの欄との兼ね合いで止まらない組み合わせで）
+    let ok: [(&str, Value); 9] = [
+        (
+            "tight",
+            json!({"waist": 400.0, "hip": 500.0, "hip_depth": 80.0, "belt_width": 10.0}),
+        ),
+        (
+            "tight",
+            json!({"hip_depth": 300.0, "belt_width": 100.0, "hip_ease": 300.0}),
+        ),
+        ("aline", json!({"waist": 1500.0, "hip": 2000.0})),
+        ("flare", json!({"waist_ease": 200.0, "belt_width": 100.0})),
+        ("gather", json!({"waist_ease": 200.0, "belt_width": 10.0})),
+        (
+            "pleat",
+            json!({"hip": 2000.0, "hip_ease": 300.0, "belt_width": 100.0}),
+        ),
+        (
+            "pants",
+            json!({"waist": 400.0, "hip": 700.0, "belt_width": 100.0}),
+        ),
+        ("bodice", json!({"bust_ease": 500.0, "waist": 400.0})),
+        ("bodice_sleeve", json!({"sleeve_length": 900.0})),
+    ];
+    for (id, values) in ok {
+        let d = call_json(json!({"op": "draft", "garment": id, "values": values}));
+        assert_eq!(d["ok"], true, "{id} {values}: {d}");
+    }
+}
+
+/// 209（V-14）: 号の表のどの行も（婦人・紳士・子ども）、範囲の端から 2 cm 以上内側にある。
+#[test]
+fn size_rows_sit_inside_the_ranges() {
+    use pattern_core::bodice::{BUST_EASE_MAX, BUST_RANGE};
+    use pattern_core::skirt::{BELT_WIDTH_RANGE, HIP_DEPTH_RANGE, HIP_RANGE, WAIST_RANGE};
+    use pattern_core::sleeve::SLEEVE_LENGTH_MAX;
+    let meta = call_json(json!({"op": "meta"}));
+    let mut seen = 0;
+    for g in meta["garments"].as_array().unwrap() {
+        let id = g["id"].as_str().unwrap();
+        let knit = id == "tee";
+        for row in g["sizes"].as_array().unwrap() {
+            let d = call_json(json!({"op": "draft", "garment": id, "values": row["values"]}));
+            assert_eq!(d["ok"], true, "{id} {}: {d}", row["name"]);
+            let val = |k: &str| {
+                let f = g["fields"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|f| f["name"] == k)?;
+                row["values"][k].as_f64().or(f["default"].as_f64())
+            };
+            let checks = [
+                ("waist", WAIST_RANGE.0, WAIST_RANGE.1),
+                ("hip", HIP_RANGE.0, HIP_RANGE.1),
+                ("bust", BUST_RANGE.0, BUST_RANGE.1),
+                ("belt_width", BELT_WIDTH_RANGE.0, BELT_WIDTH_RANGE.1),
+                ("bust_ease", f64::MIN, BUST_EASE_MAX),
+                ("sleeve_length", f64::MIN, SLEEVE_LENGTH_MAX),
+            ];
+            for (k, lo, hi) in checks {
+                if let Some(v) = val(k) {
+                    assert!(
+                        v >= lo + 20.0 && v <= hi - 20.0,
+                        "{id} {} {k} {v}",
+                        row["name"]
+                    );
+                    seen += 1;
+                }
+            }
+            // 腰丈: プリーツは縫い止まりの深さ（10〜30 cm）、T シャツにはない
+            if let Some(v) = val("hip_depth").filter(|_| !knit && id != "pleat") {
+                assert!(
+                    v >= HIP_DEPTH_RANGE.0 + 20.0 && v <= HIP_DEPTH_RANGE.1 - 20.0,
+                    "{id} {} hip_depth {v}",
+                    row["name"]
+                );
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 500, "{seen}");
 }

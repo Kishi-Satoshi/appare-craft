@@ -11,7 +11,10 @@
 use crate::expr::Expr;
 use crate::model::{Curve, Label, Path, Piece, Pt, Role};
 use crate::sizes::SIZES;
-use crate::skirt::{HEM_ALLOWANCE_MAX, SEAM_ALLOWANCE_MAX};
+use crate::skirt::{
+    BELT_WIDTH_RANGE, HEM_ALLOWANCE_MAX, HIP_RANGE, SEAM_ALLOWANCE_MAX, SKIRT_HIP_EASE_MAX,
+    check_range_cm,
+};
 
 /// プリーツスカートの採寸値と設定（mm。`pleats` は半身のひだの数）。
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +127,14 @@ pub fn validate_pleat(m: &PleatMeasurements) -> Result<(), (String, String)> {
     if !(400.0..=1500.0).contains(&m.waist) {
         return Err(err("waist", "ウエストは 40〜150 cm にしてください"));
     }
+    check_range_cm("hip", m.hip, "ヒップ", HIP_RANGE)?;
+    check_range_cm(
+        "hip_ease",
+        m.hip_ease,
+        "ヒップのゆとり",
+        (0.0, SKIRT_HIP_EASE_MAX),
+    )?;
+    check_range_cm("belt_width", m.belt_width, "ベルト幅", BELT_WIDTH_RANGE)?;
     if m.hip < m.waist + 50.0 {
         return Err(err(
             "hip",
