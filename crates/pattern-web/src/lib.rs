@@ -424,6 +424,64 @@ fn hip_pocket_drop(id: &str, bust: f64) -> f64 {
 /// ダブルの前合わせの胸ポケット（J-58）: 前中心の側を空ける幅の元（mm。シングルの持ち出しの既定と同じ）。
 const DB_CHEST_CLEAR: f64 = 20.0;
 
+/// 子どもの衿とラペルの釣り合い（仮の決め S-21）: 肩幅が婦人 5 号（37 cm）より小さい（子どもの号など）と、
+/// テーラードカラーの決まった長さ（衿腰・衿幅・刻み・衿先・剣衿の上げる分など）とダブルの前合わせの幅を肩幅に比例して小さくする。
+/// 背丈が婦人の既定（38 cm）より短いと、ボタンの型のボタンの間隔を背丈に比例して狭くする。
+/// 比例の下限は 0.65 倍（子ども 100 の少し下まで）。大人の号（肩幅 37 cm 以上・背丈 38 cm 以上）は変わらない
+const KID_LAPEL_SHOULDER: f64 = 370.0;
+const KID_LAPEL_BACK: f64 = 380.0;
+const KID_LAPEL_MIN: f64 = 0.65;
+
+/// 衿とラペルの倍率（S-21）: 肩幅 37 cm 以上（と、肩幅がないとき）は 1。
+fn kid_lapel_scale(shoulder: f64) -> f64 {
+    if shoulder.is_finite() && shoulder < KID_LAPEL_SHOULDER {
+        (shoulder / KID_LAPEL_SHOULDER).max(KID_LAPEL_MIN)
+    } else {
+        1.0
+    }
+}
+
+/// テーラードカラーの決まった長さ（S-21）: 大人は `lapel` の定数そのまま、子どもの肩幅では 1 mm 単位で小さく。
+/// ピークドラペルの先の形（上げる分・衿先・刻みの位置）は大人の値のまま。
+fn lapel_dims(shoulder: f64, peaked: bool) -> lapel::LapelDims {
+    lapel::LapelDims::scaled(kid_lapel_scale(shoulder), peaked)
+}
+
+/// ボタンの型のボタンの間隔（S-21）: 大人は 10 cm、背丈が 38 cm より短いと背丈に比例して 5 mm 単位で狭く（100 で 6.5 cm）。
+fn lapel_pitch(back_length: f64) -> f64 {
+    if back_length.is_finite() && back_length < KID_LAPEL_BACK {
+        round5(lapel::BUTTON_PITCH * (back_length / KID_LAPEL_BACK).max(KID_LAPEL_MIN))
+    } else {
+        lapel::BUTTON_PITCH
+    }
+}
+
+/// ダブルの前合わせの幅（S-21）を肩幅に合わせる: `adult`（前端から外の列まで・内の列から見返しの線まで・
+/// 胸ポケットの前中心の側の 2 cm）を、子どもの肩幅では比例して 5 mm 単位で小さく（100〜130 で 1.5 cm）。
+fn db_len(adult: f64, shoulder: f64) -> f64 {
+    let k = kid_lapel_scale(shoulder);
+    if k == 1.0 { adult } else { round5(adult * k) }
+}
+
+/// ダブルの前合わせの持ち出し（S-21）: 大人は 6 cm、子どもの肩幅では比例して 5 mm 単位に切り下げる（100 で 4 cm、150 で 5.5 cm。
+/// 内の列のボタンを受ける見返し幅がどの号も 5.5 cm で足り、100 の前身頃にも入る）。
+fn db_extension(shoulder: f64) -> f64 {
+    let k = kid_lapel_scale(shoulder);
+    if k == 1.0 {
+        lapel::DB_EXTENSION
+    } else {
+        (lapel::DB_EXTENSION * k / 5.0 + 1e-9).floor() * 5.0
+    }
+}
+
+/// 値の中の肩幅（なければ NaN = 大人の値）。
+fn shoulder_of(values: &Value) -> f64 {
+    values
+        .get("shoulder_width")
+        .and_then(Value::as_f64)
+        .unwrap_or(f64::NAN)
+}
+
 /// ジャケットの腰のポケットの付け位置 (口の左端 x0, 口の高さ, 口でのダーツの幅)。
 /// 腰丈の魚形ダーツの下の脚にかぶせ（先はポケットの中に隠れる）、ダーツを縫ったあとの前中心〜脇の真ん中に置く。
 /// 収まらなければ None
@@ -574,7 +632,7 @@ fn add_pockets(
     if jacket_like(id) {
         let front = pieces.iter_mut().find(|p| p.name == "FrontBodice");
         // ダブルの前合わせ（J-58）: 口の端は重なり（前中心から持ち出しの幅）より脇の側に置く
-        let cf_min = double_breasted(values).then_some(lapel::DB_EXTENSION);
+        let cf_min = double_breasted(values).then_some(db_extension(shoulder_of(values)));
         // コート（C-09）は口を下げる
         let mut bust = f64::NAN;
         read_into(values, [("bust", &mut bust)]);
@@ -1054,7 +1112,7 @@ fn add_chest_pocket(
     if jacket_like(id) && double_breasted(values) {
         // ダブルの前合わせ（J-58）: 重なりは折り返り止まり（胸の線より下）までなので、胸ポケットの前中心の側は
         // シングルの持ち出しの幅で空ける（ラペルのかぶりは J-45 で確かめる）
-        ext = ext.min(DB_CHEST_CLEAR);
+        ext = ext.min(db_len(DB_CHEST_CLEAR, m.shoulder_width));
     }
     // フラップがあるときは付け線（口から 15 mm 上）の 5 mm 上まで見る
     let top = if flap { yt + FLAP_ABOVE * k + 5.0 } else { yt };
@@ -4232,7 +4290,7 @@ fn with_jacket_defaults(id: &str, values: &Value) -> Value {
         && on("tailored_collar")
         && v["front_extension"].as_f64().is_some_and(|x| x > 0.0)
     {
-        v["front_extension"] = json!(lapel::DB_EXTENSION);
+        v["front_extension"] = json!(db_extension(shoulder_of(&v)));
     }
     v
 }
@@ -6507,6 +6565,9 @@ fn draft(v: &Value) -> Res {
                 first = pattern_core::bodice::neck_points(&m, true)[0].1.value - break_y
                     + lapel::BREAK_ABOVE_BUTTON;
             }
+            // ダブルの前合わせの列: 前中心から列まで（子どもの肩幅では前端から列までも狭く、S-21）
+            let db_off =
+                lapel::double_button_offset_in(ext, db_len(lapel::DB_BUTTON_IN, m.shoulder_width));
             let mut pieces = if double {
                 // 広い持ち出しで作る。ボタンの印はあとで 2 列の印に置き換える（仮に 2 個、1 個目はシングルと同じ 2 cm 下）
                 pattern_core::bodice::bodice_block_opening_upto(
@@ -6534,7 +6595,11 @@ fn draft(v: &Value) -> Res {
                     let hem = outline::body_outline(front, Role::Stitch)
                         .map(|o| geom::control_points(o.center)[0].1)
                         .ok_or_else(|| fail("", "前身頃の線が足りません"))?;
-                    let ys = lapel::style_button_heights(style_n, hem + m.below_waist.max(0.0));
+                    let ys = lapel::style_button_heights_pitch(
+                        style_n,
+                        hem + m.below_waist.max(0.0),
+                        lapel_pitch(m.back_length),
+                    );
                     let low = ys[ys.len() - 1];
                     if low < hem + lapel::BUTTON_ABOVE_HEM {
                         return Err(fail(
@@ -6548,7 +6613,7 @@ fn draft(v: &Value) -> Res {
                         ));
                     }
                     let set = if double {
-                        lapel::set_buttons_double(front, &ys, lapel::double_button_offset(ext))
+                        lapel::set_buttons_double(front, &ys, db_off)
                     } else {
                         lapel::set_buttons(front, &ys)
                     };
@@ -6564,6 +6629,7 @@ fn draft(v: &Value) -> Res {
                         width: lapel_w,
                         gorge_depth: gorge,
                         peaked: peaked >= 0.5,
+                        dims: lapel_dims(m.shoulder_width, peaked >= 0.5),
                     },
                 )?)
             } else {
@@ -6627,7 +6693,7 @@ fn draft(v: &Value) -> Res {
                         .collect();
                     if double {
                         // ダブルの前合わせ: 列ごとに見る（外の列のボタン穴。内の列も同じ高さ）
-                        ys = lapel::double_buttons(f, lapel::double_button_offset(ext))
+                        ys = lapel::double_buttons(f, db_off)
                             .0
                             .iter()
                             .map(|q| q.1)
@@ -6940,8 +7006,8 @@ fn draft(v: &Value) -> Res {
                     .map(|q| q.0)
                     .fold(f64::MIN, f64::max);
                 // 表衿（輪の半身、J-38）の右に裏衿（後ろ中心はぎの半身、J-39）
-                let half_w = bn + l.front_neck_length() + lapel::COLLAR_END + lapel::TURN_COLLAR;
-                let cy = m.back_length - lapel::STAND - lapel::FALL - lapel::TURN_COLLAR;
+                let half_w = bn + l.front_neck_length() + l.dims.collar_end + lapel::TURN_COLLAR;
+                let cy = m.back_length - l.dims.stand - l.dims.fall - lapel::TURN_COLLAR;
                 pieces.push(lapel::tailored_collar(l, bn, right + 100.0, cy)?);
                 pieces.push(lapel::tailored_under_collar(
                     l,
@@ -6960,7 +7026,7 @@ fn draft(v: &Value) -> Res {
                 ));
             }
             // ダブルの前合わせ（J-57）: 見返しは内の列のボタンの 2 cm 内まで（見返しの内側の線は前中心から見返し幅）
-            let double_fw = lapel::double_button_offset(ext) + lapel::DB_BUTTON_CLEAR;
+            let double_fw = db_off + db_len(lapel::DB_BUTTON_CLEAR, m.shoulder_width);
             if double && fw < double_fw {
                 return Err(fail(
                     "facing_width",
