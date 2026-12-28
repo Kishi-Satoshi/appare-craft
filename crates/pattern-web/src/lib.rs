@@ -3279,14 +3279,19 @@ fn shirt_dress_buttons(
     pieces: &mut [Piece],
     values: &Value,
     buttons: usize,
+    open_collar: bool,
 ) -> Result<(f64, usize), (String, String)> {
     let (lo, hi) = dress::STRAIGHT_BUTTONS_RANGE;
     if !(lo..=hi).contains(&buttons) {
         return Err(fail(
             "buttons",
-            format!(
-                "シャツワンピースのボタンの数は {lo}〜{hi} 個にしてください（台衿のボタンは数えません）"
-            ),
+            if open_collar {
+                format!("シャツワンピースのボタンの数は {lo}〜{hi} 個にしてください")
+            } else {
+                format!(
+                    "シャツワンピースのボタンの数は {lo}〜{hi} 個にしてください（台衿のボタンは数えません）"
+                )
+            },
         ));
     }
     let mut stand = ShirtCollarOptions::default().stand_height;
@@ -3305,8 +3310,15 @@ fn shirt_dress_buttons(
     if first == f64::MIN || !stand.is_finite() {
         return Err(fail("buttons", "前身頃のボタンの印が見つかりません"));
     }
-    let top = first + SHIRT_FIRST_BUTTON + 0.5 * stand;
-    let (pitch, ys) = dress::straight_button_heights(top, hem, buttons);
+    // 開衿（仮の決め B-54）: 台衿のボタンがないので、1 個目（折り返り止まり）から同じ間隔で、いちばん下は同じく裾の 15 cm 上
+    let (pitch, ys) = if open_collar {
+        let (pitch, mut ys) = dress::straight_button_heights(first, hem, buttons - 1);
+        ys.insert(0, first);
+        (pitch, ys)
+    } else {
+        let top = first + SHIRT_FIRST_BUTTON + 0.5 * stand;
+        dress::straight_button_heights(top, hem, buttons)
+    };
     if pitch < dress::BUTTON_PITCH_MIN {
         return Err(fail(
             "buttons",
@@ -3315,6 +3327,35 @@ fn shirt_dress_buttons(
     }
     lapel::set_buttons(front, &ys);
     Ok((pitch, buttons))
+}
+
+/// 開衿（仮の決め B-51・B-56）にするか。一緒に使えない欄（ボタンダウン・表前立て）が入っていれば止める。
+fn open_collar_on(values: &Value) -> Result<bool, (String, String)> {
+    let (mut on, mut bd, mut plk) = (0.0, 0.0, 0.0);
+    read_into(
+        values,
+        [
+            ("open_collar", &mut on),
+            ("button_down", &mut bd),
+            ("front_placket", &mut plk),
+        ],
+    );
+    if on < 0.5 {
+        return Ok(false);
+    }
+    if bd >= 0.5 {
+        return Err(fail(
+            "button_down",
+            "ボタンダウンは開衿と一緒に使えません（開衿は衿を開いて着るので、衿先を留めません）",
+        ));
+    }
+    if plk >= 0.5 {
+        return Err(fail(
+            "front_placket",
+            "表前立ては開衿と一緒に使えません（開衿は前端を見返しごと折り返します）",
+        ));
+    }
+    Ok(true)
 }
 
 /// シャツワンピースの脇スリット（仮の決め B-49）: コートの脇のスリット（C-21・C-22）と同じ作り（脇線で折り返す
@@ -4123,7 +4164,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
                 | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan" | "wrap_tie"
                 | "cardigan_raglan" | "bias_cut" | "cami_binding" | "cami_adjuster"
-                | "shirt_collar" | "shirt_dress" => "flag",
+                | "shirt_collar" | "shirt_dress" | "open_collar" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -5386,6 +5427,22 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             "button_down",
                             0.0,
                             "ボタンダウン（衿先をボタンで身頃に留める）",
+                        ),
+                    ],
+                    "collar",
+                ));
+                // 開衿（仮の決め B-51〜B-56）: 既定は 0 = 今までどおり台衿つきのシャツカラー
+                f.extend(fields_json(
+                    &[
+                        (
+                            "open_collar",
+                            0.0,
+                            "開衿（オープンカラー）にする（台衿なしの一枚衿。前を折り返して着る）",
+                        ),
+                        (
+                            "open_collar_first",
+                            pattern_core::opencollar::FIRST_BUTTON,
+                            "開衿の 1 個目のボタン（衿ぐりの前中心から下へ）",
                         ),
                     ],
                     "collar",
@@ -7417,6 +7474,14 @@ fn draft(v: &Value) -> Res {
             }
             // シャツは一番上のボタンが台衿にあるので、身頃の 1 個目は衿ぐりから 6 cm 下げる
             let mut first = if shirt { SHIRT_FIRST_BUTTON } else { 0.0 };
+            // 開衿（仮の決め B-51〜B-56）: シャツカラーのアイテムだけ。台衿がないので、身頃の 1 個目のボタンが
+            // 折り返り止まりになる（衿ぐりの前中心から `open_collar_first` 下）
+            let open_collar = id == "bodice_sleeve_shirt" && open_collar_on(values)?;
+            if open_collar {
+                first = pattern_core::opencollar::FIRST_BUTTON;
+                read_into(values, [("open_collar_first", &mut first)]);
+                pattern_core::opencollar::validate_first_button(first)?;
+            }
             // テーラードカラー（J-32〜）: 折り返り止まりは胸の線の高さ、1 個目のボタンはその 1.5 cm 下。
             // ボタンの型（J-43、1〜3 個）では、ボタンをウエストのまわりに並べ、折り返り止まりは 1 個目の 1.5 cm 上
             let (mut tailored, mut style, mut lapel_w) = (0.0, 0.0, lapel::LAPEL_WIDTH);
@@ -7493,7 +7558,20 @@ fn draft(v: &Value) -> Res {
                 // シャツカラー（B-43）では 1 個目を台衿のボタンの下（衿ぐりから 6 cm）に下げる。ほかは `first` = 0
                 bodice_block_opening(&m, raise, narrow, ext, 2, first)?
             } else {
-                bodice_block_opening(&m, raise, narrow, ext, buttons, first)?
+                bodice_block_opening(&m, raise, narrow, ext, buttons, first).map_err(|e| {
+                    // 開衿（B-53）: 1 個目のボタンを下げた分、ボタンを並べる長さが短くなる
+                    if open_collar && e.0 == "buttons" && e.1.contains("狭く") {
+                        (
+                            e.0,
+                            format!(
+                                "{}（開衿では、「開衿の 1 個目のボタン」を小さくするか、丈を長くしても直せます）",
+                                e.1
+                            ),
+                        )
+                    } else {
+                        e
+                    }
+                })?
             };
             let lap = if tailored {
                 let front = pieces
@@ -7580,7 +7658,7 @@ fn draft(v: &Value) -> Res {
                 }
             }
             if shirt_dress {
-                let (pitch, n) = shirt_dress_buttons(&mut pieces, values, buttons)?;
+                let (pitch, n) = shirt_dress_buttons(&mut pieces, values, buttons, open_collar)?;
                 fitv["shirt_dress_pitch"] = json!(pitch);
                 fitv["shirt_dress_buttons"] = json!(n);
             }
@@ -7905,14 +7983,37 @@ fn draft(v: &Value) -> Res {
                     .map(|q| q.0)
                     .fold(f64::MIN, f64::max);
                 let half_w = bn[0] + fnk[0] + ext + 40.0;
-                pieces.extend(shirt_collar(
-                    &o,
-                    bn[0],
-                    fnk[0],
-                    ext,
-                    right + 100.0 + half_w,
-                    m.back_length,
-                )?);
+                if open_collar {
+                    // 開衿（仮の決め B-51）: 台衿と上衿の代わりに 1 枚の衿。置く所は台衿と同じ
+                    let oc = OpenCollarOptions {
+                        stand: o.stand_height,
+                        fall: o.collar_width,
+                        point_length: o.point_length,
+                    };
+                    let c = open_collar_piece(
+                        &oc,
+                        bn[0],
+                        fnk[0],
+                        right + 100.0 + half_w,
+                        m.back_length,
+                    )?;
+                    fitv["open_collar"] = json!({
+                        "attach": pattern_core::opencollar::attach_half(&c).unwrap_or(0.0),
+                        "neck": bn[0] + fnk[0],
+                        "width": oc.stand + oc.fall,
+                        "first": first,
+                    });
+                    pieces.push(c);
+                } else {
+                    pieces.extend(shirt_collar(
+                        &o,
+                        bn[0],
+                        fnk[0],
+                        ext,
+                        right + 100.0 + half_w,
+                        m.back_length,
+                    )?);
+                }
             }
             // テーラードカラーの衿（J-34）: 全パーツの右に置く。付け線は 衿の終わり → ゴージの角 → 首の横 → 後ろ中心
             if let Some(l) = &lap {
@@ -7938,6 +8039,12 @@ fn draft(v: &Value) -> Res {
             // 見返しは最後に、全パーツの裁ち線より下に置く
             let mut fw = FACING_WIDTH;
             read_into(values, [("facing_width", &mut fw)]);
+            if open_collar && fw <= 0.0 {
+                return Err(fail(
+                    "facing_width",
+                    "開衿には前見返しが要ります（折り返した前端の表に見返しが出ます。見返し幅を入れてください）",
+                ));
+            }
             if lap.is_some() && fw <= 0.0 {
                 return Err(fail(
                     "facing_width",
@@ -9639,6 +9746,7 @@ use pattern_core::facing::{all_in_one_facings, front_long_facing_lapel};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::fly::front_fly;
 use pattern_core::lapel;
+use pattern_core::opencollar::{OpenCollarOptions, open_collar as open_collar_piece};
 use pattern_core::pants::{pants_elastic, warnings_pants_e};
 use pattern_core::pantsyoke::{BACK_YOKE_RANGE, back_yoke};
 use pattern_core::peplum::{PEPLUM_SWEEP, peplum_pieces, validate_peplum};

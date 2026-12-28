@@ -22,6 +22,7 @@ pub mod jogger;
 pub mod lapel;
 pub mod marker;
 pub mod model;
+pub mod opencollar;
 pub mod outline;
 pub mod pants;
 pub mod pantsyoke;
