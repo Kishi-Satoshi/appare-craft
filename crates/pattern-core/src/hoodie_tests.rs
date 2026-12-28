@@ -131,11 +131,26 @@ fn default_hoodie_has_hood_pocket_and_ribs() {
     let sl = bounds(piece(&ps, "TeeSleeve"), Role::Stitch);
     assert!((sl.3 - sl.1 - 540.0).abs() < 0.1, "{sl:?}");
     // リブ（H-05）: 裾は身頃の裾の一周 × 0.85、袖口は袖口の一周 × 0.8。幅は仕上がりの 2 倍
-    assert!((info.hem_rib_length - (info.hem_around * 0.85).round()).abs() < 1e-9);
+    // 裾のリブは脇ではぐ（H-20）: 前・後ろ同じ形の 2 枚（1 枚 = 裾の半周 × 0.85 を mm に丸める）、合印はまん中
+    assert_eq!(
+        info.hem_rib_length,
+        2.0 * (info.hem_around / 2.0 * 0.85).round()
+    );
+    assert!((info.hem_rib_length - info.hem_around * 0.85).abs() <= 1.0);
     assert!((info.cuff_rib_length - 192.0).abs() < 1e-9);
     let hr = bounds(piece(&ps, "HemRib"), Role::Stitch);
-    assert!((hr.2 - hr.0 - info.hem_rib_length).abs() < 1e-6);
+    assert!((hr.2 - hr.0 - info.hem_rib_length / 2.0).abs() < 1e-6);
     assert!((hr.3 - hr.1 - 120.0).abs() < 1e-6);
+    assert_eq!(crate::marker::cut_counts("HemRib"), (2, false));
+    let mid: Vec<f64> = piece(&ps, "HemRib")
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Notch)
+        .map(|q| geom::sample(q, geom::PER))
+        .filter(|n| n[0].0 == n[1].0)
+        .map(|n| n[0].0 - hr.0)
+        .collect();
+    assert_eq!(mid, [(hr.2 - hr.0) / 2.0; 2]);
     let cr = bounds(piece(&ps, "CuffRib"), Role::Stitch);
     assert!((cr.2 - cr.0 - 192.0).abs() < 1e-6 && (cr.3 - cr.1 - 120.0).abs() < 1e-6);
     // 身頃の裾の一周は前後の裾幅の和
@@ -291,7 +306,8 @@ fn zip_front_is_half_of_the_pullover_front() {
             "TeeSleeve",
             "Hood",
             "KangarooHalf",
-            "HemRib",
+            "HemRibBack",
+            "HemRibFront",
             "CuffRib"
         ]
     );
@@ -330,8 +346,16 @@ fn zip_front_is_half_of_the_pullover_front() {
     );
     assert!(((pa.2 - pa.0) / 2.0 - (pb.2 - pb.0)).abs() < 1e-6);
     assert!(((pa.3 - pa.1) - (pb.3 - pb.1)).abs() < 1e-6);
-    // 裾のリブは同じ長さ（輪にしないで両端を前中心に）
-    assert_eq!(info.hem_rib_length, full.1.hem_rib_length);
+    // 裾のリブは脇ではぐ後ろ 1 枚 + 前 2 枚（H-20。後ろはかぶりの 1 枚と同じ、前はその半分を mm に丸める）
+    let (rb, rf) = (
+        bounds(piece(&ps, "HemRibBack"), Role::Stitch),
+        bounds(piece(&ps, "HemRibFront"), Role::Stitch),
+    );
+    assert_eq!(rb.2 - rb.0, full.1.hem_rib_length / 2.0);
+    assert_eq!(rf.2 - rf.0, (info.hem_around / 4.0 * 0.85).round());
+    assert_eq!(info.hem_rib_length, rb.2 - rb.0 + 2.0 * (rf.2 - rf.0));
+    assert!((info.hem_rib_length - full.1.hem_rib_length).abs() <= 1.0);
+    assert!(rf.0 > rb.2 + 2.0 * m.seam_allowance);
 }
 
 /// 前のポケット（H-09）: 幅は裾幅の 0.6 倍、深さは身頃の丈の 0.3 倍（22 cm まで）。印は前身頃の中にあり、切ると印もパーツもない。
@@ -687,4 +711,66 @@ fn drop_shoulder_errors_are_japanese_and_name_the_field() {
         &o,
     )
     .unwrap();
+}
+
+/// 裾のリブは脇ではぐ（H-20）: どの号・かぶりと前あきでも、地の目が幅の向きのリブ（裾・袖口）は
+/// 二つ折りの 150 cm 幅（使える幅 74 cm、縫い代込み）に入り、互いに重ならない。1 本のままでは大人の号は入らなかった。
+#[test]
+fn hem_rib_is_split_at_the_sides_and_fits_folded_150() {
+    let usable = crate::marker::usable_width(1500.0) / 2.0;
+    assert_eq!(usable, 740.0);
+    for (name, m, o) in rows() {
+        for zip in [0.0, 1.0] {
+            let o2 = HoodieOptions {
+                front_zip: zip,
+                ..o.clone()
+            };
+            let (ps, info) = hoodie_pieces(&m, &o2).unwrap();
+            let ribs: Vec<&Piece> = ps.iter().filter(|p| p.name.contains("Rib")).collect();
+            let want: &[&str] = if zip >= 0.5 {
+                &["HemRibBack", "HemRibFront", "CuffRib"]
+            } else {
+                &["HemRib", "CuffRib"]
+            };
+            assert_eq!(
+                ribs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+                want,
+                "{name}"
+            );
+            let mut total = 0.0;
+            let mut boxes = Vec::new();
+            for p in &ribs {
+                let b = bounds(p, Role::AllowanceBase);
+                let s = m.seam_allowance;
+                assert!(b.2 - b.0 + 2.0 * s <= usable, "{name} {}", p.name);
+                boxes.push((b.0 - s, b.1 - s, b.2 + s, b.3 + s));
+                if p.name.starts_with("HemRib") {
+                    total += (b.2 - b.0) * f64::from(crate::marker::cut_counts(&p.name).0);
+                }
+            }
+            assert_eq!(total, info.hem_rib_length, "{name}");
+            assert!(
+                (total - info.hem_around * o2.hem_ratio).abs() <= 1.5,
+                "{name}"
+            );
+            for i in 0..boxes.len() {
+                for j in 0..i {
+                    let (a, b) = (boxes[i], boxes[j]);
+                    assert!(
+                        a.2 < b.0 || b.2 < a.0 || a.3 < b.1 || b.3 < a.1,
+                        "{name}: {} / {}",
+                        ribs[i].name,
+                        ribs[j].name
+                    );
+                }
+            }
+            // 1 本のままの長さ（縫い代込み）は、大人の号では使える幅を超える
+            if m.bust >= 760.0 {
+                assert!(
+                    info.hem_rib_length + 2.0 * m.seam_allowance > usable,
+                    "{name}"
+                );
+            }
+        }
+    }
 }

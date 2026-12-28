@@ -97,7 +97,8 @@ fn notches(p: &Piece) -> Vec<Vec<P>> {
         .collect()
 }
 
-/// 既定（D-01・D-06〜D-08）: V ネック。前身頃は前中心から前立ての半分（1.5 cm）控えた半身、前立ては後ろ中心ではぐ 2 枚。
+/// 既定（D-01・D-06〜D-08・D-19）: V ネック。前身頃は前中心から前立ての半分（1.5 cm）控えた半身、
+/// 前立ては V あき止まりと後ろ中心ではぐ（前立て 2 枚 + 衿ぐりの帯 2 枚）。
 #[test]
 fn default_v_neck() {
     let (m, o) = (default_measurements(), CardiganOptions::default());
@@ -109,6 +110,7 @@ fn default_v_neck() {
             "BackTee",
             "TeeSleeve",
             "CardiganBand",
+            "CardiganNeckBand",
             "HemRibBack",
             "HemRibFront",
             "CuffRib"
@@ -126,16 +128,38 @@ fn default_v_neck() {
     );
     let edge = hf.snp.1 - 220.0 + 170.0;
     assert!((info.front_edge - edge).abs() < 1e-6, "{info:?}");
-    // 前立て = 裾のリブ + 前端 + V の線 × 0.95 + 後ろの衿ぐりの半分 × 0.85
+    // 前立て = 裾のリブ + 前端（伸ばさない）、衿ぐりの帯 = V の線 × 0.95 + 後ろの衿ぐりの半分 × 0.85（D-08・D-19）
     let slope = (hf.snp.0 - 15.0).hypot(220.0);
     let nb = tee::half_lengths(&hb).1;
-    let want = 50.0 + edge + 0.95 * slope + 0.85 * nb;
-    assert!((info.band_length - want).abs() <= 0.5, "{info:?} {want}");
+    assert_eq!(info.band_length, (50.0 + edge).round());
+    assert_eq!(info.neck_band_length, (0.95 * slope + 0.85 * nb).round());
+    assert_eq!((info.band_length, info.neck_band_length), (395.0, 311.0));
     assert!((info.neckline - 2.0 * (slope + nb)).abs() < 1e-6);
     assert_eq!(info.neck_rib_length, 0.0);
     let band = bb(piece(&ps, "CardiganBand"), Role::Stitch);
     assert!((band.2 - band.0 - info.band_length).abs() < 1e-6);
     assert!((band.3 - band.1 - 60.0).abs() < 1e-6);
+    // 前立ての合印は裾のリブの縫い目（両方の辺）、衿ぐりの帯の合印は肩（V あき止まりの端から V の線 × 0.95）
+    let marks = |p: &Piece| -> Vec<f64> {
+        let x0 = bb(p, Role::Stitch).0;
+        let mut v: Vec<f64> = notches(p)
+            .into_iter()
+            .filter(|n| n[0].0 == n[1].0 && ((n[1].1 - n[0].1).abs() - 5.0).abs() < 1e-9)
+            .map(|n| n[0].0 - x0)
+            .collect();
+        v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        v
+    };
+    assert_eq!(marks(piece(&ps, "CardiganBand")), [50.0]);
+    let nbp = piece(&ps, "CardiganNeckBand");
+    let nbb = bb(nbp, Role::Stitch);
+    assert!((nbb.2 - nbb.0 - info.neck_band_length).abs() < 1e-6);
+    assert!((nbb.3 - nbb.1 - 60.0).abs() < 1e-6);
+    let mk = marks(nbp);
+    assert!(
+        mk.len() == 1 && (mk[0] - 0.95 * slope).abs() < 1e-6,
+        "{mk:?}"
+    );
     // 身幅: 前（左右）+ 後ろ + 前立ての重なり = バスト + ゆとり
     let around = 2.0 * (hf.armpit.0 - f.0) + 2.0 * hb.armpit.0 + o.band_width;
     assert!((around - 930.0).abs() < 1.0, "{around}");
@@ -150,7 +174,7 @@ fn default_v_neck() {
     assert_eq!(info.hem_rib_length, rb.2 - rb.0 + 2.0 * (rf.2 - rf.0));
     assert!((info.hem_rib_length - info.hem_around * 0.9).abs() <= 1.5);
     // 二つ折りの 150 cm 幅（使える幅 74 cm）に入る長さ
-    assert!(rb.2 - rb.0 < 740.0 && info.band_length < 740.0);
+    assert!(rb.2 - rb.0 <= 720.0 && info.band_length <= 720.0 && info.neck_band_length <= 720.0);
     assert!((info.hem_around - (4.0 * hf.hem.0 - 30.0)).abs() < 1e-6);
     assert_eq!(info.cuff_rib_length, 176.0);
     assert!(warnings_cardigan(&m, &o).is_empty());
@@ -177,6 +201,31 @@ fn buttons_on_band() {
         let x = 0.5 * (h[0].0 + h[1].0) - b.0;
         assert!((x - (25.0 + info.button_pitch * i as f64)).abs() < 1e-6);
         assert!((h[0].1 - b.1 - 15.0).abs() < 1e-6);
+    }
+    // いちばん上のボタン穴は、前立てのパーツの中（V あき止まりのはぎ目の 1 mm 下まで。D-19・D-20）
+    let top = holes[4][0].0.max(holes[4][1].0) - b.0;
+    assert!((top - (50.0 + info.front_edge - 1.0)).abs() < 1e-6, "{top}");
+    assert!(top < info.band_length);
+    // 太い前立て（5 cm、ボタン 2 cm・穴 2.3 cm）では、穴がはぎ目を越えないように、いちばん上のボタンを 1.25 cm 下に下げる
+    for (w, below) in [(20.0, 10.0), (30.0, 10.0), (34.0, 11.0), (50.0, 12.5)] {
+        let ow = CardiganOptions {
+            band_width: w,
+            ..o.clone()
+        };
+        let (ps, info) = cardigan_pieces(&m, &ow).unwrap();
+        let band = piece(&ps, "CardiganBand");
+        let b = bb(band, Role::Stitch);
+        let hole = button_diameter(w) + HOLE_EXTRA;
+        let ends: Vec<f64> = notches(band)
+            .into_iter()
+            .filter(|n| ((n[1].0 - n[0].0).abs() - hole).abs() < 1e-6 && n[0].1 == n[1].1)
+            .map(|n| n[0].0.max(n[1].0) - b.0)
+            .collect();
+        assert_eq!(ends.len(), 5, "{w}");
+        let last = ends.iter().fold(f64::MIN, |a, &x| a.max(x));
+        let front = 50.0 + info.front_edge;
+        assert!((last - (front - below + hole / 2.0)).abs() < 1e-6, "{w}");
+        assert!(last <= front - HOLE_BELOW_SEAM + 1e-9 && last < info.band_length);
     }
     // 多すぎる数は、入る数を知らせて断る
     let e = cardigan_pieces(
@@ -446,4 +495,41 @@ fn same_structure_in_a_table() {
             assert_eq!(shape(m, o), first, "{n}");
         }
     }
+}
+
+/// 二つ折りの 150 cm 幅（使える幅 74 cm = 縫い代込みで 74 cm まで）に、どの号・V ネックと丸首でも、
+/// 地の目が幅の向きの帯（前立て・衿ぐりの帯・衿ぐりのリブ・裾のリブ・袖口のリブ）が入る（D-05・D-19）。
+#[test]
+fn bands_fit_folded_150() {
+    let usable = crate::marker::usable_width(1500.0) / 2.0;
+    assert_eq!(usable, 740.0);
+    for (name, m, o) in rows() {
+        for v in [1.0, 0.0] {
+            let o2 = CardiganOptions {
+                v_neck: v,
+                band_buttons: if v >= 0.5 { 5.0 } else { 7.0 },
+                ..o.clone()
+            };
+            let (ps, info) = cardigan_pieces(&m, &o2).unwrap();
+            assert_eq!(info.neck_band_length > 0.0, v >= 0.5);
+            assert_eq!(
+                ps.iter().any(|p| p.name == "CardiganNeckBand"),
+                v >= 0.5,
+                "{name}"
+            );
+            for p in ps.iter().filter(|p| {
+                p.name.starts_with("CardiganBand")
+                    || p.name.starts_with("CardiganNeck")
+                    || p.name.contains("Rib")
+            }) {
+                let b = bb(p, Role::AllowanceBase);
+                let cut = b.2 - b.0 + 2.0 * m.seam_allowance;
+                assert!(cut <= usable, "{name} v{v} {}: {cut}", p.name);
+            }
+        }
+    }
+    // 紳士 XXL: はがない 1 枚（後ろ中心まで）は 82.9 cm、肩ではいでも 73.5 cm（+ 縫い代 2 cm）で入らなかった
+    let (_, m, o) = rows().into_iter().find(|r| r.0 == "XXL").unwrap();
+    let info = cardigan_pieces(&m, &o).unwrap().1;
+    assert_eq!((info.band_length, info.neck_band_length), (455.0, 374.0));
 }

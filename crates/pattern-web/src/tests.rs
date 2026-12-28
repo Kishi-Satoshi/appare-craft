@@ -14545,9 +14545,14 @@ fn hoodie_drafts_every_size_without_warnings_or_overlaps() {
                     "KangarooPocket"
                 });
             }
-            want.extend(["HemRib", "CuffRib"]);
+            // 裾のリブは脇ではぐ（H-20）: かぶりは前・後ろ同じ形を 2 枚、前あきは後ろ 1 枚 + 前 2 枚
+            if zip {
+                want.extend(["HemRibBack", "HemRibFront", "CuffRib"]);
+            } else {
+                want.extend(["HemRib", "CuffRib"]);
+            }
             assert_eq!(names, want, "{} {extra}", row["name"]);
-            // 枚数（H-08・H-10）: 芯はなし
+            // 枚数（H-08・H-10・H-20）: 芯はなし
             for p in parts {
                 let (n, mirror) = (
                     p["cutn"][0].as_u64().unwrap(),
@@ -14555,7 +14560,7 @@ fn hoodie_drafts_every_size_without_warnings_or_overlaps() {
                 );
                 let w = match p["name"].as_str().unwrap() {
                     "FrontHoodie" | "KangarooHalf" | "TeeSleeve" | "Hood" => (2, true),
-                    "CuffRib" => (2, false),
+                    "CuffRib" | "HemRib" | "HemRibFront" => (2, false),
                     _ => (1, false),
                 };
                 assert_eq!((n, mirror), w, "{} {}", row["name"], p["name"]);
@@ -14575,11 +14580,22 @@ fn hoodie_drafts_every_size_without_warnings_or_overlaps() {
                     );
                 }
             }
-            let m = call_json(
-                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0,
-                    "one_way": true, "folded": false}),
-            );
-            assert_eq!(m["ok"], true, "{} {extra}: {m}", row["name"]);
+            // 150 cm 幅（一方向）・110 cm 幅・二つ折りの 150 cm 幅のどれにも並ぶ（H-20。裾のリブが 1 本のときは二つ折りに入らなかった）
+            for (width, one_way, folded) in [
+                (1500.0, true, false),
+                (1100.0, false, false),
+                (1500.0, true, true),
+            ] {
+                let m = call_json(
+                    json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+                        "one_way": one_way, "folded": folded}),
+                );
+                assert_eq!(
+                    m["ok"], true,
+                    "{} {extra} {width} {folded}: {m}",
+                    row["name"]
+                );
+            }
             let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
             assert_eq!(x["ok"], true, "{x}");
         }
@@ -14595,7 +14611,11 @@ fn hoodie_body_and_ribs_follow_the_finished_lengths() {
     let low = back.iter().map(|q| q.1).fold(f64::MAX, f64::min);
     assert!((low + 190.0).abs() < 1e-6, "{low}");
     let around = fit["hem_around"].as_f64().unwrap();
-    assert_eq!(fit["hem_rib_length"], json!((around * 0.85).round()));
+    // 脇ではぐ前・後ろの 2 枚（H-20）: 1 枚 = 裾の半周 × 0.85 を mm に丸める
+    assert_eq!(
+        fit["hem_rib_length"],
+        json!(2.0 * (around / 2.0 * 0.85).round())
+    );
     assert_eq!(fit["cuff_rib_length"], 192.0);
     // 裾の一周は胸回り（83 + 16 cm）より狭くない
     assert!(around >= 990.0 - 1e-6, "{around}");
@@ -14610,7 +14630,9 @@ fn hoodie_body_and_ribs_follow_the_finished_lengths() {
     assert_eq!(cut_line_en("CuffRib"), "CUT 2");
     assert_eq!(cut_line_en("FrontHoodie"), "CUT 2 (1 PAIR)");
     assert_eq!(cut_line_en("KangarooHalf"), "CUT 2 (1 PAIR)");
-    assert_eq!(cut_line_en("HemRib"), "CUT 1");
+    assert_eq!(cut_line_en("HemRib"), "CUT 2");
+    assert_eq!(cut_line_en("HemRibBack"), "CUT 1");
+    assert_eq!(cut_line_en("HemRibFront"), "CUT 2");
     assert_eq!(cut_line_en("HoodGusset"), "CUT 1");
 }
 
@@ -15702,7 +15724,8 @@ fn cardigan_meta_lists_only_the_fields_a_cardigan_uses() {
 }
 
 /// どの号でも（D-15・D-16）、V ネック・丸首・ポケットの組み合わせが注意なしに作れ、パーツが重ならず、
-/// 110 cm 幅と 150 cm 幅（一方向）に並ぶ。二つ折りの 150 cm 幅は、紳士の V ネック（前立て 78〜83 cm）だけ入らない（D-07）。
+/// 110 cm 幅・150 cm 幅（一方向）・二つ折りの 150 cm 幅に並ぶ（D-19: V ネックの前立てを V あき止まりではぐ前は、
+/// 紳士の V ネック（前立て 78〜83 cm）が二つ折りに入らなかった）。
 #[test]
 fn cardigan_drafts_every_size_without_warnings_or_overlaps() {
     let g = cardigan_meta();
@@ -15728,6 +15751,7 @@ fn cardigan_drafts_every_size_without_warnings_or_overlaps() {
             let (vn, pk) = (on("v_neck"), on("cardigan_pocket"));
             let fit = &d["fit"];
             assert_eq!(fit["neck_rib_length"].is_number(), !vn);
+            assert_eq!(fit["neck_band_length"].is_number(), vn);
             assert_eq!(fit["pocket_width"].is_number(), pk);
             assert_eq!(fit["band_buttons"].as_f64(), v["band_buttons"].as_f64());
             let pitch = fit["button_pitch"].as_f64().unwrap();
@@ -15747,9 +15771,11 @@ fn cardigan_drafts_every_size_without_warnings_or_overlaps() {
                 want.push("CardiganPocket");
             }
             want.push("CardiganBand");
-            if !vn {
-                want.push("CardiganNeckRib");
-            }
+            want.push(if vn {
+                "CardiganNeckBand"
+            } else {
+                "CardiganNeckRib"
+            });
             want.extend(["HemRibBack", "HemRibFront", "CuffRib"]);
             assert_eq!(names, want, "{} {extra}", row["name"]);
             // 枚数（D-14）: 芯はなし
@@ -15760,7 +15786,8 @@ fn cardigan_drafts_every_size_without_warnings_or_overlaps() {
                 );
                 let w = match p["name"].as_str().unwrap() {
                     "FrontCardigan" | "TeeSleeve" => (2, true),
-                    "CardiganBand" | "CardiganPocket" | "HemRibFront" | "CuffRib" => (2, false),
+                    "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront"
+                    | "CuffRib" => (2, false),
                     _ => (1, false),
                 };
                 assert_eq!((n, mirror), w, "{} {}", row["name"], p["name"]);
@@ -15789,18 +15816,11 @@ fn cardigan_drafts_every_size_without_warnings_or_overlaps() {
                     json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
                         "one_way": one_way, "folded": folded}),
                 );
-                let long_band = fit["band_length"].as_f64().unwrap() > 740.0;
-                if folded && long_band {
-                    assert_eq!(row["table"], "m", "{} {extra}", row["name"]);
-                    assert!(vn);
-                    assert!(m["reason"].as_str().unwrap_or("").contains("前立て"), "{m}");
-                } else {
-                    assert_eq!(
-                        m["ok"], true,
-                        "{} {extra} {width} {folded}: {m}",
-                        row["name"]
-                    );
-                }
+                assert_eq!(
+                    m["ok"], true,
+                    "{} {extra} {width} {folded}: {m}",
+                    row["name"]
+                );
             }
             let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
             assert_eq!(x["ok"], true, "{x}");
@@ -15815,7 +15835,9 @@ fn cardigan_default_lengths_follow_the_ratios() {
     let fit = &d["fit"];
     let f = |k: &str| fit[k].as_f64().unwrap();
     assert!((f("front_edge") - 344.9).abs() < 0.1, "{fit}");
-    assert_eq!(f("band_length"), 706.0);
+    // 前立て（裾のリブ 5 cm + 前端）と衿ぐりの帯（V の線 × 0.95 + 後ろの衿ぐりの半分 × 0.85）。はぐ前の 1 枚は 70.6 cm
+    assert_eq!(f("band_length"), 395.0);
+    assert_eq!(f("neck_band_length"), 311.0);
     assert_eq!(f("cuff_rib_length"), 176.0);
     assert!((f("hem_rib_length") - 0.9 * f("hem_around")).abs() <= 1.5);
     assert_eq!(fit["band_buttons"], 5);
