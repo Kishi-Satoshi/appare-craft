@@ -1,4 +1,4 @@
-//! パーカー（ニットのフードつきプルオーバー・前あきファスナー、仮の決め H-01〜H-20）。
+//! パーカー（ニットのフードつきプルオーバー・前あきファスナー、仮の決め H-01〜H-24）。
 //!
 //! 新しい製図式は作らず、T シャツ・カットソー（tee.rs）の身頃・袖・フードを使う。違うのは:
 //! - 裾と袖口は折り代ではなくリブ（二つ折りの帯）。丈と袖丈の欄はリブを含む仕上がりなので、身頃と袖はリブの幅だけ短く作る
@@ -6,6 +6,8 @@
 //! - 前のポケット（カンガルーポケット）は下の辺を裾のリブの縫い目に縫い込む
 //! - 前あきのファスナー: 前身頃を前中心で左右に分ける（ポケットも左右 2 枚）
 //! - フードのひも: 大人だけの選択（子どもの大きさでは付けない。JIS L 4129 の考え方）
+//! - ラグラン袖（選択、H-21〜H-24）: T シャツの長さを合わせたラグラン（T-19）の身頃・袖をそのまま使う。前あきの前身頃は
+//!   ラグランの前身頃の右半分。フードの付け線は、身頃と袖の上の衿ぐりを合わせた長さ
 //!
 //! 座標は tee.rs と同じ（mm、ウエストが y = 0、上が +y、身頃は中心が x = 0）。
 
@@ -57,6 +59,8 @@ pub struct HoodieOptions {
     pub kangaroo: f64,
     /// フードのひも（0/1、大人だけ）。
     pub hood_cord: f64,
+    /// ラグラン袖（0/1。仮の決め H-21）。
+    pub raglan: f64,
 }
 
 impl Default for HoodieOptions {
@@ -70,13 +74,14 @@ impl Default for HoodieOptions {
             hood_gusset: 0.0,
             kangaroo: 1.0,
             hood_cord: 0.0,
+            raglan: 0.0,
         }
     }
 }
 
 impl HoodieOptions {
     /// 欄: 名前、値、日本語名。
-    pub fn fields(&self) -> [(&'static str, f64, &'static str); 8] {
+    pub fn fields(&self) -> [(&'static str, f64, &'static str); 9] {
         [
             ("hem_rib", self.hem_rib, "裾のリブの幅（仕上がり）"),
             (
@@ -110,9 +115,14 @@ impl HoodieOptions {
                 self.hood_cord,
                 "フードにひもを通す（大人だけ。ハトメの印を付ける）",
             ),
+            (
+                "hoodie_raglan",
+                self.raglan,
+                "ラグラン袖にする（切ると、肩に縫い目のあるふつうの袖）",
+            ),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 8] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 9] {
         [
             ("hem_rib", &mut self.hem_rib),
             ("hem_ratio", &mut self.hem_ratio),
@@ -122,6 +132,7 @@ impl HoodieOptions {
             ("front_zip", &mut self.front_zip),
             ("kangaroo", &mut self.kangaroo),
             ("hood_cord", &mut self.hood_cord),
+            ("hoodie_raglan", &mut self.raglan),
         ]
     }
 }
@@ -155,7 +166,7 @@ fn body_measurements(m: &TeeMeasurements, o: &HoodieOptions) -> TeeMeasurements 
         below_waist: m.below_waist - o.hem_rib,
         sleeve_length: m.sleeve_length - o.cuff_rib,
         hem: m.seam_allowance,
-        raglan: 0.0,
+        raglan: if o.raglan >= 0.5 { 1.0 } else { 0.0 },
         hood: 1.0,
         ..m.clone()
     }
@@ -163,7 +174,7 @@ fn body_measurements(m: &TeeMeasurements, o: &HoodieOptions) -> TeeMeasurements 
 
 /// 値を確かめる。
 pub fn validate_hoodie(m: &TeeMeasurements, o: &HoodieOptions) -> Result<(), Fail> {
-    let ranges: [(&str, f64, f64, f64, &str); 21] = [
+    let ranges: [(&str, f64, f64, f64, &str); 22] = [
         ("bust", m.bust, 500.0, 1500.0, "バストは 50〜150 cm"),
         ("hip", m.hip, 500.0, 1600.0, "ヒップは 50〜160 cm"),
         (
@@ -287,6 +298,7 @@ pub fn validate_hoodie(m: &TeeMeasurements, o: &HoodieOptions) -> Result<(), Fai
             "前あきのファスナーは 0 か 1",
         ),
         ("hood_cord", o.hood_cord, 0.0, 1.0, "フードのひもは 0 か 1"),
+        ("hoodie_raglan", o.raglan, 0.0, 1.0, "ラグラン袖は 0 か 1"),
     ];
     for (f, v, lo, hi, msg) in ranges {
         if !v.is_finite() || v < lo || v > hi {
@@ -384,6 +396,13 @@ pub struct HoodieInfo {
     pub zip_length: f64,
     /// フードのひもの長さ（付けないときは 0）。
     pub cord_length: f64,
+    /// ラグラン線（袖下・脇から衿ぐりまで）の長さ: 前身頃、袖の前、後ろ身頃、袖の後ろ（ふつうの袖は 0。H-21）。
+    pub raglan_front: f64,
+    pub raglan_sleeve_front: f64,
+    pub raglan_back: f64,
+    pub raglan_sleeve_back: f64,
+    /// 裄丈: 後ろ中心 → 首の横 → 肩先 → 袖口（リブを含む）。
+    pub yuki: f64,
 }
 
 fn bbox(pieces: &[Piece]) -> (f64, f64, f64, f64) {
@@ -397,27 +416,46 @@ fn bbox(pieces: &[Piece]) -> (f64, f64, f64, f64) {
 
 /// 前あきの前身頃（右半分、左右対称に 2 枚）。衿ぐりは、かぶりの前身頃の衿ぐりの右半分と同じ形（点を取り直したスプライン）。
 /// 返すのはパーツと、前の衿ぐりの半分の長さ。
-fn zip_front(h: &tee::Half) -> (Piece, f64) {
-    let full = geom::spline_points(
-        &[
-            tee::mir(h.snp),
-            tee::mir(h.neck_mid),
-            h.center_top,
-            h.neck_mid,
-            h.snp,
-        ],
-        geom::PER,
-    );
-    let neck = tee::resample(&full[2 * geom::PER..], 4);
+/// ラグラン袖（`rg`、仮の決め H-22）では、ラグランの前身頃（`tee_build`）の右半分: 衿ぐりは中心からラグラン線の点 N まで、
+/// 肩線と袖ぐりの代わりに、ラグラン線と袖ぐりの下の部分（かぶりの前身頃と同じ点のスプライン。袖と同じ長さ）。
+fn zip_front(h: &tee::Half, rg: Option<&tee::RaglanHalf>) -> (Piece, f64) {
+    let neck = match rg {
+        // 身頃に残る衿ぐり（左の N → 中心 → 右の N の 7 点）の右半分
+        Some(rg) => {
+            let full = geom::spline_points(&rg.neck_body, geom::PER);
+            tee::resample(&full[3 * geom::PER..], 4)
+        }
+        None => {
+            let full = geom::spline_points(
+                &[
+                    tee::mir(h.snp),
+                    tee::mir(h.neck_mid),
+                    h.center_top,
+                    h.neck_mid,
+                    h.snp,
+                ],
+                geom::PER,
+            );
+            tee::resample(&full[2 * geom::PER..], 4)
+        }
+    };
     let nf = geom::length(&geom::spline_points(&neck, geom::PER));
     let cf = (0.0, h.hem.1);
     let outline = |role: Role| -> Vec<Path> {
         let mut v = vec![
             tee::poly(role, &[cf, h.center_top], 0.0),
             tee::spl(role, &neck, 0.0),
-            tee::poly(role, &[h.snp, h.sp], 0.0),
-            tee::spl(role, &[h.sp, h.cross, h.under, h.armpit], 0.0),
         ];
+        match rg {
+            Some(rg) => {
+                v.push(tee::spl(role, &tee::revv(&rg.rag), 0.0));
+                v.push(tee::spl(role, &tee::revv(&rg.arm_low), 0.0));
+            }
+            None => {
+                v.push(tee::poly(role, &[h.snp, h.sp], 0.0));
+                v.push(tee::spl(role, &[h.sp, h.cross, h.under, h.armpit], 0.0));
+            }
+        }
         match h.hip {
             Some(hp) => {
                 v.push(tee::spl(role, &[h.armpit, h.waist, hp], 0.0));
@@ -441,15 +479,31 @@ fn zip_front(h: &tee::Half) -> (Piece, f64) {
         &[(h.waist.0, 0.0), (h.waist.0 - 5.0, 0.0)],
         0.0,
     ));
-    let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
-    let ah = geom::length(&arm);
-    paths.extend(tee::notches_on(
-        &arm,
-        tee::NOTCH_AT * ah,
-        (0.0, h.armpit.1),
-        false,
-        0.0,
-    ));
+    match rg {
+        // ラグラン線の中点の合印（前は 1 本。かぶりの前身頃と同じ位置）
+        Some(rg) => {
+            let rp = geom::spline_points(&rg.rag, geom::PER);
+            let rl = geom::length(&rp);
+            paths.extend(tee::notches_on(
+                &rp,
+                rl / 2.0,
+                (0.0, h.armpit.1),
+                false,
+                0.0,
+            ));
+        }
+        None => {
+            let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
+            let ah = geom::length(&arm);
+            paths.extend(tee::notches_on(
+                &arm,
+                tee::NOTCH_AT * ah,
+                (0.0, h.armpit.1),
+                false,
+                0.0,
+            ));
+        }
+    }
     (
         Piece {
             name: "FrontHoodie".into(),
@@ -600,8 +654,16 @@ pub fn hoodie_pieces(
 ) -> Result<(Vec<Piece>, HoodieInfo), Fail> {
     validate_hoodie(m, o)?;
     let b = body_measurements(m, o);
-    let (mut pieces, info) = tee::tee_build(&b)?;
+    let (mut pieces, info) = tee::tee_build(&b).map_err(|(f, r)| {
+        // tee.rs の欄の名前をパーカーの欄の名前に直す
+        if f == "raglan" {
+            ("hoodie_raglan".to_string(), r)
+        } else {
+            (f, r)
+        }
+    })?;
     let zip = o.front_zip >= 0.5;
+    let raglan = o.raglan >= 0.5;
     let seam = m.seam_allowance;
     let hf = tee::half(&b, true);
     let hb = tee::half(&b, false);
@@ -618,13 +680,31 @@ pub fn hoodie_pieces(
         .fold(f64::MAX, |a, q| a.min(q.0));
     let oy = -b.below_waist;
 
+    // ラグラン袖（H-21〜H-23）: 衿ぐりは 前身頃（中心 → N）+ 袖の前 + 袖の後ろ + 後ろ身頃（N → 中心）。
+    // どれも実際のパーツの線（点を取り直したスプライン）の長さで測る
+    let rgf = raglan.then(|| tee::raglan_half(&hf));
+    let rgb = raglan.then(|| tee::raglan_half(&hb));
     // 前身頃
-    let mut nf = nf0;
+    let mut nf = match &rgf {
+        Some(rg) => tee::spline_len(&rg.neck_body) / 2.0,
+        None => nf0,
+    };
     if zip {
-        let (front, n) = zip_front(&hf);
+        let (front, n) = zip_front(&hf, rgf.as_ref());
         nf = n;
         pieces[0] = front;
     }
+    // 衿ぐりの半分（前中心 → 後ろ中心）と、フードの付け線の合印（前の端からの長さ）
+    let (around, mut marks) = match (&rgf, &rgb) {
+        (Some(f), Some(k)) => {
+            let sf = tee::spline_len(&f.neck_sleeve_pts);
+            let sb = tee::spline_len(&k.neck_sleeve_pts);
+            let nbb = tee::spline_len(&k.neck_body) / 2.0;
+            // 前のラグラン線、肩のダーツ、後ろのラグラン線
+            (nf + sf + sb + nbb, vec![nf, nf + sf, nf + sf + sb])
+        }
+        _ => (nf + nb, vec![nf]),
+    };
     if o.kangaroo >= 0.5 {
         kangaroo_marks(&mut pieces[0], &hf, zip);
     }
@@ -636,7 +716,9 @@ pub fn hoodie_pieces(
         hood_width: m.hood_width - g / 2.0,
         ..m.clone()
     };
-    let base = nf + nb - g / 2.0;
+    let base = around - g / 2.0;
+    // 3 枚はぎで、後ろのラグラン線がまちにかかるとき（子どもの小さい号）は、フードの脇にその合印を付けない（H-23）
+    marks.retain(|&d| d < base - 3.0);
     let bw = tee::hood_base_width(base);
     if bw > hm.hood_width + 40.0 {
         return Err(fail(
@@ -648,7 +730,7 @@ pub fn hoodie_pieces(
         ));
     }
     let hx = m.hem - seam;
-    let mut hood = tee::hood_piece(&hm, base, &[nf], hx, ox, oy)?;
+    let mut hood = tee::hood_piece(&hm, base, &marks, hx, ox, oy)?;
     let mut gusset_length = 0.0;
     let mut gusset = None;
     if g > 0.0 {
@@ -766,7 +848,13 @@ pub fn hoodie_pieces(
         (left, low - 2.0 * seam - 40.0 - cw),
         &[0.5],
     ));
-    let neckline = 2.0 * (nf + nb);
+    let neckline = 2.0 * around;
+    // ラグラン線の長さ（合わないときは tee_build が断っている。仮の決め T-19・H-21）
+    let rs = tee::raglan_seams(&b, &pieces);
+    let (rf, rsf, rb, rsb) = rs.map_or((0.0, 0.0, 0.0, 0.0), |r| {
+        (r.front, r.sleeve_front, r.back, r.sleeve_back)
+    });
+    let shoulder = (hb.sp.0 - hb.snp.0).hypot(hb.sp.1 - hb.snp.1);
     Ok((
         pieces,
         HoodieInfo {
@@ -783,6 +871,11 @@ pub fn hoodie_pieces(
                 0.0
             },
             cord_length,
+            raglan_front: rf,
+            raglan_sleeve_front: rsf,
+            raglan_back: rb,
+            raglan_sleeve_back: rsb,
+            yuki: hb.snp.0 + shoulder + m.sleeve_length - m.shoulder_drop,
         },
     ))
 }

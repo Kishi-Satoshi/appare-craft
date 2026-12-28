@@ -1,4 +1,4 @@
-//! カーディガン（ニットの前あき・ボタン留め、仮の決め D-01〜D-20）。
+//! カーディガン（ニットの前あき・ボタン留め、仮の決め D-01〜D-24）。
 //!
 //! 新しい製図式は作らず、T シャツ・カットソー（tee.rs）の身頃・袖を使う。違うのは:
 //! - 前身頃を前中心で左右に分ける。前端は前中心から前立ての幅の半分だけ控える（前立てのまん中が前中心になり、左右の前立てが重なる）
@@ -8,6 +8,8 @@
 //! - 裾と袖口は折り代ではなくリブ（二つ折りの帯）。裾のリブは脇ではぐ後ろ 1 枚・前 2 枚。丈と袖丈の欄はリブを含む仕上がりなので、身頃と袖はリブの幅だけ短く作る
 //! - ボタン穴・ボタン付け位置の印は前立ての帯に付ける（左右同じ帯。どちらにボタン穴を作るかは作り方メモ）
 //! - ポケット（パッチ、左右）は選べる
+//! - ラグラン袖（選択、D-21〜D-24）: T シャツの長さを合わせたラグラン（T-19）の後ろ身頃・袖をそのまま使う。前身頃は
+//!   肩線と袖ぐりの代わりにラグラン線。V の線は V あき止まりからラグラン線の上の点へ。衿ぐりの帯・リブは、袖の上の衿ぐりの分も通る
 //!
 //! 座標は tee.rs と同じ（mm、ウエストが y = 0、上が +y、身頃は中心が x = 0）。
 
@@ -85,6 +87,8 @@ pub struct CardiganOptions {
     pub band_buttons: f64,
     /// ポケット（パッチ、左右。0/1）。
     pub cardigan_pocket: f64,
+    /// ラグラン袖（0/1。仮の決め D-21）。
+    pub raglan: f64,
 }
 
 impl Default for CardiganOptions {
@@ -100,13 +104,14 @@ impl Default for CardiganOptions {
             v_depth: V_DEPTH,
             band_buttons: BUTTONS,
             cardigan_pocket: 0.0,
+            raglan: 0.0,
         }
     }
 }
 
 impl CardiganOptions {
     /// 欄: 名前、値、日本語名。
-    pub fn fields(&self) -> [(&'static str, f64, &'static str); 10] {
+    pub fn fields(&self) -> [(&'static str, f64, &'static str); 11] {
         [
             ("hem_rib", self.hem_rib, "裾のリブの幅（仕上がり）"),
             (
@@ -138,9 +143,14 @@ impl CardiganOptions {
                 self.cardigan_pocket,
                 "ポケット（パッチポケット、左右）",
             ),
+            (
+                "cardigan_raglan",
+                self.raglan,
+                "ラグラン袖にする（切ると、肩に縫い目のあるふつうの袖）",
+            ),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 10] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 11] {
         [
             ("hem_rib", &mut self.hem_rib),
             ("hem_ratio", &mut self.hem_ratio),
@@ -152,6 +162,7 @@ impl CardiganOptions {
             ("v_depth", &mut self.v_depth),
             ("band_buttons", &mut self.band_buttons),
             ("cardigan_pocket", &mut self.cardigan_pocket),
+            ("cardigan_raglan", &mut self.raglan),
         ]
     }
 }
@@ -181,7 +192,7 @@ fn body_measurements(m: &TeeMeasurements, o: &CardiganOptions) -> TeeMeasurement
         sleeve_length: m.sleeve_length - o.cuff_rib,
         neck_drop: if o.v_neck >= 0.5 { 0.0 } else { m.neck_drop },
         hem: m.seam_allowance,
-        raglan: 0.0,
+        raglan: if o.raglan >= 0.5 { 1.0 } else { 0.0 },
         hood: 0.0,
         ..m.clone()
     }
@@ -197,35 +208,44 @@ struct FrontEdge {
     x0: f64,
     top: P,
     neck: Vec<P>,
-    /// 衿ぐり（前端の上 → 首の横）の長さ。
+    /// 衿ぐり（前端の上 → 首の横。ラグラン袖ではラグラン線の上の点 N まで）の長さ。
     neck_len: f64,
     v: bool,
+    /// ラグラン袖（D-21）のときの、身頃の右半分のラグランの線（`tee_build` の前身頃と同じ点）。
+    rg: Option<tee::RaglanHalf>,
 }
 
 fn front_edge(h: &tee::Half, o: &CardiganOptions) -> FrontEdge {
     let x0 = o.band_width / 2.0;
+    let rg = (o.raglan >= 0.5).then(|| tee::raglan_half(h));
     if o.v_neck >= 0.5 {
         let top = (x0, h.snp.1 - o.v_depth);
-        let neck = vec![top, h.snp];
+        // ラグラン袖（D-22）: V の線は、ラグラン線の上の点 N へ（その先の衿ぐりは袖の上）
+        let end = rg.as_ref().map_or(h.snp, |r| r.rag[r.rag.len() - 1]);
+        let neck = vec![top, end];
         return FrontEdge {
             x0,
             top,
             neck_len: geom::length(&neck),
             neck,
             v: true,
+            rg,
         };
     }
-    // 丸首: かぶりの前身頃の衿ぐり（右半分）を、前端の線 x = x0 で切って点を取り直す
-    let full = geom::spline_points(
-        &[
-            tee::mir(h.snp),
-            tee::mir(h.neck_mid),
-            h.center_top,
-            h.neck_mid,
-            h.snp,
-        ],
-        geom::PER,
-    );
+    // 丸首: かぶりの前身頃の衿ぐり（右半分。ラグラン袖では身頃に残る分）を、前端の線 x = x0 で切って点を取り直す
+    let full = match &rg {
+        Some(r) => geom::spline_points(&r.neck_body, geom::PER)[geom::PER..].to_vec(),
+        None => geom::spline_points(
+            &[
+                tee::mir(h.snp),
+                tee::mir(h.neck_mid),
+                h.center_top,
+                h.neck_mid,
+                h.snp,
+            ],
+            geom::PER,
+        ),
+    };
     let right = &full[2 * geom::PER..];
     let mut pts: Vec<P> = Vec::new();
     for w in right.windows(2) {
@@ -243,7 +263,7 @@ fn front_edge(h: &tee::Half, o: &CardiganOptions) -> FrontEdge {
         }
     }
     if pts.len() < 2 {
-        pts = vec![(x0, h.center_top.1), h.snp];
+        pts = vec![(x0, h.center_top.1), right[right.len() - 1]];
     }
     let neck = tee::resample(&pts, 4);
     let neck_len = geom::length(&geom::spline_points(&neck, geom::PER));
@@ -253,6 +273,7 @@ fn front_edge(h: &tee::Half, o: &CardiganOptions) -> FrontEdge {
         neck,
         neck_len,
         v: false,
+        rg,
     }
 }
 
@@ -294,7 +315,7 @@ fn button_positions(o: &CardiganOptions, edge: f64) -> Vec<f64> {
 
 /// 値を確かめる。
 pub fn validate_cardigan(m: &TeeMeasurements, o: &CardiganOptions) -> Result<(), Fail> {
-    let ranges: [(&str, f64, f64, f64, &str); 20] = [
+    let ranges: [(&str, f64, f64, f64, &str); 21] = [
         ("bust", m.bust, 500.0, 1500.0, "バストは 50〜150 cm"),
         ("hip", m.hip, 500.0, 1600.0, "ヒップは 50〜160 cm"),
         (
@@ -404,6 +425,7 @@ pub fn validate_cardigan(m: &TeeMeasurements, o: &CardiganOptions) -> Result<(),
             1.0,
             "ポケットは 0 か 1",
         ),
+        ("cardigan_raglan", o.raglan, 0.0, 1.0, "ラグラン袖は 0 か 1"),
         (
             "band_buttons",
             o.band_buttons,
@@ -549,6 +571,13 @@ pub struct CardiganInfo {
     /// ポケットの幅と深さ（付けないときは 0）。
     pub pocket_width: f64,
     pub pocket_depth: f64,
+    /// ラグラン線（袖下・脇から衿ぐりまで）の長さ: 前身頃、袖の前、後ろ身頃、袖の後ろ（ふつうの袖は 0。D-21）。
+    pub raglan_front: f64,
+    pub raglan_sleeve_front: f64,
+    pub raglan_back: f64,
+    pub raglan_sleeve_back: f64,
+    /// 裄丈: 後ろ中心 → 首の横 → 肩先 → 袖口（リブを含む）。
+    pub yuki: f64,
 }
 
 fn bbox(pieces: &[Piece]) -> (f64, f64, f64, f64) {
@@ -570,8 +599,17 @@ fn front_piece(h: &tee::Half, e: &FrontEdge) -> Piece {
         } else {
             tee::spl(role, &e.neck, 0.0)
         });
-        v.push(tee::poly(role, &[h.snp, h.sp], 0.0));
-        v.push(tee::spl(role, &[h.sp, h.cross, h.under, h.armpit], 0.0));
+        match &e.rg {
+            // ラグラン袖（D-21）: 肩線と袖ぐりの代わりに、ラグラン線（N → A）と袖ぐりの下の部分（A → 脇）
+            Some(rg) => {
+                v.push(tee::spl(role, &tee::revv(&rg.rag), 0.0));
+                v.push(tee::spl(role, &tee::revv(&rg.arm_low), 0.0));
+            }
+            None => {
+                v.push(tee::poly(role, &[h.snp, h.sp], 0.0));
+                v.push(tee::spl(role, &[h.sp, h.cross, h.under, h.armpit], 0.0));
+            }
+        }
         match h.hip {
             Some(hp) => {
                 v.push(tee::spl(role, &[h.armpit, h.waist, hp], 0.0));
@@ -595,15 +633,31 @@ fn front_piece(h: &tee::Half, e: &FrontEdge) -> Piece {
         &[(h.waist.0, 0.0), (h.waist.0 - 5.0, 0.0)],
         0.0,
     ));
-    let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
-    let ah = geom::length(&arm);
-    paths.extend(tee::notches_on(
-        &arm,
-        tee::NOTCH_AT * ah,
-        (0.0, h.armpit.1),
-        false,
-        0.0,
-    ));
+    match &e.rg {
+        // ラグラン線の中点の合印（前は 1 本。袖の前のラグラン線の合印と合う）
+        Some(rg) => {
+            let rp = geom::spline_points(&rg.rag, geom::PER);
+            let rl = geom::length(&rp);
+            paths.extend(tee::notches_on(
+                &rp,
+                rl / 2.0,
+                (0.0, h.armpit.1),
+                false,
+                0.0,
+            ));
+        }
+        None => {
+            let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
+            let ah = geom::length(&arm);
+            paths.extend(tee::notches_on(
+                &arm,
+                tee::NOTCH_AT * ah,
+                (0.0, h.armpit.1),
+                false,
+                0.0,
+            ));
+        }
+    }
     Piece {
         name: "FrontCardigan".into(),
         paths,
@@ -718,7 +772,14 @@ pub fn cardigan_pieces(
 ) -> Result<(Vec<Piece>, CardiganInfo), Fail> {
     validate_cardigan(m, o)?;
     let b = body_measurements(m, o);
-    let (mut pieces, info) = tee::tee_build(&b)?;
+    let (mut pieces, info) = tee::tee_build(&b).map_err(|(f, r)| {
+        // tee.rs の欄の名前をカーディガンの欄の名前に直す
+        if f == "raglan" {
+            ("cardigan_raglan".to_string(), r)
+        } else {
+            (f, r)
+        }
+    })?;
     // T シャツの衿ぐりのリブは使わない
     if pieces.last().is_some_and(|p| p.name == "NeckRib") {
         pieces.pop();
@@ -730,6 +791,23 @@ pub fn cardigan_pieces(
     let e = front_edge(&hf, o);
     let w = o.band_width;
     let edge = e.top.1 - hf.hem.1;
+    // 前のラグラン線（ふつうの袖は肩）から後ろ中心までの衿ぐり: ラグラン袖（D-23）では 袖の前 + 袖の後ろ + 後ろ身頃に残る分。
+    // `sleeve_neck` は袖の上の衿ぐり（前、後ろ。ふつうの袖は 0）
+    let (sleeve_neck, nb) = match &e.rg {
+        Some(rf) => {
+            let rb = tee::raglan_half(&hb);
+            (
+                (
+                    tee::spline_len(&rf.neck_sleeve_pts),
+                    tee::spline_len(&rb.neck_sleeve_pts),
+                ),
+                tee::spline_len(&rb.neck_body) / 2.0,
+            )
+        }
+        None => ((0.0, 0.0), nb),
+    };
+    let (sf, sb) = sleeve_neck;
+    let raglan = e.rg.is_some();
 
     // 前身頃
     pieces[0] = front_piece(&hf, &e);
@@ -773,7 +851,16 @@ pub fn cardigan_pieces(
         ));
         low = y0;
         let shoulder = e.neck_len * BAND_SLOPE_RATIO;
-        neck_band_length = (shoulder + nb * o.band_ratio).round();
+        neck_band_length = (shoulder + (sf + sb + nb) * o.band_ratio).round();
+        // 合印: ふつうの袖は肩。ラグラン袖（D-23）は前のラグラン線・肩のダーツ・後ろのラグラン線
+        let marks: Vec<f64> = if raglan {
+            [0.0, sf, sf + sb]
+                .iter()
+                .map(|d| (shoulder + d * o.band_ratio) / neck_band_length)
+                .collect()
+        } else {
+            vec![shoulder / neck_band_length]
+        };
         let y0 = low - gap - 2.0 * w;
         pieces.push(tee::rib_piece(
             "CardiganNeckBand",
@@ -782,7 +869,7 @@ pub fn cardigan_pieces(
             neck_band_length,
             2.0 * w,
             (left, y0),
-            &[shoulder / neck_band_length],
+            &marks,
         ));
         low = y0;
     } else {
@@ -800,9 +887,16 @@ pub fn cardigan_pieces(
             y0,
         ));
         low = y0;
-        let around = 2.0 * (e.neck_len + nb);
+        let around = 2.0 * (e.neck_len + sf + sb + nb);
         neck_rib_length = (around * o.band_ratio).round();
         let k = e.neck_len / around;
+        // 合印: ふつうの袖は両肩と後ろ中心。ラグラン袖（D-23）は左右の前のラグラン線・肩のダーツ・後ろのラグラン線と後ろ中心
+        let marks: Vec<f64> = if raglan {
+            let (k2, k3) = ((e.neck_len + sf) / around, (e.neck_len + sf + sb) / around);
+            vec![k, k2, k3, 0.5, 1.0 - k3, 1.0 - k2, 1.0 - k]
+        } else {
+            vec![k, 0.5, 1.0 - k]
+        };
         let y0 = low - gap - 2.0 * w;
         pieces.push(tee::rib_piece(
             "CardiganNeckRib",
@@ -811,7 +905,7 @@ pub fn cardigan_pieces(
             neck_rib_length,
             2.0 * w,
             (left, y0),
-            &[k, 0.5, 1.0 - k],
+            &marks,
         ));
         low = y0;
     }
@@ -853,11 +947,17 @@ pub fn cardigan_pieces(
         &[0.5],
     ));
     let n = buttons.len();
+    // ラグラン線の長さ（合わないときは tee_build が断っている。仮の決め T-19・D-21）
+    let rs = tee::raglan_seams(&b, &pieces);
+    let (rf, rsf, rb, rsb) = rs.map_or((0.0, 0.0, 0.0, 0.0), |r| {
+        (r.front, r.sleeve_front, r.back, r.sleeve_back)
+    });
+    let shoulder_len = (hb.sp.0 - hb.snp.0).hypot(hb.sp.1 - hb.snp.1);
     Ok((
         pieces,
         CardiganInfo {
             tee: info,
-            neckline: 2.0 * (e.neck_len + nb),
+            neckline: 2.0 * (e.neck_len + sf + sb + nb),
             front_edge: edge,
             band_length,
             neck_band_length,
@@ -870,6 +970,11 @@ pub fn cardigan_pieces(
             button_diameter: dia,
             pocket_width: pocket.map_or(0.0, |p| p.0),
             pocket_depth: pocket.map_or(0.0, |p| p.1),
+            raglan_front: rf,
+            raglan_sleeve_front: rsf,
+            raglan_back: rb,
+            raglan_sleeve_back: rsb,
+            yuki: hb.snp.0 + shoulder_len + m.sleeve_length - m.shoulder_drop,
         },
     ))
 }
