@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 27] = [
+const ALL: [&str; 28] = [
+    "hat",
     "leggings",
     "smock",
     "apron",
@@ -50,7 +51,7 @@ const ALL: [&str; 27] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 27);
+    assert_eq!(g.len(), 28);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -82,6 +83,8 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "apron",
             "smock",
             "leggings",
+            // 帽子（Z-12）: 頭まわりの表 6 + 子ども 6（婦人の号の行はない）
+            "hat",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -20524,5 +20527,321 @@ fn leggings_refuses_bad_values_and_ignores_other_fields() {
     assert_eq!(base["fit"]["leggings_hem"], 195.0);
     assert_eq!(base["fit"]["leggings_length"], 900.0);
     assert_eq!(base["fit"]["leggings_leg"], 640.0);
+    assert_eq!(base["seam"], 10.0);
+}
+
+fn hat_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "hat")
+        .unwrap()
+        .clone()
+}
+
+/// 帽子の欄と号（仮の決め Z-01・Z-12・Z-13）: 採寸 2 + 形 5。チェックの欄はなく、ひも・ゴム・ボタン・金具を使う欄もない
+/// （子どもの号で切る欄はない）。号は頭まわりの表 6（52〜62 cm、既定 56）+ 子ども 6 で、婦人の号の行はない。
+/// 最初に選ぶ行の名前（default_size）は帽子だけに付く。
+#[test]
+fn hat_meta_lists_its_fields_and_head_size_rows() {
+    let g = hat_meta();
+    assert_eq!(g["ja"], "帽子（バケットハット）");
+    assert_eq!(g["default_size"], "56");
+    let m = call_json(json!({"op": "meta"}));
+    for x in m["garments"].as_array().unwrap() {
+        assert_eq!(
+            x.get("default_size").is_some(),
+            x["id"] == "hat",
+            "{}",
+            x["id"]
+        );
+    }
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "head",
+            "seam_allowance",
+            "hat_ease",
+            "hat_height",
+            "hat_taper",
+            "hat_brim",
+            "hat_slope"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        assert_eq!(
+            x["unit"],
+            if n == "hat_slope" { "deg" } else { "mm" },
+            "{x}"
+        );
+        assert_eq!(
+            x["group"],
+            if n.starts_with("hat_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        // ひも・ゴム・コード・リボン・ボタン・スナップ・金具の欄はない
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            ![
+                "ひも",
+                "ゴム",
+                "コード",
+                "リボン",
+                "ボタン",
+                "スナップ",
+                "金具",
+                "ハトメ"
+            ]
+            .iter()
+            .any(|w| ja.contains(w))
+        );
+    }
+    let d: Vec<f64> = f.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(d, [560.0, 10.0, 15.0, 85.0, 60.0, 60.0, 50.0]);
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "hhhhhhkkkkkk");
+    let names: Vec<&str> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "52", "54", "56", "58", "60", "62", "100", "110", "120", "130", "140", "150"
+        ]
+    );
+    assert_eq!(rows[2]["label"], "頭まわり 56 cm");
+    assert_eq!(rows[7]["label"], "子ども 110");
+    for r in rows {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["hat_brim", "hat_height", "head"], "{r}");
+        let head = v["head"].as_f64().unwrap();
+        assert_eq!(v["hat_height"], (0.15 * head / 5.0).round() * 5.0);
+        assert_eq!(v["hat_brim"], (0.105 * head / 5.0).round() * 5.0);
+        if r["table"] == "h" {
+            assert_eq!(
+                head,
+                10.0 * r["name"].as_str().unwrap().parse::<f64>().unwrap()
+            );
+        }
+    }
+    // 既定の行（56）は、欄の既定と同じ値
+    for (k, x) in rows[2]["values"].as_object().unwrap() {
+        let fd = f.iter().find(|y| y["name"] == k.as_str()).unwrap();
+        assert_eq!(&fd["default"], x, "{k}");
+    }
+    let heads: Vec<f64> = rows[6..]
+        .iter()
+        .map(|r| r["values"]["head"].as_f64().unwrap())
+        .collect();
+    assert_eq!(heads, [510.0, 520.0, 525.0, 535.0, 540.0, 550.0]);
+    // 子どもの頭まわりは、フレンチスリーブの子どもの号と同じ
+    let fr = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "french")
+        .unwrap();
+    let fh: Vec<f64> = fr["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["table"] == "k")
+        .map(|r| r["values"]["head"].as_f64().unwrap())
+        .collect();
+    assert_eq!(fh, heads);
+}
+
+/// 帽子の縫い合わせ（仮の決め Z-04〜Z-06）: どの行でも注意なしに作れ、トップの一周 = サイドの上の辺、
+/// サイドの下の辺 = ブリムの内側 = 頭まわり + ゆとり。完成形「つばの広い日よけ帽子」の値でも作れる。
+#[test]
+fn hat_seams_match_in_every_size() {
+    let g = hat_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let brim = row["values"]["hat_brim"].as_f64().unwrap();
+        for extra in [
+            json!({}),
+            json!({"hat_brim": brim + 30.0, "hat_slope": 35.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("hat", v.clone());
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let ps = d["pieces"].as_array().unwrap();
+            let names: Vec<&str> = ps.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            assert_eq!(names, ["HatTop", "HatSide", "HatBrim"]);
+            let fit = &d["fit"];
+            let get = |k: &str| fit[k].as_f64().unwrap();
+            let head = v["head"].as_f64().unwrap();
+            assert_eq!(get("head_line"), head + 15.0);
+            assert_eq!(get("hat_top_round"), head - 45.0);
+            assert!((get("hat_top_wid") / get("hat_top_len") - 0.88).abs() < 1e-9);
+            assert!(get("hat_depth") > 0.26 * head, "{row}");
+            let r = render_of(&d);
+            let parts = r["parts"].as_array().unwrap();
+            let len = |p: usize, i: usize| parts[p]["curves"][i]["len"].as_f64().unwrap();
+            assert_eq!(parts[0]["curves"].as_array().unwrap().len(), 2);
+            assert_eq!(parts[1]["curves"].as_array().unwrap().len(), 4);
+            assert_eq!(parts[2]["curves"].as_array().unwrap().len(), 4);
+            // 画面が測る長さで: トップの一周（半分 × 2）= サイドの上の辺 × 2、サイドの下の辺 × 2 = ブリムの内側 × 2
+            let top = len(0, 0) + len(0, 1);
+            assert!((top - get("hat_top_round")).abs() < 0.5, "{row} {top}");
+            assert!((len(0, 0) - len(0, 1)).abs() < 1e-6);
+            assert!((2.0 * len(1, 2) - top).abs() < 0.5, "{row}");
+            assert!((2.0 * len(1, 0) - get("head_line")).abs() < 0.5, "{row}");
+            assert!((2.0 * len(2, 2) - 2.0 * len(1, 0)).abs() < 0.5, "{row}");
+            assert!(
+                (2.0 * len(2, 0) - get("hat_brim_outer")).abs() < 0.5,
+                "{row}"
+            );
+            assert!((len(1, 1) - len(1, 3)).abs() < 1e-6);
+            assert!((len(2, 1) - len(2, 3)).abs() < 1e-6);
+            assert!((len(1, 1) - v["hat_height"].as_f64().unwrap()).abs() < 1e-6);
+            assert!((len(2, 1) - v["hat_brim"].as_f64().unwrap()).abs() < 1e-6);
+            // 枚数: トップ 2（表 1・裏 1）、サイド 4・ブリム 4（表 2・裏 2）。反転はしない。芯はブリムの 2 枚
+            for (i, n) in [(0, 2), (1, 4), (2, 4)] {
+                assert_eq!(parts[i]["cutn"][0], n, "{}", parts[i]["cutn"]);
+                assert_eq!(parts[i]["cutn"][1], false);
+            }
+            assert!(parts[0]["fusn"].is_null() && parts[1]["fusn"].is_null());
+            assert_eq!(parts[2]["fusn"][0], 2);
+        }
+    }
+}
+
+/// 帽子の用尺（仮の決め Z-14）: 表と裏を同じ生地で裁つ枚数（トップ 2・サイド 4・ブリム 4）で、
+/// どの行も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、接着芯の用尺・DXF・PDF まで通る。
+#[test]
+fn hat_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool, fusible: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": fusible}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("hat"));
+    let m = marker(&r["parts"], 1100.0, false, false);
+    assert_eq!(m["meters"], 0.5, "{m}");
+    assert_eq!(m["placed"].as_array().unwrap().len(), 10);
+    let fus = marker(&r["parts"], 900.0, false, true);
+    assert_eq!(fus["placed"].as_array().unwrap().len(), 2);
+    assert_eq!(fus["meters"], 0.2, "{fus}");
+    let g = hat_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let brim = row["values"]["hat_brim"].as_f64().unwrap();
+        for extra in [
+            json!({}),
+            json!({"hat_brim": brim + 30.0, "hat_slope": 35.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let r = render_of(&draft_with("hat", v));
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                let m = marker(&r["parts"], width, folded, false);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    (0.3..=1.0).contains(&meters),
+                    "{} {extra} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let f = marker(&r["parts"], 900.0, false, true);
+            assert!(f["meters"].as_f64().unwrap() <= 0.4, "{f}");
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let dxf = x["dxf"].as_str().unwrap();
+            for name in ["HAT TOP", "HAT SIDE", "HAT BRIM"] {
+                assert!(dxf.contains(name), "{name}");
+            }
+            assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 20);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "Z"}));
+            assert!(p["pages"].as_u64().unwrap() >= 2, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// 帽子の決まり（仮の決め Z-01・Z-04・Z-09）: 範囲の外は断る。ほかのアイテムの欄は読まない。既定を送っても同じ。
+#[test]
+fn hat_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"head": 400.0}), "head"),
+        (json!({"head": 700.0}), "head"),
+        (json!({"hat_ease": 50.0}), "hat_ease"),
+        (json!({"hat_height": 40.0}), "hat_height"),
+        (json!({"hat_height": 140.0}), "hat_height"),
+        (json!({"hat_taper": 160.0}), "hat_taper"),
+        (
+            json!({"head": 450.0, "hat_ease": 0.0, "hat_taper": 140.0}),
+            "hat_taper",
+        ),
+        (json!({"hat_brim": 20.0}), "hat_brim"),
+        (json!({"hat_brim": 130.0}), "hat_brim"),
+        (json!({"hat_slope": 10.0}), "hat_slope"),
+        (json!({"hat_slope": 80.0}), "hat_slope"),
+        (json!({"seam_allowance": 20.0}), "seam_allowance"),
+        (json!({"head": "x"}), "head"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "hat", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "hat", "values": {"head": 700.0}}));
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("頭まわりは 44〜66 cm"),
+        "{r}"
+    );
+    // 浅いかぶり・広いつば・きついゆとりは注意
+    let d = draft_with("hat", json!({"hat_height": 60.0}));
+    assert_eq!(d["warnings"][0]["field"], "hat_height");
+    assert!(
+        d["warnings"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("13.7 cm は浅く"),
+        "{d}"
+    );
+    let d = draft_with("hat", json!({"hat_brim": 110.0}));
+    assert_eq!(d["warnings"][0]["field"], "hat_brim");
+    let d = draft_with("hat", json!({"hat_ease": 0.0}));
+    assert_eq!(d["warnings"][0]["field"], "hat_ease");
+    let base = draft_ok("hat");
+    assert_eq!(base["warnings"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        draft_with(
+            "hat",
+            json!({"bust": 500.0, "waist": 900.0, "hip": 700.0, "length": 300.0, "back_length": 300.0,
+                "neck_width": 100.0, "hood": 1.0, "hood_cord": 1.0, "waist_cord": 1.0, "apron_tie": 1.0,
+                "wrap_tie": 1.0, "sash": 1.0, "hem_allowance": 50.0, "lining": 1.0, "elastic_waist": 1.0})
+        ),
+        base
+    );
+    let g = hat_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("hat", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["head_line"], 575.0);
+    assert_eq!(base["fit"]["hat_top_round"], 515.0);
+    assert_eq!(base["fit"]["hat_height"], 85.0);
+    assert_eq!(base["fit"]["hat_brim"], 60.0);
     assert_eq!(base["seam"], 10.0);
 }
