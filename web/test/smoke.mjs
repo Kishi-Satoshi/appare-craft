@@ -2207,6 +2207,50 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
+  // 巻きスカート（A-01〜A-16）: A ラインの形の前スカート 2 枚（前中心から半分の半分だけ先まで）・後ろスカート 1 枚・ベルト。ひもかボタンで留める
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForSelector("rect[data-h]");
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  await tp.selectOption("#garment", "wrap"); await tp.waitForTimeout(150);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "wrap"), v = __cad.toSend(c.values.wrap || {}), h = __cad.figHeight("wrap");
+    const s = __cad.silhouette("wrap", v, h), sb = __cad.silhouette("wrap", v, h, true), fin = __cad.finishedSizes("wrap", c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.disabled || e.readOnly); };
+    return { names: g.fields.map((x) => x.name), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["ウエスト", "ヒップ", "裾回り", "前の重なり", "スカート丈", "長いひも", "短いひも"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, marks: c.geo.parts.filter((q) => (q.labels || []).some((l) => /BUTTON|TIE SLIT/.test(l.en))).map((q) => q.name + ":" + q.labels.map((l) => l.en).filter((e) => /BUTTON|TIE SLIT/.test(e)).join("+")).join(), chk: __cad.checks(c.geo, "wrap").map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(2)}`).join(), tOff: off("wrap_tie"), why: (document.getElementById("un-wrap_tie") || {}).textContent || "" };
+  });
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(150); };
+  const r = await look();
+  check(r.ja === "巻きスカート（ラップ）" && r.names.join() === "waist,hip,hip_depth,length,hip_ease,waist_ease,seam_allowance,hem_allowance,belt_width,side_curve_adj,waist_curve_adj,flare,wrap_tie,seam_pocket" && r.rows === "wwwwwwkkkkkk" && [r.v.length, r.v.flare, r.v.wrap_tie, r.v.seam_pocket].join() === "600,40,0,0" && r.perr === "" && !r.tOff, "巻きスカートの欄と既定（婦人と子どもの号、ボタンどめ）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
+  check(r.parts === "WrapFront:2:,WrapBack:1:,Waistband:1:1" && r.marks === "Waistband:BUTTONHOLE+BUTTONHOLE+BUTTON+BUTTON" && r.chk === "ベルトとウエストの縫い目の差=0.00", "巻きスカートのパーツ（前スカート 2 枚・後ろ 1 枚・ベルトに芯 1 枚、ボタンとボタン穴の印、ベルト = ウエストの縫い目）", r.parts + " " + r.marks + " " + r.chk);
+  check(r.notes === "丈 60.0 cm,裾まわり 111 cm,前の重なり 21.3 cm,ボタンどめ（2 個）" && r.notesB === "後ろ姿,丈 60.0 cm,裾まわり 111 cm,ボタンどめ（2 個）" && r.shapes.join() === "1,3,1,1" && !r.bad, "巻きスカートのイメージ図（上前の前端とボタン。後ろは縫い目なし）", r.notes + " / " + r.notesB + " / " + r.shapes);
+  check(r.fin === "ウエスト,ヒップ,裾回り,前の重なり,スカート丈" && r.f.slice(0, 5).join() === "653,950,1110,213,600" && r.ease === "ヒップ:40:normal", "巻きスカートの仕上がり寸法（着たときのウエスト・ヒップ・裾回り、重なり）", JSON.stringify([r.fin, r.f, r.ease]));
+  check(/前中心から 10\.6 cm 先まで.*21\.3 cm 重なります。ウエストベルトは 82\.0 cm.*着たときのウエストは 65\.3 cm.*ボタンは直径 1\.8 cm くらいを 2 個/.test(r.fit), "巻きスカートの合わせの文（重なり・ベルト・ボタン）", r.fit);
+  check(/ダーツを縫う（前スカートは 1 枚に 3 本ずつ、後ろスカートは 4 本）/.test(r.spec) && /前端を三つ折り（1 cm、次に 1\.5 cm）/.test(r.spec) && /ベルトの両端にボタン穴（横）/.test(r.spec) && /着方: 下前/.test(r.spec) && !/ひも/.test(r.spec) && !/ファスナー/.test(r.spec), "巻きスカートの縫う順番（ボタンどめ: ひも・ファスナーなし）", r.spec);
+  // ひもで結ぶ + 脇ポケット
+  await flag("wrap_tie", true); await flag("seam_pocket", true);
+  const r2 = await look();
+  check(r2.parts === "WrapFront:2:,WrapBack:1:,Waistband:1:1,WrapTieLong:1:,WrapTieShort:1:,SeamPocketBag:4:" && r2.marks === "Waistband:TIE SLIT" && r2.perr === "", "巻きスカートのひも（長い・短いの 2 本、ベルトにひも通し口、袋布 4 枚）", r2.parts + " " + r2.marks + " " + r2.perr);
+  check(r2.notes === "丈 60.0 cm,裾まわり 111 cm,脇ポケット,前の重なり 21.3 cm,ひもで結ぶ（右脇）" && r2.shapes.join() === "3,4,1,2" && r2.fin === "ウエスト,ヒップ,裾回り,前の重なり,スカート丈,長いひも,短いひも" && r2.f.join() === "653,950,1110,213,600,890,400" && !r2.bad, "巻きスカートのひも: イメージ図（右脇の結び目、後ろを回るひも）と仕上がり寸法", JSON.stringify([r2.notes, r2.shapes, r2.fin, r2.f]));
+  check(/ひもは長い方 89\.0 cm・短い方 40\.0 cm（幅 2\.0 cm）/.test(r2.fit) && /ひもを作る/.test(r2.spec) && /ひも通し口（縦のボタン穴かがり）/.test(r2.spec) && /脇ポケットの袋布/.test(r2.spec) && /右脇で短いひもと結ぶ/.test(r2.spec) && !/ボタン穴（横）/.test(r2.spec), "巻きスカートのひも: 合わせの文と縫う順番", r2.fit + r2.spec);
+  // 用尺: 広げた 110 cm 幅と、二つ折りの 150 cm 幅（後ろスカートは輪、M-08）
+  const mk = async (w, fold) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", String(w)); if (fold) await tp.check("#folded"); else await tp.uncheck("#folded"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await tp.waitForFunction(() => !!__cad.state.marker, null, { timeout: 8000 }).catch(() => {}); return tp.evaluate(() => { const m = __cad.state.marker || {}; return { meters: m.meters, auto: (m.auto_fold || []).join(), err: m.error || "", txt: document.getElementById("mkres").textContent.slice(0, 200) }; }); };
+  const m1 = await mk(110, false), m2 = await mk(150, true);
+  check(m1.meters === 1.6 && m1.auto === "" && !m1.err && m2.meters === 1.4 && m2.auto === "WrapBack" && /後ろスカート.*輪で裁ちます/.test(m2.txt), "巻きスカートの用尺（110 cm 幅 1.6 m、二つ折りの 150 cm 幅は後ろスカートを輪にして 1.4 m）", JSON.stringify([m1, m2]));
+  await tp.uncheck("#folded"); await tp.selectOption("#fw", "110"); await tp.click("[data-tab=pat]");
+  // 子どもの号: ひもの欄は使えず、ボタンどめになる（注意なし）。作り方メモに安全のひとこと。大人の号に戻すとひもに戻る
+  await tp.selectOption("#size", "120"); await tp.waitForTimeout(200);
+  const k = await look();
+  check(k.tOff && /子どもの号では、ひもは付けずにボタンで留めます/.test(k.why) && k.v.wrap_tie === 0 && k.perr === "" && k.parts === "WrapFront:2:,WrapBack:1:,Waistband:1:1,SeamPocketBag:4:" && k.marks === "Waistband:BUTTONHOLE+BUTTONHOLE+BUTTON+BUTTON", "子どもの巻きスカート: ひもの欄は使えず、ボタンどめ", JSON.stringify([k.tOff, k.why, k.v, k.perr, k.parts, k.marks]));
+  check([k.v.waist, k.v.hip, k.v.hip_depth, k.v.length, k.v.flare].join() === "520,650,140,350,30" && k.notes === "丈 35.0 cm,裾まわり 81 cm,脇ポケット,前の重なり 16.1 cm,ボタンどめ（2 個）" && k.f.slice(0, 5).join() === "533,690,810,162,350" && k.chk === "ベルトとウエストの縫い目の差=0.00" && !k.bad, "子どもの巻きスカート: 号の値・イメージ図・仕上がり寸法", JSON.stringify([k.v, k.notes, k.f, k.chk]));
+  check(/子ども服の安全: ひも・リボン・コードは付けない/.test(k.spec) && /ボタンは、取れて口に入れないようにしっかり付ける/.test(k.spec) && !/ひもを作る/.test(k.spec), "子どもの巻きスカート: 作り方メモ（ひもなし・ボタンの安全）", k.spec);
+  await tp.selectOption("#size", "9"); await tp.waitForTimeout(200);
+  const a = await look();
+  check(!a.tOff && a.v.wrap_tie === 1 && /WrapTieLong/.test(a.parts) && a.perr === "", "巻きスカート: 婦人の号に戻すと、ひもの欄がまた使える", JSON.stringify([a.tOff, a.v, a.parts, a.perr]));
+  check(terrs.length === 0, "巻きスカート: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   // パーカー・カーディガンのラグラン袖（H-21〜H-24・D-21〜D-24）: 切（既定）は今までどおり。入れるとラグラン線が身頃と袖で合い、
   // フードの付け線・衿ぐりの帯は袖の上の衿ぐりも通る。表に裄丈、図にラグラン線、メモに肩のダーツとラグラン線、「肩を落とす量」は使わない欄
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);

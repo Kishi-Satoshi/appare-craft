@@ -77,6 +77,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // カーディガン（D-14）: 前身頃は左右 2 枚、前立ての帯・V ネックの衿ぐりの帯（D-19）・ポケットは同じ形を 2 枚、
         // 裾のリブは脇ではぐ後ろ HemRibBack 1 枚・前 HemRibFront 2 枚（衿ぐりのリブ CardiganNeckRib は 1 枚）
         "FrontCardigan" => (2, true),
+        // 巻きスカート（A-10）: 前スカートは左右 2 枚（上前と下前）。後ろスカート WrapBack・ひも WrapTieLong・WrapTieShort は 1 枚
+        "WrapFront" => (2, true),
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
         // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚

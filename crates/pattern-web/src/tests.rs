@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 21] = [
+const ALL: [&str; 22] = [
+    "wrap",
     "sweat",
     "salopette",
     "cardigan",
@@ -44,7 +45,7 @@ const ALL: [&str; 21] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 21);
+    assert_eq!(g.len(), 22);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -70,6 +71,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "bodice_sleeve_flat",
             "bodice_sleeve_collar",
             "salopette",
+            "wrap",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -17131,4 +17133,355 @@ fn hoodie_and_cardigan_raglan_flags_are_their_own() {
             "{id}"
         );
     }
+}
+
+fn wrap_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "wrap")
+        .unwrap()
+        .clone()
+}
+
+/// 巻きスカートの欄と号（仮の決め A-01・A-08）: A ラインの採寸に 裾の広がり・ひもで結ぶ・脇ポケット。婦人 6 + 子ども 6。
+#[test]
+fn wrap_meta_lists_its_fields_and_rows() {
+    let g = wrap_meta();
+    assert_eq!(g["ja"], "巻きスカート（ラップ）");
+    let names: Vec<&str> = g["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "waist",
+            "hip",
+            "hip_depth",
+            "length",
+            "hip_ease",
+            "waist_ease",
+            "seam_allowance",
+            "hem_allowance",
+            "belt_width",
+            "side_curve_adj",
+            "waist_curve_adj",
+            "flare",
+            "wrap_tie",
+            "seam_pocket"
+        ]
+    );
+    let f = |n: &str| {
+        g["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(f("wrap_tie")["unit"], "flag");
+    assert_eq!(f("wrap_tie")["default"], 0.0);
+    assert_eq!(f("seam_pocket")["unit"], "flag");
+    assert_eq!(f("flare")["default"], 40.0);
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwkkkkkk");
+    // 号の値は A ラインと同じ（ひもの欄は既定が 0 = ボタンどめ。子どもの号では画面が既定を送る）
+    let aline = call_json(json!({"op": "meta"}))["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "aline")
+        .unwrap()["sizes"]
+        .clone();
+    for (r, a) in rows.iter().zip(aline.as_array().unwrap()) {
+        assert_eq!(r["values"], a["values"], "{}", r["name"]);
+    }
+    // 既定の製図は、欄の既定を送った製図と同じ
+    let mut v = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        v[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_ok("wrap")["pieces"], draft_with("wrap", v)["pieces"]);
+}
+
+/// 巻きスカートのウエストの縫い目とベルト（仮の決め A-05）: どの号・どの形でも、ベルトの長さ =
+/// 前スカート 2 枚 + 後ろスカートのウエストの線（描いた線から測る）− ダーツの口。注意なし、パーツは重ならない。
+#[test]
+fn wrap_waistband_matches_the_waist_seams_in_every_size() {
+    let g = wrap_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let name = row["name"].as_str().unwrap();
+        let kid = row["table"] == "k";
+        for extra in [
+            json!({}),
+            if kid {
+                json!({"seam_pocket": 1.0})
+            } else {
+                json!({"wrap_tie": 1.0, "seam_pocket": 1.0})
+            },
+            json!({"flare": 0.0, "belt_width": 40.0, "hem_allowance": 30.0, "waist_ease": 20.0}),
+            json!({"waist_curve_adj": 3.0, "side_curve_adj": -5.0, "seam_allowance": 15.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = call_json(json!({"op": "draft", "garment": "wrap", "values": v}));
+            assert_eq!(d["ok"], true, "{name} {extra}: {d}");
+            assert_eq!(
+                d["warnings"].as_array().unwrap().len(),
+                0,
+                "{name} {extra}: {}",
+                d["warnings"]
+            );
+            let r = render_of(&d);
+            let part = |n: &str| {
+                r["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["name"] == n)
+                    .unwrap_or_else(|| panic!("{name}: {n}"))
+                    .clone()
+            };
+            // 描いた線（render の curves の長さ）から: 出来上がり線の 4 本目がウエスト
+            let seam = |n: &str| {
+                let p = part(n);
+                let w = p["curves"][3]["len"].as_f64().unwrap();
+                let darts: f64 = p["darts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(pts)
+                    .filter(|d| d.len() == 3)
+                    .map(|d| (d[0].0 - d[2].0).hypot(d[0].1 - d[2].1))
+                    .sum();
+                w - darts
+            };
+            let (f, b) = (seam("WrapFront"), seam("WrapBack"));
+            let xs: Vec<f64> = pts(&part("Waistband")["stitch"])
+                .iter()
+                .map(|q| q.0)
+                .collect();
+            let belt = xs.iter().cloned().fold(f64::MIN, f64::max)
+                - xs.iter().cloned().fold(f64::MAX, f64::min);
+            assert!(
+                (belt - (2.0 * f + b)).abs() < 0.3,
+                "{name} {extra}: ベルト {belt} 縫い目 {}",
+                2.0 * f + b
+            );
+            let fit = |k: &str| d["fit"][k].as_f64().unwrap();
+            assert!((fit("band_length") - belt).abs() < 1e-3);
+            assert!(
+                (fit("band_length")
+                    - 2.0 * (fit("waist_seam_front") + fit("waist_seam_ext"))
+                    - fit("waist_seam_back"))
+                .abs()
+                    < 1e-6
+            );
+            let target = v["waist"].as_f64().unwrap() + v["waist_ease"].as_f64().unwrap();
+            assert!(
+                fit("closed_waist") > target - 0.5 && fit("closed_waist") < target + 10.0,
+                "{name} {extra}: {} {target}",
+                fit("closed_waist")
+            );
+            // 上前と下前の重なり（前中心から前端まで × 2）は、前のウエストの幅の 9 割以上（前の半分ほど）
+            assert!(
+                2.0 * fit("wrap_reach") >= 0.9 * fit("waist_seam_front"),
+                "{name} {extra}"
+            );
+            // 子どもの号はひもなし（ボタン）。婦人の号は欄のとおり
+            let names: Vec<&str> = d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["name"].as_str().unwrap())
+                .collect();
+            let tie = !kid && v["wrap_tie"].as_f64().unwrap() >= 0.5;
+            let mut want = vec!["WrapFront", "WrapBack", "Waistband"];
+            if tie {
+                want.extend(["WrapTieLong", "WrapTieShort"]);
+                assert!(d["fit"]["button_diameter"].is_null());
+            } else {
+                assert!(d["fit"]["tie_long"].is_null());
+                assert!(fit("button_diameter") >= 13.0);
+            }
+            if v["seam_pocket"].as_f64().unwrap() >= 0.5 {
+                want.push("SeamPocketBag");
+            }
+            assert_eq!(names, want, "{name} {extra}");
+            // 裁ち線どうしは重ならない（外接の四角で見る）
+            let boxes: Vec<(f64, f64, f64, f64)> = r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    pts(&p["cut"])
+                        .iter()
+                        .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| {
+                            (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1))
+                        })
+                })
+                .collect();
+            for i in 0..boxes.len() {
+                for j in i + 1..boxes.len() {
+                    let (a, c) = (boxes[i], boxes[j]);
+                    assert!(
+                        a.2 <= c.0 || c.2 <= a.0 || a.3 <= c.1 || c.3 <= a.1,
+                        "{name} {extra}: {} と {} が重なる",
+                        names[i],
+                        names[j]
+                    );
+                }
+            }
+            // 前端の折り代は 2.5 cm: 裁ち線の左端 = 出来上がり線の左端 − 25
+            let fp = part("WrapFront");
+            let left = |k: &str| pts(&fp[k]).iter().map(|q| q.0).fold(f64::MAX, f64::min);
+            assert!(
+                (left("stitch") - left("cut") - 25.0).abs() < 0.05,
+                "{name} {extra}"
+            );
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+            assert_eq!(x["ok"], true, "{x}");
+        }
+    }
+}
+
+/// 巻きスカートの枚数・芯・用尺（仮の決め A-10・A-15）: 前スカートは左右 2 枚、後ろスカートは 1 枚で、
+/// 二つ折りでは後ろスカートを輪で裁つ（M-08）。芯はベルトだけ。
+#[test]
+fn wrap_cut_counts_and_marker() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_with("wrap", json!({"wrap_tie": 1.0})));
+    let counts: Vec<(String, u64, bool)> = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap().to_string(),
+                p["cutn"][0].as_u64().unwrap(),
+                p["fusn"].is_array(),
+            )
+        })
+        .collect();
+    let want = [
+        ("WrapFront", 2, false),
+        ("WrapBack", 1, false),
+        ("Waistband", 1, true),
+        ("WrapTieLong", 1, false),
+        ("WrapTieShort", 1, false),
+    ];
+    assert_eq!(counts.len(), want.len());
+    for (c, w) in counts.iter().zip(want) {
+        assert_eq!((c.0.as_str(), c.1, c.2), w);
+    }
+    // 広げて: 110 cm 幅で 1.4 m、150 cm 幅で 1.3 m（9 号、丈 60 cm）
+    assert_eq!(marker(&r["parts"], 1100.0, false)["meters"], 1.4);
+    assert_eq!(marker(&r["parts"], 1500.0, false)["meters"], 1.3);
+    // 二つ折り: 後ろスカートは輪（中心で半分に折って折り山に付ける）。前スカートは 2 層で左右の対
+    for width in [1100.0, 1500.0] {
+        let m = marker(&r["parts"], width, true);
+        assert_eq!(m["auto_fold"], json!(["WrapBack"]), "{width}");
+        for q in m["placed"].as_array().unwrap() {
+            assert_eq!(q["fold"], q["name"] == "WrapBack", "{q}");
+        }
+        let n = |name: &str| {
+            m["placed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["name"] == name)
+                .count()
+        };
+        assert_eq!((n("WrapFront"), n("WrapBack")), (1, 1));
+    }
+    // どの号も、110 cm 幅・150 cm 幅の広げた生地と二つ折りに入る
+    let g = wrap_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let v = coat_row_values(&g, row, &json!({"seam_pocket": 1.0}));
+        let r = render_of(&draft_with("wrap", v));
+        for (width, folded) in [
+            (1100.0, false),
+            (1500.0, false),
+            (1100.0, true),
+            (1500.0, true),
+        ] {
+            let m = marker(&r["parts"], width, folded);
+            let meters = m["meters"].as_f64().unwrap();
+            assert!(
+                meters > 0.5 && meters <= 2.0,
+                "{} {width} {folded}: {meters}",
+                row["name"]
+            );
+        }
+    }
+}
+
+/// 巻きスカートのひも（仮の決め A-08）: 子どもの大きさでは、ひもで結ぶ欄を入れてもひもを作らず、注意を出す。
+/// ほかのアイテムの欄は読まない。
+#[test]
+fn wrap_refuses_ties_for_children_and_ignores_other_fields() {
+    let kid =
+        json!({"waist": 520.0, "hip": 650.0, "hip_depth": 140.0, "length": 350.0, "flare": 30.0});
+    let mut v = kid.clone();
+    v["wrap_tie"] = json!(1.0);
+    let d = draft_with("wrap", v);
+    let names: Vec<&str> = d["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["WrapFront", "WrapBack", "Waistband"]);
+    let w = d["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0]["field"], "wrap_tie");
+    assert!(w[0]["reason"].as_str().unwrap().contains("ボタン"));
+    // ひもを切ってあれば注意なしで、形は同じ
+    let mut v0 = kid.clone();
+    v0["wrap_tie"] = json!(0.0);
+    let d0 = draft_with("wrap", v0);
+    assert_eq!(d0["warnings"].as_array().unwrap().len(), 0);
+    assert_eq!(d0["pieces"], d["pieces"]);
+    // A ラインの欄（巻きの重なり・ヨーク・スリット・裏地・ベルト通し・ポケット）は読まない
+    let base = draft_ok("wrap");
+    assert_eq!(
+        draft_with(
+            "wrap",
+            json!({"wrap_overlap": 150.0, "yoke_depth": 80.0, "slit_length": 150.0,
+                "lining": 1.0, "belt_loops": 1.0, "pocket_width": 130.0, "elastic_waist": 1.0})
+        ),
+        base
+    );
+    for (v, field) in [
+        (json!({"belt_width": 15.0}), "belt_width"),
+        (json!({"wrap_tie": 2.0}), "wrap_tie"),
+        (json!({"flare": 200.0}), "flare"),
+        (json!({"waist": 1000.0}), "waist"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "wrap", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    // A ラインの「巻きスカートの前の重なり」は今までどおり（前スカート・ひも 2 本）
+    let a = draft_with("aline", json!({"wrap_overlap": 150.0}));
+    let names: Vec<&str> = a["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["FrontSkirt", "BackSkirt", "Waistband", "Tie"]);
 }
