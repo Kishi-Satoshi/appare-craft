@@ -30,7 +30,7 @@ fn rows() -> Vec<(SkirtMeasurements, WrapOptions)> {
             WrapOptions {
                 flare,
                 tie,
-                seam_pocket: 0.0,
+                ..WrapOptions::default()
             },
         )
     };
@@ -469,6 +469,368 @@ fn validation() {
                 )));
             }
             Err((f, _)) => assert_eq!(f, "hip"),
+        }
+    }
+}
+
+fn lapped(lap: f64) -> WrapOptions {
+    WrapOptions {
+        lap,
+        ..WrapOptions::default()
+    }
+}
+
+fn rounded(round: f64) -> WrapOptions {
+    WrapOptions {
+        round,
+        ..WrapOptions::default()
+    }
+}
+
+/// 欄「前の重なり」「前端の裾の丸み」が 0 のときは、欄がなかったときと同じ形（仮の決め A-17・A-19）。
+#[test]
+fn new_fields_default_to_the_old_shape() {
+    let o = WrapOptions::default();
+    assert_eq!((o.lap, o.round), (0.0, 0.0));
+    for (m, o) in rows() {
+        let (ps, info) = build(&m, &o);
+        assert_eq!(stitch(&ps[0]).len(), 5);
+        assert_eq!(darts(&ps[0]).len(), 3);
+        assert_eq!(info.ext_darts, 1);
+        assert_eq!((info.round_arc, info.round_hem), (0.0, 0.0));
+        assert_eq!(ps[0].labels.len(), 2);
+    }
+    // 9 号: 前の幅の半分（前中心から 10.6 cm、重なり 21.3 cm）
+    let (_, info) = build(&SkirtMeasurements::default(), &o);
+    assert!((info.reach - 106.3).abs() < 0.5, "{}", info.reach);
+}
+
+/// 前の重なりの欄: 前端は 前中心から 値 ÷ 2。ベルト・合印・ボタン・ひもが付いていく（A-17）。
+#[test]
+fn lap_field_moves_the_front_edge_and_the_band_follows() {
+    let m = SkirtMeasurements::default();
+    let (_, auto) = build(&m, &tied());
+    for lap in [100.0, 150.0, 213.0, 300.0, 360.0, 425.0] {
+        for o in [
+            lapped(lap),
+            WrapOptions {
+                tie: 1.0,
+                ..lapped(lap)
+            },
+        ] {
+            let (ps, info) = build(&m, &o);
+            assert_eq!(info.reach, lap / 2.0);
+            let (x0, _, _, _) = bbox(&ps[0], Role::Stitch);
+            assert!((x0 + lap / 2.0).abs() < 1e-6, "{lap}: {x0}");
+            // 前端の折り代は 2.5 cm
+            let (bx0, _, _, _) = bbox(&ps[0], Role::AllowanceBase);
+            assert!((bx0 + lap / 2.0 + EDGE_ALLOWANCE - m.seam_allowance).abs() < 1e-6);
+            // 着たときのウエストと前中心 → 脇の縫い目は、重なりを変えても同じ（0.5 mm 以内）
+            assert!((info.front_seam - auto.front_seam).abs() < 0.5, "{lap}");
+            assert!((info.closed_waist - auto.closed_waist).abs() < 1.0, "{lap}");
+            // ベルト = パーツから測ったウエストの縫い目の合計
+            let front = waist_seam(&ps[0], 3);
+            let back = waist_seam(&ps[1], 3);
+            assert!(
+                (info.band_length - (2.0 * front + back)).abs() < 0.5,
+                "{lap}: {} {}",
+                info.band_length,
+                2.0 * front + back
+            );
+            let (bx, _, bx1, _) = bbox(&ps[2], Role::Stitch);
+            assert!((bx1 - bx - info.band_length).abs() < 1e-6);
+            // 合印: 下前の前中心・右脇・後ろ中心・左脇・上前の前中心
+            let n = band_notches(&ps[2]);
+            let (e, f, b) = (info.ext_seam, info.front_seam, info.back_seam / 2.0);
+            for want in [e, e + f, e + f + b, e + f + 2.0 * b, e + 2.0 * f + 2.0 * b] {
+                assert!(
+                    n.iter().any(|x| (x - want).abs() < 1e-6),
+                    "{lap}: {want} {n:?}"
+                );
+            }
+            if info.ties {
+                assert_eq!(info.tie_short, TIE_BOW);
+                assert!(info.tie_long >= 2.0 * (f - e) + 2.0 * b + TIE_BOW);
+                assert!(info.tie_long < 2.0 * (f - e) + 2.0 * b + TIE_BOW + 10.0);
+            } else {
+                assert!(info.button_diameter > 0.0);
+            }
+            assert!(!geom::self_intersects(&geom::contour(
+                &ps[0],
+                Role::AllowanceBase,
+                geom::PER
+            )));
+            assert!(!geom::self_intersects(&geom::contour(
+                &ps[0],
+                Role::Stitch,
+                geom::PER
+            )));
+        }
+    }
+    // 重なりを広げるとベルトは長く、長いひもは短くなる
+    let (_, a) = build(
+        &m,
+        &WrapOptions {
+            tie: 1.0,
+            ..lapped(250.0)
+        },
+    );
+    let (_, b) = build(
+        &m,
+        &WrapOptions {
+            tie: 1.0,
+            ..lapped(300.0)
+        },
+    );
+    assert!(b.band_length > a.band_length + 40.0 && b.tie_long < a.tie_long);
+}
+
+/// 伸ばした分のダーツ: 口と三つ折りの間が空くものだけ入れる（A-18）。
+#[test]
+fn lap_field_takes_only_the_darts_that_fit() {
+    let m = SkirtMeasurements::default();
+    let mut seen = [false; 3];
+    for lap in (100..=425).step_by(5) {
+        let lap = lap as f64;
+        let (ps, info) = build(&m, &lapped(lap));
+        let d = darts(&ps[0]);
+        assert_eq!(d.len(), 2 + info.ext_darts, "{lap}");
+        seen[info.ext_darts] = true;
+        for dd in &d[2..] {
+            // 写したダーツは前中心より前端の側にあり、口は三つ折りより内
+            let inner = dd[0].0.min(dd[2].0);
+            assert!(dd[1].0 < 0.0, "{lap}");
+            assert!(
+                inner + info.reach >= EDGE_FOLD + DART_CLEAR - 1e-9,
+                "{lap}: {inner}"
+            );
+        }
+        // 入れなかったダーツの分は、ウエストの縫い目に残る（平らなまま）
+        let ws = geom::sample(stitch(&ps[0])[3], 200);
+        for dd in &d {
+            let c = ((dd[0].0 + dd[2].0) / 2.0, (dd[0].1 + dd[2].1) / 2.0);
+            assert!(geom::nearest_on(&ws, c).0 < 0.6, "{lap}: {c:?}");
+        }
+    }
+    assert_eq!(seen, [true, true, true]);
+    // 前端が反対の脇に届く重なり（前のウエストの幅 × 2）: ダーツ 4 本、前中心 → 前端 と 前中心 → 脇 の縫い目が同じ
+    let (ps, info) = build(&m, &lapped(425.0));
+    assert_eq!(darts(&ps[0]).len(), 4);
+    assert!((info.ext_seam - info.front_seam).abs() < 1.0);
+}
+
+#[test]
+fn lap_field_range_and_warning() {
+    let m = SkirtMeasurements::default();
+    let bad = |o: &WrapOptions| wrap_pieces(&m, o).unwrap_err();
+    for lap in [-1.0, 1.0, 99.0, 426.0, 1000.0, f64::NAN, f64::INFINITY] {
+        let (f, why) = bad(&lapped(lap));
+        assert_eq!(f, "wrap_lap", "{lap}");
+        assert!(why.contains("10"), "{why}");
+    }
+    assert!(bad(&lapped(426.0)).1.contains("42.5"));
+    assert!(wrap_pieces(&m, &lapped(LAP_MIN)).is_ok());
+    // 子どもの 100 でも、10 cm から前のウエストの幅 × 2 まで作れる
+    let kid = rows()[3].0.clone();
+    assert!(wrap_pieces(&kid, &lapped(100.0)).is_ok());
+    assert!(wrap_pieces(&kid, &lapped(280.0)).is_ok());
+    assert_eq!(wrap_pieces(&kid, &lapped(300.0)).unwrap_err().0, "wrap_lap");
+    // 15 cm より狭いと注意。既定（0）と 15 cm 以上は注意なし
+    let warn = |lap: f64| {
+        warnings_wrap(&m, &lapped(lap))
+            .iter()
+            .filter(|w| w.0 == "wrap_lap")
+            .count()
+    };
+    assert_eq!(
+        (warn(0.0), warn(100.0), warn(149.0), warn(150.0)),
+        (0, 1, 1, 0)
+    );
+}
+
+/// 前端の裾の丸み: 前端の線と裾の線に接する円弧。丸みの所は縫い代だけ（A-19・A-20）。
+#[test]
+fn round_corner_is_tangent_and_keeps_a_seam_allowance() {
+    let m = SkirtMeasurements::default();
+    let (sq, sq_info) = build(&m, &buttons());
+    for (o, r) in [
+        (rounded(30.0), 30.0),
+        (rounded(50.0), 50.0),
+        (rounded(96.0), 96.0),
+        (
+            WrapOptions {
+                round: 150.0,
+                tie: 1.0,
+                seam_pocket: 1.0,
+                ..lapped(400.0)
+            },
+            150.0,
+        ),
+    ] {
+        let (ps, info) = build(&m, &o);
+        let st = stitch(&ps[0]);
+        assert_eq!(st.len(), 6);
+        let edge = geom::control_points(st[4]);
+        let arc = geom::sample(st[5], geom::PER);
+        let hem = geom::sample(st[0], geom::PER);
+        let (top, end) = (arc[0], arc[arc.len() - 1]);
+        // つながり: 前端 → 丸み → 裾
+        assert_eq!(edge[1], top);
+        assert_eq!(end, hem[0]);
+        assert!((top.0 + info.reach).abs() < 1e-9);
+        // 円弧: 中心は前端から r 内、どの点も半径 r（0.3 mm 以内）
+        let c = (-info.reach + r, top.1);
+        for q in &arc {
+            let d = (q.0 - c.0).hypot(q.1 - c.1);
+            assert!((d - r).abs() < 0.05, "{r}: {d}");
+        }
+        // 接する: 始まりは縦、終わりは裾の線の向き（0.5° 以内）
+        let dir = |a: P, b: P| (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
+        assert!(
+            (dir(arc[0], arc[1]) + 90.0).abs() < 0.5,
+            "{r}: {}",
+            dir(arc[0], arc[1])
+        );
+        let (a_end, h_start) = (dir(arc[arc.len() - 2], end), dir(hem[0], hem[1]));
+        assert!((a_end - h_start).abs() < 0.5, "{r}: {a_end} {h_start}");
+        // 丸みの長さはおよそ 1/4 円、短くなった裾はおよそ r
+        assert!((info.round_arc - r * std::f64::consts::FRAC_PI_2).abs() < 0.05 * r);
+        assert!((info.round_hem - r).abs() < 0.05 * r + 1.0);
+        // 丸みは前中心の手前で終わる。前中心の合印は裾の線の上
+        assert!(end.0 <= -ROUND_CF_CLEAR + 1e-6, "{r}: {end:?}");
+        assert!(geom::nearest_on(&hem, (0.0, 0.0)).0 < 3.0);
+        // 縫い代の元線: 丸みの所は出来上がり線と同じ（縫い代の幅だけ）、前端は 2.5 cm、裾は折り代
+        let base = geom::contour(&ps[0], Role::AllowanceBase, geom::PER);
+        assert!(!geom::self_intersects(&base));
+        for q in arc.iter().step_by(12) {
+            assert!(geom::nearest_on(&base, *q).0 < 1e-6, "{r}");
+        }
+        let (bx0, by0, _, _) = bbox(&ps[0], Role::AllowanceBase);
+        assert!((bx0 + info.reach + EDGE_ALLOWANCE - m.seam_allowance).abs() < 1e-6);
+        assert!(
+            (by0 + m.hem_allowance - m.seam_allowance).abs() < 0.5,
+            "{by0}"
+        );
+        // 元線は出来上がり線の内へ入らない（折り代が細くなる所も、縫い代は残る）
+        let outline = geom::contour(&ps[0], Role::Stitch, geom::PER);
+        let area = |v: &[P]| geom::signed_area(v).abs();
+        assert!(area(&base) > area(&outline));
+        // 合印: 丸みの始まりと終わり。文字: 丸みとバイアステープ
+        let n: Vec<Vec<P>> = ps[0]
+            .paths
+            .iter()
+            .filter(|q| q.role == Role::Notch)
+            .map(geom::control_points)
+            .collect();
+        assert!(
+            n.iter()
+                .any(|c| (c[0].1 - top.1).abs() < 1e-9 && c[0].0 < 0.0)
+        );
+        assert!(n.iter().any(|c| (c[0].0 - end.0).abs() < 1e-9));
+        assert!(ps[0].labels.iter().any(|l| l.text_en.contains("BIAS TAPE")));
+        // 丸みを付けても、ウエスト・ベルト・ダーツ・後ろスカートは変わらない
+        if o.lap == 0.0 {
+            assert_eq!(info.band_length, sq_info.band_length);
+            assert_eq!(info.closed_waist, sq_info.closed_waist);
+            assert_eq!(darts(&ps[0]), darts(&sq[0]));
+            assert_eq!(ps[1], sq[1]);
+        }
+    }
+}
+
+#[test]
+fn round_corner_range() {
+    let m = SkirtMeasurements::default();
+    let bad = |m: &SkirtMeasurements, o: &WrapOptions| wrap_pieces(m, o).unwrap_err();
+    for r in [-5.0, 1.0, 29.0, 97.0, 300.0, f64::NAN] {
+        assert_eq!(bad(&m, &rounded(r)).0, "wrap_round", "{r}");
+    }
+    // 上限は前中心の 1 cm 手前（9 号の既定の重なりで 9.6 cm）。重なりを広げると大きくできる
+    assert!(bad(&m, &rounded(97.0)).1.contains("9.6"));
+    assert!(wrap_pieces(&m, &rounded(96.0)).is_ok());
+    let wide = WrapOptions {
+        round: 190.0,
+        ..lapped(400.0)
+    };
+    assert!(wrap_pieces(&m, &wide).is_ok());
+    // 前端の長さの半分まで
+    let short = SkirtMeasurements {
+        length: 350.0,
+        hip_depth: 100.0,
+        ..m.clone()
+    };
+    let o = WrapOptions {
+        round: 180.0,
+        ..lapped(400.0)
+    };
+    assert_eq!(bad(&short, &o).0, "wrap_round");
+    // 縫い代を変えても作れる: 縫い代 = 裾の折り代（段なし）、縫い代が 2.5 cm 以上（前端の段なし）
+    for (seam, hem) in [(10.0, 10.0), (15.0, 60.0), (30.0, 30.0), (7.0, 40.0)] {
+        let mm = SkirtMeasurements {
+            seam_allowance: seam,
+            hem_allowance: hem,
+            ..m.clone()
+        };
+        let (ps, _) = build(&mm, &rounded(60.0));
+        let base = geom::contour(&ps[0], Role::AllowanceBase, geom::PER);
+        assert!(!geom::self_intersects(&base), "{seam} {hem}");
+        assert!(
+            !geom::self_intersects(&geom::offset(&base, seam)),
+            "{seam} {hem}"
+        );
+    }
+    // どの号（rows）でも、半径 5 cm は入る
+    for (m, o) in rows() {
+        let o = WrapOptions { round: 50.0, ..o };
+        let (ps, info) = build(&m, &o);
+        assert_eq!(stitch(&ps[0]).len(), 6);
+        assert!(info.round_arc > 70.0 && info.round_arc < 85.0);
+        // 裁つ枚数は変わらない
+        assert_eq!(marker::cut_counts(&ps[0].name), (2, true));
+    }
+}
+
+/// グレーディングで号を重ねられるように、線の数と通過点の数は号で変わらない（丸み、ダーツの本数が同じ重なり）。
+#[test]
+fn new_shapes_keep_the_same_point_counts_across_sizes() {
+    let shape = |ps: &[Piece]| -> Vec<Vec<usize>> {
+        ps.iter()
+            .map(|p| {
+                p.paths
+                    .iter()
+                    .map(|q| geom::control_points(q).len())
+                    .collect()
+            })
+            .collect()
+    };
+    let women = |waist: f64, hip: f64| SkirtMeasurements {
+        waist,
+        hip,
+        ..SkirtMeasurements::default()
+    };
+    let sizes = [
+        women(580.0, 840.0),
+        women(610.0, 880.0),
+        women(640.0, 910.0),
+        women(670.0, 950.0),
+        women(700.0, 990.0),
+        women(730.0, 1030.0),
+    ];
+    for o in [
+        rounded(50.0),
+        rounded(88.0),
+        lapped(190.0),
+        lapped(250.0),
+        lapped(385.0),
+        WrapOptions {
+            round: 110.0,
+            tie: 1.0,
+            ..lapped(300.0)
+        },
+    ] {
+        let first = shape(&build(&sizes[0], &o).0);
+        for m in &sizes[1..] {
+            assert_eq!(shape(&build(m, &o).0), first, "{o:?} {}", m.waist);
         }
     }
 }

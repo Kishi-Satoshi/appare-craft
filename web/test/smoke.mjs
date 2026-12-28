@@ -2207,7 +2207,7 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
-  // 巻きスカート（A-01〜A-16）: A ラインの形の前スカート 2 枚（前中心から半分の半分だけ先まで）・後ろスカート 1 枚・ベルト。ひもかボタンで留める
+  // 巻きスカート（A-01〜A-21）: A ラインの形の前スカート 2 枚（前中心から半分の半分だけ先まで）・後ろスカート 1 枚・ベルト。ひもかボタンで留める
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForSelector("rect[data-h]");
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
   await tp.selectOption("#garment", "wrap"); await tp.waitForTimeout(150);
@@ -2221,7 +2221,7 @@ await p.click("#helpclose"); await settle(p);
   });
   const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(150); };
   const r = await look();
-  check(r.ja === "巻きスカート（ラップ）" && r.names.join() === "waist,hip,hip_depth,length,hip_ease,waist_ease,seam_allowance,hem_allowance,belt_width,side_curve_adj,waist_curve_adj,flare,wrap_tie,seam_pocket" && r.rows === "wwwwwwkkkkkk" && [r.v.length, r.v.flare, r.v.wrap_tie, r.v.seam_pocket].join() === "600,40,0,0" && r.perr === "" && !r.tOff, "巻きスカートの欄と既定（婦人と子どもの号、ボタンどめ）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
+  check(r.ja === "巻きスカート（ラップ）" && r.names.join() === "waist,hip,hip_depth,length,hip_ease,waist_ease,seam_allowance,hem_allowance,belt_width,side_curve_adj,waist_curve_adj,flare,wrap_lap,wrap_round,wrap_tie,seam_pocket" && r.rows === "wwwwwwkkkkkk" && [r.v.length, r.v.flare, r.v.wrap_tie, r.v.seam_pocket, r.v.wrap_lap, r.v.wrap_round].join() === "600,40,0,0,0,0" && r.perr === "" && !r.tOff, "巻きスカートの欄と既定（婦人と子どもの号、ボタンどめ）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
   check(r.parts === "WrapFront:2:,WrapBack:1:,Waistband:1:1" && r.marks === "Waistband:BUTTONHOLE+BUTTONHOLE+BUTTON+BUTTON" && r.chk === "ベルトとウエストの縫い目の差=0.00", "巻きスカートのパーツ（前スカート 2 枚・後ろ 1 枚・ベルトに芯 1 枚、ボタンとボタン穴の印、ベルト = ウエストの縫い目）", r.parts + " " + r.marks + " " + r.chk);
   check(r.notes === "丈 60.0 cm,裾まわり 111 cm,前の重なり 21.3 cm,ボタンどめ（2 個）" && r.notesB === "後ろ姿,丈 60.0 cm,裾まわり 111 cm,ボタンどめ（2 個）" && r.shapes.join() === "1,3,1,1" && !r.bad, "巻きスカートのイメージ図（上前の前端とボタン。後ろは縫い目なし）", r.notes + " / " + r.notesB + " / " + r.shapes);
   check(r.fin === "ウエスト,ヒップ,裾回り,前の重なり,スカート丈" && r.f.slice(0, 5).join() === "653,950,1110,213,600" && r.ease === "ヒップ:40:normal", "巻きスカートの仕上がり寸法（着たときのウエスト・ヒップ・裾回り、重なり）", JSON.stringify([r.fin, r.f, r.ease]));
@@ -2247,6 +2247,46 @@ await p.click("#helpclose"); await settle(p);
   await tp.selectOption("#size", "9"); await tp.waitForTimeout(200);
   const a = await look();
   check(!a.tOff && a.v.wrap_tie === 1 && /WrapTieLong/.test(a.parts) && a.perr === "", "巻きスカート: 婦人の号に戻すと、ひもの欄がまた使える", JSON.stringify([a.tOff, a.v, a.parts, a.perr]));
+  // 前の重なりの欄（A-17・A-18）: 0 で今までどおり。値を入れると、ベルト・合印・ひも・仕上がり寸法が付いていく
+  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const front = () => tp.evaluate(() => { const c = __cad.state, q = c.geo.parts.find((x) => x.name === "WrapFront"), fit = c.draft.fit, bx = c.geo.parts.find((x) => x.name === "Waistband").stitch.map((p) => p[0]); return { curves: q.curves.length, darts: q.darts.length, labels: q.labels.map((l) => l.en).join(), xmin: Math.round(Math.min(...q.stitch.map((p) => p[0]))), band: Math.round(Math.max(...bx) - Math.min(...bx)), fitBand: Math.round(fit.band_length), ext: fit.wrap_ext_darts, arc: fit.wrap_round_arc, tape: fit.wrap_round_tape, keys: Object.keys(fit).filter((k) => /^wrap_(ext|round)/.test(k)).join() }; });
+  const f0 = await front();
+  check(f0.curves === 5 && f0.darts === 3 && f0.keys === "" && f0.xmin === -106, "巻きスカート: 新しい欄が 0 のときは今までどおり（線 5 本・ダーツ 3 本・合わせの値は増えない）", JSON.stringify(f0));
+  await num("wrap_lap", 30);
+  const l1 = await look(), g1 = await front();
+  check(l1.perr === "" && l1.v.wrap_lap === 300 && l1.f[3] === 300 && g1.xmin === -150 && g1.darts === 3 && g1.ext === 1 && g1.band === g1.fitBand && g1.band > f0.band && l1.chk === "ベルトとウエストの縫い目の差=0.00" && l1.f[0] === a.f[0] && l1.f[1] === a.f[1] && l1.f[5] < a.f[5], "前の重なり 30 cm: 前端が前中心から 15 cm、ベルトが長くなり、ウエスト・ヒップは同じ、長いひもは短くなる", JSON.stringify([l1.perr, l1.f, g1, a.f]));
+  check(/前中心から 15\.0 cm 先まで.*30\.0 cm 重なります。前中心から先のダーツは 1 本です/.test(l1.fit) && /前の重なり 30\.0 cm/.test(l1.notes) && /1 枚に 3 本ずつ/.test(l1.spec) && !l1.bad, "前の重なり 30 cm: 合わせの文・イメージ図・縫う順番", l1.fit + " / " + l1.notes);
+  await num("wrap_lap", 12);
+  const l2 = await look(), g2 = await front();
+  check(/前の重なりが 15 cm より狭いと/.test(l2.perr) && l2.f[3] === 120 && g2.darts === 2 && g2.ext === 0 && /1 枚に 2 本ずつ/.test(l2.spec) && l2.chk === "ベルトとウエストの縫い目の差=0.00" && g2.band < f0.band, "前の重なり 12 cm: 狭いという注意、前中心から先のダーツなし（前スカートは 2 本）、ベルトが短くなる", JSON.stringify([l2.perr, l2.f, g2]));
+  await num("wrap_lap", 40);
+  const l3 = await look(), g3 = await front();
+  check(l3.perr === "" && l3.f[3] === 400 && g3.darts === 4 && g3.ext === 2 && /1 枚に 4 本ずつ/.test(l3.spec) && l3.chk === "ベルトとウエストの縫い目の差=0.00" && !l3.bad, "前の重なり 40 cm: 前中心から先にダーツ 2 本（前スカートは 4 本）", JSON.stringify([l3.perr, l3.f, g3]));
+  await num("wrap_lap", 5);
+  const e1 = (await tp.textContent("#perr")).trim();
+  await num("wrap_lap", 60);
+  const e2 = (await tp.textContent("#perr")).trim();
+  check(/前の重なりは 10 cm 以上にしてください/.test(e1) && /前の重なりは 10〜42\.5 cm（前のウエストの幅の 2 倍/.test(e2), "前の重なりの範囲の文（10 cm から、前のウエストの幅の 2 倍まで）", e1 + " / " + e2);
+  await num("wrap_lap", 0);
+  // 前端の裾の丸み（A-19・A-20）: 出来上がり線に丸みの線が 1 本増え、丸みの所は縫い代だけ。裾回りは変わらない
+  await num("wrap_round", 5);
+  const d1 = await look(), h1 = await front();
+  check(d1.perr === "" && h1.curves === 6 && /ROUND HEM/.test(h1.labels) && Math.abs(h1.arc - 78.4) < 0.5 && h1.tape === 140 && h1.xmin === -106 && d1.fin === "ウエスト,ヒップ,裾回り,前の重なり,スカート丈,前端の裾の丸み,長いひも,短いひも" && Math.abs(d1.f[2] - a.f[2]) <= 1 && d1.f[3] === 213 && !d1.bad, "前端の裾の丸み 5 cm: 丸みの線・文字・バイアステープの長さ、裾回りと重なりは同じ", JSON.stringify([d1.perr, h1, d1.fin, d1.f]));
+  check(/前端の裾の丸みは長さ 7\.8 cm.*バイアステープを 1 枚につき 14\.0 cm/.test(d1.fit) && /前端の裾の丸み 5\.0 cm/.test(d1.notes) && /丸みの始まりの合印までステッチ/.test(d1.spec) && /バイアステープ.*14\.0 cm/.test(d1.spec) && !/ウエストから裾までステッチ/.test(d1.spec), "前端の裾の丸み: 合わせの文・イメージ図・縫う順番（バイアステープで始末）", d1.fit + " / " + d1.notes);
+  const cutOk = await tp.evaluate(() => { const q = __cad.state.geo.parts.find((x) => x.name === "WrapFront"), near = (p) => Math.min(...q.stitch.map((s) => Math.hypot(s[0] - p[0], s[1] - p[1]))); const d = q.cut.map(near); return [Math.min(...d), Math.max(...d)]; });
+  check(cutOk[0] > 9.5 && cutOk[1] < 46, "前端の裾の丸み: 裁ち切り線は出来上がり線から 1 cm 以上外（丸みの所は縫い代、裾は折り代）", cutOk.join());
+  await num("wrap_round", 2);
+  const e3 = (await tp.textContent("#perr")).trim();
+  await num("wrap_round", 20);
+  const e4 = (await tp.textContent("#perr")).trim();
+  check(/前端の裾の丸みは 3 cm 以上にしてください/.test(e3) && /前端の裾の丸みは 3〜9\.6 cm にしてください/.test(e4), "前端の裾の丸みの範囲の文（3 cm から、前中心の 1 cm 手前まで）", e3 + " / " + e4);
+  await num("wrap_round", 0);
+  const z = await look(), fz = await front();
+  check(z.perr === "" && z.parts === a.parts && z.f.join() === a.f.join() && z.notes === a.notes && JSON.stringify(fz) === JSON.stringify({ ...f0, band: fz.band, fitBand: fz.fitBand }), "巻きスカート: 新しい欄を 0 に戻すと元どおり", JSON.stringify([z.perr, z.f, fz]));
+  // 完成形「裾の丸い巻きスカート」（A-21）
+  await tp.click("text=裾の丸い巻きスカート"); await settle(tp);
+  const p1 = await look(), q1 = await front();
+  check(p1.perr === "" && p1.v.wrap_round === 50 && p1.v.wrap_tie === 1 && p1.v.wrap_lap === 0 && q1.curves === 6 && /WrapTieLong/.test(p1.parts), "完成形「裾の丸い巻きスカート」: 丸み 5 cm・ひもで結ぶ", JSON.stringify([p1.perr, p1.v, q1]));
   check(terrs.length === 0, "巻きスカート: エラーなし", terrs.join(" / "));
   await tp.close();
 }

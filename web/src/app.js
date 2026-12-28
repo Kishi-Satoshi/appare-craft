@@ -337,7 +337,7 @@ function redraft() {
   // サロペットスカート（仮の決め R-03・R-07・R-08）: ウエストの開き・ゴム・肩ひもの長さ・ボタン
   if (state.garment === "salopette" && d.fit.strap_length != null) fi.push((d.fit.waist_opening != null ? `ウエストの開きは ${cm1(d.fit.waist_opening)} cm（前のベルト ${cm1(d.fit.front_belt)} cm + 後ろのベルト ${cm1(d.fit.back_belt)} cm。あきなしで、はいて着る）、後ろのゴムは ${cm1(d.fit.elastic_length)} cm（両端の縫い止め 1 cm ずつ別）です。` : `ウエストベルトは ${cm1(d.fit.front_belt)} cm（持ち出し 3 cm 別、左脇あき）、左脇のあきはウエストの縫い目から ${cm1(d.fit.side_opening)} cm（あき止まりの印まで。前の端に見返し、後ろの端に持ち出しを付ける）です。`) + `肩ひもは ${cm1(d.fit.strap_length)} cm（内側のボタンで合い、外側のボタンで 3 cm 長くなる）、ボタンは直径 ${cm1(d.fit.button_diameter)} cm くらいを 4 個です。`);
   // 巻きスカート（仮の決め A-03・A-05〜A-07）: 前の重なり・ベルト・ひも（かボタン）
-  if (state.garment === "wrap" && d.fit.band_length != null) fi.push(`前スカートは前中心から ${cm1(d.fit.wrap_reach)} cm 先まであり、上前と下前は前中心を合わせて ${cm1(2 * d.fit.wrap_reach)} cm 重なります。ウエストベルトは ${cm1(d.fit.band_length)} cm（スカートのウエストの縫い目と同じ長さ。着たときのウエストは ${cm1(d.fit.closed_waist)} cm）です。` + (d.fit.tie_long != null ? `ひもは長い方 ${cm1(d.fit.tie_long)} cm・短い方 ${cm1(d.fit.tie_short)} cm（幅 ${cm1(d.fit.tie_width)} cm）。長いひもは左脇の通し口から出して後ろを回し、右脇で結びます。` : `ボタンは直径 ${cm1(d.fit.button_diameter)} cm くらいを 2 個（外と内）。ボタンの位置を動かすと、ウエストを 2 cm ほど調節できます。`));
+  if (state.garment === "wrap" && d.fit.band_length != null) fi.push(`前スカートは前中心から ${cm1(d.fit.wrap_reach)} cm 先まであり、上前と下前は前中心を合わせて ${cm1(2 * d.fit.wrap_reach)} cm 重なります。${d.fit.wrap_ext_darts != null ? `前中心から先のダーツは ${d.fit.wrap_ext_darts} 本です（前端がダーツの位置やその手前に来るときは入れません）。` : ""}${d.fit.wrap_round_arc != null ? `前端の裾の丸みは長さ ${cm1(d.fit.wrap_round_arc)} cm で、丸みの所は縫い代の幅で裁ちます（バイアステープを 1 枚につき ${cm1(d.fit.wrap_round_tape)} cm、2 枚分）。` : ""}ウエストベルトは ${cm1(d.fit.band_length)} cm（スカートのウエストの縫い目と同じ長さ。着たときのウエストは ${cm1(d.fit.closed_waist)} cm）です。` + (d.fit.tie_long != null ? `ひもは長い方 ${cm1(d.fit.tie_long)} cm・短い方 ${cm1(d.fit.tie_short)} cm（幅 ${cm1(d.fit.tie_width)} cm）。長いひもは左脇の通し口から出して後ろを回し、右脇で結びます。` : `ボタンは直径 ${cm1(d.fit.button_diameter)} cm くらいを 2 個（外と内）。ボタンの位置を動かすと、ウエストを 2 cm ほど調節できます。`));
   // キャミソール・スリップドレス（仮の決め U-03・U-04・U-09・U-10）: 肩ひも・脇・かぶって着ること・バイアス裁ち
   if (state.garment === "camisole" && d.fit.strap_length != null) fi.push(`肩ひもは ${cm1(d.fit.strap_length)} cm（仕上がり幅 ${cm1(d.fit.strap_width)} cm、縫い代は別。着て合わせるための余分 3 cm を含む）を 2 本。前後の脇は ${cm1(d.fit.side_back)} cm` + (d.fit.bust_dart > 0 ? `（前は胸ダーツ ${cm1(d.fit.bust_dart)} cm を縫ったあと）` : "") + `で同じ長さです。あきはなく、かぶって着ます（仕上がりのバスト ${cm1(d.fit.bust_round)} cm）。` + ((state.values.camisole || {}).bias_cut >= 0.5 ? "バイアス裁ち: 生地を広げて 1 枚ずつ裁ち、裾を縫う前に一晩つるして伸びを落ち着かせます。" : ""));
   $("fitinfo").textContent = fi.join(" ");
@@ -766,6 +766,8 @@ const STYLE_PRESETS = [
   // 巻きスカート（仮の決め A-13）: ひもで結ぶ形（丈 70 cm）と、ボタンで留める形（脇ポケットつき）
   ["ラップスカート", "wrap", { wrap_tie: 1, length: 700 }, "前を半分重ねてひもで結ぶ A ラインの巻きスカート（前スカート 2 枚・後ろ 1 枚、ファスナーなし）・丈 70 cm"],
   ["ボタンどめの巻きスカート", "wrap", { wrap_tie: 0, seam_pocket: 1 }, "前を半分重ねてボタン 2 個で留める A ラインの巻きスカート（ひもなし、ファスナーなし）・脇ポケット"],
+  // 前端の裾の丸み（仮の決め A-21）: どの号でも入る半径 5 cm
+  ["裾の丸い巻きスカート", "wrap", { wrap_tie: 1, wrap_round: 50 }, "前を半分重ねてひもで結ぶ A ラインの巻きスカート・前端の裾の角を丸くする（半径 5 cm、丸みはバイアステープで始末）"],
   // キャミソール・スリップドレス（仮の決め U-18）: 腰丈のキャミソールと、バイアス裁ちのひざ丈のスリップドレス
   ["キャミソール", "camisole", { below_waist: 200 }, "肩ひも・あきなし（かぶって着る）・腰丈・脇の胸ダーツ・上端は見返しで始末"],
   ["スリップドレス", "camisole", { below_waist: 600, bias_cut: 1, cami_dart: 0, bust_ease: 60, cami_flare: 30 }, "肩ひも・バイアス裁ち（ダーツなしで体に沿う）・ひざ丈（ウエストから 60 cm）・あきなし（かぶって着る）"],
@@ -825,6 +827,7 @@ const KID_STYLE = {
   // 子どもの巻きスカート（仮の決め A-08・A-13）: ひもは付けずボタンで留める。丈は号の値
   "ラップスカート": [{ wrap_tie: 0, length: null }, "前を半分重ねてボタン 2 個で留める A ラインの巻きスカート（子どもの号ではひもを付けません。丈は号の値。ボタンはしっかり付ける）"],
   "ボタンどめの巻きスカート": [{ length: null }, "前を半分重ねてボタン 2 個で留める A ラインの巻きスカート・脇ポケット（丈は号の値。ボタンはしっかり付ける）"],
+  "裾の丸い巻きスカート": [{ wrap_tie: 0, length: null }, "前を半分重ねてボタン 2 個で留める A ラインの巻きスカート・前端の裾の角を丸くする（半径 5 cm。子どもの号ではひもを付けません。丈は号の値。ボタンはしっかり付ける）"],
   // 子どものキャミソール（仮の決め U-13・U-18）: 丈・上端・肩ひもの幅は号の値、胸ダーツなし。スリップドレスはたて地のまま、ひざ丈（身長 × 0.28）
   "キャミソール": [{ below_waist: null }, "肩ひも（両端を縫い付ける。結ぶひも・リボンは付けない）・あきなし（かぶって着る）・腰丈（丈・上端は号の値）・上端は見返しで始末"],
   "スリップドレス": [{ below_waist: (r, h) => Math.round(0.28 * h * 10 / 5) * 5, bias_cut: 0, cami_dart: 0, bust_ease: null, cami_flare: 30 }, "肩ひものキャミソールワンピース（たて地。両端を縫い付ける肩ひも、結ぶひも・リボンは付けない）・ひざ丈（身長 × 0.28）・あきなし（かぶって着る）"],
@@ -1719,12 +1722,16 @@ function silhouette(id, v, h, back, noPocket) {
     // 巻きスカート（仮の決め A-12）: 上前（着る人の左 = 画面の右から来る）の前端は、前中心から前の半分の半分だけ画面の左に、縦にまっすぐ。
     // ひもは着る人の右脇（画面の左）で結ぶ。ボタンは上前のベルトの端。後ろは、ベルトの上を回る長いひも
     if (id === "wrap") {
-      const xe = -0.5 * wx0, q = Math.min(1, sc), tie = on("wrap_tie") && !h;
+      // 前の重なりの欄（仮の決め A-17）があれば、前端をその割合で動かす。裾の丸み（A-19）は前端の下を丸くする
+      const lapW = 0.15 * he + 0.1 * (waist + n("waist_ease", 10)) + 5, lap = pos("wrap_lap") ? Math.min(n("wrap_lap", 0), 2 * lapW) : lapW;
+      const xe = -(pos("wrap_lap") ? lap / (2 * lapW) : 0.5) * wx0, q = Math.min(1, sc), tie = on("wrap_tie") && !h;
+      const rd = pos("wrap_round") ? Math.min(n("wrap_round", 0), len / 2, Math.max(-xe - 5, 0)) : 0;
       if (!B) {
-        line.push(D([[xe, 0], [xe, -len]], false));
+        line.push(rd > 0 ? `M${xe.toFixed(1)} 0L${xe.toFixed(1)} ${(len - rd).toFixed(1)}A${rd.toFixed(1)} ${rd.toFixed(1)} 0 0 0 ${(xe + rd).toFixed(1)} ${len.toFixed(1)}` : D([[xe, 0], [xe, -len]], false));
         if (tie) { garm.push(D([[-wx0, -bw / 2], [-wx0 - 34 * q, -bw / 2 + 20 * q], [-wx0 - 34 * q, -bw / 2 - 20 * q]]), D([[-wx0, -bw / 2], [-wx0 + 30 * q, -bw / 2 + 18 * q], [-wx0 + 30 * q, -bw / 2 - 18 * q]])); line.push(D([[-wx0 - 4, -bw / 2 - 6], [-wx0 - 22 * q, -bw / 2 - 150 * q]], false), D([[-wx0 + 4, -bw / 2 - 6], [-wx0 + 10 * q, -bw / 2 - 170 * q]], false)); }
         else line.push(`M${(xe + 12).toFixed(1)} ${(bw / 2).toFixed(1)}m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0`);
-        notes.push(`前の重なり ${((0.15 * he + 0.1 * (waist + n("waist_ease", 10)) + 5) / 10).toFixed(1)} cm`);
+        notes.push(`前の重なり ${((pos("wrap_lap") ? lap : 0.15 * he + 0.1 * (waist + n("waist_ease", 10)) + 5) / 10).toFixed(1)} cm`);
+        if (rd > 0) notes.push(`前端の裾の丸み ${(n("wrap_round", 0) / 10).toFixed(1)} cm`);
       } else if (tie) line.push(D([[-wx0, -bw / 2], [wx0, -bw / 2]], false));
       notes.push(tie ? "ひもで結ぶ（右脇）" : "ボタンどめ（2 個）");
     }
@@ -1961,9 +1968,10 @@ function finishedSizes(id, geo, v) {
       const y = v.length - v.hip_depth, ov = 2 * -xmin(f);
       row("ウエスト", fit.closed_waist, null, "前中心を合わせて着たとき（ベルトの前中心の合印の間。ウエスト + ゆとり）");
       row("ヒップ", 2 * chord(f, y, 0) + chord(b, y), v.hip, "腰丈の高さ（前中心を合わせて着たとき）");
-      row("裾回り", 2 * hem0(f) + hem0(b) - ov, null, "前中心を合わせて着たとき（重なりを除く）");
+      row("裾回り", 2 * (hem0(f) + (fit.wrap_round_hem || 0)) + hem0(b) - ov, null, "前中心を合わせて着たとき（重なりを除く）");
       row("前の重なり", ov, null, "上前と下前が重なる幅（前中心から左右へ半分ずつ）");
       row("スカート丈", vchord(f, 0.3), null, "前中心");
+      if (fit.wrap_round_arc != null) row("前端の裾の丸み", v.wrap_round, null, "丸みの半径（前端と裾の角）");
       if (fit.tie_long) { row("長いひも", fit.tie_long, null, "下前のベルトの端から。左脇の通し口 → 後ろ → 右脇で結ぶ"); row("短いひも", fit.tie_short, null, "上前のベルトの端から"); }
     }
   } else if (id === "camisole") {
@@ -3241,12 +3249,19 @@ function sewStepsOf(parts, garment, vals) {
   }
   if (garment === "wrap") {
     // 巻きスカート（仮の決め A-14）
-    const tie = has("WrapTieLong");
-    st.push("ダーツを縫う（前スカートは 1 枚に 3 本ずつ、後ろスカートは 4 本）。中心の側へ倒す。");
+    const tie = has("WrapTieLong"), wfit = (state.draft && state.draft.fit) || {}, round = wfit.wrap_round_arc != null;
+    st.push(`ダーツを縫う（前スカートは 1 枚に ${wfit.wrap_ext_darts != null ? 2 + wfit.wrap_ext_darts : 3} 本ずつ、後ろスカートは 4 本）。中心の側へ倒す。`);
     if (seamPocket) st.push("脇ポケットの袋布を、前後の脇の合印の間に付ける。");
     st.push("後ろスカートの左右の脇に、前スカートを 1 枚ずつ縫い合わせる（腰の合印を合わせる" + (seamPocket ? "。ポケット口は縫い残し、袋布のまわりを続けて縫う" : "") + "）。縫い代を始末する。");
-    st.push("裾を始末する（折り代の線で折ってまつるか、ステッチ）。前端の折り代の所まで続けて折る。");
-    st.push("前端を三つ折り（1 cm、次に 1.5 cm）にして、ウエストから裾までステッチで押さえる。左右とも。");
+    if (round) {
+      // 前端の裾の丸み（仮の決め A-20）: 丸みの所は縫い代だけで裁ち、バイアステープで始末する
+      st.push("裾を始末する（折り代の線で折ってまつるか、ステッチ）。前スカートは、丸みの終わりの合印まで折る（折り代は合印の手前で細くなる）。");
+      st.push("前端を三つ折り（1 cm、次に 1.5 cm）にして、ウエストから丸みの始まりの合印までステッチで押さえる。左右とも。");
+      st.push(`前端の裾の丸みを始末する: バイアステープ（両折りの 1.2 cm 幅くらい。1 枚につき ${cm1(wfit.wrap_round_tape)} cm）を、丸みの出来上がり線に中表に合わせて縫う。両端は前端と裾の折り代の上に 3 cm ずつ重ねる。縫い代に切り込みを入れてテープを裏へ返し、アイロンで整えてステッチかまつりで留める（テープの端は折り込む）。左右とも。`);
+    } else {
+      st.push("裾を始末する（折り代の線で折ってまつるか、ステッチ）。前端の折り代の所まで続けて折る。");
+      st.push("前端を三つ折り（1 cm、次に 1.5 cm）にして、ウエストから裾までステッチで押さえる。左右とも。");
+    }
     if (tie) st.push("ひもを作る: 中表に二つ折りにして長い辺と片方の端を縫い、表に返してアイロンで整える。長いひもと短いひもの 2 本。");
     st.push("ウエストベルトの表になる側の半分に接着芯を貼る。" + (tie ? "左脇の合印の位置に、ひも通し口（縦のボタン穴かがり）を、表になる側と裏になる側の同じ位置に作る。" : ""));
     st.push("ベルトをスカートのウエストに中表に合わせて縫う。合印は左から 下前の前中心・右脇・後ろ中心・左脇・上前の前中心 で、両端がスカートの前端。");
