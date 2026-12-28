@@ -101,7 +101,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // 腰のポケットのフラップ（J-63）も左右 × 表・裏の 4 枚
         "PocketFlap" | "HipFlap" => (4, false),
         "Collar" | "Pocket" | "BackPocket" | "FlatCollar" | "CollarStand" | "ShirtCollar"
-        | "TailoredCollar" | "Cuff" | "Tie" | "ChestFlap" | "Sash" | "PlacketUnder" => (2, false),
+        | "OpenCollar" | "TailoredCollar" | "Cuff" | "Tie" | "ChestFlap" | "Sash"
+        | "PlacketUnder" => (2, false),
         _ => (1, false),
     }
 }
@@ -205,8 +206,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "FrontFacingRight" | "FrontPlacket" => Some((1, false)),
         // 前あきのワンピースのスカートの見返し（B-39）: 身頃の前見返しと同じく全体に貼る
         "DressSkirtFacing" => Some(cut_counts(sketch)),
-        "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "FlyFacing"
-        | "FlyShield" => Some((1, false)),
+        "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "OpenCollar"
+        | "FlyFacing" | "FlyShield" => Some((1, false)),
         // サロペットスカートの平らなベルト（R-03・R-10）は表の 1 枚に貼る。後ろのゴム通しのベルトには貼らない
         "SalopetteFrontBelt" | "SalopetteBelt" => Some((1, false)),
         // 左脇あきの見返しと持ち出し（R-18）: 1 枚ずつ、全体に貼る（パンツの前あきの見返し・持ち出しと同じ）

@@ -82,11 +82,11 @@ fn unit(a: P, b: P) -> P {
     let l = dx.hypot(dy);
     (dx / l, dy / l)
 }
-fn mir(p: P) -> P {
+pub(crate) fn mir(p: P) -> P {
     (-p.0, p.1)
 }
 /// 右半分の通過点（後ろ中心から）を左右対称の全体へ。
-fn full(half: &[P]) -> Vec<P> {
+pub(crate) fn full(half: &[P]) -> Vec<P> {
     let mut v: Vec<P> = half.iter().skip(1).rev().map(|&p| mir(p)).collect();
     v.extend(half.iter().copied());
     v
@@ -94,7 +94,7 @@ fn full(half: &[P]) -> Vec<P> {
 
 /// 後ろ中心 (0,0) から水平に `back` まで、そこから前中心へ `rise` 反る付け線の右半分の通過点と、
 /// 後ろ中心〜前中心の長さが `target` になる横の長さ。
-fn fit_curve(back: f64, rise: f64, target: f64) -> Result<[P; 3], (String, String)> {
+pub(crate) fn fit_curve(back: f64, rise: f64, target: f64) -> Result<[P; 3], (String, String)> {
     let chord = target - back;
     if chord <= rise.abs() + 5.0 {
         return Err(err("", "衿ぐりが短すぎて衿を作れません"));
@@ -127,7 +127,7 @@ fn fit_curve(back: f64, rise: f64, target: f64) -> Result<[P; 3], (String, Strin
     Ok(make(b))
 }
 
-fn pt(p: P) -> Pt {
+pub(crate) fn pt(p: P) -> Pt {
     Pt {
         x: Expr::mm(p.0),
         y: Expr::mm(p.1),

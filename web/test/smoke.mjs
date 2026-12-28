@@ -2673,6 +2673,100 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
+  // 開衿（オープンカラー、仮の決め B-51〜B-57）: シャツカラーのアイテムの衿を、台衿のない一枚衿にする。
+  // 既定は切で今までのシャツ。入れると 台衿・上衿 → 衿 1 枚、1 個目のボタンが折り返り止まり。ボタンダウン・表前立ては使わない欄
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  const SH = "bodice_sleeve_shirt";
+  await tp.selectOption("#garment", SH); await settle(tp);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate((SH) => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === SH), raw = c.values[SH] || {}, v = __cad.toSend(raw), h = __cad.figHeight(SH);
+    const s = __cad.silhouette(SH, v, h), sb = __cad.silhouette(SH, v, h, true);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.disabled || e.readOnly || e.getAttribute("aria-disabled") === "true"); };
+    const why = (k) => { const e = document.getElementById("un-" + k); return e ? e.textContent : ""; };
+    const name = (k) => document.getElementById("f-" + k).closest("label").querySelector("span").textContent;
+    const fb = ((c.draft || {}).pieces || []).find((q) => q.name === "FrontBodice");
+    // ボタンの印（前中心の外 2 mm から内へ 12 mm の横線）の高さ（上から）
+    const btn = fb ? fb.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && q.pts[0][1] === q.pts[1][1] && Math.abs(q.pts[0][0] + 2) < 1e-6 && Math.abs(q.pts[1][0] - 10) < 1e-6).map((q) => q.pts[0][1]).sort((a, b) => b - a) : [];
+    const fin = __cad.finishedSizes(SH, c.geo, v), f = (l) => (fin.find((r) => r.label === l) || {}).finished;
+    return { fields: ["open_collar", "open_collar_first"].map((k) => { const x = g.fields.find((q) => q.name === k); return x ? `${x.group}:${x.unit}:${x.default}` : ""; }).join(), v, raw, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], notes: s.notes.join("|"), notesB: sb.notes.join("|"), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fitinfo: document.getElementById("fitinfo").textContent, fit: (c.draft || {}).fit || {}, offs: ["open_collar_first", "collar_drop", "button_down", "front_placket", "stand_height", "shirt_collar_width", "point_length"].filter(off).join(), whyFirst: why("open_collar_first"), whyPlk: why("front_placket"), names: [name("stand_height"), name("shirt_collar_width")].join("|"), msg: document.getElementById("msg").textContent, btn, chk: __cad.checks().filter((x) => /衿/.test(x[0])).map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(1)}`).join(), collarW: f("衿の幅（後ろ中心）"), firstRow: f("1 個目のボタン"), toggle: (__cad.SHAPE_TOGGLES.find((t) => t[0] === "open_collar") || [])[1] };
+  }, SH);
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const snap = (q) => JSON.stringify([q.parts, q.spec, q.shapes, q.fitinfo, q.btn, q.names, q.chk]);
+  const o0 = await look();
+  check(o0.fields === "collar:flag:0,collar:mm:80" && o0.v.open_collar === 0 && o0.offs === "open_collar_first" && /「開衿（オープンカラー）にする」を入れると使えます/.test(o0.whyFirst) && o0.fit.open_collar == null && /CollarStand:2:1,ShirtCollar:2:1/.test(o0.parts) && o0.names === "台衿の高さ|上衿の幅" && !/開衿/.test(o0.fitinfo + o0.notes + o0.spec) && o0.collarW == null && (o0.toggle || []).join() === "CollarStand,ShirtCollar,OpenCollar", "開衿の欄: 既定は切（今までのシャツ）。1 個目のボタンは使わない欄（理由つき）", JSON.stringify([o0.fields, o0.offs, o0.whyFirst, o0.parts, o0.names]));
+  await flag("open_collar", true);
+  const o1 = await look();
+  check(o1.perr === "" && !o1.bad && o1.parts === "FrontBodice:2:,BackBodice:2:,Sleeve:2:,OpenCollar:2:1,FrontFacingLong:2:2" && o1.fit.open_collar.width === 75 && o1.fit.open_collar.first === 80 && Math.abs(o1.fit.open_collar.attach - o1.fit.open_collar.neck) < 0.5 && o1.chk === "衿付けの差（開衿）=0.0", "開衿にする: 台衿と上衿の代わりに衿 1 枚（2 枚裁ち・芯 1 枚）。後ろ見返しなし。付け線は衿ぐりと同じ長さ（寸法チェック）", JSON.stringify([o1.perr, o1.parts, o1.fit.open_collar, o1.chk]));
+  check(o1.btn.length === 5 && o0.btn.length === 5 && Math.abs(o0.btn[0] - o1.btn[0] - 20) < 1e-6 && o1.btn[4] === o0.btn[4] && o1.firstRow === 80 && o1.collarW === 75 && /開衿（オープンカラー）: 衿は台衿のない 1 枚で、後ろ中心の幅は 7\.5 cm（衿腰 \+ 衿幅）。付け線は 19\.8 cm（片側）で、衿ぐりの後ろ中心から前中心まで（19\.8 cm）に付きます（持ち出しには付きません）。1 個目のボタンは衿ぐりの前中心から 8\.0 cm 下で、そこから上は見返しごと外へ折り返します。/.test(o1.fitinfo), "開衿: 1 個目のボタンは衿ぐりから 8 cm 下（今までより 2 cm 下）、いちばん下は同じ。合わせの文と仕上がり寸法の行", JSON.stringify([o1.btn, o0.btn, o1.firstRow, o1.collarW, o1.fitinfo]));
+  check(o1.names === "衿腰（開衿の、折り返り線から付け線まで）|衿幅（開衿の、折り返って見える幅）" && o1.offs === "collar_drop,button_down,front_placket" && /開衿では使いません/.test(o1.whyPlk), "開衿: 台衿・上衿の欄の名前が衿腰・衿幅に変わる。上衿の反り・ボタンダウン・表前立ては使わない欄", JSON.stringify([o1.names, o1.offs, o1.whyPlk]));
+  check(/開衿（オープンカラー）/.test(o1.notes) && /開衿（オープンカラー）/.test(o1.notesB) && o1.shapes[0] === o0.shapes[0] + 1 && o1.shapes[1] === o0.shapes[1] + 1 && o1.shapes[2] === o0.shapes[2] && o1.shapes[3] === o0.shapes[3], "開衿: イメージ図（前姿はラペルと衿が左右に 2 つずつ・前中心の線、後ろ姿は折り返った衿）", JSON.stringify([o1.notes, o1.shapes, o0.shapes]));
+  check(["開衿の衿を作る: 表衿（接着芯を貼った方）と裏衿を中表に合わせ", "肩から肩（後ろ衿ぐり）は裏衿だけを、衿ぐりにしつけで留める", "見返しを身頃と中表に合わせて衿を挟み", "後ろ衿ぐりの縫い代を衿の中へ倒し", "開衿の 1 個目のボタンは衿ぐりの前中心から 8.0 cm 下（折り返り止まり。型紙の印の位置）。そこから上は折り返すので、ボタンは付けない"].every((k) => o1.spec.includes(k)) && !/台衿|上衿/.test(o1.spec) && /台衿/.test(o0.spec), "開衿: メモの縫う順番（衿を作る・仮に留める・見返しで挟む・後ろ衿ぐりを衿の中へ・1 個目のボタン）。台衿の文は出ない", o1.spec);
+  // 衿の大きさは 台衿の高さ・上衿の幅の欄から。1 個目のボタンを下げすぎると止める（ウエスト丈では間隔が狭くなる）
+  await setv("stand_height", 2.5); await setv("shirt_collar_width", 3.5);
+  const o2 = await look();
+  check(o2.perr === "" && o2.fit.open_collar.width === 60 && o2.collarW === 60, "開衿: 衿腰 2.5 + 衿幅 3.5 で後ろ中心の幅 6 cm", JSON.stringify([o2.perr, o2.fit.open_collar]));
+  await setv("stand_height", 3); await setv("shirt_collar_width", 4.5);
+  await setv("open_collar_first", 12);
+  const e0 = await look();
+  check(/ボタンの間が 4 cm より狭くなります/.test(e0.perr) && /「開衿の 1 個目のボタン」を小さくするか、丈を長くしても直せます/.test(e0.perr), "開衿: ウエスト丈で 1 個目を 12 cm 下げると止める（直し方を言う）", e0.perr);
+  await setv("below_waist", 20);
+  const o3 = await look();
+  check(o3.perr === "" && Math.abs(o0.btn[0] - o3.btn[0] - 60) < 1e-6 && o3.firstRow === 120 && /12\.0 cm 下/.test(o3.fitinfo), "開衿: 腰丈 20 cm なら 1 個目を 12 cm 下にできる", JSON.stringify([o3.perr, o3.btn, o3.firstRow]));
+  await setv("open_collar_first", 16);
+  const e1 = await look();
+  check(/開衿の 1 個目のボタンは、衿ぐりから 4〜15 cm 下にしてください/.test(e1.perr), "開衿: 1 個目のボタンは 4〜15 cm", e1.perr);
+  await setv("open_collar_first", 8);
+  await setv("facing_width", 0);
+  const e2 = await look();
+  check(/開衿には前見返しが要ります/.test(e2.perr), "開衿: 見返し幅 0 では作れない（理由を言う）", e2.perr);
+  await setv("facing_width", 5);
+  // 後ろヨーク・ひだ・裾のカーブ・胸ポケットと一緒に作れる
+  await setv("shirt_yoke", 7); await setv("back_pleat", 2); await setv("shirttail", 4); await flag("chest_pocket", true);
+  const o4 = await look();
+  check(o4.perr === "" && !o4.bad && /ShirtYoke:4:/.test(o4.parts) && /OpenCollar:2:1/.test(o4.parts) && /ChestPocket:1:/.test(o4.parts) && !/BackFacing|CollarStand/.test(o4.parts) && o4.chk === "衿付けの差（開衿）=0.0", "開衿: 後ろヨーク・ひだ・裾のカーブ・胸ポケットと一緒に作れる", JSON.stringify([o4.perr, o4.parts, o4.chk]));
+  await setv("shirttail", 0); await setv("back_pleat", 0); await setv("shirt_yoke", 0); await flag("chest_pocket", false);
+  // シャツワンピースと一緒に（B-54）: 1 個目から同じ間隔で裾の 15 cm 上まで。台衿の 1 個を足さない
+  await flag("shirt_dress", true); await setv("below_waist", 60); await setv("buttons", 9);
+  const o5 = await look();
+  check(o5.perr === "" && !o5.bad && o5.fit.shirt_dress_buttons === 9 && o5.btn.length === 9 && Math.abs(o5.btn[0] - o1.btn[0]) < 1e-6 && Math.abs((o5.btn[0] - o5.btn[8]) / 8 - o5.fit.shirt_dress_pitch) < 1e-6 && /シャツワンピースのボタンは 9 個（1 個目の折り返り止まりから同じ間隔で \d+\.\d cm）。いちばん下のボタンは裾の 15 cm 上で/.test(o5.fitinfo) && /シャツワンピース（ボタン 9 個）/.test(o5.notes) && o5.spec.includes("ボタンは 9 個（型紙の印の位置。1 個目から同じ間隔で") && !/台衿 1 個/.test(o5.fitinfo + o5.spec) && !/台衿/.test(o5.spec), "開衿のシャツワンピース: ボタン 9 個を 1 個目から同じ間隔で（台衿の 1 個を足さない。合わせの文・イメージ図・メモ）", JSON.stringify([o5.perr, o5.fit, o5.btn, o5.fitinfo, o5.notes]));
+  await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", "110"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker);
+  const om = await tp.evaluate(() => { const m = __cad.state.marker; return m && { err: m.error || (m.fusible && m.fusible.error) || "", meters: m.meters, fus: m.fusible && m.fusible.meters }; });
+  await tp.click("[data-tab=pat]"); await settle(tp);
+  check(om && !om.err && om.meters > 1.6 && om.meters < 3 && om.fus > 0, "開衿のシャツワンピースの用尺（110 cm 幅、接着芯も）", JSON.stringify(om));
+  await flag("shirt_dress", false); await setv("below_waist", 0); await setv("buttons", 5);
+  check(snap(await look()) === snap(o1), "丈とボタンを戻すと、はじめの開衿のシャツと同じ");
+  // 表前立てを入れたシャツを開衿にすると、表前立ては使わない欄（値は残り、製図には「なし」を送る）。切ると戻る
+  await flag("open_collar", false);
+  check(snap(await look()) === snap(o0), "開衿を切ると、はじめのシャツと同じ");
+  await flag("front_placket", true);
+  const p0 = await look();
+  await flag("open_collar", true);
+  const p1 = await look();
+  check(/FrontPlacket:1:/.test(p0.parts) && p1.perr === "" && p1.raw.front_placket === 1 && p1.v.front_placket === 0 && !/FrontPlacket/.test(p1.parts) && p1.parts === o1.parts, "表前立てつきのシャツを開衿にすると、表前立てなしで作る（値は残る）", JSON.stringify([p0.parts, p1.perr, p1.parts]));
+  await flag("open_collar", false);
+  check((await look()).parts === p0.parts, "開衿を切ると表前立てが戻る");
+  await flag("front_placket", false);
+  // 完成形「開衿シャツ」「パジャマの上着」: 婦人・紳士・子どもの号で注意なしに作れる（1 個目のボタンは 8・9・6 cm 下、子どもは小さめの衿）
+  const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
+  const grpOf = (i) => tp.evaluate((i) => { let e = document.querySelector(`[data-style="${i}"]`); while (e && !e.classList.contains("sg")) e = e.previousElementSibling; return e ? e.textContent : ""; }, i);
+  const [ci, pj] = [names.indexOf("開衿シャツ"), names.indexOf("パジャマの上着")];
+  check(ci === 51 && pj === 52 && await grpOf(ci) === "トップス" && await grpOf(pj) === "トップス", "完成形「開衿シャツ」「パジャマの上着」はトップスの所に並ぶ", JSON.stringify([ci, pj]));
+  for (const [pi, nm] of [[ci, "開衿シャツ"], [pj, "パジャマの上着"]]) for (const size of ["5", "9", "15", "S", "XXL", "100", "130", "150"]) {
+    await tp.selectOption("#garment", SH); await settle(tp); await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${pi}"]`); await settle(tp);
+    const q = await look(), kid = +size >= 100, men = /^[SMLX]/.test(size), first = kid ? 60 : men ? 90 : 80, camp = pi === ci;
+    const row = await tp.evaluate(([SH, size]) => __cad.state.meta.garments.find((g) => g.id === SH).sizes.find((r) => r.name === size).values, [SH, size]);
+    const sl = camp ? (kid ? Math.round(0.55 * row.sleeve_length / 5) * 5 : men ? 270 : 250) : (row.sleeve_length || 550);
+    check(q.perr === "" && !q.bad && q.v.open_collar === 1 && q.v.open_collar_first === first && q.fit.open_collar.first === first && q.fit.open_collar.width === (kid ? 60 : 75) && q.v.front_placket === 0 && q.v.button_down === 0 && q.v.cuff_height === 0 && q.v.shirttail === 0 && q.v.dartless === 1 && q.v.sleeve_length === sl && q.v.buttons === (men ? 7 : 5) && q.btn.length === (men ? 7 : 5) && (camp ? /ShirtYoke:[24]:/.test(q.parts) : !/ShirtYoke/.test(q.parts)) && /OpenCollar:2:1/.test(q.parts) && /ChestPocket:1:/.test(q.parts) && !/CollarStand|ShirtCollar|FrontPlacket|Cuff|BackFacing/.test(q.parts) && q.chk === "衿付けの差（開衿）=0.0" && (kid ? /子どもの号に合わせて/.test(q.msg) && /ひも・リボンなし/.test(q.msg) : q.msg.startsWith(`${nm}にしました`)), `完成形「${nm}」（${size}）: 注意なしで作れる`, JSON.stringify([q.perr, q.v.open_collar_first, q.v.sleeve_length, sl, q.v.buttons, q.btn.length, q.fit.open_collar, q.parts, q.chk, q.msg.slice(0, 60)]));
+  }
+  check(terrs.length === 0, "開衿: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   // フレンチスリーブのトップス・チュニック（F-01〜F-20）: 身頃から続いた短い袖。前後の身頃と衿ぐりの見返しだけ。
   // あきなしでかぶれるかを頭まわりで確かめ、狭い衿ぐりは後ろあき（ボタンとループ）。子どもの号は後ろあきつき
   const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
@@ -2731,7 +2825,7 @@ await p.click("#helpclose"); await settle(p);
   // 完成形 2 つ: 婦人の号で当たる。子どもの号では、衿ぐりが狭く後ろあきつき（号の値）で、安全のひとことが出る
   const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
   const pi = (nm) => names.indexOf(nm);
-  check(names.length === 51 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 51（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
+  check(names.length === 53 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 53（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
   await tp.click(`[data-style="${pi("フレンチスリーブのチュニック")}"]`); await settle(tp);
   const p1 = await look();
   check(p1.perr === "" && p1.v.below_waist === 450 && p1.v.french_flare === 40 && p1.v.french_slit === 0 && /フレンチスリーブのチュニックにしました/.test(p1.msg), "完成形「フレンチスリーブのチュニック」（丈 45 cm・裾の広がり 4 cm）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
