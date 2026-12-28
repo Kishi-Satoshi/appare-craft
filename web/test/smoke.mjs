@@ -1703,13 +1703,27 @@ await p.click("#helpclose"); await settle(p);
   await flag("back_bib", 0); await flag("strap_cross", 1); await flag("bib_pocket", 0); await flag("seam_pocket", 0);
   const so0 = await look();
   check(!/SideOpening/.test(so0.parts) && !/左脇のあき/.test(so0.fin) && !/脇あきの見返し|脇あきの持ち出し/.test(so0.spec.join ? so0.spec.join() : so0.spec), "後ろゴムでは、脇あきの見返し・持ち出しを作らない", so0.parts);
-  // 二つ折りの 150 cm 幅（R-17）: 婦人 15 号は前後のスカートが 76 cm（縫い代込み）で使える幅 74 cm を超えるので、輪で裁つ。13 号は今までどおり
-  for (const [size, auto] of [["15", true], ["13", false]]) {
+  // 二つ折りの 150 cm 幅: 婦人 15 号は前後のスカートが 76 cm（縫い代込み）で使える幅 74 cm を超えるので、輪で裁つ（R-17）。
+  // 13 号は入るが、輪のほうが用尺が短い（2 層で 2.1 m、輪で 1.3 m）ので輪で裁つ（M-08）。文は理由ごとに変える
+  for (const [size, wide] of [["15", true], ["13", false]]) {
     await tp.selectOption("#size", size); await settle(tp);
     await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", "150"); await tp.check("#folded"); await tp.click("#mkrun"); await settle(tp);
-    const mk = await tp.evaluate(() => { const m = __cad.state.marker || {}; return { err: m.error || "", auto: (m.auto_fold || []).join(), spare: (m.spare || []).join(), fold: (m.placed || []).filter((q) => q.fold).map((q) => q.name).sort().join(), meters: m.meters, text: document.getElementById("mkres").textContent }; });
-    check(mk.err === "" && mk.auto === (auto ? "FrontTier1,BackTier1" : "") && mk.fold === (auto ? "BackTier1,FrontTier1" : "") && /Tier/.test(mk.spare) !== auto && mk.meters > 1 && mk.meters <= 2.2 && /前スカート・後ろスカートは 1 枚が使える幅（74\.0 cm）より広いので、型紙を中心で半分に折り、中心の線を折り山に合わせて輪で裁ちます/.test(mk.text) === auto, `二つ折りの 150 cm 幅（${size} 号）: ${auto ? "前後のスカートを輪で裁つ（文で伝える）" : "今までどおり 2 層で裁つ"}`, JSON.stringify(mk));
-    await tp.uncheck("#folded"); await tp.click("[data-tab=pat]"); await settle(tp);
+    const mk = await tp.evaluate(() => { const m = __cad.state.marker || {}; return { err: m.error || "", auto: (m.auto_fold || []).join(), short: (m.fold_shorter || []).join(), two: m.two_layer_meters, spare: (m.spare || []).join(), fold: (m.placed || []).filter((q) => q.fold).map((q) => q.name).sort().join(), meters: m.meters, text: document.getElementById("mkres").textContent }; });
+    const wideText = /前スカート・後ろスカートは 1 枚が使える幅（74\.0 cm）より広いので、型紙を中心で半分に折り、中心の線を折り山に合わせて輪で裁ちます/.test(mk.text);
+    const shortText = /前スカート・後ろスカートは、2 層で置くより用尺が短い（2 層では 2\.1 m）ので、型紙を中心で半分に折り、中心の線を折り山に合わせて輪で裁ちます/.test(mk.text);
+    check(mk.err === "" && mk.auto === "FrontTier1,BackTier1" && mk.fold === "BackTier1,FrontTier1" && !/Tier/.test(mk.spare) && mk.meters === 1.3 && mk.short === (wide ? "" : "FrontTier1,BackTier1") && (wide ? mk.two === undefined : mk.two === 2.1) && wideText === wide && shortText === !wide, `二つ折りの 150 cm 幅（${size} 号）: 前後のスカートを輪で裁つ（${wide ? "幅が広くて入らない" : "入るが輪のほうが短い"}、文で伝える）`, JSON.stringify(mk));
+    await tp.uncheck("#folded"); await tp.click("#mkrun"); await settle(tp);
+    const op = await tp.evaluate(() => { const m = __cad.state.marker || {}; return { auto: (m.auto_fold || []).join(), fold: (m.placed || []).filter((q) => q.fold).length, text: document.getElementById("mkres").textContent }; });
+    check(op.auto === "" && op.fold === 0 && !/輪で裁ちます/.test(op.text), `広げて並べる（${size} 号）: 輪にしない`, JSON.stringify(op).slice(0, 200));
+    await tp.click("[data-tab=pat]"); await settle(tp);
+  }
+  // ギャザースカート（9 号、二つ折りの 150 cm 幅）: 用尺は 2 層と同じ 1.3 m。同じなら輪（余分の 1 枚を裁たない、M-08）
+  {
+    await tp.selectOption("#garment", "gather"); await settle(tp);
+    await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", "150"); await tp.check("#folded"); await tp.click("#mkrun"); await settle(tp);
+    const mk = await tp.evaluate(() => { const m = __cad.state.marker || {}; return { err: m.error || "", short: (m.fold_shorter || []).join(), two: m.two_layer_meters, meters: m.meters, spare: (m.spare || []).join(), text: document.getElementById("mkres").textContent }; });
+    check(mk.err === "" && mk.short === "FrontTier1,BackTier1" && mk.two === mk.meters && !/Tier/.test(mk.spare) && /前スカート・後ろスカートは、2 層で置くより布の無駄が少ない（用尺は同じ、余分の 1 枚を裁たない）ので、型紙を中心で半分に折り/.test(mk.text), "ギャザースカートの二つ折り: 用尺が同じなら輪で裁つ（文で伝える）", JSON.stringify(mk).slice(0, 400));
+    await tp.uncheck("#folded"); await tp.click("[data-tab=pat]"); await tp.selectOption("#garment", "salopette"); await settle(tp);
   }
   await tp.selectOption("#size", "9"); await settle(tp);
   // 子どもの号: 丈・背丈・胸当て・肩ひもの幅は号の値。作り方メモに安全のひとこと

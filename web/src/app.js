@@ -2270,7 +2270,14 @@ function markPane() {
     } else lh += `<div class="res">${F.meters.toFixed(1)} m</div>` + kv(F) + pic(F, "mkfus") + `<button class="tb" id="mkfpdf" style="border-color:var(--line)">芯のマーキング図を PDF で保存</button>`;
   }
   const ja = (n) => { const p = state.geo && state.geo.parts.find((q) => q.name === n); return p ? p.ja : n; };
-  const fold = m.folded ? `<p class="note">二つ折り（下の辺が折り山）。1 回で 2 枚、輪のパーツは折り山に付けて 1 枚。${(m.auto_fold || []).length ? `${esc(m.auto_fold.map(ja).join("・"))}は 1 枚が使える幅（${cm1(m.usable)} cm）より広いので、型紙を中心で半分に折り、中心の線を折り山に合わせて輪で裁ちます（図は半分の形、仮の決め）。` : ""}${m.spare.length ? `${esc(m.spare.map(ja).join("・"))}は 1 枚余分に裁てます（使いません）。` : ""}</p>` : "";
+  const fold = m.folded ? `<p class="note">二つ折り（下の辺が折り山）。1 回で 2 枚、輪のパーツは折り山に付けて 1 枚。${(() => {
+    // 輪で裁つことにした 1 枚だけのパーツ（長方形のスカート・T シャツの身頃など）: 幅が広くて入らないもの（R-17）と、入るけれど輪のほうが用尺が短い（同じ）もの（M-08）
+    const short = m.fold_shorter || [], wide = (m.auto_fold || []).filter((n) => !short.includes(n)), names = (a) => esc(a.map(ja).join("・"));
+    const how = "型紙を中心で半分に折り、中心の線を折り山に合わせて輪で裁ちます（図は半分の形、仮の決め）。";
+    const two = m.two_layer_meters;
+    return (wide.length ? `${names(wide)}は 1 枚が使える幅（${cm1(m.usable)} cm）より広いので、${how}` : "")
+      + (short.length ? `${names(short)}は、2 層で置くより${two == null ? "並べやすい" : two > m.meters ? `用尺が短い（2 層では ${two.toFixed(1)} m）` : "布の無駄が少ない（用尺は同じ、余分の 1 枚を裁たない）"}ので、${how}` : "");
+  })()}${m.spare.length ? `${esc(m.spare.map(ja).join("・"))}は 1 枚余分に裁てます（使いません）。` : ""}</p>` : "";
   const plain = m.plain_meters != null ? `<p class="note">柄合わせなしなら ${m.plain_meters.toFixed(1)} m（柄合わせで +${(m.meters - m.plain_meters).toFixed(1)} m）。</p>` : "";
   el.innerHTML = `<div class="${m.stale ? "stale" : ""}"><div class="res">${m.meters.toFixed(1)} m</div>` + fold + plain + kv(m) + pic(m, "mk") +
     (m.stale ? `<p class="warn">型紙が変わりました。もう一度計算してください。</p>` : "") +

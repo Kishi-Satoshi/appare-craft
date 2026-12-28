@@ -469,18 +469,81 @@ fn fold_half_refuses_sideways_grain_and_lopsided_outlines() {
     assert!((area(&half) - area(&trap) / 2.0).abs() < 1e-6);
 }
 
+/// 入る幅の長方形のスカートも、輪にすると半分の幅が空いて、ほかのパーツが横に並ぶ（仮の決め M-08 のもと）。
 #[test]
-fn only_the_rectangular_skirt_panels_fold_when_wide() {
-    for n in ["FrontTier1", "BackTier1", "FrontTier3", "BackTier12"] {
+fn a_panel_that_fits_is_shorter_on_the_fold_when_others_fit_beside_it() {
+    // 幅 700 × 丈 600 のスカート 2 枚と、幅 300 × 丈 500 のパーツ 2 つ。使える幅 740（150 cm 幅の二つ折り）
+    let grain = ((350.0, 100.0), (350.0, 500.0));
+    let panel = |name: &str, half: bool| {
+        let o = vec![(0.0, 0.0), (700.0, 0.0), (700.0, 600.0), (0.0, 600.0)];
+        let (outline, fold) = if half {
+            let (h, cx) = fold_half(&o, grain).unwrap();
+            (h, Some(cx))
+        } else {
+            (o, None)
+        };
+        MarkerPiece {
+            name: name.into(),
+            outline,
+            grain,
+            count: 1,
+            mirror_second: false,
+            fold,
+        }
+    };
+    let other = MarkerPiece {
+        name: "Bib".into(),
+        outline: vec![(0.0, 0.0), (300.0, 0.0), (300.0, 500.0), (0.0, 500.0)],
+        grain: ((150.0, 100.0), (150.0, 400.0)),
+        count: 2,
+        mirror_second: false,
+        fold: None,
+    };
+    let lay = |half: bool| {
+        let l = layout(
+            &[
+                panel("FrontTier1", half),
+                panel("BackTier1", half),
+                other.clone(),
+            ],
+            740.0,
+            false,
+        )
+        .unwrap();
+        assert_valid(&l, 740.0);
+        l
+    };
+    let (two, fold) = (lay(false), lay(true));
+    // 2 層: スカートの横は 40 mm しか空かないので、スカート 2 枚のあとに 300 のパーツ 2 つが横に並ぶ。
+    // 輪: 半分の幅 350 の横に 300 のパーツが並ぶ
+    assert!((two.length - 1700.0).abs() < 1e-9, "{}", two.length);
+    assert!((fold.length - 1200.0).abs() < 1e-9, "{}", fold.length);
+    assert_eq!(fold.placed.iter().filter(|q| q.fold).count(), 2);
+    assert!(meters(fold.length) < meters(two.length));
+}
+
+/// 輪にしてよいのは 1 枚だけ裁つパーツ（仮の決め M-08）。2 枚・4 枚のパーツは 2 層で対になるので、輪にしない。
+#[test]
+fn only_single_cut_pieces_may_go_on_the_fold() {
+    for n in [
+        "FrontTier1",
+        "BackTier12",
+        "FrontTee",
+        "BackTee",
+        "HemRibBack",
+        "JoggerWaistFront",
+        "KangarooPocket",
+        "Waistband",
+    ] {
         assert!(folds_when_wide(n), "{n}");
     }
     for n in [
-        "FrontTier",
-        "FrontTierX",
         "FrontSkirt",
         "HemRib",
-        "JoggerWaistFront",
         "Bib",
+        "Sleeve",
+        "PocketBag",
+        "Collar",
     ] {
         assert!(!folds_when_wide(n), "{n}");
     }
