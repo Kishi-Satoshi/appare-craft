@@ -2456,6 +2456,63 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
+  // 前あきのワンピース（B-37〜B-41）: 持ち出し 0（既定）は今までどおり後ろファスナー。入れると前スカートが左右 2 枚になり、
+  // ボタンがウエストの縫い目をはさんで同じ間隔で裾の手前まで続く。スカートの見返し、図の前中心とボタン、メモの縫う順番
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  await tp.selectOption("#garment", "dress"); await settle(tp);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "dress"), v = __cad.toSend(c.values.dress || {}), h = __cad.figHeight("dress");
+    const s = __cad.silhouette("dress", v, h), sb = __cad.silhouette("dress", v, h, true), fin = __cad.finishedSizes("dress", c.geo, v);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.disabled || e.readOnly || e.getAttribute("aria-disabled") === "true"); };
+    const part = (n) => c.geo.parts.find((q) => q.name === n), notch = (n) => ((part(n) || {}).notch || []).length;
+    return { names: g.fields.map((x) => x.name), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), lines: [s.line.length, sb.line.length], fin: fin.map((r) => `${r.label}=${Math.round(r.finished)}:${r.note}`).join(), chk: __cad.checks().filter((r) => /ギャザー/.test(r[0])).map((r) => `${r[0]}=${r[1].toFixed(3)}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fitinfo: document.getElementById("fitinfo").textContent, fit: c.draft.fit, bOff: off("buttons"), backNotch: notch("DressBackSkirt"), msg: document.getElementById("msg").textContent };
+  });
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const mark = async (fw) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", fw); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker); const st = await tp.evaluate(() => { const m = __cad.state.marker; return m && { err: m.error || (m.fusible && m.fusible.error) || "", meters: m.meters, fus: m.fusible && m.fusible.meters }; }); await tp.click("[data-tab=pat]"); await settle(tp); return st; };
+  const d0 = await look();
+  const snap = (q) => JSON.stringify([q.parts, q.fin, q.chk, q.spec, q.notes, q.notesB, q.lines, q.fitinfo, q.backNotch]);
+  check(d0.names.includes("front_extension") && d0.names.indexOf("buttons") === d0.names.indexOf("front_extension") + 1 && d0.v.front_extension === 0 && d0.v.buttons === 4 && d0.bOff && d0.fit.dress_buttons == null && /^FrontBodice:2:,BackBodice:2:,Sleeve:2:,FrontFacing:2:2,BackFacing:2:2,DressFrontSkirt:1:,DressBackSkirt:2:$/.test(d0.parts) && /後ろファスナー/.test(d0.notesB) && !/前あき/.test(d0.notes + d0.spec + d0.fitinfo) && d0.spec.includes("後ろ中心を縫い、ファスナーを付ける"), "ワンピースの欄「前あきの持ち出し」は既定で 0（今までどおり後ろファスナー。ボタンの数は使わない欄）", JSON.stringify([d0.names, d0.v.front_extension, d0.v.buttons, d0.bOff, d0.parts, d0.notesB]));
+  await setv("front_extension", 1.5);
+  const d1 = await look();
+  check(d1.perr === "" && !d1.bad && !d1.bOff && d1.v.front_extension === 15 && d1.parts === "FrontBodice:2:,BackBodice:2:,Sleeve:2:,BackFacing:2:2,FrontFacingLong:2:2,DressFrontSkirtHalf:2:,DressBackSkirt:2:,DressSkirtFacing:2:2" && d1.backNotch === d0.backNotch - 1, "前あきのワンピース: 前スカートは左右 2 枚、スカートの見返し（芯 2 枚）、後ろスカートにあき止まりの印なし", d1.perr + " " + d1.parts + " " + d1.backNotch);
+  check(d1.fit.dress_buttons.join() === "4,5" && Math.abs(d1.fit.dress_button_pitch - 87.58) < 0.01 && /前あきのボタンは 9 個（身頃 4 個 \+ スカート 5 個、間隔 8\.8 cm。ウエストの縫い目は 2 個のまん中）。いちばん下のボタンから裾までは開きます。後ろ中心は縫い合わせます（ファスナーなし）。/.test(d1.fitinfo), "前あきのワンピース: ボタンは身頃 4 個 + スカート 5 個、間隔 8.8 cm（合わせの文）", d1.fitinfo);
+  check(d1.chk === "前スカートのギャザー分量=1.800,後ろスカートのギャザー分量=1.800" && d1.chk === d0.chk && /裾回り=\d+:スカートの裾線の長さ（ボタンを掛けた 1 周）/.test(d1.fin) && d1.fin.replace("（ボタンを掛けた 1 周）", "") === d0.fin, "前あきのワンピース: ギャザー分量と仕上がり寸法（裾回りはボタンを掛けた 1 周）は後ろファスナーのときと同じ", d1.chk + " / " + d1.fin + " / " + d0.fin);
+  check(/前あき（ボタン）/.test(d1.notes) && /前あき（ボタン）/.test(d1.notesB) && !/後ろファスナー/.test(d1.notesB) && d1.lines[0] > d0.lines[0] + 9 && d1.lines[1] === d0.lines[1] - 2, "前あきのワンピース: イメージ図の前に前中心の線とボタン、後ろにファスナーなし", JSON.stringify([d1.notes, d1.notesB, d1.lines, d0.lines]));
+  check(["前スカート（左右 2 枚）と後ろスカートを脇で縫い、後ろスカートの後ろ中心を縫う（ファスナーは付けない）", "前端から前中心までの持ち出しには寄せない", "前見返しの下の端にスカートの見返しを中表に縫い", "衿ぐり → 前端 → 裾の折り代の線 と続けて縫う", "ボタンは 9 個（身頃 4 個 + スカート 5 個。型紙の印の位置、間隔 8.8 cm）", "いちばん下のボタンから裾までは開けておく"].every((k) => d1.spec.includes(k)) && !/ファスナーを付ける（|見返しで衿ぐりを始末する。/.test(d1.spec), "前あきのワンピース: メモの縫う順番（スカートを付けてから見返しで衿ぐりと前端、ボタン）", d1.spec);
+  const dm = await mark("110");
+  check(dm && !dm.err && dm.meters > 1.5 && dm.meters < 4 && dm.fus > 0, "前あきのワンピースの用尺（110 cm 幅、接着芯も）", JSON.stringify(dm));
+  await setv("buttons", 6);
+  const d6 = await look();
+  check(d6.perr === "" && d6.fit.dress_buttons[0] === 6 && d6.fit.dress_buttons[1] > 5 && d6.fit.dress_button_pitch < d1.fit.dress_button_pitch && /身頃 6 個/.test(d6.fitinfo), "前あきのワンピース: 身頃のボタンを 6 個にすると間隔が狭くなり、スカートのボタンも増える", d6.perr + " " + d6.fitinfo);
+  await setv("buttons", 4);
+  await flag("lining", true);
+  const dl = await look();
+  check(/前あきのワンピースには、まだスカートの裏地を付けられません/.test(dl.perr), "前あきのワンピース: スカートの裏地とは一緒に使えない（理由を言って止める）", dl.perr);
+  await flag("lining", false);
+  await flag("seam_pocket", true); await flag("sash", true); await setv("skirt_flare", 8);
+  const dp = await look();
+  check(dp.perr === "" && !dp.bad && /SeamPocketBag:4:/.test(dp.parts) && /Sash:2:/.test(dp.parts) && dp.spec.includes("共布ベルトの 2 枚を後ろ中心で縫い合わせ"), "前あきのワンピース: 裾の広がり・脇ポケット・共布ベルトと一緒に作れる", dp.perr + " " + dp.parts);
+  await flag("seam_pocket", false); await flag("sash", false); await setv("skirt_flare", 0);
+  await setv("front_extension", 0);
+  const db0 = await look();
+  check(db0.perr === "" && snap(db0) === snap(d0) && db0.bOff, "前あきの持ち出しを 0 に戻すと元に戻る（後ろファスナー）", db0.perr + " " + db0.parts);
+  // 完成形「前あきワンピース」: 婦人・子どもの号で注意なしに作れる（子どもの小さい号は身頃のボタン 3 個）
+  const pi = await tp.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "前あきワンピース"));
+  check(pi >= 0 && (await tp.evaluate((i) => __cad.STYLE_PRESETS[i][1], pi)) === "dress", "完成形「前あきワンピース」はワンピース", pi);
+  for (const [size, nb] of [["5", 4], ["9", 4], ["15", 4], ["100", 3], ["120", 3], ["150", 4]]) {
+    await tp.selectOption("#garment", "dress"); await settle(tp); await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${pi}"]`); await settle(tp);
+    const q = await look();
+    check(q.perr === "" && !q.bad && q.v.front_extension === 15 && q.v.buttons === nb && q.fit.dress_buttons[0] === nb && q.fit.dress_buttons[1] >= 2 && q.fit.dress_button_pitch >= 50 && q.fit.dress_button_pitch <= 115 && /^FrontBodice:2:,BackBodice:2:,Sleeve:2:,BackFacing:2:2,FrontFacingLong:2:2,DressFrontSkirtHalf:2:,DressBackSkirt:2:,DressSkirtFacing:2:2,SeamPocketBag:4:$/.test(q.parts) && q.chk === "前スカートのギャザー分量=1.500,後ろスカートのギャザー分量=1.500" && (nb === 4 && +size < 100 || /子どもの号に合わせて/.test(q.msg)), `完成形「前あきワンピース」（${size}）: 注意なしで作れる`, JSON.stringify([q.perr, q.v.buttons, q.fit.dress_buttons, q.fit.dress_button_pitch, q.parts, q.chk]));
+  }
+  check(terrs.length === 0, "前あきのワンピース: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   const { spawnSync } = await import("node:child_process");
   const { readdirSync, existsSync } = await import("node:fs");
   const tool = new URL("../tools/review_sheet.py", import.meta.url).pathname, dir = mkdtempSync(join(tmpdir(), "rs-"));

@@ -327,6 +327,16 @@ fn is_button_mark(p: &Path) -> bool {
         && (c[0].1 - c[1].1).abs() < 1e-9
 }
 
+/// 前身頃のボタン位置の印の高さ（線の並びの順）。前あきのワンピースがボタンの間隔を決め直すのに使う（B-38）。
+pub fn button_heights(front: &Piece) -> Vec<f64> {
+    front
+        .paths
+        .iter()
+        .filter(|p| is_button_mark(p))
+        .map(|p| geom::control_points(p)[0].1)
+        .collect()
+}
+
 /// 前身頃のボタン位置の印を、高さ `ys` の印に置き換える（線の並びの同じ所に入れる）。
 /// 置き換える印がなければ何もしないで `false`。
 pub fn set_buttons(front: &mut Piece, ys: &[f64]) -> bool {

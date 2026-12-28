@@ -632,6 +632,10 @@ fn add_pockets(
     }
     let (front_name, centers): (&str, &[f64]) = match id {
         "gather" => ("FrontTier1", &[0.25, 0.75]),
+        // 前あきのワンピース（B-37）: 前スカートは半分。口は幅のまん中
+        "dress" if pieces.iter().any(|p| p.name == "DressFrontSkirtHalf") => {
+            ("DressFrontSkirtHalf", &[0.5])
+        }
         "dress" => ("DressFrontSkirt", &[0.25, 0.75]),
         "pants" => ("FrontPants", &[0.55]),
         _ => ("FrontSkirt", &[0.55]),
@@ -3268,6 +3272,65 @@ fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
     Ok((one("FrontBodice")?, one("BackBodice")?))
 }
 
+/// 前あきのワンピース（仮の決め B-38・B-39）: 前身頃のボタンの印を、ウエストの縫い目が 2 個のまん中に来る間隔の印に
+/// 置き換える。返すのは スカートに渡す値・身頃のボタンの数・スカートのボタンの数。見返しの幅は、身頃の前見返し
+/// （前あきの長い見返し）のウエストの辺の長さ（見返しがなければ 0 = スカートの見返しも作らない）。
+fn dress_front_opening(
+    pieces: &mut [Piece],
+    ext: f64,
+    buttons: f64,
+    front_half: f64,
+    skirt_length: f64,
+) -> Result<(FrontOpening, usize, usize), (String, String)> {
+    use pattern_core::bodice::BUTTONS_RANGE;
+    let n = if buttons.is_finite() {
+        buttons.round().clamp(0.0, 99.0) as usize
+    } else {
+        0
+    };
+    if !(BUTTONS_RANGE.0..=BUTTONS_RANGE.1).contains(&n) {
+        return Err(fail(
+            "buttons",
+            format!(
+                "身頃のボタンの数は {}〜{} 個にしてください",
+                BUTTONS_RANGE.0, BUTTONS_RANGE.1
+            ),
+        ));
+    }
+    let facing = pieces
+        .iter()
+        .find(|p| p.name == "FrontFacingLong")
+        .and_then(|p| p.paths.iter().rfind(|q| q.role == Role::Stitch))
+        .map_or(0.0, |q| geom::length(&geom::control_points(q)));
+    let front = pieces
+        .iter_mut()
+        .find(|p| p.name == "FrontBodice")
+        .ok_or_else(|| fail("", "前身頃がありません"))?;
+    let ys = lapel::button_heights(front);
+    // 前端の下の端（出来上がり線の最初の点）がウエストの縫い目の前中心の高さ
+    let waist = front
+        .paths
+        .iter()
+        .find(|q| q.role == Role::Stitch)
+        .map(|q| geom::control_points(q)[0].1)
+        .ok_or_else(|| fail("", "前身頃の線が足りません"))?;
+    let first = ys.iter().copied().fold(f64::MIN, f64::max);
+    if ys.is_empty() || ext >= front_half {
+        return Err(fail("buttons", "前身頃のボタンの印が見つかりません"));
+    }
+    let pitch = dress::button_pitch(first, waist, n);
+    if pitch < dress::BUTTON_PITCH_MIN {
+        return Err(fail(
+            "buttons",
+            "ボタンの間が 4 cm より狭くなります。身頃のボタンの数を減らしてください",
+        ));
+    }
+    let new: Vec<f64> = (0..n).map(|k| first - pitch * k as f64).collect();
+    lapel::set_buttons(front, &new);
+    let below = dress::skirt_button_drops(pitch, skirt_length).len();
+    Ok((FrontOpening { ext, facing, pitch }, n, below))
+}
+
 /// ウエストのダーツ（口が y 20 mm 以下の 3 点のダーツ）の 2 本の足の点。
 fn waist_darts(p: &Piece) -> Vec<(geom::P, geom::P)> {
     p.paths
@@ -3845,6 +3908,9 @@ fn elastic_belt(b: &mut Piece, waist: f64) {
 }
 
 /// 前あきの持ち出しの既定（mm）。シャツカラーは台衿の前端が持ち出しを越えるので要る。
+/// 前あきのワンピース（仮の決め B-38）: 身頃のボタンの数の既定。
+const DRESS_BUTTONS: f64 = 4.0;
+
 fn ext_default(id: &str) -> f64 {
     if id == "bodice_sleeve_shirt" {
         15.0
@@ -5196,6 +5262,23 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                             },
                         ),
                         ("buttons", 5.0, "ボタンの数"),
+                    ],
+                    "opening",
+                ));
+            } else {
+                // 前あきのワンピース（仮の決め B-37・B-38）: 0 で今までどおり後ろ中心のファスナー
+                f.extend(fields_json(
+                    &[
+                        (
+                            "front_extension",
+                            0.0,
+                            "前あきの持ち出し（0 で前あきなし = 後ろファスナー）",
+                        ),
+                        (
+                            "buttons",
+                            DRESS_BUTTONS,
+                            "身頃のボタンの数（スカートは同じ間隔で続ける）",
+                        ),
                     ],
                     "opening",
                 ));
@@ -6983,15 +7066,15 @@ fn draft(v: &Value) -> Res {
                     ],
                 );
             }
-            let (mut ext, mut nb) = (ext_default(id), 5.0);
+            // ワンピースは持ち出しが 0（既定）なら後ろ中心のファスナーであく。0 でなければ前あき（仮の決め B-37）
+            let (mut ext, mut nb) = (
+                ext_default(id),
+                if id == "dress" { DRESS_BUTTONS } else { 5.0 },
+            );
             read_into(
                 values,
                 [("front_extension", &mut ext), ("buttons", &mut nb)],
             );
-            if id == "dress" {
-                // ワンピースは後ろ中心のファスナーであく（前あきなし）
-                ext = 0.0;
-            }
             let buttons = if nb.is_finite() {
                 nb.round().clamp(0.0, 99.0) as usize
             } else {
@@ -7081,8 +7164,9 @@ fn draft(v: &Value) -> Res {
                     lapel::DB_BUTTON_IN,
                     lapel::DB_EXTENSION,
                 )?
-            } else if style_n > 0 || vest {
-                // ボタンの印はあとで置き換えるので、「ボタンの数」は使わない（仮に 2 個で作る）
+            } else if style_n > 0 || vest || (id == "dress" && ext > 0.0) {
+                // ボタンの印はあとで置き換えるので、「ボタンの数」は使わない（仮に 2 個で作る）。
+                // 前あきのワンピース（B-38）は、スカートを足す所で数と間隔を確かめて置き換える
                 bodice_block_opening(&m, raise, narrow, ext, 2, 0.0)?
             } else {
                 bodice_block_opening(&m, raise, narrow, ext, buttons, first)?
@@ -8316,8 +8400,16 @@ fn draft(v: &Value) -> Res {
             );
             let (fh, bh) = waist_seams(&pieces)?;
             // 身頃のウエストに、スカートの上端の合印に合う合印（前は 1/2、後ろは 1/4・1/2・3/4）
+            // 前あき（B-40）: 前身頃の縫い目は脇から前端まで。持ち出しを除いた幅のまん中（前中心には身頃の合印がある）
+            let mut front_ext = 0.0;
+            read_into(values, [("front_extension", &mut front_ext)]);
+            let front_mid = if front_ext > 0.0 && fh > front_ext {
+                [0.5 * (fh - front_ext) / fh]
+            } else {
+                [0.5]
+            };
             for (name, fr) in [
-                ("FrontBodice", &[0.5][..]),
+                ("FrontBodice", &front_mid[..]),
                 ("BackBodice", &[0.25, 0.5, 0.75][..]),
             ] {
                 if let Some(p) = pieces.iter_mut().find(|p| p.name == name) {
@@ -8331,9 +8423,29 @@ fn draft(v: &Value) -> Res {
                 .flat_map(|p| geom::contour(p, Role::AllowanceBase, geom::PER))
                 .map(|q| q.1)
                 .fold(0.0, f64::min);
-            let mut sk = dress_skirts(&s, seam, fh, bh, low - 2.0 * seam - 150.0)?;
+            // 前あき（仮の決め B-37〜B-41）: 持ち出しが 0 でなければ、前スカートを前端までの半分にして、ボタンを裾の手前まで続ける
+            let mut ext = 0.0;
+            read_into(values, [("front_extension", &mut ext)]);
+            let open = ext > 0.0;
             let mut lining = 0.0;
             read_into(values, [("lining", &mut lining)]);
+            let mut sk = if open {
+                if lining >= 0.5 {
+                    return Err(fail(
+                        "lining",
+                        "前あきのワンピースには、まだスカートの裏地を付けられません（裏地か前あきのどちらかをやめてください）",
+                    ));
+                }
+                let mut nb = DRESS_BUTTONS;
+                read_into(values, [("buttons", &mut nb)]);
+                let op = dress_front_opening(&mut pieces, ext, nb, fh, s.length)?;
+                fitv["dress_button_pitch"] = json!(op.0.pitch);
+                fitv["dress_buttons"] = json!([op.1, op.2]);
+                fitv["dress_ext"] = json!(ext);
+                dress_skirts_open(&s, seam, fh, bh, low - 2.0 * seam - 150.0, &op.0)?
+            } else {
+                dress_skirts(&s, seam, fh, bh, low - 2.0 * seam - 150.0)?
+            };
             if lining >= 0.5 {
                 // 裏地は表のスカートの右に並べる（身頃のウエストの縫い目に、表スカートと重ねて縫う）
                 let mut ls = dress_linings(&s, seam, fh, bh, low - 2.0 * seam - 150.0);
@@ -8357,7 +8469,8 @@ fn draft(v: &Value) -> Res {
             read_into(values, [("seam_pocket", &mut sp)]);
             if sp >= 0.5 {
                 // 後ろ中心にファスナーがあるので左右の脇とも使える。前は両端、後ろは右端（左は後ろ中心）
-                for p in &mut sk {
+                // 前あき（B-37）の前スカートの半分は右端（脇）だけ。スカートの見返しには付けない
+                for p in sk.iter_mut().filter(|p| p.name != "DressSkirtFacing") {
                     let both = p.name == "DressFrontSkirt" || p.name == "DressFrontLining";
                     if !side_pocket_marks(p, both) {
                         return Err(fail(
@@ -8371,7 +8484,14 @@ fn draft(v: &Value) -> Res {
                     }
                 }
             }
-            if 2.0 * fh * s.gather + 2.0 * s.flare > 1080.0 {
+            if open {
+                if ext + (fh - ext) * s.gather + s.flare > 1080.0 {
+                    warns.push(fail(
+                        "skirt_gather",
+                        "前スカートの幅（裾の広がりを含む）が 108 cm（110 cm 幅の布の使える幅）を超えます。ギャザー分量か広がりを小さくしてください",
+                    ));
+                }
+            } else if 2.0 * fh * s.gather + 2.0 * s.flare > 1080.0 {
                 warns.push(fail(
                     "skirt_gather",
                     "前スカートの幅（裾の広がりを含む）が 108 cm（110 cm 幅の布の使える幅）を超えます。ギャザー分量か広がりを小さくするか、前中心で切ってください",
@@ -9125,7 +9245,9 @@ use pattern_core::belt::{belt_loop_strip, rebuild_waistband, waist_seam, waist_s
 use pattern_core::bodice::{
     HIP_DEPTH, armhole_points, bodice_block_opening, flare_rise, hip_out, validate_long,
 };
-use pattern_core::dress::{DressSkirt, dress_linings, dress_skirts};
+use pattern_core::dress::{
+    self, DressSkirt, FrontOpening, dress_linings, dress_skirts, dress_skirts_open,
+};
 use pattern_core::facing::{all_in_one_facings, front_long_facing_lapel};
 use pattern_core::flatcollar::flat_collar;
 use pattern_core::fly::front_fly;
