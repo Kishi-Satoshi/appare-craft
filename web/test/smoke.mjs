@@ -1,4 +1,7 @@
 // ブラウザ版の一通りの確認（Playwright）。使い方: ./web/build.sh のあと node web/test/smoke.mjs
+// 出力は 1 行ずつ「ok  名前」か「FAIL 名前」、FAIL が 1 つでもあれば終了コード 1。4 コアで 2 分半ほど
+// （phase 224: 決まった時間の待ちをやめ、状態を見て待つ。待ち方は下の settle / until / flush / ready）。
+// 新しい確認を足すときも waitForTimeout は使わず、操作のあとは settle、非同期の結果は until で待つ。
 // 全アイテムの描画、線の選択、縫い代、合印、保存→新規→開く、元に戻す、グレーディング、PDF/DXF/用尺。
 import { createRequire } from "node:module";
 import { readFileSync, mkdtempSync } from "node:fs";
@@ -12,6 +15,37 @@ let failed = 0;
 const check = (ok, what, info) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${!ok && info ? " (" + info + ")" : ""}`); if (!ok) failed++; };
 
 const b = await chromium.launch();
+// ---- 待ち方（phase 224）----
+// 画面は操作のイベントの中で製図と描画まで済ませる（非同期は: 読み込み、500 ms 後の自動保存、ファイルを開く、共有コード、
+// 表示の大きさが変わったあとの合わせ直し）。だから決まった時間は待たず、次のどれかで待つ。
+//   settle(pg)   … 描画 2 回ぶん（大きさの変化に合わせ直すのを含む）が済むまで
+//   until(pg, f) … 確かめたい状態 f になるまで（ならなければ進んで、後ろの check が FAIL を出す）
+//   flush(pg)    … 予約済みの自動保存が済むまで（読み込み直す前に）
+//   ready(pg)    … 読み込みと最初の製図が済むまで
+// 自動保存の予約は、ページの setTimeout（1 秒以下）を数えて知る（アプリには手を入れない）。
+const TRACK = () => {
+  const st = window.setTimeout, ct = window.clearTimeout, pend = new Set();
+  window.__pend = pend;
+  window.setTimeout = (fn, ms, ...a) => {
+    if (typeof fn !== "function" || ms > 1000) return st(fn, ms, ...a);
+    const id = st(() => { pend.delete(id); fn(...a); }, ms);
+    pend.add(id); return id;
+  };
+  window.clearTimeout = (id) => { pend.delete(id); ct(id); };
+};
+{
+  const nc = b.newContext.bind(b);
+  b.newContext = async (o) => { const c = await nc(o); await c.addInitScript(TRACK); return c; };
+  b.newPage = async (o) => (await b.newContext(o)).newPage();
+}
+const settle = (pg) => pg.evaluate(() => new Promise((r) => {
+  const t = setTimeout(r, 1000); // 描画が止まっている表示でも進む
+  requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); }));
+}));
+const until = async (pg, f, arg) => { await pg.waitForFunction(f, arg, { timeout: 5000 }).catch(() => {}); await settle(pg); };
+const flush = (pg) => until(pg, () => !window.__pend || window.__pend.size === 0);
+const ready = (pg) => until(pg, () => window.__cad && __cad.state.meta && __cad.state.geo && !document.getElementById("loading"));
+const reload = async (pg) => { await flush(pg); await pg.reload(); await ready(pg); };
 const ctx = await b.newContext({ viewport: { width: 1366, height: 820 }, acceptDownloads: true });
 const p = await ctx.newPage();
 const errs = [];
@@ -24,23 +58,23 @@ await p.waitForSelector("rect[data-h]");
   const openOf = () => p.$$eval("#fields details.grp", (ds) => ds.map((d) => `${d.dataset.grp}:${d.open}`));
   const o0 = await openOf();
   check(o0.includes("body:true") && o0.some((x) => x.endsWith(":false")), "グループの折りたたみ", o0.join(" "));
-  await p.fill("#fsearch", "ポケット"); await p.waitForTimeout(150);
+  await p.fill("#fsearch", "ポケット"); await settle(p);
   const vis = await p.$$eval("#fields .fld", (fs) => fs.filter((f) => !f.hidden && f.closest("details").open).map((f) => f.dataset.q));
   check(vis.length > 0 && vis.every((q) => q.includes("ポケット")) && /件/.test(await p.textContent("#fsres")), "欄を探す", vis.join("|"));
-  await p.fill("#fsearch", "ありえない欄"); await p.waitForTimeout(150);
+  await p.fill("#fsearch", "ありえない欄"); await settle(p);
   check((await p.textContent("#fsres")).includes("見つかりません"), "欄が見つからない");
-  await p.fill("#fsearch", ""); await p.waitForTimeout(150);
+  await p.fill("#fsearch", ""); await settle(p);
   check(JSON.stringify(await openOf()) === JSON.stringify(o0), "検索を消すと元の開き方");
-  await p.click("#fopen"); await p.waitForTimeout(150);
+  await p.click("#fopen"); await settle(p);
   check((await openOf()).every((x) => x.endsWith(":true")), "すべて開く");
   // 閉じたグループの欄がエラーになったら、そのグループを開く
-  await p.click("#fopen"); await p.waitForTimeout(150);
+  await p.click("#fopen"); await settle(p);
   check((await openOf()).every((x) => x.endsWith(":false")), "すべて閉じる");
   const setv = (v) => p.evaluate((v) => { const e = document.getElementById("f-pocket_width"); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); }, v);
-  await setv("-5"); await p.waitForTimeout(200);
+  await setv("-5"); await settle(p);
   check(await p.$eval("details[data-grp=pocket]", (d) => d.open) && (await p.textContent("#perr")).trim() !== "", "エラーの欄のグループが開く");
-  await setv("0"); await p.waitForTimeout(200);
-  await p.click("#fopen"); await p.waitForTimeout(150);
+  await setv("0"); await settle(p);
+  await p.click("#fopen"); await settle(p);
 }
 const box = await p.$eval("#cv", (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; });
 const st = (f) => p.evaluate(f);
@@ -60,24 +94,24 @@ const click = async (xy, mod) => {
   if (mod) await p.keyboard.down(mod);
   await p.mouse.click(box[0] + xy[0], box[1] + xy[1]);
   if (mod) await p.keyboard.up(mod);
-  await p.waitForTimeout(80);
+  await settle(p);
 };
 const showPat = () => p.click("[data-tab=pat]");
 
 // 全アイテム
 const ids = await st(() => __cad.state.meta.garments.map((g) => g.id));
 for (const id of ids) {
-  await showPat(); await p.selectOption("#garment", id); await p.waitForTimeout(150);
+  await showPat(); await p.selectOption("#garment", id); await settle(p);
   const n = await st(() => __cad.state.geo.parts.length);
   check(n > 1 && !(await p.$eval("#perr", (e) => e.classList.contains("err"))), `${id}: ${n} パーツ`);
 }
-await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(150);
+await showPat(); await p.selectOption("#garment", "tight"); await settle(p);
 const cut0 = await st(() => JSON.stringify(__cad.state.geo.parts[0].cut));
 
 // 線の選択と縫い代
 await click(await segPt("FrontSkirt", 1, 0));
 check(await st(() => __cad.state.sel && __cad.state.sel.kind === "line"), "線を選べる");
-await p.fill("#seamv", "2"); await p.press("#seamv", "Tab"); await p.waitForTimeout(150);
+await p.fill("#seamv", "2"); await p.press("#seamv", "Tab"); await settle(p);
 check(await st(() => Math.abs(__cad.state.geo.parts[0].curves[1].segs[0].allow - 20) < 0.5), "縫い代 2 cm");
 
 // 合印ツール
@@ -90,13 +124,13 @@ const draftNotch = await st(() => __cad.state.geo.parts[0].notch.length);
 const pos = await st(() => __cad.toScreen(__cad.state.geo.parts[0].userNotch[0].pos));
 await click(pos);
 check(await st(() => __cad.state.geo.parts[0].userNotch.length === 0 && __cad.state.geo.parts[0].notch.length) === draftNotch, "合印を消す（製図式の合印は残る）");
-await p.keyboard.press("Control+z"); await p.waitForTimeout(150);
+await p.keyboard.press("Control+z"); await settle(p);
 check(await st(() => __cad.state.geo.parts[0].userNotch.length === 1), "元に戻すで合印が戻る");
 // 相手の線へ写す
 await p.click('[data-tool="select"]');
 await click(await segPt("FrontSkirt", 1, 0));
 await click(await segPt("BackSkirt", 1, 0), "Alt");
-await p.click("#ncopy0"); await p.waitForTimeout(150);
+await p.click("#ncopy0"); await settle(p);
 check(await st(() => __cad.state.geo.parts[1].userNotch.length === 1), "相手の線へ写す");
 
 // 保存 → 新規 → 開く
@@ -104,13 +138,13 @@ const [ds] = await Promise.all([p.waitForEvent("download"), p.click("#save")]);
 const file = join(tmp, "proj.json"); await ds.saveAs(file);
 const doc = JSON.parse(readFileSync(file, "utf8"));
 check(doc.notches && doc.notches.tight.length === 2 && doc.seams.tight, "作業ファイルに合印と縫い代");
-await p.click("#new"); await p.waitForTimeout(200);
+await p.click("#new"); await settle(p);
 check(await st(() => JSON.stringify(__cad.state.geo.parts[0].cut)) === cut0, "新規で最初に戻る");
-await p.setInputFiles("#file", file); await p.waitForTimeout(300);
+await p.setInputFiles("#file", file); await until(p, () => document.getElementById("msg").textContent.includes("を開きました"));
 check(await st(() => __cad.state.geo.parts[0].userNotch.length === 1 && __cad.state.geo.parts[1].userNotch.length === 1), "開くで合印が戻る");
 
 // グレーディングとネスト図
-await p.click("#grade"); await p.waitForTimeout(300);
+await p.click("#grade"); await settle(p);
 check(await st(() => __cad.state.grades.every((g) => g.parts && g.parts[0].userNotch.length === 1)), "グレーディングの全号に合印");
 await click(await segPt("FrontSkirt", 0, 1));
 await p.click("[data-tab=prop]");
@@ -124,9 +158,9 @@ const dxf = join(tmp, "x.dxf"); await dd.saveAs(dxf);
 check(readFileSync(dxf, "utf8").includes("NOTCH"), "DXF に合印");
 const [dp] = await Promise.all([p.waitForEvent("download"), p.click("text=PDF（実寸）")]);
 check(dp.suggestedFilename().endsWith(".pdf"), "PDF");
-await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(150);
+await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
 check(/m/.test(await p.textContent("#mkres")), "用尺");
-await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); await p.waitForTimeout(300);
+await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); await settle(p);
 {
   const t = await p.textContent("#mkres");
   const r = await st(() => __cad.state.marker);
@@ -134,7 +168,7 @@ await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); a
 }
 await p.fill("#rpa", "0"); await p.fill("#rpc", "0");
 // 二つ折り（M-05）: 半分の幅、折り山の線、結果のひとこと
-await p.check("#folded"); await p.click("#mkrun"); await p.waitForTimeout(300);
+await p.check("#folded"); await p.click("#mkrun"); await settle(p);
 {
   const t = await p.textContent("#mkres"), r = await st(() => __cad.state.marker), flat = await st(() => __cad.call({ op: "marker", parts: __cad.state.geo.parts, fabric_width: 1100, one_way: false }));
   check(r.folded === true && Math.abs(r.usable * 2 - flat.usable) < 1e-6 && /二つ折り/.test(t) && (await p.$$("#mk path[stroke-width='1.6']")).length === 1, "二つ折りの用尺", t.slice(0, 80));
@@ -147,7 +181,7 @@ await showPat();
   const want = { tight: ["ヒップ", "hip"], pants: ["ヒップ", "hip"], bodice_sleeve: ["バスト", "bust"], tee: ["バスト", "bust"] };
   let bad = [];
   for (const id of await p.evaluate(() => [...document.querySelectorAll("#garment option")].map((o) => o.value))) {
-    await p.selectOption("#garment", id); await p.waitForTimeout(200);
+    await p.selectOption("#garment", id); await settle(p);
     const r = await fin(id), v = await p.evaluate((id) => __cad.toSend(__cad.state.values[id] || {}), id);
     if (!r || r.some((x) => !isFinite(x[1]))) bad.push(id + " NaN");
     if (want[id]) { const [lab, f] = want[id], x = r.find((x) => x[0] === lab); if (!x || Math.abs(x[1] - (v[f] + v[f + "_ease"])) > 5) bad.push(id + " " + JSON.stringify(x)); }
@@ -156,83 +190,83 @@ await showPat();
   check(!bad.length, "仕上がり寸法の表", bad.join(", "));
   // 丈（V-10）: スカート丈 = 丈、着丈 = 背丈（腰丈は + 丈）、袖丈 = 袖丈、パンツの脇丈は脇線の長さ
   {
-    const L = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, v = __cad.toSend(c.values[id] || {}), r = __cad.finishedSizes(id, c.geo, v), g = (l) => (r.find((x) => x.label === l) || {}).finished; return { sk: g("スカート丈"), ki: g("着丈"), so: g("袖丈"), wa: g("脇丈"), side: id === "pants" ? c.geo.parts.find((q) => q.name === "FrontPants").curves[1].len : 0, v }; }, id); };
+    const L = async (id) => { await p.selectOption("#garment", id); await settle(p); return p.evaluate((id) => { const c = __cad.state, v = __cad.toSend(c.values[id] || {}), r = __cad.finishedSizes(id, c.geo, v), g = (l) => (r.find((x) => x.label === l) || {}).finished; return { sk: g("スカート丈"), ki: g("着丈"), so: g("袖丈"), wa: g("脇丈"), side: id === "pants" ? c.geo.parts.find((q) => q.name === "FrontPants").curves[1].len : 0, v }; }, id); };
     const t = await L("tight"), bs = await L("bodice_sleeve"), te = await L("tee"), pa = await L("pants"), dr = await L("dress");
     const near = (a, b) => a != null && Math.abs(a - b) < 5;
     check(near(t.sk, t.v.length) && near(bs.ki, bs.v.back_length) && near(bs.so, bs.v.sleeve_length) && near(te.ki, te.v.back_length + te.v.below_waist) && near(pa.wa, pa.side) && near(dr.ki, dr.v.back_length + dr.v.skirt_length), "仕上がり寸法の丈", JSON.stringify([t.sk, bs.ki, bs.so, te.ki, pa.wa, dr.ki]));
     // ヨーク・後ろヨーク・ペプラム（V-10 の続き）
-    const setf = async (n, v) => { if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); } if (v === true) await p.check("#f-" + n); else await p.fill("#f-" + n, String(v)); await p.dispatchEvent("#f-" + n, "change"); await p.waitForTimeout(300); };
+    const setf = async (n, v) => { if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); } if (v === true) await p.check("#f-" + n); else await p.fill("#f-" + n, String(v)); await p.dispatchEvent("#f-" + n, "change"); await settle(p); };
     const get = () => p.evaluate(() => { const c = __cad.state, v = __cad.toSend(c.values[c.garment] || {}), r = __cad.finishedSizes(c.garment, c.geo, v), g = (l) => (r.find((x) => x.label === l) || {}).finished; return { sk: g("スカート丈"), hip: g("ヒップ"), ki: g("着丈"), v }; });
-    await p.selectOption("#garment", "tight"); await p.waitForTimeout(250); await setf("yoke_depth", 8); const ty = await get(); await setf("yoke_depth", 0);
-    await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(250); await setf("shirt_yoke", 7); const sy = await get(); await setf("shirt_yoke", 0);
-    await p.selectOption("#garment", "bodice"); await p.waitForTimeout(250); await setf("peplum", 15); const pp = await get(); await setf("peplum", 0);
+    await p.selectOption("#garment", "tight"); await settle(p); await setf("yoke_depth", 8); const ty = await get(); await setf("yoke_depth", 0);
+    await p.selectOption("#garment", "bodice_sleeve_shirt"); await settle(p); await setf("shirt_yoke", 7); const sy = await get(); await setf("shirt_yoke", 0);
+    await p.selectOption("#garment", "bodice"); await settle(p); await setf("peplum", 15); const pp = await get(); await setf("peplum", 0);
     check(near(ty.sk, ty.v.length) && near(ty.hip, ty.v.hip + ty.v.hip_ease) && near(sy.ki, sy.v.back_length + sy.v.below_waist) && near(pp.ki, pp.v.back_length + pp.v.peplum), "仕上がり寸法の丈（ヨーク・ペプラム）", JSON.stringify([ty.sk, ty.hip, sy.ki, sy.v.below_waist, pp.ki, pp.v.peplum]));
     // タック・前あき・後ろヨークのパンツのヒップ（ジーンズ風・ワイドの完成形と、タック 3 cm）
     const ph = async () => p.evaluate(() => { const c = __cad.state, v = __cad.toSend(c.values[c.garment] || {}), r = __cad.finishedSizes(c.garment, c.geo, v).find((x) => x.label === "ヒップ"); return [r ? r.finished : null, v.hip + v.hip_ease]; });
-    await p.selectOption("#garment", "pants"); await p.waitForTimeout(250); await setf("front_tuck", 3); const pt = await ph(); await setf("front_tuck", 0);
+    await p.selectOption("#garment", "pants"); await settle(p); await setf("front_tuck", 3); const pt = await ph(); await setf("front_tuck", 0);
     await setf("front_fly", true); await setf("back_yoke", 8); const pf = await ph(); await p.uncheck("#f-front_fly"); await p.dispatchEvent("#f-front_fly", "change"); await setf("back_yoke", 0);
     check([pt, pf].every(([a, b]) => a != null && Math.abs(a - b) < 5), "パンツのヒップ（タック・前あき・後ろヨーク）", JSON.stringify([pt, pf]));
     // 子ども 100 の脇ポケット（B-32）: 口が小さくなり、ヒップの線より上に収まるので仕上がりのヒップが出る
-    await p.selectOption("#size", "100"); await p.waitForTimeout(300); await setf("side_pocket", true); const pk = await ph();
-    await p.uncheck("#f-side_pocket"); await p.dispatchEvent("#f-side_pocket", "change"); await p.waitForTimeout(300); await p.selectOption("#size", "9"); await p.waitForTimeout(300);
+    await p.selectOption("#size", "100"); await settle(p); await setf("side_pocket", true); const pk = await ph();
+    await p.uncheck("#f-side_pocket"); await p.dispatchEvent("#f-side_pocket", "change"); await settle(p); await p.selectOption("#size", "9"); await settle(p);
     check(pk[0] != null && Math.abs(pk[0] - pk[1]) < 5, "子どもの脇ポケット", JSON.stringify(pk));
   }
   // 裾回り（フレア・ワンピース）と、プリーツのひとこと
-  const hemOf = async (id) => { await p.selectOption("#garment", id); await p.waitForTimeout(250); return p.evaluate((id) => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), L = (n) => by(n).curves[0].segs[0].len; const r = __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})); return { r: r.map((x) => [x.label, x.finished]), f: id === "flare" ? 2 * L("FrontFlare") : id === "dress" ? L("DressFrontSkirt") + 2 * L("DressBackSkirt") : 0, note: !!document.getElementById("finnote") }; }, id); };
+  const hemOf = async (id) => { await p.selectOption("#garment", id); await settle(p); return p.evaluate((id) => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), L = (n) => by(n).curves[0].segs[0].len; const r = __cad.finishedSizes(id, c.geo, __cad.toSend(c.values[id] || {})); return { r: r.map((x) => [x.label, x.finished]), f: id === "flare" ? 2 * L("FrontFlare") : id === "dress" ? L("DressFrontSkirt") + 2 * L("DressBackSkirt") : 0, note: !!document.getElementById("finnote") }; }, id); };
   const fl = await hemOf("flare"), dr = await hemOf("dress"), pl = await hemOf("pleat");
   const near = (o, lab) => o.r.some((x) => x[0] === lab && Math.abs(x[1] - o.f) < 0.5);
   check(near(fl, "裾回り") && near(dr, "裾回り") && dr.r.some((x) => x[0] === "バスト") && pl.note && !pl.r.length, "仕上がり寸法（フレア・ワンピースの裾、プリーツ）", JSON.stringify([fl, dr, pl]));
-  await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
+  await p.selectOption("#garment", "tight"); await settle(p);
   check(/仕上がり寸法（目安）/.test(await st(() => __cad.specHtml())) && /\+4\.0 cm/.test(await p.textContent("#finbox")), "仕上がり寸法（メモ・ゆとり）");
   // ゆとりの目安（V-07）: 既定は ふつう、ヒップのゆとり 1 cm で きつめ とひとこと
   {
     const t0 = await p.textContent("#finbox");
-    if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
-    await p.fill("#f-hip_ease", "1"); await p.dispatchEvent("#f-hip_ease", "change"); await p.waitForTimeout(300);
+    if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); }
+    await p.fill("#f-hip_ease", "1"); await p.dispatchEvent("#f-hip_ease", "change"); await settle(p);
     const t1 = await p.textContent("#finbox");
     check(/ふつう/.test(t0) && !/きつめ/.test(t0) && /きつめ/.test(t1) && /窮屈/.test(t1), "ゆとりの目安", t1.slice(0, 120));
     // 標準に戻す（V-09）: ボタンでヒップのゆとり 4 cm、きつめが消える、元に戻すで 1 cm
     const b0 = !!(await p.$("#easefix"));
-    await p.$eval("#easefix", (e) => e.click()); await p.waitForTimeout(300); // プロパティタブは裏にあるので直接押す
+    await p.$eval("#easefix", (e) => e.click()); await settle(p); // プロパティタブは裏にあるので直接押す
     const v1 = await p.inputValue("#f-hip_ease"), t2 = await p.textContent("#finbox"), b1 = !!(await p.$("#easefix"));
-    await p.click("#undo"); await p.waitForTimeout(300);
+    await p.click("#undo"); await settle(p);
     const v2 = await p.inputValue("#f-hip_ease");
     check(b0 && v1 === "4" && !/きつめ/.test(t2) && !b1 && v2 === "1", "ゆとりを標準に戻す", JSON.stringify([b0, v1, b1, v2]));
-    await p.fill("#f-hip_ease", "4"); await p.dispatchEvent("#f-hip_ease", "change"); await p.waitForTimeout(300);
+    await p.fill("#f-hip_ease", "4"); await p.dispatchEvent("#f-hip_ease", "change"); await settle(p);
   }
   // サイズ展開の仕上がり寸法（V-08）: 号の数だけ行、タイトのヒップのゆとりはどの号も +4.0、袖つきでも表が出る
   {
-    await p.click("#grade"); await p.waitForTimeout(1200);
+    await p.click("#grade"); await settle(p);
     const g = await p.evaluate(() => { const t = document.getElementById("fingrade"); return t ? { rows: t.rows.length - 1, n: __cad.state.grades.length, cells: [...t.rows].slice(1).map((r) => r.cells[1].textContent) } : null; });
     // 寸法表の CSV（V-11）: BOM、項目 × 種別の行、列 = 展開の号
     const [dcsv] = await Promise.all([p.waitForEvent("download"), p.$eval("#fincsv", (e) => e.click())]);
     const csvf = join(tmp, "s.csv"); await dcsv.saveAs(csvf);
     const cb = readFileSync(csvf), ct = cb.toString("utf8").replace(/^\uFEFF/, "").trim().split("\r\n");
     check(cb[0] === 0xef && dcsv.suggestedFilename().endsWith("-sizes.csv") && ct[0].split(",").length === g.n + 2 && /^ヒップ,仕上がり \(cm\),/.test(ct[1]) && /^ヒップ,ゆとり \(cm\),4\.0,/.test(ct[2]), "寸法表の CSV", JSON.stringify(ct.slice(0, 3)));
-    await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(1200);
+    await p.selectOption("#garment", "bodice_sleeve"); await settle(p);
     const sl = await p.evaluate(() => { const t = document.getElementById("fingrade"); return t ? t.rows[0].textContent : ""; });
-    await p.selectOption("#garment", "tight"); await p.waitForTimeout(300);
-    await p.click("#grade"); await p.waitForTimeout(300);
+    await p.selectOption("#garment", "tight"); await settle(p);
+    await p.click("#grade"); await settle(p);
     check(g && g.rows === g.n && g.n >= 3 && g.cells.every((c) => /（\+4\.0）/.test(c)) && /袖幅/.test(sl), "サイズ展開の仕上がり寸法", JSON.stringify([g, sl]));
   }
   // 自分の寸法に近い号（S-16）
   {
-    await p.selectOption("#size", "9"); await p.waitForTimeout(300);
+    await p.selectOption("#size", "9"); await settle(p);
     const h0 = await p.textContent("#sizehint");
-    await p.fill("#f-hip", "92"); await p.dispatchEvent("#f-hip", "change"); await p.waitForTimeout(300);
+    await p.fill("#f-hip", "92"); await p.dispatchEvent("#f-hip", "change"); await settle(p);
     const h1 = await p.textContent("#sizehint");
-    await p.fill("#f-hip", "96"); await p.dispatchEvent("#f-hip", "change"); await p.waitForTimeout(300);
+    await p.fill("#f-hip", "96"); await p.dispatchEvent("#f-hip", "change"); await settle(p);
     const h2 = await p.textContent("#sizehint");
-    await p.selectOption("#size", "9"); await p.waitForTimeout(300);
+    await p.selectOption("#size", "9"); await settle(p);
     check(h0 === "" && /いちばん近い号: 9 号（ヒップ \+1\.0 cm/.test(h1) && /いちばん近い号: 11 号/.test(h2) && (await p.textContent("#sizehint")) === "", "自分の寸法に近い号", JSON.stringify([h0, h1, h2]));
   }
 }
 
-await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(150);
-await p.fill("#f-pocket_width", "14"); await p.press("#f-pocket_width", "Tab"); await p.waitForTimeout(150);
+await showPat(); await p.selectOption("#garment", "pants"); await settle(p);
+await p.fill("#f-pocket_width", "14"); await p.press("#f-pocket_width", "Tab"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Pocket")), "ポケット");
 // 点の追加・削除: 袖山の曲線の途中に点を足し、消す
-await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
+await p.selectOption("#garment", "bodice_sleeve"); await settle(p);
 await p.keyboard.press("p");
 const capPt = await st(() => {
   const pp = __cad.state.geo.parts.find((q) => q.name === "Sleeve"), c = pp.curves.find((q) => q.n === 7);
@@ -241,10 +275,10 @@ const capPt = await st(() => {
   return __cad.toScreen(best);
 });
 const cvb = await p.$eval("#cv", (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; });
-await p.mouse.click(cvb[0] + capPt[0], cvb[1] + capPt[1]); await p.waitForTimeout(200);
+await p.mouse.click(cvb[0] + capPt[0], cvb[1] + capPt[1]); await settle(p);
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 8)), "曲線に点を足す");
 check(!/NaN/.test(await p.textContent("#panel")), "点を足しても袖山と袖ぐりの比較が出る");
-await p.keyboard.press("Control+z"); await p.waitForTimeout(200);
+await p.keyboard.press("Control+z"); await settle(p);
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 7)), "点の追加を元に戻す");
 // 完成形のプリセット: 全部を全号数で（wasm を直接）、画面でも順に押す
 {
@@ -309,21 +343,21 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   const n = await p.evaluate(() => __cad.STYLE_PRESETS.length);
   let okAll = true, info = "";
   for (let i = 0; i < n; i++) {
-    await p.click(`[data-style="${i}"]`); await p.waitForTimeout(350);
+    await p.click(`[data-style="${i}"]`); await settle(p);
     const e = (await p.textContent("#perr")).trim(), id = await st(() => __cad.state.garment);
     const want = await p.evaluate((i) => __cad.STYLE_PRESETS[i][1], i);
     if (id !== want || e.includes("にしてください") || !(await p.textContent("#stylenow")).includes("完成形")) { okAll = false; info += `${i}:${id}:${e} `; }
   }
   check(okAll, "完成形のボタンを順に押す", info);
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.keyboard.press("Control+z"); await settle(p);
   check(await st(() => __cad.state.garment) === await p.evaluate(() => __cad.STYLE_PRESETS[__cad.STYLE_PRESETS.length - 2][1]), "完成形を元に戻す");
-  for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await p.waitForTimeout(250); }
+  for (let i = 1; i < n; i++) { await p.keyboard.press("Control+z"); await settle(p); }
   check(await st(() => __cad.state.garment) === before && !(await p.textContent("#stylenow")), "元に戻すで完成形を選ぶ前に戻る");
 }
 // ツールバーは幅 1280 で 1 行
 {
   const c = await b.newContext({ viewport: { width: 1280, height: 800 } }); const q = await c.newPage();
-  await q.goto(new URL("../dist/index.html", import.meta.url).href); await q.waitForTimeout(1200);
+  await q.goto(new URL("../dist/index.html", import.meta.url).href); await ready(q);
   const h = await q.evaluate(() => document.getElementById("top").getBoundingClientRect().height);
   check(h < 50 && await q.getAttribute("#undo", "aria-label") === "元に戻す" && !(await q.isVisible("#morebtn")), "幅 1280 でツールバーが 1 行", h);
   await c.close();
@@ -331,56 +365,56 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
 // スマートフォン: メニューにしまってツールバーは 2 行
 {
   const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }); const q = await c.newPage();
-  await q.goto(new URL("../dist/index.html", import.meta.url).href); await q.waitForTimeout(1500);
+  await q.goto(new URL("../dist/index.html", import.meta.url).href); await ready(q);
   const h = await q.evaluate(() => document.getElementById("top").getBoundingClientRect().height);
   check(h < 110 && !(await q.isVisible("#help")), "スマートフォンのツールバーは 2 行", h);
   await q.evaluate(() => { document.getElementById("msg").textContent = "保存できませんでした（とても長いお知らせの文。スマートフォンでも最後まで読めるように折り返して出します）。"; });
   const st = await q.evaluate(() => { const e = document.getElementById("status"), r = e.getBoundingClientRect(); return { h: r.height, ok: e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1, bottom: Math.round(r.bottom), vh: innerHeight }; });
   check(st.ok && st.h > 28 && st.bottom <= st.vh && !(await q.isVisible("#sx")), "スマートフォンでお知らせが切れない", JSON.stringify(st));
-  await q.tap("#morebtn"); await q.waitForTimeout(150);
+  await q.tap("#morebtn"); await settle(q);
   check(await q.getAttribute("#morebtn", "aria-expanded") === "true" && await q.isVisible("#help"), "メニューを開く");
-  await q.tap("#help"); await q.waitForTimeout(200);
+  await q.tap("#help"); await settle(q);
   check(await q.evaluate(() => document.getElementById("helpdlg").open) && !(await q.isVisible("#svgsave")), "メニューから使い方（メニューは閉じる）");
   await c.close();
 }
 // T シャツ（ニット）
 {
-  await p.selectOption("#garment", "tee"); await p.waitForTimeout(500);
+  await p.selectOption("#garment", "tee"); await settle(p);
   const names = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
   check(names === "FrontTee,BackTee,TeeSleeve,NeckRib", "T シャツのパーツ", names);
   check((await st(() => __cad.specHtml())).includes("リブを中表に輪にして"), "T シャツの縫う順番");
   await p.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
-  await p.check("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await p.waitForTimeout(300);
-  await p.check("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await p.waitForTimeout(500);
+  await p.check("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await settle(p);
+  await p.check("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await settle(p);
   const n2 = await st(() => __cad.state.geo.parts.map((q) => q.name).join(","));
   check(n2 === "FrontTee,BackTee,TeeSleeve,Hood", "ラグランパーカー（T シャツの作り）のパーツ", n2);
   const sp = await st(() => __cad.specHtml());
   check(sp.includes("ラグラン線で縫い合わせる") && sp.includes("後ろの丸みを縫う") && !sp.includes("リブを中表"), "ラグランパーカー（T シャツの作り）の縫う順番");
-  await p.uncheck("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await p.waitForTimeout(300);
-  await p.uncheck("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await settle(p);
+  await p.uncheck("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await settle(p);
   // 紳士・子どものサイズ表
-  await p.selectOption("#size", "M"); await p.waitForTimeout(400);
+  await p.selectOption("#size", "M"); await settle(p);
   check(await p.inputValue("#f-back_length") === "45" && await p.inputValue("#f-bust") === "90", "紳士 M の値", await p.inputValue("#f-back_length"));
-  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  await p.selectOption("#size", "9"); await settle(p);
   check(await p.inputValue("#f-back_length") === "38" && await p.inputValue("#f-bust") === "83", "婦人 9 号に戻すと背丈も戻る", await p.inputValue("#f-back_length"));
-  await p.selectOption("#size", "120"); await p.waitForTimeout(400);
+  await p.selectOption("#size", "120"); await settle(p);
   check((await p.textContent("#perr")).trim() === "" && await p.inputValue("#f-sleeve_length") === "14", "子ども 120", await p.textContent("#perr"));
-  await p.click("#grade"); await p.waitForTimeout(1500);
+  await p.click("#grade"); await settle(p);
   const gs = await st(() => __cad.state.grades.map((x) => x.size + (x.error ? "!" : "")).join(","));
   check(gs === "100,110,120,130,140,150", "子どもの表だけでグレーディング", gs);
   check((await p.textContent("#glegend")).includes("子ども 150"), "凡例に表の名前", await p.textContent("#glegend"));
-  await p.click("#grade"); await p.waitForTimeout(300);
-  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  await p.click("#grade"); await settle(p);
+  await p.selectOption("#size", "9"); await settle(p);
   check(await p.inputValue("#f-sleeve_length") === "20", "婦人に戻すと袖丈も既定に", await p.inputValue("#f-sleeve_length"));
-  await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
+  await p.selectOption("#garment", "tight"); await settle(p);
 }
 // ダーツなし
 {
   const darts = () => st(() => __cad.state.geo.parts.filter((q) => q.name === "FrontBodice" || q.name === "BackBodice").reduce((s, q) => s + q.darts.filter((d) => d.length > 2).length, 0)); // 2 点の線は前立て線などの印
-  await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(500);
+  await p.selectOption("#garment", "bodice_sleeve_shirt"); await settle(p);
   await p.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人のシャツはダーツあり");
-  await p.selectOption("#size", "L"); await p.waitForTimeout(500);
+  await p.selectOption("#size", "L"); await settle(p);
   check(await p.isChecked("#f-dartless") && (await darts()) === 0, "紳士のシャツはダーツなし");
   check(!(await st(() => __cad.specHtml())).includes("ダーツを縫う"), "ダーツなしの縫う順番");
   {
@@ -401,32 +435,32 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     const bow = await st(() => { const r = __cad.call({ op: "draft", garment: "bodice_sleeve", values: { bow_tie: 500, back_opening: 1 } }); return r.pieces.map((q) => q.name).join(","); });
     check(bow.includes("BowTie") && !bow.includes("FrontFacing"), "ボウタイ", bow);
   }
-  await p.selectOption("#size", "9"); await p.waitForTimeout(500);
+  await p.selectOption("#size", "9"); await settle(p);
   check(!(await p.isChecked("#f-dartless")) && (await darts()) > 0, "婦人に戻すとダーツあり");
-  await p.check("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await p.waitForTimeout(400);
+  await p.check("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await settle(p);
   const w1 = await st(() => { const s = __cad.silhouette("bodice_sleeve_shirt", { ...__cad.state.values.bodice_sleeve_shirt }); return s.bounds; });
   check((await darts()) === 0 && w1, "チェックでダーツが消える");
-  await p.uncheck("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await p.waitForTimeout(400);
+  await p.uncheck("#f-dartless"); await p.dispatchEvent("#f-dartless", "change"); await settle(p);
   // 袖の柄合わせ
-  await p.click("[data-tab=mark]"); await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); await p.waitForTimeout(800);
+  await p.click("[data-tab=mark]"); await p.fill("#rpa", "8"); await p.fill("#rpc", "6"); await p.click("#mkrun"); await settle(p);
   const r = await st(() => __cad.state.marker);
   const sl = (r.placed || []).filter((q) => q.name === "Sleeve");
   const on = (v, k) => Math.abs(Math.round(v / k) * k - v) < 1e-6;
   check(sl.length === 2 && sl.every((q) => q.anchor && on(q.anchor[0], 80) && on(q.anchor[1], 60)), "袖も柄の格子に乗る", JSON.stringify(sl.map((q) => q.anchor)));
   check(atob(r.pdf).includes("Pattern repeat 80 x 60 mm"), "用尺の PDF に柄の格子");
   await p.fill("#rpa", "0"); await p.fill("#rpc", "0"); await p.click("[data-tab=pat]");
-  await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
+  await p.selectOption("#garment", "tight"); await settle(p);
 }
 // T シャツの柄合わせ（ボーダー）
 {
-  await p.selectOption("#garment", "tee"); await p.waitForTimeout(500);
-  await p.click("[data-tab=mark]"); await p.fill("#rpa", "5"); await p.fill("#rpc", "0"); await p.click("#mkrun"); await p.waitForTimeout(800);
+  await p.selectOption("#garment", "tee"); await settle(p);
+  await p.click("[data-tab=mark]"); await p.fill("#rpa", "5"); await p.fill("#rpc", "0"); await p.click("#mkrun"); await settle(p);
   const r = await st(() => __cad.state.marker);
   const on = (v) => Math.abs(Math.round(v / 50) * 50 - v) < 1e-6;
   const sl = (r.placed || []).filter((q) => q.name === "TeeSleeve");
   check(sl.length === 2 && (r.placed || []).every((q) => q.anchor && on(q.anchor[0])), "T シャツの袖と身頃がボーダーの格子に乗る", JSON.stringify((r.placed || []).map((q) => q.anchor)));
   await p.fill("#rpa", "0"); await p.click("[data-tab=pat]");
-  await p.selectOption("#garment", "tight"); await p.waitForTimeout(400);
+  await p.selectOption("#garment", "tight"); await settle(p);
 }
 // 仕上がりのイメージ
 {
@@ -493,118 +527,118 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
     return out;
   });
   check(Object.values(r).every(Boolean), "仕上がりのイメージ", JSON.stringify(r));
-  await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
+  await p.click("[data-tab=prop]"); await settle(p);
   check(await p.isVisible("#silbox svg[role=img]") && (await p.textContent("#silbox title")) === "仕上がりのイメージ", "プロパティにイメージの図");
   { const m = await st(() => __cad.specHtml()), ids = [...m.matchAll(/ id="([^"]+)"/g)].map((x) => x[1]), lab = [...m.matchAll(/aria-labelledby="([^"]+)"/g)].flatMap((x) => x[1].split(" "));
     const ok = (m.match(/class="sil"/g) || []).length === 2 && m.includes(">仕上がりのイメージ</title>") && m.includes(">仕上がりのイメージ（後ろ）</title>") && new Set(ids).size === ids.length && lab.every((x) => ids.includes(x)) && !m.includes("var(") && !m.includes("color-mix(") && m.includes("<figcaption>後ろ</figcaption>");
     const pp = await p.evaluate(() => document.querySelector("#silbox svg").getAttribute("aria-labelledby"));
     check(ok && pp === "silt sild", "作り方メモに前・後ろのイメージ", pp); }
-  await p.click('#silbox [data-silb="1"]'); await p.waitForTimeout(200);
+  await p.click('#silbox [data-silb="1"]'); await settle(p);
   { const t = await p.textContent("#silbox title"), pr = await p.getAttribute('#silbox [data-silb="1"]', "aria-pressed"), foc = await p.evaluate(() => document.activeElement && document.activeElement.dataset.silb);
     check(t === "仕上がりのイメージ（後ろ）" && pr === "true" && foc === "1", "イメージを後ろ姿に切り替え", t + " " + pr + " " + foc); }
-  await p.click('#silbox [data-silb="0"]'); await p.waitForTimeout(200);
+  await p.click('#silbox [data-silb="0"]'); await settle(p);
   check((await p.textContent("#silbox title")) === "仕上がりのイメージ", "イメージを前に戻す");
   await showPat();
 }
 // 共有コード
 {
-  await p.selectOption("#garment", "aline"); await p.waitForTimeout(300);
-  await p.fill("#f-flare", "7"); await p.press("#f-flare", "Tab"); await p.waitForTimeout(300);
-  await p.click("#share"); await p.waitForTimeout(500);
+  await p.selectOption("#garment", "aline"); await settle(p);
+  await p.fill("#f-flare", "7"); await p.press("#f-flare", "Tab"); await settle(p);
+  await p.click("#share"); await until(p, () => document.getElementById("sharelen").textContent !== "");
   const code = await p.inputValue("#sharecode");
   check(/^AC1:[A-Za-z0-9_-]+$/.test(code) && code.length < 2000, "共有コードを作る", code.slice(0, 30) + " " + code.length);
-  await p.click("#sharecopy"); await p.waitForTimeout(200);
+  await p.click("#sharecopy"); await until(p, () => document.getElementById("shareerr").textContent !== "");
   check(/コピー/.test(await p.textContent("#shareerr")), "共有コードをコピー", await p.textContent("#shareerr"));
   await p.click("#shareclose");
-  await p.fill("#f-flare", "3"); await p.press("#f-flare", "Tab"); await p.waitForTimeout(300);
-  await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
+  await p.fill("#f-flare", "3"); await p.press("#f-flare", "Tab"); await settle(p);
+  await p.selectOption("#garment", "pants"); await settle(p);
   const n0 = await st(() => __cad.state.undo.length);
-  await p.click("#share"); await p.waitForTimeout(300);
-  await p.fill("#sharein", "AC1:" + "@@@"); await p.click("#shareopen"); await p.waitForTimeout(200);
+  await p.click("#share"); await until(p, () => document.getElementById("sharelen").textContent !== "");
+  await p.fill("#sharein", "AC1:" + "@@@"); await p.click("#shareopen"); await until(p, () => document.getElementById("shareerr").textContent !== "");
   check((await p.textContent("#shareerr")).includes("形ではありません"), "壊れた共有コードは開かない");
-  await p.fill("#sharein", code.slice(0, 20) + "\n" + code.slice(20)); await p.click("#shareopen"); await p.waitForTimeout(500);
+  await p.fill("#sharein", code.slice(0, 20) + "\n" + code.slice(20)); await p.click("#shareopen"); await until(p, () => !document.getElementById("sharedlg").open);
   check(await st(() => __cad.state.garment) === "aline" && await p.inputValue("#f-flare") === "7" && !(await p.evaluate(() => document.getElementById("sharedlg").open)), "共有コードを開くと同じ型紙（改行が入っても）");
   // B-31 より前の編集: A ラインの元線の脇の腰の点（6|1）は 6|2 へ、増えた角（6|1）には出来上がりの角（1|0）の編集
   { const r = await st(() => { const e = { "aline|FrontSkirt|6|1": [1, 2], "aline|FrontSkirt|1|0": [3, 4], "aline|BackSkirt|6|1": [5, 6], "dress|DressFrontSkirt|7|1": [7, 8] }; __cad.migrateHemFold(e, { aline: {}, dress: {} }); return JSON.stringify(e); });
     const y = await st(() => { const e = { "aline|FrontSkirt|6|1": [1, 2] }; __cad.migrateHemFold(e, { aline: { yoke_depth: 6 } }); return JSON.stringify(e); });
     check(r === JSON.stringify({ "aline|FrontSkirt|1|0": [3, 4], "dress|DressFrontSkirt|7|1": [7, 8], "aline|FrontSkirt|6|2": [1, 2], "aline|FrontSkirt|6|1": [3, 4], "aline|BackSkirt|6|2": [5, 6] }) && y === JSON.stringify({ "aline|FrontSkirt|6|1": [1, 2] }), "前の版の A ラインの編集を引き継ぐ", r + " " + y);
     check(await st(() => __cad.docOf().hemFold === 1), "保存に新しい形の印"); }
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.keyboard.press("Control+z"); await settle(p);
   check(await st(() => __cad.state.garment) === "pants" && await st(() => __cad.state.undo.length) === n0, "共有コードを開く前に戻せる");
   // リンク（#ac=）で開く
   const url = new URL("../dist/index.html", import.meta.url).href + "#ac=" + code;
-  await p.goto(url); await p.waitForTimeout(1800);
+  await p.goto(url); await until(p, () => !location.hash);
   check(await st(() => __cad.state.garment) === "aline" && await p.inputValue("#f-flare") === "7" && !(await p.evaluate(() => location.hash)), "#ac= のリンクで開く");
-  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); }
 }
 // 出力するパーツを選ぶ
 {
-  await p.selectOption("#garment", "tight"); await p.waitForTimeout(300);
-  await p.keyboard.press("Escape"); await p.click("#cv", { position: { x: 5, y: 5 } }); await p.waitForTimeout(150);
-  await p.click('[data-tab="prop"]').catch(() => {}); await p.waitForTimeout(150);
+  await p.selectOption("#garment", "tight"); await settle(p);
+  await p.keyboard.press("Escape"); await p.click("#cv", { position: { x: 5, y: 5 } }); await settle(p);
+  await p.click('[data-tab="prop"]').catch(() => {}); await settle(p);
   const getDl = async (sel) => { const [d] = await Promise.all([p.waitForEvent("download", { timeout: 8000 }), p.click(sel)]); return { name: d.suggestedFilename(), t: (await import("node:fs")).readFileSync(await d.path(), "latin1") }; };
   await p.selectOption("#paper", "a4");
   const all = await getDl("#dxfsave"), cuts = (x) => (x.t.match(/CUT \d/g) || []).length;
   const n = await st(() => __cad.state.geo.parts.length);
-  await p.uncheck('[data-out="Waistband"]'); await p.waitForTimeout(150);
+  await p.uncheck('[data-out="Waistband"]'); await settle(p);
   check((await p.textContent("#pdf")).includes(`${n - 1}/${n}`), "外すと PDF のボタンに数が出る", await p.textContent("#pdf"));
   const part = await getDl("#dxfsave");
   check(cuts(part) === cuts(all) - 1 && part.name.endsWith("-part.dxf"), "外したパーツは DXF に出ない", `${cuts(all)} ${cuts(part)} ${part.name}`);
   const svg = await getDl("#svgsave");
   check(!svg.t.includes(await st(() => __cad.state.geo.parts.find((q) => q.name === "Waistband").ja)), "外したパーツは SVG に出ない");
   check((await st(() => __cad.specHtml())).includes(await st(() => __cad.state.geo.parts.find((q) => q.name === "Waistband").ja)), "メモには全部出る");
-  await p.click('[data-outall="0"]'); await p.waitForTimeout(150);
-  await p.click("#pdf"); await p.waitForTimeout(200);
+  await p.click('[data-outall="0"]'); await settle(p);
+  await p.click("#pdf"); await settle(p);
   check((await p.textContent("#msg")).includes("出力するパーツがありません"), "全部外すと PDF を止める");
-  await p.click('[data-outall="1"]'); await p.waitForTimeout(150);
+  await p.click('[data-outall="1"]'); await settle(p);
   check(await p.textContent("#pdf") === "PDF（実寸）", "すべて出力で元に戻る");
-  await p.uncheck('[data-out="Waistband"]'); await p.waitForTimeout(100);
-  await p.click('[data-tab="pat"]'); await p.waitForTimeout(150);
-  await p.click('[data-style="7"]'); await p.waitForTimeout(400);
+  await p.uncheck('[data-out="Waistband"]'); await settle(p);
+  await p.click('[data-tab="pat"]'); await settle(p);
+  await p.click('[data-style="7"]'); await settle(p);
   check(await p.textContent("#pdf") === "PDF（実寸）", "完成形を当てると出力の選択は戻る");
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.keyboard.press("Control+z"); await settle(p);
 }
 // 子どものワンピース: 号の値が見本を当てても残る（ノースリーブワンピース = 3 番目）
 {
-  await p.click('[data-tab="pat"]'); await p.waitForTimeout(150);
-  await p.selectOption("#garment", "dress"); await p.waitForTimeout(400);
-  await p.selectOption("#size", "100"); await p.waitForTimeout(500);
+  await p.click('[data-tab="pat"]'); await settle(p);
+  await p.selectOption("#garment", "dress"); await settle(p);
+  await p.selectOption("#size", "100"); await settle(p);
   const sk0 = await st(() => __cad.state.values.dress.skirt_length);
-  await p.click('[data-style="3"]'); await p.waitForTimeout(500);
+  await p.click('[data-style="3"]'); await settle(p);
   const sk1 = await st(() => __cad.state.values.dress.skirt_length);
   check(sk0 > 0 && sk0 < 400 && sk1 === sk0 && !(await p.textContent("#perr")), "子どもの号で見本を当ててもスカート丈は子どものまま", [sk0, sk1]);
   // 子どもの号の共布ベルト（見本で付いた）: 結んだ先 30 cm は注意なし、欄で 50 cm にすると安全の目安の注意
   check(await st(() => __cad.state.values.dress.sash_tail) === 300, "子どもの共布ベルトは結んだ先 30 cm");
   await p.evaluate(() => { let d = document.getElementById("f-sash_tail").closest("details"); while (d) { d.open = true; d = d.parentElement.closest("details"); } });
-  await p.fill("#f-sash_tail", "50"); await p.press("#f-sash_tail", "Enter"); await p.waitForTimeout(500);
+  await p.fill("#f-sash_tail", "50"); await p.press("#f-sash_tail", "Enter"); await settle(p);
   check(/36 cm/.test(await p.textContent("#perr")), "子どもの共布ベルトが長いと注意", await p.textContent("#perr"));
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
-  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  await p.keyboard.press("Control+z"); await settle(p);
+  await p.keyboard.press("Control+z"); await settle(p);
+  await p.selectOption("#size", "9"); await settle(p);
   // 子どものプリーツスカートに見本（プリーツスカート = 15 番目）: 丈とひだは子どもの号のまま
-  await p.selectOption("#garment", "pleat"); await p.waitForTimeout(400);
-  await p.selectOption("#size", "100"); await p.waitForTimeout(500);
-  await p.click('[data-style="15"]'); await p.waitForTimeout(500);
+  await p.selectOption("#garment", "pleat"); await settle(p);
+  await p.selectOption("#size", "100"); await settle(p);
+  await p.click('[data-style="15"]'); await settle(p);
   const pv = await st(() => __cad.state.values.pleat);
   check(await st(() => __cad.figHeight("pleat")) === 1000 && await st(() => __cad.figHeight("tight")) === undefined, "子どもの号のイメージは身長 100 cm の体つき");
   check(pv.length === 350 && pv.pleats === 6 && pv.lining === 1 && !(await p.textContent("#perr")), "子どものスカートに見本: 丈・ひだは子どもの号の値", pv);
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.keyboard.press("Control+z"); await settle(p);
   // 子どもの号からウエストを直して自分の寸法にしても、子どもとして扱う（元の号を覚える）
   await p.evaluate(() => { let d = document.getElementById("f-waist").closest("details"); while (d) { d.open = true; d = d.parentElement.closest("details"); } });
-  await p.fill("#f-waist", "50"); await p.press("#f-waist", "Enter"); await p.waitForTimeout(400);
+  await p.fill("#f-waist", "50"); await p.press("#f-waist", "Enter"); await settle(p);
   check(await p.inputValue("#size") === "custom" && await st(() => __cad.figHeight("pleat")) === 1000, "子どもの号から直した自分の寸法も子どもの体つき");
   // 自分の寸法（子ども）で見本を 2 回当てても同じ値、直したウエストは残る。元に戻しても子どものまま
-  await p.click('[data-style="15"]'); await p.waitForTimeout(500);
+  await p.click('[data-style="15"]'); await settle(p);
   const c1 = await st(() => JSON.stringify(__cad.state.values.pleat));
-  await p.click('[data-style="15"]'); await p.waitForTimeout(500);
+  await p.click('[data-style="15"]'); await settle(p);
   const c2 = await st(() => JSON.stringify(__cad.state.values.pleat));
   const cv = JSON.parse(c2);
   check(c1 === c2 && cv.waist === 500 && cv.length === 350 && cv.pleats === 6, "自分の寸法（子ども）で見本を当て直しても同じ", c2);
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.keyboard.press("Control+z"); await settle(p);
   check(await st(() => __cad.figHeight("pleat")) === 1000, "元に戻しても子どもの体つきのまま");
-  await p.keyboard.press("Control+z"); await p.waitForTimeout(300);
+  await p.keyboard.press("Control+z"); await settle(p);
   check(!(await st(() => __cad.state.values.pleat.lining)), "見本の前まで戻す");
-  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  await p.selectOption("#size", "9"); await settle(p);
 }
 // 印刷の紙
 {
@@ -634,438 +668,438 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(Math.round(a4.box[0]) === 595 && Math.round(a3.box[0]) === 842 && a3.pages < a4.pages, "A3 の PDF", `${a4.pages} ${a3.pages} ${a3.box}`);
   check(a4o.glue && a4o.pages >= a4.pages && a4o.name.endsWith("-a4-glue.pdf"), "のりしろ付きの PDF", `${a4o.pages} ${a4o.name}`);
   check(big.pages === 1 && big.box[1] > 842 && big.name.endsWith("-large.pdf") && big.m.includes("大判 1 枚"), "大判 1 枚の PDF", `${big.pages} ${big.box} ${big.m}`);
-  await p.reload(); await p.waitForTimeout(1500);
+  await reload(p);
   check(await p.inputValue("#paper") === "single", "紙の選択は残る");
   await p.selectOption("#paper", "a4");
-  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); }
 }
 // 採寸プロフィール
 {
   const saved = await st(() => JSON.stringify(__cad.docOf()));
   await p.evaluate(() => localStorage.setItem(__cad.PROFILE_STORE, "{broken"));
-  await p.reload(); await p.waitForTimeout(1500);
+  await reload(p);
   check(await p.evaluate(() => document.querySelectorAll("#prof option").length) === 1, "壊れた採寸の保存は無視する");
-  await p.selectOption("#garment", "tight"); await p.waitForTimeout(250);
+  await p.selectOption("#garment", "tight"); await settle(p);
   await p.fill("#f-waist", "70"); await p.press("#f-waist", "Tab");
-  await p.fill("#f-hip", "96"); await p.press("#f-hip", "Tab"); await p.waitForTimeout(300);
-  await p.click("#profsave"); await p.waitForTimeout(150);
+  await p.fill("#f-hip", "96"); await p.press("#f-hip", "Tab"); await settle(p);
+  await p.click("#profsave"); await settle(p);
   check((await p.textContent("#msg")).includes("名前を入れて"), "名前なしでは採寸を保存しない");
-  await p.fill("#profname", "テスト"); await p.click("#profsave"); await p.waitForTimeout(200);
+  await p.fill("#profname", "テスト"); await p.click("#profsave"); await settle(p);
   check(await p.evaluate(() => [...document.querySelectorAll("#prof option")].some((o) => o.textContent === "テスト" && o.selected)), "採寸を保存すると一覧に出る");
-  await p.fill("#f-waist", "60"); await p.press("#f-waist", "Tab"); await p.waitForTimeout(250);
-  await p.click("#profapply"); await p.waitForTimeout(400);
+  await p.fill("#f-waist", "60"); await p.press("#f-waist", "Tab"); await settle(p);
+  await p.click("#profapply"); await settle(p);
   check(await p.inputValue("#f-waist") === "70" && await p.inputValue("#size") === "custom", "採寸を当てる", await p.inputValue("#f-waist"));
-  await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
+  await p.selectOption("#garment", "pants"); await settle(p);
   check(await p.inputValue("#f-waist") === "70" && await p.inputValue("#f-hip") === "96" && await p.inputValue("#size") === "custom", "ほかのアイテムにも採寸が入る");
-  await p.selectOption("#garment", "bodice"); await p.waitForTimeout(300);
-  await p.fill("#f-bust", "88"); await p.press("#f-bust", "Tab"); await p.waitForTimeout(300);
-  await p.click("#profsave"); await p.waitForTimeout(200);
+  await p.selectOption("#garment", "bodice"); await settle(p);
+  await p.fill("#f-bust", "88"); await p.press("#f-bust", "Tab"); await settle(p);
+  await p.click("#profsave"); await settle(p);
   check(await p.evaluate((k) => { const d = JSON.parse(localStorage.getItem(k)); const v = d.list[0].values; return v.bust === 880 && v.waist === 700 && v.hip === 960; }, await p.evaluate(() => __cad.PROFILE_STORE)), "同じ名前で保存すると項目を足す");
-  await p.reload(); await p.waitForTimeout(1500);
+  await reload(p);
   check(await p.evaluate(() => [...document.querySelectorAll("#prof option")].some((o) => o.textContent === "テスト")), "採寸は読み込み直しても残る");
   check(!(await st(() => JSON.stringify(__cad.docOf()))).includes("テスト"), "作業ファイルに採寸の一覧は入らない");
   // 製図できない採寸は当てずに元に戻す
   await p.evaluate((k) => localStorage.setItem(k, JSON.stringify({ v: 1, list: [{ name: "テスト", values: { bust: 880 } }, { name: "むり", values: { waist: 2900, bust: 100 } }] })), await p.evaluate(() => __cad.PROFILE_STORE));
-  await p.reload(); await p.waitForTimeout(1500);
-  await p.selectOption("#garment", "bodice"); await p.waitForTimeout(300);
+  await reload(p);
+  await p.selectOption("#garment", "bodice"); await settle(p);
   const bw = await p.inputValue("#f-waist");
-  await p.selectOption("#prof", "1"); await p.click("#profapply"); await p.waitForTimeout(400);
+  await p.selectOption("#prof", "1"); await p.click("#profapply"); await settle(p);
   check((await p.textContent("#msg")).includes("当てられませんでした") && await p.inputValue("#f-waist") === bw, "製図できない採寸は元に戻す");
-  await p.selectOption("#prof", "1"); await p.click("#profdel"); await p.waitForTimeout(200);
+  await p.selectOption("#prof", "1"); await p.click("#profdel"); await settle(p);
   check(await p.evaluate(() => document.querySelectorAll("#prof option").length) === 2, "採寸を消す");
-  await p.evaluate((d) => { localStorage.removeItem(__cad.PROFILE_STORE); __cad.applyDoc(JSON.parse(d)); }, saved); await p.waitForTimeout(400);
-  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+  await p.evaluate((d) => { localStorage.removeItem(__cad.PROFILE_STORE); __cad.applyDoc(JSON.parse(d)); }, saved); await settle(p);
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); }
 }
 // 袖なしの脇を上げる
 await p.keyboard.press("v");
-await p.selectOption("#garment", "bodice"); await p.waitForTimeout(200);
-await p.fill("#f-neck_v", "6"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(400);
+await p.selectOption("#garment", "bodice"); await settle(p);
+await p.fill("#f-neck_v", "6"); await p.press("#f-neck_v", "Tab"); await settle(p);
 check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("V ネックの底"), "V ネック");
-await p.fill("#f-neck_v", "1"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(300);
+await p.fill("#f-neck_v", "1"); await p.press("#f-neck_v", "Tab"); await settle(p);
 check((await p.textContent("#perr")).includes("V ネック"), "V ネックの範囲");
-await p.fill("#f-neck_v", "0"); await p.press("#f-neck_v", "Tab"); await p.waitForTimeout(300);
-await p.fill("#f-neck_wide", "3"); await p.press("#f-neck_wide", "Tab"); await p.waitForTimeout(400);
+await p.fill("#f-neck_v", "0"); await p.press("#f-neck_v", "Tab"); await settle(p);
+await p.fill("#f-neck_wide", "3"); await p.press("#f-neck_wide", "Tab"); await settle(p);
 { const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacing")), "衿ぐりを広げる", e); }
-await p.fill("#f-neck_wide", "0"); await p.press("#f-neck_wide", "Tab"); await p.waitForTimeout(300);
-await p.fill("#f-neck_v_back", "10"); await p.press("#f-neck_v_back", "Tab"); await p.waitForTimeout(400);
+await p.fill("#f-neck_wide", "0"); await p.press("#f-neck_wide", "Tab"); await settle(p);
+await p.fill("#f-neck_v_back", "10"); await p.press("#f-neck_v_back", "Tab"); await settle(p);
 { const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackFacing")), "後ろ V ネック", e); }
-await p.fill("#f-neck_v_back", "0"); await p.press("#f-neck_v_back", "Tab"); await p.waitForTimeout(300);
+await p.fill("#f-neck_v_back", "0"); await p.press("#f-neck_v_back", "Tab"); await settle(p);
 // スクエアネック
-await p.fill("#f-neck_square", "6"); await p.press("#f-neck_square", "Tab"); await p.waitForTimeout(400);
+await p.fill("#f-neck_square", "6"); await p.press("#f-neck_square", "Tab"); await settle(p);
 { const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacing")) && (await p.evaluate(() => __cad.specHtml())).includes("スクエアネックの角"), "スクエアネック", e); }
-await p.fill("#f-neck_square", "0"); await p.press("#f-neck_square", "Tab"); await p.waitForTimeout(300);
+await p.fill("#f-neck_square", "0"); await p.press("#f-neck_square", "Tab"); await settle(p);
 // ペプラム
-await p.fill("#f-peplum", "12"); await p.press("#f-peplum", "Tab"); await p.waitForTimeout(400);
+await p.fill("#f-peplum", "12"); await p.press("#f-peplum", "Tab"); await settle(p);
 { const e = (await p.textContent("#perr")).trim(); check(!e.includes("にしてください") && await st(() => __cad.state.geo.parts.some((q) => q.name === "PeplumBack")) && (await p.evaluate(() => __cad.specHtml())).includes("ペプラム"), "ペプラム", e); }
-await p.fill("#f-peplum", "0"); await p.press("#f-peplum", "Tab"); await p.waitForTimeout(300);
+await p.fill("#f-peplum", "0"); await p.press("#f-peplum", "Tab"); await settle(p);
 // 丈を伸ばす（腰丈）
 {
   const low = () => st(() => Math.min(...__cad.state.geo.parts.find((q) => q.name === "FrontBodice").stitch.map((q) => q[1])));
   const y0 = await low();
   check((await p.$("#f-hip")) !== null && (await p.$("#f-top_hem")) !== null, "腰囲と裾の折り代の欄がある");
-  await p.fill("#f-below_waist", "20"); await p.press("#f-below_waist", "Tab"); await p.waitForTimeout(400);
+  await p.fill("#f-below_waist", "20"); await p.press("#f-below_waist", "Tab"); await settle(p);
   const e = (await p.textContent("#perr")).trim(), y1 = await low();
   check(!e.includes("にしてください") && y1 < y0 - 190 && (await p.evaluate(() => __cad.specHtml())).includes("三つ折り"), "丈を伸ばす", `${e} ${y0} ${y1}`);
-  await p.fill("#f-below_waist", "0"); await p.press("#f-below_waist", "Tab"); await p.waitForTimeout(300);
+  await p.fill("#f-below_waist", "0"); await p.press("#f-below_waist", "Tab"); await settle(p);
 }
 const sideY = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts.at(-1)[1]);
 const sy0 = await sideY();
-await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await p.waitForTimeout(200);
+await p.fill("#f-armhole_raise", "1.5"); await p.press("#f-armhole_raise", "Tab"); await settle(p);
 check(Math.abs((await sideY()) - sy0 - 15) < 0.01, "袖なしの脇を上げる");
 const tipX = () => st(() => __cad.state.geo.parts.find((q) => q.name === "FrontBodice").curves.find((c) => c.n === 4).segs[0].pts[0][0]);
 const tx0 = await tipX();
-await p.fill("#f-shoulder_narrow", "2"); await p.press("#f-shoulder_narrow", "Tab"); await p.waitForTimeout(200);
+await p.fill("#f-shoulder_narrow", "2"); await p.press("#f-shoulder_narrow", "Tab"); await settle(p);
 check((await tipX()) < tx0 - 15 && (await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontArmFacing"))), "袖なしの肩を狭める");
-await p.check("#f-facing_combined"); await p.waitForTimeout(250);
+await p.check("#f-facing_combined"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontAllFacing") && !__cad.state.geo.parts.some((q) => q.name === "FrontArmFacing")), "一枚見返し");
 // 袖丈の型: 半袖 + グレーディングでも全号製図できる
-await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
-await p.click("[data-preset=short]"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "bodice_sleeve"); await settle(p);
+await p.click("[data-preset=short]"); await settle(p);
 check(parseFloat(await p.inputValue("#f-sleeve_length")) < 30 && (await p.textContent("#perr")) === "", "半袖");
-if (!(await st(() => __cad.state.grades && __cad.state.grades.length))) { await p.click("#grade"); await p.waitForTimeout(300); }
+if (!(await st(() => __cad.state.grades && __cad.state.grades.length))) { await p.click("#grade"); await settle(p); }
 check(await st(() => __cad.state.grades.every((g) => g.parts)), "半袖でグレーディングの全号");
-await p.selectOption("#garment", "bodice_sleeve_flat"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "bodice_sleeve_flat"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FlatCollar")) && (await p.textContent("#perr")) === "", "フラットカラー");
-await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
-await p.fill("#f-sleeve_flare", "5"); await p.press("#f-sleeve_flare", "Tab"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "bodice_sleeve"); await settle(p);
+await p.fill("#f-sleeve_flare", "5"); await p.press("#f-sleeve_flare", "Tab"); await settle(p);
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curves.some((c) => c.n === 9)) && (await p.textContent("#perr")) === "", "フレア袖");
-await p.fill("#f-front_extension", "2"); await p.press("#f-front_extension", "Tab"); await p.waitForTimeout(250);
+await p.fill("#f-front_extension", "2"); await p.press("#f-front_extension", "Tab"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontFacingLong")) && (await p.textContent("#perr")) === "", "前あき");
-await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "bodice_sleeve_shirt"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "CollarStand") && __cad.state.geo.parts.some((q) => q.name === "ShirtCollar")) && (await p.textContent("#perr")) === "", "シャツカラー");
-await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(200);
-await p.fill("#f-sleeve_flare", "0"); await p.press("#f-sleeve_flare", "Tab"); await p.waitForTimeout(150);
-await p.fill("#f-cuff_height", "6"); await p.press("#f-cuff_height", "Tab"); await p.waitForTimeout(150);
-await p.click("[data-preset=long]"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "bodice_sleeve"); await settle(p);
+await p.fill("#f-sleeve_flare", "0"); await p.press("#f-sleeve_flare", "Tab"); await settle(p);
+await p.fill("#f-cuff_height", "6"); await p.press("#f-cuff_height", "Tab"); await settle(p);
+await p.click("[data-preset=long]"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Cuff")) && (await p.textContent("#perr")) === "", "カフス");
-await p.click("[data-preset=short]"); await p.waitForTimeout(250);
+await p.click("[data-preset=short]"); await settle(p);
 check((await p.textContent("#perr")) === "", "カフス + 半袖");
 check(await p.isDisabled("#f-sleeve_elastic"), "カフスのとき袖口ゴムは使わない");
-await p.fill("#f-cuff_height", "0"); await p.press("#f-cuff_height", "Tab"); await p.waitForTimeout(150);
-await p.check("#f-sleeve_elastic"); await p.dispatchEvent("#f-sleeve_elastic", "change"); await p.waitForTimeout(400);
+await p.fill("#f-cuff_height", "0"); await p.press("#f-cuff_height", "Tab"); await settle(p);
+await p.check("#f-sleeve_elastic"); await p.dispatchEvent("#f-sleeve_elastic", "change"); await settle(p);
 check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("ゴム通し"), "袖口ゴム");
-await p.uncheck("#f-sleeve_elastic"); await p.dispatchEvent("#f-sleeve_elastic", "change"); await p.waitForTimeout(300);
-await p.check("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await p.waitForTimeout(400);
+await p.uncheck("#f-sleeve_elastic"); await p.dispatchEvent("#f-sleeve_elastic", "change"); await settle(p);
+await p.check("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await settle(p);
 check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("粗ミシン") && (await p.textContent("body")).includes("ギャザー分"), "パフスリーブ");
 const pw = () => p.evaluate(() => { const c = __cad.state.geo.parts.find((q) => q.name === "Sleeve").paths.find((q) => q.role === "Stitch" && q.pts.length === 7).pts; return c[6][0] - c[0][0]; });
 const w30 = await pw();
-await p.fill("#f-puff_amount", "5"); await p.press("#f-puff_amount", "Tab"); await p.waitForTimeout(400);
+await p.fill("#f-puff_amount", "5"); await p.press("#f-puff_amount", "Tab"); await settle(p);
 check(Math.abs((await pw()) - w30 - 40) < 0.01 && (await p.textContent("#perr")).trim() === "", "パフの切り開き");
-await p.fill("#f-puff_amount", "3"); await p.press("#f-puff_amount", "Tab"); await p.waitForTimeout(300);
-await p.uncheck("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await p.waitForTimeout(300);
+await p.fill("#f-puff_amount", "3"); await p.press("#f-puff_amount", "Tab"); await settle(p);
+await p.uncheck("#f-puff_sleeve"); await p.dispatchEvent("#f-puff_sleeve", "change"); await settle(p);
 check(await p.evaluate(() => document.getElementById("f-puff_amount").readOnly), "パフでないとき切り開きは使わない");
-await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
-await p.fill("#f-yoke_depth", "8"); await p.press("#f-yoke_depth", "Tab"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "tight"); await settle(p);
+await p.fill("#f-yoke_depth", "8"); await p.press("#f-yoke_depth", "Tab"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontYoke")) && (await p.textContent("#perr")) === "", "ヨーク");
-await p.fill("#f-yoke_depth", "0"); await p.press("#f-yoke_depth", "Tab"); await p.waitForTimeout(250);
-await p.selectOption("#garment", "pants"); await p.waitForTimeout(200);
-await p.check("#f-elastic_waist"); await p.waitForTimeout(250);
+await p.fill("#f-yoke_depth", "0"); await p.press("#f-yoke_depth", "Tab"); await settle(p);
+await p.selectOption("#garment", "pants"); await settle(p);
+await p.check("#f-elastic_waist"); await settle(p);
 check(await st(() => !__cad.state.geo.parts.find((q) => q.name === "FrontPants").paths.some((q) => q.role === "Dart")) && (await p.textContent("#perr")) === "", "ゴム入りウエスト");
-await p.uncheck("#f-elastic_waist"); await p.waitForTimeout(250);
-await p.check("#f-hem_elastic"); await p.dispatchEvent("#f-hem_elastic", "change"); await p.waitForTimeout(400);
+await p.uncheck("#f-elastic_waist"); await settle(p);
+await p.check("#f-hem_elastic"); await p.dispatchEvent("#f-hem_elastic", "change"); await settle(p);
 check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("足首まわり"), "裾ゴム");
-await p.uncheck("#f-hem_elastic"); await p.dispatchEvent("#f-hem_elastic", "change"); await p.waitForTimeout(300);
-await p.selectOption("#garment", "tight"); await p.waitForTimeout(200);
-await p.fill("#f-slit_length", "15"); await p.press("#f-slit_length", "Tab"); await p.waitForTimeout(250);
+await p.uncheck("#f-hem_elastic"); await p.dispatchEvent("#f-hem_elastic", "change"); await settle(p);
+await p.selectOption("#garment", "tight"); await settle(p);
+await p.fill("#f-slit_length", "15"); await p.press("#f-slit_length", "Tab"); await settle(p);
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "BackSkirt").paths.filter((q) => q.role === "Stitch").pop().pts.length === 5) && (await p.textContent("#perr")) === "", "後ろスリット");
-await p.fill("#f-slit_length", "0"); await p.press("#f-slit_length", "Tab"); await p.waitForTimeout(250);
-await p.fill("#f-side_slit", "15"); await p.press("#f-side_slit", "Tab"); await p.waitForTimeout(250);
+await p.fill("#f-slit_length", "0"); await p.press("#f-slit_length", "Tab"); await settle(p);
+await p.fill("#f-side_slit", "15"); await p.press("#f-side_slit", "Tab"); await settle(p);
 check((await p.textContent("#perr")) === "" && (await p.evaluate(() => __cad.specHtml())).includes("スリット止まりまで縫い残し"), "タイトの脇スリット");
-await p.fill("#f-side_slit", "0"); await p.press("#f-side_slit", "Tab"); await p.waitForTimeout(250);
-await p.check("#f-belt_loops"); await p.waitForTimeout(250);
+await p.fill("#f-side_slit", "0"); await p.press("#f-side_slit", "Tab"); await settle(p);
+await p.check("#f-belt_loops"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "BeltLoop")) && (await p.textContent("#perr")) === "", "スカートのベルト通し");
-await p.uncheck("#f-belt_loops"); await p.waitForTimeout(250);
-await p.selectOption("#garment", "flare"); await p.waitForTimeout(200);
-await p.check("#f-belt_loops"); await p.waitForTimeout(250);
+await p.uncheck("#f-belt_loops"); await settle(p);
+await p.selectOption("#garment", "flare"); await settle(p);
+await p.check("#f-belt_loops"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "BeltLoop")) && (await p.textContent("#perr")) === "", "フレアのベルト通し");
-await p.uncheck("#f-belt_loops"); await p.waitForTimeout(250);
-await p.selectOption("#garment", "gather"); await p.waitForTimeout(200);
-await p.check("#f-elastic_waist"); await p.waitForTimeout(250);
+await p.uncheck("#f-belt_loops"); await settle(p);
+await p.selectOption("#garment", "gather"); await settle(p);
+await p.check("#f-elastic_waist"); await settle(p);
 check(await st(() => document.getElementById("f-belt_loops").disabled), "ゴム入りのベルト通しは使わない欄");
-await p.uncheck("#f-elastic_waist"); await p.waitForTimeout(250);
-await p.selectOption("#garment", "aline"); await p.waitForTimeout(200);
-await p.fill("#f-slit_length", "15"); await p.press("#f-slit_length", "Tab"); await p.waitForTimeout(250);
+await p.uncheck("#f-elastic_waist"); await settle(p);
+await p.selectOption("#garment", "aline"); await settle(p);
+await p.fill("#f-slit_length", "15"); await p.press("#f-slit_length", "Tab"); await settle(p);
 check(await st(() => __cad.state.geo.parts.find((q) => q.name === "BackSkirt").paths.filter((q) => q.role === "Stitch").pop().pts.length === 5) && (await p.textContent("#perr")) === "", "A ラインの後ろスリット");
-await p.fill("#f-slit_length", "0"); await p.press("#f-slit_length", "Tab"); await p.waitForTimeout(250);
-await p.selectOption("#garment", "pants"); await p.waitForTimeout(200);
-await p.check("#f-side_pocket"); await p.waitForTimeout(250);
+await p.fill("#f-slit_length", "0"); await p.press("#f-slit_length", "Tab"); await settle(p);
+await p.selectOption("#garment", "pants"); await settle(p);
+await p.check("#f-side_pocket"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketBag")) && (await p.textContent("#perr")) === "", "脇ポケット");
-await p.uncheck("#f-side_pocket"); await p.waitForTimeout(250);
-await p.selectOption("#garment", "dress"); await p.waitForTimeout(300);
+await p.uncheck("#f-side_pocket"); await settle(p);
+await p.selectOption("#garment", "dress"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "DressBackSkirt")) && (await p.textContent("#perr")) === "", "ワンピース");
-await p.check("#f-dress_sleeveless"); await p.dispatchEvent("#f-dress_sleeveless", "change"); await p.waitForTimeout(500);
+await p.check("#f-dress_sleeveless"); await p.dispatchEvent("#f-dress_sleeveless", "change"); await settle(p);
 check((await p.textContent("#perr")).trim() === "" && await st(() => !__cad.state.geo.parts.some((q) => q.name === "Sleeve") && __cad.state.geo.parts.some((q) => q.name === "FrontArmFacing")) && await p.evaluate(() => document.getElementById("f-sleeve_length").readOnly), "ノースリーブのワンピース");
-await p.check("#f-facing_combined"); await p.dispatchEvent("#f-facing_combined", "change"); await p.waitForTimeout(400);
+await p.check("#f-facing_combined"); await p.dispatchEvent("#f-facing_combined", "change"); await settle(p);
 check((await p.textContent("#perr")).trim() === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "FrontAllFacing")), "ノースリーブのワンピースの一枚見返し");
-await p.uncheck("#f-facing_combined"); await p.dispatchEvent("#f-facing_combined", "change"); await p.waitForTimeout(300);
-await p.uncheck("#f-dress_sleeveless"); await p.dispatchEvent("#f-dress_sleeveless", "change"); await p.waitForTimeout(400);
+await p.uncheck("#f-facing_combined"); await p.dispatchEvent("#f-facing_combined", "change"); await settle(p);
+await p.uncheck("#f-dress_sleeveless"); await p.dispatchEvent("#f-dress_sleeveless", "change"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Sleeve")), "ワンピースの袖に戻す");
-await p.fill("#f-skirt_flare", "15"); await p.press("#f-skirt_flare", "Tab"); await p.waitForTimeout(250);
+await p.fill("#f-skirt_flare", "15"); await p.press("#f-skirt_flare", "Tab"); await settle(p);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.find((q) => q.name === "DressBackSkirt").curves.length === 4), "裾広がりのスカート");
-await p.selectOption("#garment", "pants"); await p.waitForTimeout(200);
-await p.click("[data-ppreset=wide]"); await p.waitForTimeout(250);
+await p.selectOption("#garment", "pants"); await settle(p);
+await p.click("[data-ppreset=wide]"); await settle(p);
 check((await p.inputValue("#f-hem_width")) === "64" && (await p.textContent("#perr")) === "", "ワイドパンツ");
-await p.click("[data-ppreset=crop]"); await p.waitForTimeout(250);
+await p.click("[data-ppreset=crop]"); await settle(p);
 check((await p.textContent("#perr")) === "", "クロップド");
-await p.click("[data-ppreset=full]"); await p.waitForTimeout(250);
-await p.fill("#f-pocket_width", "0"); await p.press("#f-pocket_width", "Tab"); await p.waitForTimeout(200);
-await p.fill("#f-front_tuck", "3"); await p.press("#f-front_tuck", "Tab"); await p.waitForTimeout(250);
+await p.click("[data-ppreset=full]"); await settle(p);
+await p.fill("#f-pocket_width", "0"); await p.press("#f-pocket_width", "Tab"); await settle(p);
+await p.fill("#f-front_tuck", "3"); await p.press("#f-front_tuck", "Tab"); await settle(p);
 check((await p.textContent("#perr")) === "", "前タック");
-await p.fill("#f-front_tuck", "0"); await p.press("#f-front_tuck", "Tab"); await p.waitForTimeout(250);
-await p.fill("#f-front_tuck", "3"); await p.press("#f-front_tuck", "Tab"); await p.waitForTimeout(200);
-await p.check("#f-side_pocket"); await p.waitForTimeout(250);
+await p.fill("#f-front_tuck", "0"); await p.press("#f-front_tuck", "Tab"); await settle(p);
+await p.fill("#f-front_tuck", "3"); await p.press("#f-front_tuck", "Tab"); await settle(p);
+await p.check("#f-side_pocket"); await settle(p);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketBag")), "前タック + 脇ポケット");
-await p.uncheck("#f-side_pocket"); await p.waitForTimeout(200);
-await p.fill("#f-front_tuck", "0"); await p.press("#f-front_tuck", "Tab"); await p.waitForTimeout(250);
-await p.check("#f-back_pocket"); await p.waitForTimeout(250);
+await p.uncheck("#f-side_pocket"); await settle(p);
+await p.fill("#f-front_tuck", "0"); await p.press("#f-front_tuck", "Tab"); await settle(p);
+await p.check("#f-back_pocket"); await settle(p);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackPocket")), "後ろポケット");
-await p.uncheck("#f-back_pocket"); await p.waitForTimeout(200);
-await p.check("#f-front_fly"); await p.waitForTimeout(250);
+await p.uncheck("#f-back_pocket"); await settle(p);
+await p.check("#f-front_fly"); await settle(p);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "FlyShield")), "前あき");
-await p.uncheck("#f-front_fly"); await p.waitForTimeout(200);
-await p.check("#f-belt_loops"); await p.waitForTimeout(250);
+await p.uncheck("#f-front_fly"); await settle(p);
+await p.check("#f-belt_loops"); await settle(p);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BeltLoop")), "ベルト通し");
-await p.uncheck("#f-belt_loops"); await p.waitForTimeout(200);
+await p.uncheck("#f-belt_loops"); await settle(p);
 check(await st(() => { const b = __cad.state.geo.parts.find((q) => q.name === "Waistband"); return !!b; }), "ウエストベルト（パンツ）");
-await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+await p.keyboard.press("Escape"); await settle(p);
 check(await st(() => { const t = document.querySelector("#cutlist"); return !!t && t.rows.length === __cad.state.geo.parts.length + 2; }), "裁断の一覧の行の数");
-await p.selectOption("#garment", "gather"); await p.waitForTimeout(400);
+await p.selectOption("#garment", "gather"); await settle(p);
 check(await st(() => { const b = __cad.state.geo.parts.find((q) => q.name === "Waistband"); return !!b && b.notch.length === 8; }), "ギャザーのベルトの合印 8");
-await p.selectOption("#garment", "dress"); await p.waitForTimeout(500);
+await p.selectOption("#garment", "dress"); await settle(p);
 check(await st(() => { const b = __cad.state.geo.parts.find((q) => q.name === "BackBodice"); return !!b && b.notch.length >= 3; }), "ワンピースの後ろ身頃のウエストの合印");
-await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
-await p.fill("#f-back_yoke", "8"); await p.dispatchEvent("#f-back_yoke", "change"); await p.waitForTimeout(400);
+await showPat(); await p.selectOption("#garment", "pants"); await settle(p);
+await p.fill("#f-back_yoke", "8"); await p.dispatchEvent("#f-back_yoke", "change"); await settle(p);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackYoke")), "パンツの後ろヨーク");
-await p.check("#f-back_pocket"); await p.waitForTimeout(400);
+await p.check("#f-back_pocket"); await settle(p);
 check((await p.textContent("#perr")) === "" && await st(() => __cad.state.geo.parts.some((q) => q.name === "BackPocket")), "後ろヨークと後ろポケット");
-await p.uncheck("#f-back_pocket"); await p.waitForTimeout(300);
-await p.fill("#f-back_yoke", "0"); await p.dispatchEvent("#f-back_yoke", "change"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
-await p.fill("#f-turn_up", "4"); await p.dispatchEvent("#f-turn_up", "change"); await p.waitForTimeout(400);
+await p.uncheck("#f-back_pocket"); await settle(p);
+await p.fill("#f-back_yoke", "0"); await p.dispatchEvent("#f-back_yoke", "change"); await settle(p);
+await showPat(); await p.selectOption("#garment", "pants"); await settle(p);
+await p.fill("#f-turn_up", "4"); await p.dispatchEvent("#f-turn_up", "change"); await settle(p);
 check(await st(() => { const f = __cad.state.geo.parts.find((q) => q.name === "FrontPants"); return !!f && Math.min(...f.cut.map((q) => q[1])) < -100; }), "ダブル裾");
-await p.fill("#f-turn_up", "0"); await p.dispatchEvent("#f-turn_up", "change"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(400);
+await p.fill("#f-turn_up", "0"); await p.dispatchEvent("#f-turn_up", "change"); await settle(p);
+await showPat(); await p.selectOption("#garment", "bodice_sleeve"); await settle(p);
 check(await st(() => { const f = __cad.state.geo.parts.find((q) => q.name === "FrontBodice"), b = __cad.state.geo.parts.find((q) => q.name === "BackBodice"); return !!f && !!b && f.notch.length >= 2 && b.notch.length >= 3; }), "袖ぐりの合印");
-await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(300);
-await p.check("#f-back_pocket"); await p.waitForTimeout(300); await p.check("#f-pocket_flap"); await p.waitForTimeout(400);
+await showPat(); await p.selectOption("#garment", "pants"); await settle(p);
+await p.check("#f-back_pocket"); await settle(p); await p.check("#f-pocket_flap"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "PocketFlap")), "後ろポケットのフラップ");
-await p.uncheck("#f-pocket_flap"); await p.waitForTimeout(300); await p.uncheck("#f-back_pocket"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "aline"); await p.waitForTimeout(300);
-await p.check("#f-lining"); await p.waitForTimeout(400);
+await p.uncheck("#f-pocket_flap"); await settle(p); await p.uncheck("#f-back_pocket"); await settle(p);
+await showPat(); await p.selectOption("#garment", "aline"); await settle(p);
+await p.check("#f-lining"); await settle(p);
 check(await st(() => {
   const g = __cad.state.geo.parts, lo = (n) => Math.min(...g.find((q) => q.name === n).stitch.map((q) => q[1]));
   return Math.abs(lo("FrontLining") - lo("FrontSkirt") - 25) < 0.5;
 }), "スカートの裏地（裾 2.5 cm 上）");
-await p.uncheck("#f-lining"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(300);
-await p.check("#f-seam_pocket"); await p.waitForTimeout(400);
+await p.uncheck("#f-lining"); await settle(p);
+await showPat(); await p.selectOption("#garment", "tight"); await settle(p);
+await p.check("#f-seam_pocket"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "スカートの脇ポケット（袋布）");
-await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "gather"); await p.waitForTimeout(300);
-await p.check("#f-elastic_waist"); await p.waitForTimeout(300); await p.check("#f-seam_pocket"); await p.waitForTimeout(400);
+await p.uncheck("#f-seam_pocket"); await settle(p);
+await showPat(); await p.selectOption("#garment", "gather"); await settle(p);
+await p.check("#f-elastic_waist"); await settle(p); await p.check("#f-seam_pocket"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "ギャザースカートの脇ポケット");
-await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300); await p.uncheck("#f-elastic_waist"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "dress"); await p.waitForTimeout(400);
-await p.check("#f-seam_pocket"); await p.waitForTimeout(500);
+await p.uncheck("#f-seam_pocket"); await settle(p); await p.uncheck("#f-elastic_waist"); await settle(p);
+await showPat(); await p.selectOption("#garment", "dress"); await settle(p);
+await p.check("#f-seam_pocket"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "ワンピースの脇ポケット");
-await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(400);
-await p.check("#f-seam_pocket"); await p.waitForTimeout(500);
+await p.uncheck("#f-seam_pocket"); await settle(p);
+await showPat(); await p.selectOption("#garment", "pants"); await settle(p);
+await p.check("#f-seam_pocket"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBag")), "パンツの脇ポケット（縫い目）");
-await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(400);
-await p.check("#f-seam_pocket"); await p.waitForTimeout(500);
+await p.uncheck("#f-seam_pocket"); await settle(p);
+await showPat(); await p.selectOption("#garment", "flare"); await settle(p);
+await p.check("#f-seam_pocket"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBagOne")), "フレアスカートの脇ポケット（右脇）");
-await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "gather"); await p.waitForTimeout(400);
-await p.check("#f-seam_pocket"); await p.waitForTimeout(500);
+await p.uncheck("#f-seam_pocket"); await settle(p);
+await showPat(); await p.selectOption("#garment", "gather"); await settle(p);
+await p.check("#f-seam_pocket"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBagOne")), "ゴムなしギャザーの脇ポケット（右脇）");
-await p.uncheck("#f-seam_pocket"); await p.waitForTimeout(300);
-await showPat(); await p.selectOption("#garment", "dress"); await p.waitForTimeout(400);
-await p.fill("#f-pocket_width", "12"); await p.dispatchEvent("#f-pocket_width", "change"); await p.waitForTimeout(500);
+await p.uncheck("#f-seam_pocket"); await settle(p);
+await showPat(); await p.selectOption("#garment", "dress"); await settle(p);
+await p.fill("#f-pocket_width", "12"); await p.dispatchEvent("#f-pocket_width", "change"); await settle(p);
 check(await st(() => __cad.state.geo.parts.some((q) => q.name === "Pocket")), "ワンピースの貼りポケット");
-await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "change"); await p.waitForTimeout(300);
+await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "change"); await settle(p);
 {
   const rows = async () => p.evaluate(() => { const el = [...document.querySelectorAll("#panel dt")].map((d) => d.textContent); return el; });
-  await showPat(); await p.selectOption("#garment", "bodice_sleeve"); await p.waitForTimeout(500);
-  await p.click('[data-tab="prop"]'); await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  await showPat(); await p.selectOption("#garment", "bodice_sleeve"); await settle(p);
+  await p.click('[data-tab="prop"]'); await p.keyboard.press("Escape"); await settle(p);
   let r = await rows();
   check(r.some((t) => t.includes("前後の脇線の差（身頃）")) && r.some((t) => t.includes("肩線のいせ分")), "身頃の縫い合わせのチェック");
-  await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(500);
-  await p.click('[data-tab="prop"]'); await p.waitForTimeout(300);
+  await showPat(); await p.selectOption("#garment", "pants"); await settle(p);
+  await p.click('[data-tab="prop"]'); await settle(p);
   r = await rows();
   check(r.some((t) => t.includes("前後の脇線の差（パンツ）")) && r.some((t) => t.includes("前後の股下線の差")), "パンツの縫い合わせのチェック");
   check(await p.evaluate(() => [...document.querySelectorAll("#panel dd")].every((d) => d.style.color !== "var(--cut)")), "既定のパンツは赤にならない");
 }
 {
-  await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "flare"); await settle(p);
   const marks = () => p.evaluate(() => __cad.state.geo.parts.find((q) => q.name === "FrontFlare").paths.filter((q) => q.role === "Notch").length);
   const n0 = await marks();
-  await p.fill("#f-pocket_width", "14"); await p.dispatchEvent("#f-pocket_width", "change"); await p.waitForTimeout(500);
+  await p.fill("#f-pocket_width", "14"); await p.dispatchEvent("#f-pocket_width", "change"); await settle(p);
   check(await marks() === n0 + 6 && await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Pocket")), "フレアのパッチポケット");
-  await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "change"); await p.waitForTimeout(300);
+  await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "change"); await settle(p);
 }
 {
-  await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(500);
-  await p.click('[data-lpreset="midi"]'); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "tight"); await settle(p);
+  await p.click('[data-lpreset="midi"]'); await settle(p);
   check(await p.inputValue("#f-length") === "75", "スカート丈の型（ミディ）");
-  await p.click("#undo"); await p.waitForTimeout(500);
+  await p.click("#undo"); await settle(p);
   check(await p.inputValue("#f-length") === "60", "スカート丈の型を元に戻す");
-  await p.selectOption("#garment", "dress"); await p.waitForTimeout(500);
-  await p.click('[data-lpreset="long"]'); await p.waitForTimeout(500);
+  await p.selectOption("#garment", "dress"); await settle(p);
+  await p.click('[data-lpreset="long"]'); await settle(p);
   check(await p.inputValue("#f-skirt_length") === "90", "ワンピースのスカート丈の型（ロング）");
 }
 {
-  await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(500);
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "flare"); await settle(p);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate(() => ["FrontFlareLining", "BackFlareLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))), "フレアの裏地");
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
 }
 {
   const rows = () => p.evaluate(() => [...document.querySelectorAll("#panel dt")].map((d) => d.textContent));
   const noRed = () => p.evaluate(() => [...document.querySelectorAll("#panel dd")].every((d) => d.style.color !== "var(--cut)"));
-  await showPat(); await p.selectOption("#garment", "bodice_sleeve_flat"); await p.waitForTimeout(500);
-  await p.click('[data-tab="prop"]'); await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  await showPat(); await p.selectOption("#garment", "bodice_sleeve_flat"); await settle(p);
+  await p.click('[data-tab="prop"]'); await p.keyboard.press("Escape"); await settle(p);
   let r = await rows();
   check(r.some((t) => t.includes("袖下の左右の差")) && r.some((t) => t.includes("衿付けの差（フラットカラー）")) && await noRed(), "袖下とフラットカラーのチェック");
-  await showPat(); await p.selectOption("#garment", "bodice_sleeve_shirt"); await p.waitForTimeout(500);
-  await p.click('[data-tab="prop"]'); await p.waitForTimeout(300);
+  await showPat(); await p.selectOption("#garment", "bodice_sleeve_shirt"); await settle(p);
+  await p.click('[data-tab="prop"]'); await settle(p);
   r = await rows();
   check(r.some((t) => t.includes("衿付けの差（台衿）")) && r.some((t) => t.includes("上衿と台衿の差")) && await noRed(), "シャツカラーのチェック");
 }
 {
-  await showPat(); await p.selectOption("#garment", "pleat"); await p.waitForTimeout(600);
+  await showPat(); await p.selectOption("#garment", "pleat"); await settle(p);
   const names = await p.evaluate(() => __cad.state.geo.parts.map((q) => q.name).join(","));
   check(names === "FrontPleat,BackPleat,Waistband", "プリーツスカート " + names);
   check(await p.$eval("#f-pleats", (e) => e.closest("label").textContent.includes("本")), "ひだの数の単位");
 }
 {
-  await showPat(); await p.selectOption("#garment", "pleat"); await p.waitForTimeout(500);
-  await p.check("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "pleat"); await settle(p);
+  await p.check("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "SeamPocketBagOne")), "プリーツの脇ポケット");
-  await p.uncheck("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await settle(p);
 }
 {
-  await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "tight"); await settle(p);
   check(await p.$eval("#f-waist", (e) => !!e.closest("label").querySelector("span.how[title]")), "ウエストの測り方（title）");
-  await p.focus("#f-hip"); await p.waitForTimeout(100);
+  await p.focus("#f-hip"); await settle(p);
   check((await p.textContent("#howhint")).includes("おしり"), "欄を選ぶと測り方が出る");
   check((await p.textContent("#howlist")).includes("首の付け根"), "使い方の採寸のしかた");
 }
 {
-  await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "bodice"); await settle(p);
   check(await p.$$eval("#size option", (o) => o.map((x) => x.value).join(",")) === "5,7,9,11,13,15,100,110,120,130,140,150,custom", "号数 5〜15 と子ども");
-  await p.selectOption("#size", "5"); await p.dispatchEvent("#size", "change"); await p.waitForTimeout(500);
+  await p.selectOption("#size", "5"); await p.dispatchEvent("#size", "change"); await settle(p);
   { const e5 = (await p.textContent("#perr")).trim(); check(await p.inputValue("#f-shoulder_width") === "37" && e5 === "", "5 号の身頃 " + e5 + " " + await p.inputValue("#f-shoulder_width")); }
-  await p.selectOption("#size", "9"); await p.dispatchEvent("#size", "change"); await p.waitForTimeout(500);
+  await p.selectOption("#size", "9"); await p.dispatchEvent("#size", "change"); await settle(p);
   check(await p.inputValue("#f-shoulder_width") === "38", "9 号に戻すと肩幅も戻る");
 }
 {
-  await showPat(); await p.selectOption("#garment", "dress"); await p.waitForTimeout(500);
-  await p.check("#f-sash"); await p.dispatchEvent("#f-sash", "change"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "dress"); await settle(p);
+  await p.check("#f-sash"); await p.dispatchEvent("#f-sash", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Sash")) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("共布ベルト"), "ワンピースの共布ベルト");
-  await p.uncheck("#f-sash"); await p.dispatchEvent("#f-sash", "change"); await p.waitForTimeout(300);
-  await showPat(); await p.selectOption("#garment", "aline"); await p.waitForTimeout(500);
-  await p.fill("#f-wrap_overlap", "15"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(500);
+  await p.uncheck("#f-sash"); await p.dispatchEvent("#f-sash", "change"); await settle(p);
+  await showPat(); await p.selectOption("#garment", "aline"); await settle(p);
+  await p.fill("#f-wrap_overlap", "15"); await p.dispatchEvent("#f-wrap_overlap", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Tie")) && (await p.textContent("#perr")).trim() === "", "A ラインの巻きスカート");
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(400);
-  await p.check("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(400);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
+  await p.check("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await settle(p);
   check(await p.evaluate(() => ["FrontLining", "SeamPocketBag", "Tie"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "巻きスカートに裏地と脇ポケット");
-  await p.fill("#f-yoke_depth", "6"); await p.dispatchEvent("#f-yoke_depth", "change"); await p.waitForTimeout(400);
+  await p.fill("#f-yoke_depth", "6"); await p.dispatchEvent("#f-yoke_depth", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "FrontYoke")) && (await p.textContent("#perr")).trim() === "", "巻きスカートにヨーク");
-  await p.fill("#f-yoke_depth", "0"); await p.dispatchEvent("#f-yoke_depth", "change"); await p.waitForTimeout(300);
-  await p.uncheck("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await p.waitForTimeout(300);
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
-  await p.fill("#f-wrap_overlap", "0"); await p.dispatchEvent("#f-wrap_overlap", "change"); await p.waitForTimeout(300);
+  await p.fill("#f-yoke_depth", "0"); await p.dispatchEvent("#f-yoke_depth", "change"); await settle(p);
+  await p.uncheck("#f-seam_pocket"); await p.dispatchEvent("#f-seam_pocket", "change"); await settle(p);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
+  await p.fill("#f-wrap_overlap", "0"); await p.dispatchEvent("#f-wrap_overlap", "change"); await settle(p);
 }
 {
-  await showPat(); await p.selectOption("#garment", "tight"); await p.waitForTimeout(500);
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
-  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(300);
+  await showPat(); await p.selectOption("#garment", "tight"); await settle(p);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
   check(/裏地の用尺/.test(await p.textContent("#mkres")) && await p.isVisible("#mklin") && await p.isVisible("#mkpdf"), "裏地の用尺");
   check(await p.isVisible("#mklpdf") && await p.evaluate(() => (__cad.state.marker.lining.pdf || "").length > 100), "裏地のマーキング図 PDF");
   check(/接着芯の用尺/.test(await p.textContent("#mkres")) && await p.isVisible("#mkfpdf"), "接着芯の用尺（ベルト）");
   check((await p.evaluate(() => __cad.specHtml())).includes("接着芯の用尺"), "メモに接着芯の用尺");
   check((await p.evaluate(() => __cad.specHtml())).includes("・芯 1 枚"), "型紙の絵に芯の枚数");
   { const m = await p.evaluate(() => __cad.specHtml()); check(m.includes("縫う順番") && m.includes("ファスナー") && m.includes("裏地を同じように縫い"), "縫う順番（タイト + 裏地）"); }
-  await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
+  await p.click("[data-tab=prop]"); await settle(p);
   check(await p.$$eval("#sewsteps li", (l) => l.length) >= 3 && !(await p.$eval("#sewsteps", (d) => d.open)), "プロパティの縫う順番（閉じている）");
-  await p.click("#sewsteps summary"); await p.waitForTimeout(200);
-  await p.click("[data-tab=pat]"); await p.click("[data-tab=prop]"); await p.waitForTimeout(200);
+  await p.click("#sewsteps summary"); await settle(p);
+  await p.click("[data-tab=pat]"); await p.click("[data-tab=prop]"); await settle(p);
   check(await p.$eval("#sewsteps", (d) => d.open), "縫う順番は開いたまま");
   check((await p.evaluate(() => __cad.specHtml())).includes("裏地の用尺"), "メモに裏地の用尺");
-  await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
 }
 {
-  await showPat(); await p.selectOption("#garment", "dress"); await p.waitForTimeout(500);
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "dress"); await settle(p);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate(() => ["DressFrontLining", "DressBackLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "ワンピースのスカートの裏地");
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
 }
 {
-  await showPat(); await p.selectOption("#garment", "gather"); await p.waitForTimeout(500);
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "gather"); await settle(p);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate(() => ["FrontGatherLining", "BackGatherLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "ギャザースカートの裏地");
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
 }
 {
   // ジャケットの裏地（J-07〜）: 前・後ろ・袖の 3 枚、見返しは残る、裏地にも編集点、作り方メモに裏地の手順、裏地の用尺
-  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "jacket"); await settle(p);
   const before = await p.evaluate(() => __cad.state.geo.parts.length);
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate((n) => { const ps = __cad.state.geo.parts; return ps.length === n + 3 && ["FrontJacketLining", "BackJacketLining", "SleeveLining"].every((k) => { const l = ps.find((q) => q.name === k); return !!l && l.handles.length > 0 && l.darts.length === 0; }) && ps.some((q) => q.name === "FrontFacingLong") && ps.some((q) => q.name === "BackFacing"); }, before) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を縫う"), "ジャケットの裏地");
-  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
   check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.lining && !m.lining.error && m.lining.length > 500; }) && /裏地の用尺/.test(await p.textContent("#mkres")), "ジャケットの裏地の用尺");
-  await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await showPat(); await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate((n) => __cad.state.geo.parts.length === n, before), "ジャケットの裏地をやめると元のパーツ");
 }
 {
   // ジャケットの肩パッドの分（J-13）と接着芯（J-14）: 肩先が上がり袖山が合う、メモに肩パッドの手順、前身頃・裾・袖口の芯
-  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "jacket"); await settle(p);
   const top = () => p.evaluate(() => { const f = __cad.state.draft.pieces.find((q) => q.name === "FrontBodice").paths.filter((q) => q.role === "Stitch")[2].pts; return f[f.length - 1][1]; });
   const y0 = await top();
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts, f = (n) => ps.find((q) => q.name === n); return ["FrontBodice", "BackBodice", "Sleeve", "FrontFacingLong", "BackFacing"].every((n) => f(n).fusn && f(n).fusn[0] === 2); }) && /帯/.test(await p.evaluate(() => __cad.specHtml())) && !(await p.evaluate(() => __cad.specHtml())).includes("肩パッド（厚さ"), "ジャケットの接着芯（前身頃・裾・袖口）");
-  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
-  await p.fill("#f-shoulder_pad", "1"); await p.dispatchEvent("#f-shoulder_pad", "change"); await p.waitForTimeout(500);
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); }
+  await p.fill("#f-shoulder_pad", "1"); await p.dispatchEvent("#f-shoulder_pad", "change"); await settle(p);
   const y1 = await top();
   check(Math.abs(y1 - y0 - 10) < 1e-6 && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => Math.abs(__cad.state.draft.fit.cap_ease_actual - 25) < 1)) && (await p.evaluate(() => __cad.specHtml())).includes("肩パッド（厚さ 1 cm）"), "ジャケットの肩パッド 1 cm", `${y0} → ${y1}`);
-  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
   check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && m.fusible.placed.length === 10; }), "ジャケットの接着芯の用尺（帯を入れて 10 枚）");
-  await showPat(); await p.fill("#f-shoulder_pad", "0"); await p.dispatchEvent("#f-shoulder_pad", "change"); await p.waitForTimeout(300);
+  await showPat(); await p.fill("#f-shoulder_pad", "0"); await p.dispatchEvent("#f-shoulder_pad", "change"); await settle(p);
   check(Math.abs((await top()) - y0) < 1e-9, "肩パッドを 0 に戻すと元の肩先");
 }
 {
   // ジャケットの後ろのベンツ（J-16〜J-19）: 後ろ身頃に持ち出し 4 cm、メモに手順、裏地に左後ろの点線、芯の用尺、0 で元に戻る
-  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
-  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+  await showPat(); await p.selectOption("#garment", "jacket"); await settle(p);
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); }
   const backOf = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces.find((q) => q.name === "BackBodice")));
   const cb = () => p.evaluate(() => __cad.state.draft.pieces.find((q) => q.name === "BackBodice").paths.find((q) => q.role === "Stitch").pts);
   const b0 = await backOf(), c0 = await cb();
   check(c0.length === 2 && !(await p.evaluate(() => __cad.specHtml())).includes("ベンツ止まり"), "ジャケットのベンツは既定でなし");
-  await p.fill("#f-back_vent", "18"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(500);
+  await p.fill("#f-back_vent", "18"); await p.dispatchEvent("#f-back_vent", "change"); await settle(p);
   const c1 = await cb(), memo = await p.evaluate(() => __cad.specHtml());
   check(c1.length === 5 && Math.abs(c1[1][0] - (c0[0][0] - 40)) < 1e-6 && Math.abs(c1[3][1] - (c0[0][1] + 180)) < 1e-6 && (await p.textContent("#perr")).trim() === "" && memo.includes("ベンツ止まりの合印（裾から 18 cm）") && memo.includes("ベンツの持ち出しにも") && !/NaN|undefined/.test(memo), "ジャケットのベンツ 18 cm（持ち出し 4 cm・メモ）", JSON.stringify(c1));
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate(() => { const l = __cad.state.geo.parts.find((q) => q.name === "BackJacketLining"); return !!l && l.darts.length === 1; }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("ベンツの裏地"), "ベンツの裏地（左後ろの点線）");
-  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(600);
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
   check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && m.fusible.placed.length === 10 && !!m.lining && !m.lining.error; }), "ベンツつきの用尺（表地・裏地・芯）");
-  await showPat(); await p.fill("#f-back_vent", "30"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(400);
+  await showPat(); await p.fill("#f-back_vent", "30"); await p.dispatchEvent("#f-back_vent", "change"); await settle(p);
   check(/ベンツが今の丈には長すぎます.*ウエストから下の丈を 32\.0 cm 以上/.test(await p.textContent("#perr")), "長すぎるベンツは止める（丈も書く）", (await p.textContent("#perr")).slice(0, 80));
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
-  await p.fill("#f-back_vent", "0"); await p.dispatchEvent("#f-back_vent", "change"); await p.waitForTimeout(400);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
+  await p.fill("#f-back_vent", "0"); await p.dispatchEvent("#f-back_vent", "change"); await settle(p);
   check((await backOf()) === b0 && (await p.textContent("#perr")).trim() === "", "ベンツを 0 に戻すと元の後ろ身頃");
 }
 {
   // ジャケットの 2 枚袖（J-24〜J-27）: 既定はなし。外袖と内袖に分かれ、ほかのパーツは同じ、いせと袖丈・袖幅は 1 枚袖と同じ、
   // メモに筒にしてから付ける手順、裏地も 2 枚、用尺（表地・裏地・芯）、フレア袖とは使えない、やめると元に戻る
-  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
-  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await p.waitForTimeout(150); }
+  await showPat(); await p.selectOption("#garment", "jacket"); await settle(p);
+  if (await p.getAttribute("#fopen", "aria-pressed") !== "true") { await p.click("#fopen"); await settle(p); }
   const all = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces));
   const rest = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces.filter((q) => !q.name.includes("Sleeve"))));
   const info = () => p.evaluate(() => { const c = __cad.state, r = __cad.finishedSizes("jacket", c.geo, __cad.toSend(c.values.jacket || {})), g = (l) => (r.find((x) => x.label === l) || {}).finished; return { so: g("袖丈"), sw: g("袖幅"), ease: c.draft.fit.cap_ease_actual, names: c.geo.parts.map((q) => q.name) }; });
   const a0 = await all(), r0 = await rest(), i0 = await info();
   check(!(await p.isChecked("#f-two_piece_sleeve")) && i0.names.includes("Sleeve") && !i0.names.includes("UpperSleeve") && !(await p.evaluate(() => __cad.specHtml())).includes("外袖と内袖を中表"), "ジャケットの 2 枚袖は既定でなし");
-  await p.check("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(500);
+  await p.check("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await settle(p);
   const i1 = await info(), memo = await p.evaluate(() => __cad.specHtml());
   check((await p.textContent("#perr")).trim() === "" && i1.names.includes("UpperSleeve") && i1.names.includes("UnderSleeve") && !i1.names.includes("Sleeve") && (await rest()) === r0, "2 枚袖: 外袖と内袖（ほかのパーツは同じ）", i1.names.join());
   check(Math.abs(i1.so - i0.so) < 0.5 && Math.abs(i1.sw - i0.sw) < 1 && Math.abs(i1.ease - i0.ease) < 1e-9, "2 枚袖の袖丈・袖幅・いせは 1 枚袖と同じ", JSON.stringify([i0, i1]));
@@ -1075,9 +1109,9 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     const rows = await p.evaluate(() => __cad.checks().map((r) => [r[0], r[1]]));
     check(rows.filter((r) => /外袖と内袖の縫い目の差/.test(r[0])).length === 2 && rows.filter((r) => /外袖と内袖の縫い目の差/.test(r[0])).every((r) => Math.abs(r[1]) < 0.01) && rows.some((r) => /いせ分/.test(r[0]) && Math.abs(r[1] - 25) < 1), "外袖と内袖の縫い目の長さが合い、いせは 2.5 cm", JSON.stringify(rows));
   }
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts.map((q) => q.name); return ["UpperSleeveLining", "UnderSleeveLining"].every((n) => ps.includes(n)) && !ps.includes("SleeveLining"); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("外袖と内袖の裏地"), "2 枚袖の裏地（外袖・内袖）");
-  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(700);
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
   check(await p.evaluate(() => { const m = __cad.state.marker, c = (l, n) => l.placed.filter((q) => q.name === n).length; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error && c(m, "UpperSleeve") === 2 && c(m, "UnderSleeve") === 2 && c(m.lining, "UpperSleeveLining") === 2 && c(m.lining, "UnderSleeveLining") === 2 && c(m.fusible, "UpperSleeve") === 2 && c(m.fusible, "UnderSleeve") === 2; }), "2 枚袖の用尺（表地・裏地・芯）");
   await showPat();
   {
@@ -1086,7 +1120,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     const lin = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces.filter((q) => q.name.endsWith("SleeveLining"))));
     const s0 = await sl(), l0 = await lin(), rr = await rest();
     check(!(await p.evaluate(() => document.getElementById("f-sleeve_vent").readOnly)) && (await p.inputValue("#f-sleeve_vent")) === "0" && !(await p.evaluate(() => __cad.specHtml())).includes("あきみせ"), "袖口のあきは既定でなし（2 枚袖のとき入力できる）");
-    await p.fill("#f-sleeve_vent", "9"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(500);
+    await p.fill("#f-sleeve_vent", "9"); await p.dispatchEvent("#f-sleeve_vent", "change"); await settle(p);
     const memo2 = await p.evaluate(() => __cad.specHtml());
     const got = await p.evaluate(() => { const c = __cad.state, f = (n) => c.geo.parts.find((q) => q.name === n), d = (n) => c.draft.pieces.find((q) => q.name === n), st = (n) => d(n).paths.filter((q) => q.role === "Stitch"), r = __cad.finishedSizes("jacket", c.geo, __cad.toSend(c.values.jacket || {})), g = (l) => (r.find((x) => x.label === l) || {}).finished, v = __cad.toSend(c.values.jacket);
       return { up: st("UpperSleeve").map((q) => q.pts.length), un: st("UnderSleeve").map((q) => q.pts.length), du: f("UpperSleeve").darts.length, dn: f("UnderSleeve").darts.length, nu: d("UpperSleeve").paths.filter((q) => q.role === "Notch").length, fuse: ["UpperSleeve", "UnderSleeve"].map((n) => d(n).labels.map((l) => l.en).join()), fusn: ["UpperSleeve", "UnderSleeve"].map((n) => (f(n).fusn || [])[0]), vent: g("袖口のあき"), so: g("袖丈"), sw: g("袖幅"), back: __cad.silhouette("jacket", v, 0, true).notes.join(), front: __cad.silhouette("jacket", v, 0, false).notes.join(), nb: __cad.silhouette("jacket", v, 0, true).line.length - __cad.silhouette("jacket", { ...v, sleeve_vent: 0 }, 0, true).line.length }; });
@@ -1099,65 +1133,65 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
       const rows = await p.evaluate(() => __cad.checks().map((r) => [r[0], r[1]]));
       check(rows.filter((r) => /外袖と内袖の縫い目の差/.test(r[0])).length === 2 && rows.filter((r) => /外袖と内袖の縫い目の差/.test(r[0])).every((r) => Math.abs(r[1]) < 0.01), "袖口のあきがあっても外袖と内袖の縫い目の長さが合う", JSON.stringify(rows));
     }
-    await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(700);
+    await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
     check(await p.evaluate(() => { const m = __cad.state.marker, c = (l, n) => l.placed.filter((q) => q.name === n).length; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error && c(m, "UpperSleeve") === 2 && c(m, "UnderSleeve") === 2 && c(m.fusible, "UpperSleeve") === 2 && c(m.fusible, "UnderSleeve") === 2; }), "袖口のあきつきの用尺（表地・裏地・芯）");
-    await showPat(); await p.fill("#f-sleeve_vent", "13"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(400);
+    await showPat(); await p.fill("#f-sleeve_vent", "13"); await p.dispatchEvent("#f-sleeve_vent", "change"); await settle(p);
     check(/袖口のあきの長さは/.test(await p.textContent("#perr")), "長すぎる袖口のあきは止める", (await p.textContent("#perr")).slice(0, 80));
-    await p.fill("#f-sleeve_vent", "9"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(400);
+    await p.fill("#f-sleeve_vent", "9"); await p.dispatchEvent("#f-sleeve_vent", "change"); await settle(p);
     // 2 枚袖をやめると欄は使わない（値は残り、製図には 0 を送る）
-    await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(400);
+    await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await settle(p);
     check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => document.getElementById("f-sleeve_vent").readOnly)) && (await p.inputValue("#f-sleeve_vent")) === "9" && (await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "Sleeve"))) && /2 枚袖のときに使えます/.test(await p.textContent("#un-sleeve_vent")), "1 枚袖に戻すと袖口のあきの欄は使わない（止まらない）", (await p.textContent("#perr")).slice(0, 80));
-    await p.check("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(400);
-    await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(400);
+    await p.check("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await settle(p);
+    await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await settle(p);
     check((await sl()) === s0 && (await p.textContent("#perr")).trim() === "", "袖口のあきを 0 にすると元の 2 枚袖");
   }
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
-  await p.fill("#f-sleeve_flare", "4"); await p.dispatchEvent("#f-sleeve_flare", "change"); await p.waitForTimeout(400);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
+  await p.fill("#f-sleeve_flare", "4"); await p.dispatchEvent("#f-sleeve_flare", "change"); await settle(p);
   check(/2 枚袖はふつうの袖/.test(await p.textContent("#perr")), "2 枚袖とフレア袖は一緒に使えない", (await p.textContent("#perr")).slice(0, 80));
-  await p.fill("#f-sleeve_flare", "0"); await p.dispatchEvent("#f-sleeve_flare", "change"); await p.waitForTimeout(400);
-  await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(400);
+  await p.fill("#f-sleeve_flare", "0"); await p.dispatchEvent("#f-sleeve_flare", "change"); await settle(p);
+  await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await settle(p);
   check((await all()) === a0 && (await p.textContent("#perr")).trim() === "", "2 枚袖をやめると元の袖");
 }
 {
   // 紳士のジャケット（J-20〜J-23）: 紳士 S〜XXL の表、ダーツなしの箱型・丈 28 cm・ボタン 5 個、メモに前の合わせ、完成形も当たる、婦人に戻すと元の値
-  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
-  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  await showPat(); await p.selectOption("#garment", "jacket"); await settle(p);
+  await p.selectOption("#size", "9"); await settle(p);
   await p.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   const darts = () => p.evaluate(() => __cad.state.geo.parts.filter((q) => q.name === "FrontBodice" || q.name === "BackBodice").reduce((s, q) => s + q.darts.filter((d) => d.length > 2).length, 0));
   const fin = () => p.evaluate(() => { const c = __cad.state, r = __cad.finishedSizes("jacket", c.geo, __cad.toSend(c.values.jacket || {})), g = (l) => r.find((x) => x.label === l) || {}; return { bust: g("バスト").finished, ease: g("バスト").ease, ki: g("着丈").finished, so: g("袖丈").finished }; });
   const w0 = await p.evaluate(() => JSON.stringify(__cad.state.draft.pieces));
   check(await p.evaluate(() => { const s = __cad.state.meta.garments.find((g) => g.id === "jacket").sizes; return s.filter((r) => r.table === "m").map((r) => r.name).join() === "S,M,L,XL,XXL" && s.filter((r) => r.table === "w").length === 6 && s.filter((r) => r.table === "k").map((r) => r.name).join() === "100,110,120,130,140,150"; }) && (await p.$$eval("#size optgroup", (o) => o.map((x) => x.label).join())) === "婦人,紳士,子ども（身長 cm）", "ジャケットの号は婦人・紳士・子ども（S-17）");
   check((await darts()) > 0 && (await p.evaluate(() => __cad.specHtml())).includes("婦人の合わせ（着る人の右が上）"), "婦人のジャケットはダーツあり、メモに婦人の合わせ");
-  await p.selectOption("#size", "M"); await p.waitForTimeout(500);
+  await p.selectOption("#size", "M"); await settle(p);
   const f = await fin(), memo = await p.evaluate(() => __cad.specHtml());
   check(await p.inputValue("#f-bust") === "90" && await p.inputValue("#f-back_length") === "45" && await p.inputValue("#f-below_waist") === "28" && await p.inputValue("#f-buttons") === "5" && await p.inputValue("#f-bust_ease") === "16" && await p.inputValue("#f-sleeve_length") === "61" && await p.isChecked("#f-dartless") && (await darts()) === 0 && (await p.textContent("#perr")).trim() === "", "紳士 M のジャケットの値（ダーツなし・警告なし）", (await p.textContent("#perr")).slice(0, 80));
   check(Math.abs(f.bust - 1060) < 1 && Math.abs(f.ease - 160) < 1 && Math.abs(f.ki - 730) < 1 && Math.abs(f.so - 610) < 1, "紳士 M のジャケットの仕上がり寸法（バスト 106・着丈 73・袖丈 61 cm）", JSON.stringify(f));
   check(memo.includes("紳士の合わせ（着る人の左が上）") && !memo.includes("婦人の合わせ") && !memo.includes("ダーツを縫う") && !/NaN|undefined/.test(memo), "紳士のジャケットのメモ（前の合わせ、ダーツなし）");
   const i = await p.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "ノーカラージャケット"));
-  await p.click(`[data-style="${i}"]`); await p.waitForTimeout(500);
+  await p.click(`[data-style="${i}"]`); await settle(p);
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts.map((q) => q.name), v = __cad.toSend(__cad.state.values.jacket); return ["FrontJacketLining", "BackJacketLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining", "Pocket"].every((n) => ps.includes(n)) && !ps.includes("Sleeve") && !ps.includes("SleeveLining") && v.two_piece_sleeve === 1 && v.sleeve_vent === 90 && v.dartless === 1 && v.buttons === 5 && v.below_waist === 280 && v.back_vent === 180; }) && (await p.textContent("#perr")).trim() === "", "紳士 M に完成形のジャケット（号の丈・ボタン・ダーツなしは残る）", (await p.textContent("#perr")).slice(0, 80));
   { const k = (await fin()).ki; check(Math.abs(k - 730) < 1, "ベンツがあっても着丈は後ろ中心で測る（73 cm）", k); }
   { const f = await fin(); check(Math.abs(f.so - 610) < 1, "2 枚袖でも袖丈は外袖の袖山から（61 cm）", f.so); }
-  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(700);
+  await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
   check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error; }), "紳士のジャケットの用尺（表地・裏地・芯）");
   await showPat();
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(200);
-  await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(200);
-  await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(200);
-  for (const k of ["pocket_width", "shoulder_pad", "back_vent"]) { await p.fill("#f-" + k, "0"); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(200); }
-  await p.selectOption("#size", "9"); await p.waitForTimeout(500);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
+  await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await settle(p);
+  await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await settle(p);
+  for (const k of ["pocket_width", "shoulder_pad", "back_vent"]) { await p.fill("#f-" + k, "0"); await p.dispatchEvent("#f-" + k, "change"); await settle(p); }
+  await p.selectOption("#size", "9"); await settle(p);
   check(await p.inputValue("#f-back_length") === "38" && await p.inputValue("#f-below_waist") === "22" && await p.inputValue("#f-buttons") === "4" && await p.inputValue("#f-bust_ease") === "14" && !(await p.isChecked("#f-dartless")) && (await p.evaluate(() => JSON.stringify(__cad.state.draft.pieces))) === w0, "婦人 9 号に戻すと元のジャケット");
 }
 {
   // テーラードカラー（J-32〜J-37）: 欄は衿のグループ・既定オフ。オンで衿が増え、衿付けの差 0.1 cm 以内、メモ・イメージ図・用尺、オフで元の形
-  await showPat(); await p.selectOption("#garment", "jacket"); await p.waitForTimeout(500);
-  await p.selectOption("#size", "9"); await p.waitForTimeout(400);
+  await showPat(); await p.selectOption("#garment", "jacket"); await settle(p);
+  await p.selectOption("#size", "9"); await settle(p);
   await p.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   const all = () => p.evaluate(() => JSON.stringify(__cad.state.draft.pieces));
   const names = () => p.evaluate(() => __cad.state.geo.parts.map((q) => q.name));
   const w0 = await all();
   check(!(await p.isChecked("#f-tailored_collar")) && !(await names()).includes("TailoredCollar") && await p.evaluate(() => document.querySelector("#f-tailored_collar").closest("details").dataset.grp === "collar"), "テーラードカラーの欄は衿のグループで、既定はオフ");
-  await p.check("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await p.waitForTimeout(500);
+  await p.check("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await settle(p);
   const tcRow = () => p.evaluate(() => (__cad.checks().find((r) => r[0] === "衿付けの差（テーラードカラー）") || [])[1]);
   const part = (n) => p.evaluate((n) => { const q = __cad.state.geo.parts.find((x) => x.name === n); return q ? { cut: q.cutn[0], fus: q.fusn && q.fusn[0], ja: q.labels.map((l) => l.ja).join("|") } : null; }, n);
   {
@@ -1173,18 +1207,18 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   }
   // 完成形「テーラードジャケット」: 婦人の全号と紳士の全号で警告なし、衿付けの差 0.1 cm 以内
   const i = await p.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "テーラードジャケット"));
-  await p.click(`[data-style="${i}"]`); await p.waitForTimeout(500);
+  await p.click(`[data-style="${i}"]`); await settle(p);
   {
     const bad = [];
     for (const sz of ["5", "7", "9", "11", "13", "15", "S", "M", "L", "XL", "XXL"]) {
-      await p.selectOption("#size", sz); await p.waitForTimeout(350);
+      await p.selectOption("#size", sz); await settle(p);
       const ps = await names(), d = await tcRow(), er = (await p.textContent("#perr")).trim(), wn = await p.evaluate(() => __cad.state.draft ? __cad.state.draft.warnings.length : -1);
       if (!(["TailoredCollar", "TailoredUnderCollar", "FrontJacketLining", "UpperSleeve", "UnderSleeve", "Pocket"].every((n) => ps.includes(n)) && er === "" && wn === 0 && d != null && Math.abs(d) < 1)) bad.push(`${sz}: ${er} ${wn} ${d}`);
     }
     check(bad.length === 0, "テーラードジャケットは全号（婦人 6・紳士 5）で警告なし", bad.join(" / "));
     const memo = await p.evaluate(() => __cad.specHtml());
     check(memo.includes("裏地の付いた見返し（表衿つき）を表（裏衿つき）と合わせる") && memo.includes("紳士の合わせ") && !/NaN|undefined/.test(memo), "テーラードジャケットの作り方メモ（裏地つき・紳士）");
-    await p.click("[data-tab=mark]"); await p.click("#mkrun"); await p.waitForTimeout(900);
+    await p.click("[data-tab=mark]"); await p.click("#mkrun"); await settle(p);
     check(await p.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && !!m.fusible && !m.fusible.error && !!m.lining && !m.lining.error; }), "テーラードジャケットの用尺（表地・裏地・芯）");
     await showPat();
     // 内袖の右に衿が並ぶ（重ならない）
@@ -1192,7 +1226,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
   }
   // ボタンの型・ラペルの幅（J-43〜J-45）: 完成形のまま、型 1〜3 × 幅 5.5・9.5 cm で警告なし、衿付けの差 0.1 cm 以内、ボタンの印は型の数
   {
-    const setF = async (k, x) => { await p.fill("#f-" + k, String(x)); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+    const setF = async (k, x) => { await p.fill("#f-" + k, String(x)); await p.dispatchEvent("#f-" + k, "change"); await settle(p); };
     const btn = () => p.evaluate(() => { const f = __cad.state.draft.pieces.find((q) => q.name === "FrontBodice"); return f.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && Math.abs(q.pts[0][0] + 2) < 1e-6 && Math.abs(q.pts[1][0] - 10) < 1e-6).map((q) => q.pts[0][1]); });
     check(await p.evaluate(() => ["lapel_buttons", "lapel_width"].every((k) => document.querySelector("#f-" + k).closest("details").dataset.grp === "collar") && document.querySelector("#f-lapel_buttons").value === "2" && document.querySelector("#f-lapel_width").value === "7.5" && !!document.querySelector("#un-buttons")), "ボタンの型・ラペルの幅の欄は衿のグループで、完成形は 2 つボタン・7.5 cm（J-49）");
     // 完成形の 2 つボタン: ボタンの印は 2 個（10 cm おき）。ここから下はボタンの型 0（胸の高さから折り返す）を元にして確かめる
@@ -1201,7 +1235,7 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     check(await p.evaluate(() => !document.querySelector("#un-buttons")), "ボタンの型を 0 にすると「ボタンの数」が使える");
     const bad = [];
     for (const sz of ["9", "XL"]) {
-      await p.selectOption("#size", sz); await p.waitForTimeout(350);
+      await p.selectOption("#size", sz); await settle(p);
       const d0 = await all(), b0 = await btn();
       for (const k of [1, 2, 3]) for (const w of ["5.5", "9.5"]) {
         await setF("lapel_buttons", k); await setF("lapel_width", w);
@@ -1218,12 +1252,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     check(bad.length === 0, "ボタンの型 1〜3 × ラペルの幅 5.5・9.5 cm: 警告なし・衿付けの差 0.1 cm 以内・ボタンの印とイメージ図・メモ、0・7.5 cm で元の形", bad.join(" / "));
     // ラペルの型・ゴージの高さ（J-47・J-48）: ピークドラペル × ゴージ 3・5 cm × 型 0・2 で警告なし、衿付けの差 0.1 cm 以内、イメージ図・メモ、既定に戻すと元の形
     {
-      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await settle(p); };
       check(await p.evaluate(() => ["lapel_peaked", "gorge_depth"].every((k) => document.querySelector("#f-" + k).closest("details").dataset.grp === "collar") && !document.querySelector("#f-lapel_peaked").checked && document.querySelector("#f-gorge_depth").value === "4" && !document.querySelector("#un-lapel_peaked") && !document.querySelector("#un-gorge_depth")), "ピークドラペル・ゴージの高さの欄は衿のグループで、既定はオフ・4 cm");
       const bad = [];
       const edge = () => p.evaluate(() => { const f = __cad.state.draft.pieces.find((q) => q.name === "FrontBodice").paths.filter((q) => q.role === "Stitch"), e = f[0].pts, n = f[1].pts; return { pk: e[e.length - 2], nt: e[e.length - 1], g: n[1], s: n[2] }; });
       for (const sz of ["9", "XL"]) {
-        await p.selectOption("#size", sz); await p.waitForTimeout(350);
+        await p.selectOption("#size", sz); await settle(p);
         const d0 = await all(), e0 = await edge();
         for (const pk of [0, 1]) for (const gd of ["3", "5"]) for (const k of [0, 2]) {
           await setC("lapel_peaked", pk); await setF("gorge_depth", gd); await setF("lapel_buttons", k);
@@ -1245,12 +1279,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     }
     // 胸の箱ポケット（J-51〜J-54）: 9 号（型 0）・XL（型 2）で警告なし、パッチの布の代わりに口布と袋布、フラップは使わない欄、イメージ図・メモ、切ると元の形
     {
-      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await settle(p); };
       const d0 = await all();
       check(await p.evaluate(() => document.querySelector("#f-chest_welt").closest("details").dataset.grp === "pocket" && !document.querySelector("#f-chest_welt").checked && document.querySelector("#f-chest_welt").disabled && !!document.querySelector("#un-chest_welt")), "箱ポケットの欄はポケットのグループで、既定はオフ。胸ポケットなしでは使わない欄");
       const bad = [];
       for (const [sz, k] of [["9", 0], ["XL", 2]]) {
-        await p.selectOption("#size", sz); await p.waitForTimeout(350);
+        await p.selectOption("#size", sz); await settle(p);
         await setF("lapel_buttons", k); await setC("chest_pocket", 1);
         const n0 = await names();
         await setC("chest_welt", 1);
@@ -1269,12 +1303,12 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     }
     // ダブルの前合わせ（J-55〜J-60）: M（ピークド・3 段）・XL（型 0 = 2 段。前の確認と同じ号に戻る）で警告なし、前端は前中心から 6 cm、ボタンは 2 列、持ち出し・ボタンの数は使わない欄、イメージ図・メモ、切ると元の形
     {
-      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(350); };
+      const setC = async (k, x) => { if (x) await p.check("#f-" + k); else await p.uncheck("#f-" + k); await p.dispatchEvent("#f-" + k, "change"); await settle(p); };
       const d0 = await all();
       check(await p.evaluate(() => { const e = document.querySelector("#f-double_breasted"); return e.closest("details").dataset.grp === "collar" && !e.checked && !e.disabled && !document.querySelector("#un-double_breasted"); }), "ダブルの前合わせの欄は衿のグループで、既定はオフ");
       const bad = [];
       for (const [sz, k, pk] of [["M", 3, 1], ["XL", 0, 0]]) {
-        await p.selectOption("#size", sz); await p.waitForTimeout(350);
+        await p.selectOption("#size", sz); await settle(p);
         await setF("lapel_buttons", k); await setC("lapel_peaked", pk); await setC("double_breasted", 1);
         const er = (await p.textContent("#perr")).trim(), wn = await p.evaluate(() => __cad.state.draft ? __cad.state.draft.warnings.length : -1), d = await tcRow(), rows = k || 2;
         const f = await p.evaluate(() => { const ps = __cad.state.draft.pieces, fr = ps.find((q) => q.name === "FrontBodice"), fa = ps.find((q) => q.name === "FrontFacingLong").paths.filter((q) => q.role === "Stitch"), nt = fr.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && q.pts[0][1] === q.pts[1][1]); return { x: fr.paths.find((q) => q.role === "Stitch").pts[0][0], holes: nt.filter((q) => q.pts[0][0] === -42 && q.pts[1][0] === -30).length, inner: nt.filter((q) => q.pts[0][0] === 35 && q.pts[1][0] === 45).length, drop: Math.min(...fa[fa.length - 2].pts.map((q) => q[0])), un: ["front_extension", "buttons"].every((n) => /ダブルの前合わせ/.test((document.querySelector("#un-" + n) || {}).textContent || "")) }; });
@@ -1296,86 +1330,86 @@ await p.fill("#f-pocket_width", "0"); await p.dispatchEvent("#f-pocket_width", "
     check((await p.textContent("#perr")).trim() === "", "ボタンの型・ラペルの幅を既定に戻すと知らせが消える");
   }
   // 元に戻す: 完成形の値を外すと、衿なしの既定の形
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(200);
-  await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await p.waitForTimeout(200);
-  await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await p.waitForTimeout(200);
-  for (const k of ["pocket_width", "shoulder_pad", "back_vent"]) { await p.fill("#f-" + k, "0"); await p.dispatchEvent("#f-" + k, "change"); await p.waitForTimeout(200); }
-  await p.selectOption("#size", "9"); await p.waitForTimeout(500);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
+  await p.fill("#f-sleeve_vent", "0"); await p.dispatchEvent("#f-sleeve_vent", "change"); await settle(p);
+  await p.uncheck("#f-two_piece_sleeve"); await p.dispatchEvent("#f-two_piece_sleeve", "change"); await settle(p);
+  for (const k of ["pocket_width", "shoulder_pad", "back_vent"]) { await p.fill("#f-" + k, "0"); await p.dispatchEvent("#f-" + k, "change"); await settle(p); }
+  await p.selectOption("#size", "9"); await settle(p);
   check((await names()).includes("TailoredCollar"), "号を変えてもテーラードカラーは残る");
-  await p.uncheck("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await p.waitForTimeout(500);
+  await p.uncheck("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await settle(p);
   check((await all()) === w0, "テーラードカラーをやめると元の衿なしの形");
   // 持ち出しを 0 にするとテーラードカラーは作れない（知らせが出る）
-  await p.check("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await p.waitForTimeout(300);
-  await p.fill("#f-front_extension", "0"); await p.dispatchEvent("#f-front_extension", "change"); await p.waitForTimeout(400);
+  await p.check("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await settle(p);
+  await p.fill("#f-front_extension", "0"); await p.dispatchEvent("#f-front_extension", "change"); await settle(p);
   check(/テーラードカラーには前あきの持ち出しが要ります/.test(await p.textContent("#perr")), "テーラードカラーには持ち出しが要る", (await p.textContent("#perr")).slice(0, 80));
-  await p.fill("#f-front_extension", "2"); await p.dispatchEvent("#f-front_extension", "change"); await p.waitForTimeout(300);
-  await p.uncheck("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await p.waitForTimeout(400);
+  await p.fill("#f-front_extension", "2"); await p.dispatchEvent("#f-front_extension", "change"); await settle(p);
+  await p.uncheck("#f-tailored_collar"); await p.dispatchEvent("#f-tailored_collar", "change"); await settle(p);
   check((await all()) === w0 && (await p.textContent("#perr")).trim() === "", "テーラードカラーを外して元に戻る");
   check(await p.evaluate(() => ["lapel_buttons", "lapel_width", "lapel_peaked", "gorge_depth", "double_breasted"].every((k) => !!document.querySelector("#un-" + k))), "テーラードカラーでないとき、ラペルの欄（ボタンの型・幅・ピークド・ゴージ・ダブル）は使わない欄として知らせる");
 }
 {
-  await showPat(); await p.selectOption("#garment", "bodice"); await p.waitForTimeout(500);
-  await p.check("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "bodice"); await settle(p);
+  await p.check("#f-bodice_lining"); await p.dispatchEvent("#f-bodice_lining", "change"); await settle(p);
   check(await p.evaluate(() => { const ps = __cad.state.geo.parts, l = ps.find((q) => q.name === "FrontBodiceLining"); return !!l && l.handles.length === 0 && !ps.some((q) => q.name.includes("Facing")); }) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("裏地を中表"), "身頃の裏地");
-  await p.check("#f-chest_pocket"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(500);
+  await p.check("#f-chest_pocket"); await p.dispatchEvent("#f-chest_pocket", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.filter((q) => q.name === "ChestPocket").length === 1) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("胸ポケットを作り"), "胸ポケット");
-  await p.check("#f-chest_flap"); await p.dispatchEvent("#f-chest_flap", "change"); await p.waitForTimeout(500);
+  await p.check("#f-chest_flap"); await p.dispatchEvent("#f-chest_flap", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "ChestFlap")) && (await p.textContent("#perr")).trim() === "", "胸ポケットのフラップ");
-  await p.check("#f-pocket_round"); await p.dispatchEvent("#f-pocket_round", "change"); await p.waitForTimeout(500);
+  await p.check("#f-pocket_round"); await p.dispatchEvent("#f-pocket_round", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.find((q) => q.name === "ChestPocket").paths.filter((q) => q.role === "Stitch").length === 6) && (await p.textContent("#perr")).trim() === "", "丸い底のポケット");
-  await p.uncheck("#f-pocket_round"); await p.dispatchEvent("#f-pocket_round", "change"); await p.waitForTimeout(300);
-  await p.uncheck("#f-chest_flap"); await p.dispatchEvent("#f-chest_flap", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-pocket_round"); await p.dispatchEvent("#f-pocket_round", "change"); await settle(p);
+  await p.uncheck("#f-chest_flap"); await p.dispatchEvent("#f-chest_flap", "change"); await settle(p);
   await p.uncheck("#f-chest_pocket");
   check(await p.evaluate(() => document.getElementById("f-chest_flap").disabled), "胸ポケットなしのフラップは使わない欄");
-  check(await p.evaluate(() => document.getElementById("f-pocket_round").disabled), "ポケットなしの丸い底は使わない欄"); await p.dispatchEvent("#f-chest_pocket", "change"); await p.waitForTimeout(300);
+  check(await p.evaluate(() => document.getElementById("f-pocket_round").disabled), "ポケットなしの丸い底は使わない欄"); await p.dispatchEvent("#f-chest_pocket", "change"); await settle(p);
   check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return e.readOnly && e.getAttribute("aria-disabled") === "true" && !!document.getElementById("un-facing_width"); }), "使わない欄（見返し幅）");
-  await p.check("#f-back_opening"); await p.dispatchEvent("#f-back_opening", "change"); await p.waitForTimeout(500);
+  await p.check("#f-back_opening"); await p.dispatchEvent("#f-back_opening", "change"); await settle(p);
   check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("ループとボタン"), "後ろあき");
-  await p.uncheck("#f-back_opening"); await p.dispatchEvent("#f-back_opening", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-back_opening"); await p.dispatchEvent("#f-back_opening", "change"); await settle(p);
   await p.uncheck("#f-bodice_lining");
-  check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return !e.readOnly && !document.getElementById("un-facing_width"); }), "使わない欄を戻す"); await p.dispatchEvent("#f-bodice_lining", "change"); await p.waitForTimeout(300);
-  await showPat(); await p.selectOption("#garment", "pants"); await p.waitForTimeout(500);
-  await p.fill("#f-hem_slit", "8"); await p.dispatchEvent("#f-hem_slit", "input"); await p.waitForTimeout(500);
+  check(await p.evaluate(() => { const e = document.getElementById("f-facing_width"); return !e.readOnly && !document.getElementById("un-facing_width"); }), "使わない欄を戻す"); await p.dispatchEvent("#f-bodice_lining", "change"); await settle(p);
+  await showPat(); await p.selectOption("#garment", "pants"); await settle(p);
+  await p.fill("#f-hem_slit", "8"); await p.dispatchEvent("#f-hem_slit", "input"); await settle(p);
   check((await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("スリット止まり"), "パンツの裾スリット");
-  await p.fill("#f-hem_slit", "0"); await p.dispatchEvent("#f-hem_slit", "input"); await p.waitForTimeout(300);
-  await p.check("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(500);
+  await p.fill("#f-hem_slit", "0"); await p.dispatchEvent("#f-hem_slit", "input"); await settle(p);
+  await p.check("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await settle(p);
   check(await p.evaluate(() => __cad.state.geo.parts.some((q) => q.name === "FrontKneeLining")) && (await p.textContent("#perr")).trim() === "" && (await p.evaluate(() => __cad.specHtml())).includes("膝裏"), "パンツの膝裏");
-  await p.uncheck("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-knee_lining"); await p.dispatchEvent("#f-knee_lining", "change"); await settle(p);
   for (const [g, words] of [["bodice_sleeve_shirt", ["台衿", "袖山"]], ["pants", ["股上", "股下"]], ["dress", ["身頃とウエストで縫い合わせる"]]]) {
-    await showPat(); await p.selectOption("#garment", g); await p.waitForTimeout(500);
+    await showPat(); await p.selectOption("#garment", g); await settle(p);
     const m = await p.evaluate(() => __cad.specHtml());
     check(words.every((w) => m.includes(w)), "縫う順番 " + g);
   }
 }
 {
-  await showPat(); await p.selectOption("#garment", "pleat"); await p.waitForTimeout(500);
-  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "pleat"); await settle(p);
+  await p.check("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
   check(await p.evaluate(() => ["FrontLining", "BackLining"].every((n) => __cad.state.geo.parts.some((q) => q.name === n))) && (await p.textContent("#perr")).trim() === "", "プリーツスカートの裏地");
-  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await p.waitForTimeout(300);
+  await p.uncheck("#f-lining"); await p.dispatchEvent("#f-lining", "change"); await settle(p);
 }
 {
-  await showPat(); await p.selectOption("#garment", "flare"); await p.waitForTimeout(500);
+  await showPat(); await p.selectOption("#garment", "flare"); await settle(p);
   const m = await p.evaluate(() => __cad.specHtml());
   check(m.includes("フレアスカート") && m.includes("裁断の一覧") && m.includes("用尺の目安") && m.includes("<svg") && m.includes('charset="utf-8"') && !/Flare/.test(m.replace(/<svg[\s\S]*<\/svg>/, "")), "作り方メモ");
   check(await p.isVisible("#specsave"), "メモのボタン");
 }
-await p.click("#help"); await p.waitForTimeout(200);
+await p.click("#help"); await settle(p);
 check(await p.evaluate(() => document.getElementById("helpdlg").open && document.querySelectorAll("#helpdlg h3").length === 6), "使い方を開く");
 const g0 = await st(() => __cad.state.grade);
-await p.keyboard.press("g"); await p.waitForTimeout(100);
+await p.keyboard.press("g"); await settle(p);
 check((await st(() => __cad.state.grade)) === g0, "使い方が開いている間はショートカットが効かない");
-await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+await p.keyboard.press("Escape"); await settle(p);
 check(await p.evaluate(() => !document.getElementById("helpdlg").open), "Esc で閉じる");
-await p.click("#cv", { position: { x: 5, y: 5 } }); await p.keyboard.press("?"); await p.waitForTimeout(200);
+await p.click("#cv", { position: { x: 5, y: 5 } }); await p.keyboard.press("?"); await settle(p);
 check(await p.evaluate(() => document.getElementById("helpdlg").open), "? キーで開く");
-await p.click("#helpclose"); await p.waitForTimeout(200);
+await p.click("#helpclose"); await settle(p);
 // 指の操作（タッチの画面）
 {
   const tc = await b.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: false });
   const tp = await tc.newPage();
   tp.on("pageerror", (e) => errs.push(e.message));
-  await tp.goto(new URL("../dist/index.html", import.meta.url).href); await tp.waitForTimeout(1500);
-  await tp.selectOption("#garment", "tight"); await tp.waitForTimeout(300);
+  await tp.goto(new URL("../dist/index.html", import.meta.url).href); await ready(tp);
+  await tp.selectOption("#garment", "tight"); await settle(tp);
   const cdp = await tc.newCDPSession(tp);
   const box = await tp.locator("#cv").boundingBox();
   const T = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], i) => ({ x: box.x + x, y: box.y + y, id: i })) });
@@ -1385,40 +1419,40 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const cx = box.width / 2, cy = box.height / 2;
   await T("touchStart", [[cx - 40, cy]]); await T("touchStart", [[cx - 40, cy], [cx + 40, cy]]);
   for (let k = 1; k <= 5; k++) await T("touchMove", [[cx - 40 - 12 * k, cy], [cx + 40 + 12 * k, cy]]);
-  await T("touchEnd", []); await tp.waitForTimeout(200);
+  await T("touchEnd", []); await settle(tp);
   const s1 = await ts(() => __cad.state.view.s);
   check(s1 > s0 * 1.4, "2 本指のピンチで拡大", `${s0} → ${s1}`);
-  await tp.keyboard.press("f"); await tp.waitForTimeout(200);
+  await tp.keyboard.press("f"); await settle(tp);
   // 点の 15 px 横を 1 本指でドラッグすると点が動く
   const hp = await ts(() => { const h = __cad.state.geo.parts[0].handles[1]; return { s: __cad.toScreen(h.pos), pos: h.pos.slice(), n: __cad.state.undo.length }; });
   const [hx, hy] = hp.s;
   await T("touchStart", [[hx + 15, hy]]);
   for (let k = 1; k <= 4; k++) await T("touchMove", [[hx + 15 + 6 * k, hy + 6 * k]]);
-  await T("touchEnd", []); await tp.waitForTimeout(300);
+  await T("touchEnd", []); await settle(tp);
   const moved = await ts(() => __cad.state.geo.parts[0].handles[1].pos.slice());
   check(Math.hypot(moved[0] - hp.pos[0], moved[1] - hp.pos[1]) > 5 && await ts(() => __cad.state.undo.length) === hp.n + 1, "指で点の近くをドラッグすると点が動く", JSON.stringify(moved));
-  await tp.keyboard.press("Control+z"); await tp.waitForTimeout(300);
+  await tp.keyboard.press("Control+z"); await settle(tp);
   // 点のドラッグ中に 2 本目の指が来たら、点は元に戻り、元に戻すの履歴も増えない
   const h2 = await ts(() => { const h = __cad.state.geo.parts[0].handles[1]; return { s: __cad.toScreen(h.pos), pos: h.pos.slice(), n: __cad.state.undo.length }; });
   await T("touchStart", [[h2.s[0], h2.s[1]]]);
   for (let k = 1; k <= 3; k++) await T("touchMove", [[h2.s[0] + 8 * k, h2.s[1]]]);
   await T("touchStart", [[h2.s[0] + 24, h2.s[1]], [h2.s[0] + 120, h2.s[1] + 40]]);
   await T("touchMove", [[h2.s[0] + 20, h2.s[1]], [h2.s[0] + 140, h2.s[1] + 50]]);
-  await T("touchEnd", [[h2.s[0] + 20, h2.s[1]]]); await T("touchMove", [[h2.s[0] + 60, h2.s[1]]]); await T("touchEnd", []); await tp.waitForTimeout(300);
+  await T("touchEnd", [[h2.s[0] + 20, h2.s[1]]]); await T("touchMove", [[h2.s[0] + 60, h2.s[1]]]); await T("touchEnd", []); await settle(tp);
   const back = await ts(() => __cad.state.geo.parts[0].handles[1].pos.slice());
   check(Math.hypot(back[0] - h2.pos[0], back[1] - h2.pos[1]) < 1e-6 && await ts(() => __cad.state.undo.length) === h2.n, "ピンチが来たら点のドラッグを取り消す", JSON.stringify(back));
   // 計測ツールは、指を離したときに 1 点目を置く（ピンチでは置かない）
   await tp.keyboard.press("m");
-  await T("touchStart", [[cx, cy]]); await T("touchStart", [[cx, cy], [cx + 80, cy]]); await T("touchEnd", []); await tp.waitForTimeout(150);
+  await T("touchStart", [[cx, cy]]); await T("touchStart", [[cx, cy], [cx + 80, cy]]); await T("touchEnd", []); await settle(tp);
   check((await ts(() => __cad.state.measure.length)) === 0, "ピンチでは計測の点を置かない");
-  await T("touchStart", [[cx, cy]]); await T("touchEnd", []); await tp.waitForTimeout(150);
+  await T("touchStart", [[cx, cy]]); await T("touchEnd", []); await settle(tp);
   check((await ts(() => __cad.state.measure.length)) === 1, "タップで計測の点を置く");
   await tc.close();
 }
 {
   // コート（C-01〜）: ジャケットと同じ欄で既定がコートの値、完成形「チェスターコート」が注意なし、イメージ図と用尺
-  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
-  await tp.selectOption("#garment", "coat"); await tp.waitForTimeout(500);
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  await tp.selectOption("#garment", "coat"); await settle(tp);
   const r = await tp.evaluate(() => {
     const c = __cad.state, g = (id) => c.meta.garments.find((x) => x.id === id), v = __cad.toSend(c.values.coat || {});
     const names = (id) => g(id).fields.map((f) => f.name).filter((k) => k !== "hem_flare" && k !== "coat_side_slit").join();
@@ -1463,21 +1497,21 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     return { def: i >= 0 && fs[i].default, prev: i > 0 && fs[i - 1].name, jacket: !!g("jacket").fields.find((x) => x.name === "coat_side_slit"), ok: d.ok && !d.warnings.length, same, stop, lin, fuse, row: row && row.finished, mk: mk.ok, t: !!t && t[1].join(), lines: [s1.line.length - s0.line.length, s2.line.length - __cad.silhouette("coat", v, undefined, true).line.length], note: s1.notes.join(), note0: s0.notes.join(), bad, sent };
   });
   check(sl.def === 0 && sl.prev === "hem_flare" && !sl.jacket && sl.ok && sl.same && sl.stop.join() === "250,250" && sl.lin.every((q) => q[0] === 2 && q[1] === 40) && sl.fuse === "FUSE SLIT 60 350 MM" && sl.row === 250 && sl.mk && sl.t === "FrontBodice,BackBodice,FrontJacketLining,BackJacketLining" && sl.lines.join() === "2,2" && /脇のスリット 25.0 cm/.test(sl.note) && !/スリット/.test(sl.note0) && sl.bad.every(Boolean) && sl.sent === 0, "コートの脇のスリット（前後で同じ長さ・裏地の切り欠き・芯・イメージ図・断る組み合わせ）", JSON.stringify(sl));
-  await tp.click(`[data-style="${r.i}"]`); await tp.waitForTimeout(500);
+  await tp.click(`[data-style="${r.i}"]`); await settle(tp);
   const q = await tp.evaluate(() => { const c = __cad.state; return { g: c.garment, parts: c.geo.parts.map((x) => x.name), spec: __cad.specHtml() }; });
   check(r.id === "coat" && q.g === "coat" && ["UpperSleeve", "UnderSleeve", "FrontJacketLining", "Pocket", "ChestWelt"].every((k) => q.parts.includes(k)) && q.spec.includes("裏地を縫う") && (await tp.textContent("#perr")).trim() === "" && (await tp.textContent("#msg")).startsWith("チェスターコートにしました"), "完成形「チェスターコート」", JSON.stringify(q.parts));
-  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await settle(tp);
   check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 2000 && m.length < 4500 && !!m.lining && !m.lining.error; }), "コートの用尺（長いパーツ）");
   // 脇のスリットを欄から入れる（チェスターコート = 腰のポケット 16 × 18 cm なので 26 cm まで）: 作り方メモに手順が出て、エラーなし
-  await tp.evaluate(() => { const e = document.getElementById("f-coat_side_slit"); e.value = "25"; e.dispatchEvent(new Event("input", { bubbles: true })); }); await tp.waitForTimeout(800);
+  await tp.evaluate(() => { const e = document.getElementById("f-coat_side_slit"); e.value = "25"; e.dispatchEvent(new Event("input", { bubbles: true })); }); await settle(tp);
   const sq = await tp.evaluate(() => { const c = __cad.state, spec = __cad.specHtml(); return { err: document.getElementById("perr").textContent.trim(), spec: ["スリット止まりの合印（裾から 25 cm）", "脇のスリットの見返し:", "脇のスリットの裏地:", "脇のスリットの見返しにも"].map((k) => spec.includes(k)), lab: c.geo.parts.find((x) => x.name === "BackBodice").labels.some((l) => /^FUSE SLIT /.test(l.en || "")) }; });
   check(sq.err === "" && sq.spec.every(Boolean) && sq.lab, "コートの脇のスリット（欄から入れて作り方メモに出る）", JSON.stringify(sq));
   await tp.close();
 }
 {
   // ベスト（W-01〜）: 袖・衿・ベンツの欄がなく、V あき・とがった裾・腰の箱ポケット・裏地。完成形「スーツのベスト」が注意なし
-  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
-  await tp.selectOption("#garment", "vest"); await tp.waitForTimeout(500);
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  await tp.selectOption("#garment", "vest"); await settle(tp);
   const r = await tp.evaluate(() => {
     const c = __cad.state, g = c.meta.garments.find((x) => x.id === "vest"), v = __cad.toSend(c.values.vest || {}), names = g.fields.map((f) => f.name);
     const s = __cad.silhouette("vest", v), sb = __cad.silhouette("vest", v, undefined, true), s0 = __cad.silhouette("vest", { ...v, vest_point: 0, vest_welt: 0 }), i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === "スーツのベスト");
@@ -1493,26 +1527,26 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   // すべての号で完成形が注意なしに当たり、作り方メモ・用尺（表地・裏地・芯）が出る
   const bad = [];
   for (const size of ["5", "9", "15", "S", "XXL"]) {
-    await tp.selectOption("#size", size); await tp.waitForTimeout(300);
-    await tp.click(`[data-style="${r.i}"]`); await tp.waitForTimeout(400);
+    await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${r.i}"]`); await settle(tp);
     const m = await tp.textContent("#msg"), e = (await tp.textContent("#perr")).trim();
     const spec = await tp.evaluate(() => __cad.specHtml());
     const lap = size === "S" || size === "XXL" ? "紳士の合わせ（着る人の左が上）" : "婦人の合わせ（着る人の右が上）";
     if (!m.startsWith("スーツのベストにしました") || e || !spec.includes(lap) || !spec.includes("肩を通して前身頃を引き出して表に返し") || !spec.includes("腰の箱ポケットを作る（左右") || /袖を|袖口|NaN|undefined/.test(spec.replace(/<svg[\s\S]*?<\/svg>/g, ""))) bad.push(`${size}: ${e || m.slice(0, 40)}`);
   }
   check(bad.length === 0, "完成形「スーツのベスト」（婦人・紳士の号、作り方メモ）", bad.join(" / "));
-  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await settle(tp);
   check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 500 && m.length < 1600 && !!m.lining && !m.lining.error && !!m.fusible && !m.fusible.error; }), "ベストの用尺（表地・裏地・芯）", JSON.stringify(await tp.evaluate(() => { const m = __cad.state.marker; return m && [m.error, m.length, m.lining && m.lining.error, m.fusible && m.fusible.error]; })));
   await tp.click("[data-tab=pat]");
-  const set = async (id, val) => { await tp.evaluate(([id, val]) => { const e = document.getElementById("f-" + id); if (e.type === "checkbox") { e.checked = !!val; e.dispatchEvent(new Event("change", { bubbles: true })); } else { e.value = String(val); e.dispatchEvent(new Event("input", { bubbles: true })); } }, [id, val]); await tp.waitForTimeout(700); };
+  const set = async (id, val) => { await tp.evaluate(([id, val]) => { const e = document.getElementById("f-" + id); if (e.type === "checkbox") { e.checked = !!val; e.dispatchEvent(new Event("change", { bubbles: true })); } else { e.value = String(val); e.dispatchEvent(new Event("input", { bubbles: true })); } }, [id, val]); await settle(tp); };
   // チェックの欄は、クリックと同じ input のイベントで切り替える
-  const tick = async (id, val) => { await tp.evaluate(([id, val]) => { const e = document.getElementById("f-" + id); e.checked = !!val; e.dispatchEvent(new Event("input", { bubbles: true })); }, [id, val]); await tp.waitForTimeout(700); };
+  const tick = async (id, val) => { await tp.evaluate(([id, val]) => { const e = document.getElementById("f-" + id); e.checked = !!val; e.dispatchEvent(new Event("input", { bubbles: true })); }, [id, val]); await settle(tp); };
   // V あき止まりの高さ（W-14・W-15）: 既定は婦人 10 cm・紳士 14 cm。前端の V の止まりと 1 個目のボタンがその高さ。範囲の外は理由を出す
   const vfront = () => tp.evaluate(() => { const c = __cad.state, d = __cad.call({ op: "draft", garment: "vest", values: __cad.toSend(c.values.vest || {}) }), f = d.pieces.find((q) => q.name === "FrontBodice"), st = f.paths.filter((q) => q.role === "Stitch"), bt = f.paths.filter((q) => q.role === "Notch" && q.pts.length === 2 && Math.abs(q.pts[0][0] + 2) < 1e-6 && Math.abs(q.pts[1][0] - 10) < 1e-6).map((q) => q.pts[0][1]).sort((a, b) => b - a); return { stop: st[0].pts[1], cf: st[0].pts[2], snp: st[1].pts[2], top: bt[0], n: bt.length, vv: __cad.toSend(c.values.vest || {}).vest_v, err: document.getElementById("perr").textContent.trim() }; });
   const straight = (q) => Math.abs((q.cf[0] - q.snp[0]) * (q.stop[1] - q.snp[1]) - (q.cf[1] - q.snp[1]) * (q.stop[0] - q.snp[0])) < 1e-3;
   const vm = await vfront();
   check(vm.vv === 140 && Math.abs(vm.stop[1] - 140) < 1e-6 && Math.abs(vm.stop[0] + 15) < 1e-6 && Math.abs(vm.top - 140) < 1e-6 && vm.n === 5 && straight(vm), "ベストの V あき止まり（紳士の号は 14 cm、1 個目のボタンは止まりの高さ、首の横から直線）", JSON.stringify(vm));
-  await tp.selectOption("#size", "9"); await tp.waitForTimeout(300); await tp.click(`[data-style="${r.i}"]`); await tp.waitForTimeout(400);
+  await tp.selectOption("#size", "9"); await settle(tp); await tp.click(`[data-style="${r.i}"]`); await settle(tp);
   const vw = await vfront();
   check(vw.vv === 100 && Math.abs(vw.stop[1] - 100) < 1e-6 && Math.abs(vw.top - 100) < 1e-6 && vw.cf[1] > 140 && vw.cf[1] < 172.5 && straight(vw) && vw.err === "", "ベストの V あき止まり（婦人の号は 10 cm、胸の線より下）", JSON.stringify(vw));
   await set("vest_v", 6); const v6 = await vfront();
@@ -1522,7 +1556,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(/V あき止まりの高さは 4〜17\.2 cm にしてください/.test(eHi) && /V あき止まりの高さは 4〜17\.2 cm/.test(eLo), "V あき止まりの高さの範囲（4 cm 〜 胸の線）は理由を出す", eHi + " / " + eLo);
   await set("vest_v", 10);
   // 後ろ身頃を裏地の布で裁つ（W-16）: 既定はオン。裁断の一覧に「（裏地の布）」、用尺は後ろ身頃が表地から裏地へ移る。型紙の線は同じ
-  const cloth = async () => { await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900); const o = await tp.evaluate(() => { const c = __cad.state, m = c.marker, bb = c.geo.parts.find((q) => q.name === "BackBodice"); return { shell: m && m.length, lin: m && m.lining && m.lining.length, err: m && (m.error || (m.lining && m.lining.error)), cut: [...document.querySelectorAll("#cutlist tr td:first-child")].map((e) => e.textContent).join(), tag: bb.labels.map((l) => l.ja).join(), bcut: (bb.cutn || []).join(), stitch: JSON.stringify(c.geo.parts.filter((q) => !q.name.startsWith("VestBelt")).map((q) => [q.stitch, q.cut])), spec: __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, "") }; }); await tp.click("[data-tab=pat]"); return o; };
+  const cloth = async () => { await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await settle(tp); const o = await tp.evaluate(() => { const c = __cad.state, m = c.marker, bb = c.geo.parts.find((q) => q.name === "BackBodice"); return { shell: m && m.length, lin: m && m.lining && m.lining.length, err: m && (m.error || (m.lining && m.lining.error)), cut: [...document.querySelectorAll("#cutlist tr td:first-child")].map((e) => e.textContent).join(), tag: bb.labels.map((l) => l.ja).join(), bcut: (bb.cutn || []).join(), stitch: JSON.stringify(c.geo.parts.filter((q) => !q.name.startsWith("VestBelt")).map((q) => [q.stitch, q.cut])), spec: __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, "") }; }); await tp.click("[data-tab=pat]"); return o; };
   const cOn = await cloth();
   await tick("vest_back_lining", 0); const cOff = await cloth();
   check(/後ろ身頃（裏地の布）/.test(cOn.cut) && /裏地の布で裁つ/.test(cOn.tag) && cOn.bcut === "2,true,false" && cOn.spec.includes("後ろ身頃（表）は裏地の布で裁つ") && cOn.spec.includes("<td>後ろ身頃（裏地の布）</td>") && !/裏地の布/.test(cOff.cut + cOff.tag + cOff.spec.replace(/後ろ身頃を裏地の布で裁つ（スーツのベストの作り[^<]*/g, "")), "後ろ身頃を裏地の布で裁つ（裁断の一覧・ラベル・作り方メモ）", JSON.stringify([cOn.cut, cOn.tag, cOff.cut, cOff.tag]));
@@ -1556,11 +1590,11 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
 }
 {
   // 子どものジャケット・コート・ベスト（S-17〜S-20）: 子どもの号が選べ、見本は子どもの大きさの値で注意なしに当たる
-  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
   const tv = (id) => tp.evaluate((id) => __cad.toSend(__cad.state.values[id] || {}), id);
-  const pick = async (id, size) => { await tp.click("[data-tab=pat]"); await tp.selectOption("#garment", id); await tp.waitForTimeout(300); await tp.selectOption("#size", size); await tp.waitForTimeout(400); };
-  const style = async (name) => { await tp.click("[data-tab=pat]"); const i = await tp.evaluate((n) => __cad.STYLE_PRESETS.findIndex((x) => x[0] === n), name); await tp.click(`[data-style="${i}"]`); await tp.waitForTimeout(600); return [await tp.textContent("#msg"), (await tp.textContent("#perr")).trim()]; };
+  const pick = async (id, size) => { await tp.click("[data-tab=pat]"); await tp.selectOption("#garment", id); await settle(tp); await tp.selectOption("#size", size); await settle(tp); };
+  const style = async (name) => { await tp.click("[data-tab=pat]"); const i = await tp.evaluate((n) => __cad.STYLE_PRESETS.findIndex((x) => x[0] === n), name); await tp.click(`[data-style="${i}"]`); await settle(tp); return [await tp.textContent("#msg"), (await tp.textContent("#perr")).trim()]; };
   for (const id of ["jacket", "coat", "vest"]) {
     await pick(id, "9");
     const opts = await tp.$$eval("#size option", (o) => o.map((x) => x.value).join(","));
@@ -1580,11 +1614,11 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(/子どもの号に合わせて/.test(m) && !e && v.shoulder_pad === 0 && v.pocket_width === 90 && v.pocket_depth === 90 && v.back_vent === 100 && v.sleeve_vent === 60 && v.lapel_width === 55 && v.below_waist === 175 && v.lapel_buttons === 2 && v.two_piece_sleeve === 1 && v.lining === 1, "子ども 100 のテーラードジャケット（子どもの大きさの値）", JSON.stringify(v) + e);
   const memo = await tp.evaluate(() => __cad.specHtml());
   check(/子ども服の安全: ボタンなどの小さな部品/.test(memo) && /ひもやコードは付けない/.test(memo) && !/NaN|undefined|Infinity/.test(memo.replace(/<svg[\s\S]*?<\/svg>/g, "")), "子どもの号の作り方メモに安全のひとこと");
-  await tp.click("#grade"); await tp.waitForTimeout(900);
+  await tp.click("#grade"); await settle(tp);
   const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`).join(" "));
   check(gr === "100:ok 110:ok 120:ok 130:ok 140:ok 150:ok", "子どものテーラードジャケットのグレーディング（6 号が同じ形の組み立て）", gr);
-  await tp.click("#grade"); await tp.waitForTimeout(300);
-  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(900);
+  await tp.click("#grade"); await settle(tp);
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await settle(tp);
   check(await tp.evaluate(() => { const k = __cad.state.marker; return !!k && !k.error && k.length > 300 && k.length < 1500 && !!k.lining && !k.lining.error && !!k.fusible && !k.fusible.error; }), "子ども 100 のジャケットの用尺（表地・裏地・芯）", JSON.stringify(await tp.evaluate(() => { const k = __cad.state.marker; return k && [k.error, k.length]; })));
   // ダブルのジャケット（S-21）: 100 でも当たる。持ち出し 4 cm・外の列は前端から 1.5 cm・ボタンは 6.5 cm おき・見返しとラペルの幅は号の値
   [m, e] = await style("ダブルのジャケット"); v = await tv("jacket");
@@ -1596,9 +1630,9 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(memoDb.includes("ウエストをまん中に 6.5 cm おき") && memoDb.includes("外の列（前端から 1.5 cm の横線の印）") && !/NaN|undefined|Infinity/.test(memoDb.replace(/<svg[\s\S]*?<\/svg>/g, "")), "子ども 100 のダブルの作り方メモ（ボタンの間隔と列の位置は子どもの値）");
   const silDb = await tp.evaluate(() => { const a = __cad.silhouette("jacket", __cad.toSend(__cad.state.values.jacket)); return { note: a.notes.join(), bad: /NaN/.test(a.garm.join() + a.line.join()) }; });
   check(silDb.note.includes("ダブルの前合わせ（ボタン 2 列 × 2 段）") && !silDb.bad, "子ども 100 のダブルのイメージ図", silDb.note);
-  await tp.click("#grade"); await tp.waitForTimeout(900);
+  await tp.click("#grade"); await settle(tp);
   const grDb = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`).join(" "));
-  await tp.click("#grade"); await tp.waitForTimeout(300);
+  await tp.click("#grade"); await settle(tp);
   check(grDb === "100:ok 110:ok 120:ok 130:ok 140:ok 150:ok", "子ども 100 のダブルのジャケットのグレーディング（6 号が同じ形の組み立て）", grDb);
   // 子どもの 6 号とも、app.js の式（lapelPitch・dbLen）と製図（wasm）が同じ値
   const mirror = [];
@@ -1621,11 +1655,11 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await pick("vest", "120");
   [m, e] = await style("スーツのベスト"); v = await tv("vest");
   check(/子どもの号に合わせて/.test(m) && !e && v.buttons === 4 && v.below_waist === 75 && v.vest_point === 30 && v.bust_ease === 130 && !v.vest_belt, "子ども 120 のスーツのベスト", JSON.stringify(v) + e);
-  await tp.evaluate(() => { const el = document.getElementById("f-vest_belt"); el.checked = true; el.dispatchEvent(new Event("input", { bubbles: true })); }); await tp.waitForTimeout(700);
+  await tp.evaluate(() => { const el = document.getElementById("f-vest_belt"); el.checked = true; el.dispatchEvent(new Event("input", { bubbles: true })); }); await settle(tp);
   e = (await tp.textContent("#perr")).trim();
   check(/後ろのベルト（尾錠）は付けないのが目安/.test(e) && await tp.evaluate(() => __cad.state.draftOk), "子どものベストの後ろのベルトは注意を出す（製図はできる）", e);
   await pick("vest", "9");
-  await tp.evaluate(() => { const el = document.getElementById("f-vest_belt"); el.checked = true; el.dispatchEvent(new Event("input", { bubbles: true })); }); await tp.waitForTimeout(700);
+  await tp.evaluate(() => { const el = document.getElementById("f-vest_belt"); el.checked = true; el.dispatchEvent(new Event("input", { bubbles: true })); }); await settle(tp);
   check((await tp.textContent("#perr")).trim() === "", "大人の号のベストの後ろのベルトは注意なし", await tp.textContent("#perr"));
   check(terrs.length === 0, "子どものジャケット・コート・ベスト: エラーなし", terrs.join(" / "));
   await tp.close();
@@ -1635,7 +1669,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   // （製図は欄の change・input の中で同期に終わるので、待ちは短くてよい。全体の時間を延ばさない）
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForSelector("rect[data-h]");
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
-  await tp.selectOption("#garment", "salopette"); await tp.waitForTimeout(150);
+  await tp.selectOption("#garment", "salopette"); await settle(tp);
   await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   const look = () => tp.evaluate(() => {
     const c = __cad.state, g = c.meta.garments.find((x) => x.id === "salopette"), v = __cad.toSend(c.values.salopette || {}), h = __cad.figHeight("salopette");
@@ -1643,7 +1677,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
     return { names: g.fields.map((x) => x.name), rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["裾回り", "ウエストの開き", "ウエスト", "胸当ての幅（上）", "胸当ての幅（下）", "胸当ての高さ", "後ろ当ての高さ", "肩ひもの長さ", "肩ひもの幅"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, holes: c.geo.parts.filter((q) => (q.labels || []).some((l) => l.en === "BUTTONHOLE" || l.en === "BUTTON")).map((q) => q.name).join(), chk: __cad.checks(c.geo, "salopette").map((x) => `${x[0]}=${(+x[1]).toFixed(2)}`).join() };
   });
-  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(150); };
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
   const r = await look();
   check(r.names.join() === "waist,length,back_length,waist_ease,gather,seam_allowance,hem_allowance,belt_width,bib_width,bib_height,strap_width,strap_cross,bib_pocket,back_bib,seam_pocket" && r.rows === "wwwwwwkkkkkk" && [r.v.gather, r.v.length, r.v.back_length, r.v.bib_width, r.v.bib_height, r.v.strap_width, r.v.strap_cross, r.v.bib_pocket, r.v.back_bib, r.v.seam_pocket].join() === "2,600,380,230,230,30,1,0,0,0" && r.perr === "", "サロペットスカートの欄と既定（婦人と子どもの号、ギャザー 2 倍・交差）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
   check(r.parts === "FrontTier1:1:,BackTier1:1:,SalopetteFrontBelt:2:1,SalopetteBackBelt:1:,Bib:2:,Strap:2:" && r.holes === "Bib,Strap", "サロペットスカートのパーツ（前のベルト・胸当て・肩ひもは 2 枚、芯は前のベルトの 1 枚、ボタンとボタン穴の印）", r.parts + " " + r.holes);
@@ -1664,7 +1698,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(/ウエストベルトは 65\.0 cm（持ち出し 3 cm 別、左脇あき）/.test(y.fit) && !/ゴム/.test(y.fit) && /後ろ当て・左脇あき（ボタン）/.test(y.notesB) && y.shapes[2] === 4 && ["後ろ当ても表と裏を中表に合わせ", "左脇はあき止まり", "ベルトの持ち出し（後ろの左の端）にボタン"].every((k) => y.spec.includes(k)) && !/ゴム/.test(y.spec) && !y.bad, "後ろ当ての合わせ込みの文・イメージ図・縫う順番（ゴムなし）", y.fit + " / " + y.notesB);
   await flag("back_bib", 0); await flag("strap_cross", 1); await flag("bib_pocket", 0); await flag("seam_pocket", 0);
   // 子どもの号: 丈・背丈・胸当て・肩ひもの幅は号の値。作り方メモに安全のひとこと
-  await tp.selectOption("#size", "100"); await tp.waitForTimeout(150);
+  await tp.selectOption("#size", "100"); await settle(tp);
   const k = await look();
   check([k.v.waist, k.v.length, k.v.back_length, k.v.bib_width, k.v.bib_height, k.v.strap_width].join() === "480,300,250,145,150,25" && k.perr === "" && k.f.join() === "980,735,NaN,145,185,150,NaN,463,25" && /ボタンは直径 1\.5 cm/.test(k.fit), "子どもの号の値（100: 丈 30 cm・胸当て 14.5 × 15 cm・肩ひも 2.5 cm 幅）", JSON.stringify([k.v, k.f, k.perr]));
   check(k.spec.includes("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける") && k.spec.includes("垂れ下がる端やひも・コード・リボンは付けない") && !k.bad, "子どもの号の作り方メモ（安全のひとこと）");
@@ -1672,26 +1706,26 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const pi = await tp.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "サロペットスカート"));
   check(pi >= 0 && await tp.evaluate(() => [...document.querySelectorAll("#styles .btn")].filter((e) => e.textContent === "サロペットスカート").length === 1), "完成形「サロペットスカート」のボタン", pi);
   for (const [size, bw, len] of [["5", 215, 600], ["9", 230, 600], ["15", 260, 600], ["100", 145, 300], ["150", 205, 455]]) {
-    await tp.selectOption("#size", size); await tp.waitForTimeout(150);
-    await tp.click(`[data-style="${pi}"]`); await tp.waitForTimeout(150);
+    await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${pi}"]`); await settle(tp);
     const q = await look();
     check(q.perr === "" && q.parts === "FrontTier1:1:,BackTier1:1:,SalopetteFrontBelt:2:1,SalopetteBackBelt:1:,Bib:2:,BibPocket:1:,Strap:2:,SeamPocketBag:4:" && q.v.bib_pocket === 1 && q.v.seam_pocket === 1 && q.v.back_bib === 0 && q.v.strap_cross === 1 && q.v.bib_width === bw && q.v.length === len && !q.bad, `完成形「サロペットスカート」（${size}）: ポケットつき・後ろゴム・交差、胸当ての幅と丈は号の値`, JSON.stringify([q.perr, q.parts, q.v]));
   }
   // 範囲の外はエラーの文（cm）。ギャザー分量が少ないと「はきにくい」の注意
-  await tp.selectOption("#size", "9"); await tp.waitForTimeout(150);
-  await tp.fill("#f-bib_height", "30"); await tp.dispatchEvent("#f-bib_height", "input"); await tp.waitForTimeout(150);
+  await tp.selectOption("#size", "9"); await settle(tp);
+  await tp.fill("#f-bib_height", "30"); await tp.dispatchEvent("#f-bib_height", "input"); await settle(tp);
   check(/背丈の 3\/4（28\.5 cm）まで/.test(await tp.textContent("#perr")), "胸当ての高さの範囲の文", await tp.textContent("#perr"));
-  await tp.fill("#f-bib_height", "23"); await tp.dispatchEvent("#f-bib_height", "input"); await tp.waitForTimeout(150);
-  await tp.fill("#f-gather", "1.5"); await tp.dispatchEvent("#f-gather", "input"); await tp.waitForTimeout(150);
+  await tp.fill("#f-bib_height", "23"); await tp.dispatchEvent("#f-bib_height", "input"); await settle(tp);
+  await tp.fill("#f-gather", "1.5"); await tp.dispatchEvent("#f-gather", "input"); await settle(tp);
   check(/はきにくいかもしれません/.test(await tp.textContent("#perr")), "ギャザー分量が少ないと、はきにくいの注意", await tp.textContent("#perr"));
   check(terrs.length === 0, "サロペットスカート: エラーなし", terrs.join(" / "));
   await tp.close();
 }
 {
   // ジョガーパンツ（G-01〜G-17）: ニットのゴムのウエスト・裾のリブ・細くなる脚。リブのベルト・ひも（大人だけ）・脇ポケット（縫い目か斜めの口）・後ろポケットを選べる
-  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
-  await tp.selectOption("#garment", "jogger"); await tp.waitForTimeout(600);
+  await tp.selectOption("#garment", "jogger"); await settle(tp);
   await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   const look = () => tp.evaluate(() => {
     const c = __cad.state, g = c.meta.garments.find((x) => x.id === "jogger"), v = __cad.toSend(c.values.jogger || {}), h = __cad.figHeight("jogger");
@@ -1699,7 +1733,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n"), cord = document.getElementById("f-waist_cord");
     return { names: g.fields.map((x) => x.name), rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), lines: [s.line.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["ヒップ", "わたり（片脚）", "裾回り（片脚）", "裾のリブ（片脚）", "ウエストベルト", "脇丈"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, eyelet: c.geo.parts.some((q) => (q.labels || []).some((l) => l.en === "EYELET")), cordOff: cord.disabled, cordWhy: (document.getElementById("un-waist_cord") || {}).textContent || "", chk: __cad.checks(c.geo, "jogger").map((x) => x[0]).join() };
   });
-  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
   const r = await look();
   check(r.names.join() === "waist,hip,hip_depth,crotch_depth,length,hem_width,hip_ease,crotch_ease,seam_allowance,belt_width,no_rib,hem_rib,leg_ratio,waist_rib,waist_cord,side_pocket,seam_pocket,back_pocket" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.hip_ease, r.v.length, r.v.hem_width, r.v.belt_width, r.v.hem_rib, r.v.leg_ratio, r.v.waist_rib, r.v.waist_cord, r.v.seam_pocket, r.v.side_pocket, r.v.back_pocket].join() === "40,920,300,40,60,0.8,0,0,0,0,0" && r.perr === "", "ジョガーパンツの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
   check(r.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:", "ジョガーパンツのパーツ（ウエストベルトは脇ではぐ前・後ろ 1 枚ずつ・裾のリブ 2 枚、芯なし）", r.parts);
@@ -1725,27 +1759,27 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(/斜めの脇ポケット/.test(y.notes) && /後ろポケット/.test(y.notes) && /後ろポケット/.test(y.notesB) && /斜めの脇ポケット/.test(y.notesB) && y.lines.join() === "9,7", "イメージ図（前に斜めの口、後ろに後ろポケット）", y.notes + " / " + y.notesB + " / " + y.lines);
   check(["後ろポケットの口の折り代の裏に伸び止めテープ", "斜めの脇ポケットを作る"].every((q) => y.spec.includes(q)) && !y.spec.includes("脇ポケットを作る（袋布を前後の脇の合印の間に付け") && y.fin === "ヒップ,わたり（片脚）,裾回り（片脚）,裾のリブ（片脚）,ウエストベルト,脇丈" && Math.abs(y.f[5] - z.f[5]) <= 6 && y.f[4] === 752, "斜めの脇ポケット・後ろポケットの縫う順番と仕上がり寸法（脇丈は後ろの脇線）", JSON.stringify([y.fin, y.f, z.f]));
   check(y.chk === "前後の股下線の差", "斜めの脇ポケットのときの縫い合わせのチェック（脇線の差は見ない）", y.chk);
-  await tp.selectOption("#size", "100"); await tp.waitForTimeout(600);
+  await tp.selectOption("#size", "100"); await settle(tp);
   const y1 = await look();
   check(y1.perr === "" && y1.parts === y.parts && !y1.eyelet && !y1.bad && /後ろポケット/.test(y1.notesB), "子どもの号（100）でも斜めの脇ポケットと後ろポケットを作れる（小さく）", y1.parts + " " + y1.perr);
-  await tp.selectOption("#size", "9"); await tp.waitForTimeout(600);
+  await tp.selectOption("#size", "9"); await settle(tp);
   await flag("side_pocket", 0); await flag("back_pocket", 0); await flag("seam_pocket", 1);
   // 子どもの号: ひもは付けない（欄は読むだけ、製図には送らない、穴の印なし、作り方メモに安全のひとこと）
-  await tp.selectOption("#size", "120"); await tp.waitForTimeout(600);
+  await tp.selectOption("#size", "120"); await settle(tp);
   const k = await look();
   check(k.cordOff && /JIS L 4129/.test(k.cordWhy) && k.v.waist_cord === 0 && !k.eyelet && k.perr === "" && !/ひも/.test(k.notes) && !/ウエストのひもは/.test(k.fit), "子どもの号ではウエストのひもを付けない（欄は使えない・印なし・注意なし）", JSON.stringify([k.cordOff, k.cordWhy, k.v.waist_cord, k.eyelet, k.perr]));
   check(k.spec.includes("子ども服の安全: ウエストや裾に、外へ出るひもやコードは付けない") && !k.spec.includes("ハトメ") && !k.bad, "子どもの号の作り方メモ（ひもなし・安全のひとこと）");
   check(k.v.hem_rib === 40 && k.v.belt_width === 30 && k.v.length === 680 && k.v.hem_width === 235 && k.f[0] === 710 && k.f[3] === 188 && k.ease === "ヒップ:normal", "子どもの号の値（リブ 4 cm・ベルト 3 cm、丈と裾は号の値）", JSON.stringify([k.v, k.f, k.ease]));
   // 大人の号に戻すと、ひもが戻る
-  await tp.selectOption("#size", "L"); await tp.waitForTimeout(600);
+  await tp.selectOption("#size", "L"); await settle(tp);
   const m = await look();
   check(!m.cordOff && m.v.waist_cord === 1 && m.eyelet && m.perr === "" && m.f[0] === 1020 && m.v.length === 990 && m.v.hem_width === 360, "紳士の号ではひもを付けられる（丈 99 cm・裾 36 cm）", JSON.stringify([m.cordOff, m.v.waist_cord, m.eyelet, m.perr, m.f]));
   // 完成形「ジョガーパンツ」はアイテム「ジョガーパンツ（ニット）」。織物のパンツの作りは「裾ゴムのパンツ」
   const ps = await tp.evaluate(() => ["ジョガーパンツ", "裾ゴムのパンツ"].map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1]]; }));
   check(ps.map((x) => x[1]).join() === "jogger,pants" && await tp.evaluate(() => [...document.querySelectorAll("#styles .btn")].filter((e) => e.textContent === "ジョガーパンツ").length === 1), "完成形「ジョガーパンツ」はアイテム「ジョガーパンツ（ニット）」（織物の作りは「裾ゴムのパンツ」）", JSON.stringify(ps));
   for (const size of ["9", "M", "100", "150"]) {
-    await tp.selectOption("#size", size); await tp.waitForTimeout(400);
-    await tp.click(`[data-style="${ps[0][0]}"]`); await tp.waitForTimeout(700);
+    await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${ps[0][0]}"]`); await settle(tp);
     const q = await look();
     check(q.perr === "" && q.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:,SeamPocketBag:4:" && q.v.seam_pocket === 1 && q.v.side_pocket === 0 && q.v.back_pocket === 0 && q.v.waist_cord === 0 && q.v.waist_rib === 0 && !q.eyelet && !q.bad, `完成形「ジョガーパンツ」（${size}）: 脇ポケットつき・ひもなし`, JSON.stringify([q.perr, q.parts, q.v]));
   }
@@ -1755,8 +1789,8 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const ribState = () => tp.evaluate(() => ({ off: ["hem_rib", "leg_ratio"].map((k) => document.getElementById("f-" + k).readOnly), why: (document.getElementById("un-hem_rib") || {}).textContent || "", raw: __cad.state.values.jogger, tog: (__cad.SHAPE_TOGGLES.find((x) => x[0] === "no_rib") || [])[1], unused: __cad.state.geo.parts.filter((q) => q.name === "FrontPants" || q.name === "BackPants").map((q) => Math.round(Math.min(...q.cut.map((a) => a[1])))) }));
   const want = { "9": [[920, 400], [450, 600]], "M": [[970, 400], [450, 600]], "100": [[540, 270], [252, 390]], "150": [[890, 395], [410, 575]] };
   for (const size of ["9", "M", "100", "150"]) for (const [j, short] of [[0, false], [1, true]]) {
-    await tp.selectOption("#size", size); await tp.waitForTimeout(400);
-    await tp.click(`[data-style="${sw[j][0]}"]`); await tp.waitForTimeout(700);
+    await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${sw[j][0]}"]`); await settle(tp);
     const q = await look(), u = await ribState(), nm = short ? "スウェットのショートパンツ" : "スウェットパンツ";
     check(q.perr === "" && q.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,SeamPocketBag:4:" && q.v.no_rib === 1 && q.v.seam_pocket === 1 && q.v.waist_cord === 0 && !q.eyelet && !q.bad && [q.v.length, q.v.hem_width].join() === want[size][j].join(), `完成形「${nm}」（${size}）: 裾のリブなし・脇ポケットつき・注意なし（丈と裾の一周）`, JSON.stringify([q.perr, q.parts, q.v]));
     check(u.off.join() === "true,true" && /裾のリブを付けないので使いません/.test(u.why) && u.unused.join() === "-30,-30", `「${nm}」（${size}）: リブの欄は使えない。裁ち線は裾の 3 cm 下`, JSON.stringify(u));
@@ -1767,31 +1801,31 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const ust = await ribState();
   check(ust.tog.join() === "FrontPants,BackPants,AnkleRib", "裾のリブなしで形が変わるパーツ（SHAPE_TOGGLES）", JSON.stringify(ust.tog));
   // 自分で丈を短く: 股下 5 cm から（パンツと同じ）。リブありに戻すと、今までどおり断る
-  await tp.selectOption("#size", "9"); await tp.waitForTimeout(400);
-  await tp.click(`[data-style="${sw[1][0]}"]`); await tp.waitForTimeout(700);
-  await tp.fill("#f-length", "32.5"); await tp.dispatchEvent("#f-length", "input"); await tp.waitForTimeout(600);
+  await tp.selectOption("#size", "9"); await settle(tp);
+  await tp.click(`[data-style="${sw[1][0]}"]`); await settle(tp);
+  await tp.fill("#f-length", "32.5"); await tp.dispatchEvent("#f-length", "input"); await settle(tp);
   const s5 = await look();
-  await tp.fill("#f-length", "32.4"); await tp.dispatchEvent("#f-length", "input"); await tp.waitForTimeout(600);
+  await tp.fill("#f-length", "32.4"); await tp.dispatchEvent("#f-length", "input"); await settle(tp);
   const s4 = await tp.textContent("#perr");
   check(s5.parts.startsWith("FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,SeamPocketBag") && !s5.bad && /股下 5 cm から/.test(s4), "裾のリブなしの丈は股下 5 cm から（パンツと同じ決まり）", s5.perr + " / " + s4);
-  await tp.fill("#f-length", "45"); await tp.dispatchEvent("#f-length", "input"); await tp.waitForTimeout(600);
+  await tp.fill("#f-length", "45"); await tp.dispatchEvent("#f-length", "input"); await settle(tp);
   await flag("no_rib", 0);
   const back0 = await ribState();
   check(/20〜50 cm/.test(await tp.textContent("#perr")) && back0.off.join() === "false,false", "リブありに戻すと、裾の一周 60 cm は今までどおり断る（リブの欄は使える）", await tp.textContent("#perr"));
   // 完成形「ジョガーパンツ」に戻すと、裾のリブが戻る（前の完成形の値は残らない）
-  await tp.click(`[data-style="${ps[0][0]}"]`); await tp.waitForTimeout(700);
+  await tp.click(`[data-style="${ps[0][0]}"]`); await settle(tp);
   const jb = await look();
   check(jb.perr === "" && jb.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,AnkleRib:2:,SeamPocketBag:4:" && jb.v.no_rib === 0 && jb.v.hem_width === 300 && jb.v.length === 920 && jb.f.join() === "950,581,300,240,940,934", "完成形「ジョガーパンツ」に戻すと裾のリブ・丈・裾の一周が戻る", JSON.stringify([jb.perr, jb.parts, jb.v, jb.f]));
   // 範囲の外はエラーの文（cm）
-  await tp.fill("#f-hem_width", "60"); await tp.dispatchEvent("#f-hem_width", "input"); await tp.waitForTimeout(600);
+  await tp.fill("#f-hem_width", "60"); await tp.dispatchEvent("#f-hem_width", "input"); await settle(tp);
   check(/20〜50 cm/.test(await tp.textContent("#perr")), "裾の一周の範囲の文", await tp.textContent("#perr"));
   check(terrs.length === 0, "ジョガーパンツ: エラーなし", terrs.join(" / "));
   await tp.close();
 }
 {
   // パーカー（H-01〜H-16）: フード・前のポケット・裾と袖口のリブ。前あきのファスナー・3 枚はぎ・ひも（大人だけ）を選べる
-  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
-  await tp.selectOption("#garment", "hoodie"); await tp.waitForTimeout(600);
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  await tp.selectOption("#garment", "hoodie"); await settle(tp);
   await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   const look = () => tp.evaluate(() => {
     const c = __cad.state, g = c.meta.garments.find((x) => x.id === "hoodie"), v = __cad.toSend(c.values.hoodie || {}), h = __cad.figHeight("hoodie");
@@ -1799,8 +1833,8 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n"), cord = document.getElementById("f-hood_cord");
     return { names: g.fields.map((x) => x.name), rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), lines: [s.line.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "着丈", "袖丈", "裾のリブ", "袖口のリブ", "前あきのファスナー"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, eyelet: c.geo.parts.some((q) => (q.labels || []).some((l) => l.en === "EYELET")), cordOff: cord.disabled, cordWhy: (document.getElementById("un-hood_cord") || {}).textContent || "" };
   });
-  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
-  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await tp.waitForTimeout(600); };
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await settle(tp); };
   const r = await look();
   check(r.names.length === 26 && r.names.includes("shoulder_drop") && r.v.shoulder_drop === 0 && !["raglan", "hood", "tank", "rib_width", "rib_ratio"].some((k) => r.names.includes(k)) && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.bust_ease, r.v.below_waist, r.v.sleeve_length, r.v.hem_rib, r.v.cuff_rib, r.v.hem_ratio, r.v.cuff_ratio, r.v.hood_gusset, r.v.front_zip, r.v.kangaroo, r.v.hood_cord].join() === "160,250,600,60,60,0.85,0.8,0,0,1,0" && r.perr === "", "パーカーの欄と既定（婦人・紳士・子どもの号、ひもなし）", JSON.stringify([r.names, r.rows, r.perr]));
   check(r.parts === "FrontTee:1:,BackTee:1:,TeeSleeve:2:,Hood:2:,KangarooPocket:1:,HemRib:2:,CuffRib:2:", "パーカーのパーツ（フード 2 枚・ポケット・裾のリブは脇ではぐ前・後ろの 2 枚・袖口のリブ 2 枚）", r.parts);
@@ -1816,13 +1850,13 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(/フード（3 枚はぎ）/.test(z.notes) && /前あきのファスナー/.test(z.notes) && /フードのひも/.test(z.notes) && z.lines[0] === 6, "イメージ図（3 枚はぎ・ファスナー・ひも）", z.notes);
   check(["裾のリブは、後ろ 1 枚の両端に前 2 枚を", "輪にしないで外表に二つ折りにし、両端を左右の前中心に", "フードの脇（左右）とまちを", "オープンファスナー（裾のリブの下から衿ぐりまで", "ハトメを打つか", "ひもを片方の穴から通して"].every((k) => z.spec.includes(k)) && !z.spec.includes("子ども服の安全") && !z.bad, "前あきの縫う順番（まち・ファスナー・ひも）");
   // 子どもの号: ひもは付けない（欄は読むだけ、製図には送らない、穴の印なし、作り方メモに安全のひとこと）
-  await tp.selectOption("#size", "120"); await tp.waitForTimeout(600);
+  await tp.selectOption("#size", "120"); await settle(tp);
   const k = await look();
   check(k.cordOff && /JIS L 4129/.test(k.cordWhy) && k.v.hood_cord === 0 && !k.eyelet && k.perr === "" && !/ひも/.test(k.notes) && !/フードのひもは/.test(k.fit), "子どもの号ではフードのひもを付けない（欄は使えない・印なし・注意なし）", JSON.stringify([k.cordOff, k.cordWhy, k.v.hood_cord, k.eyelet, k.perr]));
   check(k.spec.includes("子ども服の安全: フードや首まわりにひもは付けない") && k.spec.includes("ファスナーの引き手に長い飾りやひもを付けない") && !k.spec.includes("ハトメ") && !k.bad, "子どもの号の作り方メモ（ひもなし・安全のひとこと）");
   check(k.v.hem_rib === 40 && k.v.sleeve_length === 410 && k.f[1] === 490 && k.f[2] === 410 && k.ease === "バスト:normal", "子どもの号の値（リブ 4 cm、着丈・袖丈は号の値）", JSON.stringify([k.v.hem_rib, k.v.sleeve_length, k.f, k.ease]));
   // 大人の号に戻すと、ひもが戻る
-  await tp.selectOption("#size", "L"); await tp.waitForTimeout(600);
+  await tp.selectOption("#size", "L"); await settle(tp);
   const m = await look();
   check(!m.cordOff && m.v.hood_cord === 1 && m.eyelet && m.perr === "" && m.f[0] === 1120, "紳士の号ではひもを付けられる", JSON.stringify([m.cordOff, m.v.hood_cord, m.eyelet, m.perr, m.f]));
   // 完成形「パーカー」「ジップパーカー」と、T シャツの作りの「ラグランパーカー」
@@ -1831,25 +1865,25 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const bad = [];
   for (const [size, want] of [["9", "FrontTee,BackTee,TeeSleeve,Hood,KangarooPocket,HemRib,CuffRib"], ["XXL", ""], ["100", ""], ["150", ""]]) {
     for (const [name, i] of [["パーカー", ps[0][0]], ["ジップパーカー", ps[1][0]]]) {
-      await tp.selectOption("#garment", "hoodie"); await tp.waitForTimeout(200);
-      await tp.selectOption("#size", size); await tp.waitForTimeout(300);
-      await tp.click(`[data-style="${i}"]`); await tp.waitForTimeout(500);
+      await tp.selectOption("#garment", "hoodie"); await settle(tp);
+      await tp.selectOption("#size", size); await settle(tp);
+      await tp.click(`[data-style="${i}"]`); await settle(tp);
       const msg = await tp.textContent("#msg"), e = (await tp.textContent("#perr")).trim(), q = await look();
       const zip = name === "ジップパーカー", kid = size === "100" || size === "150";
       if (!msg.startsWith(`${name}にしました`) || e || q.eyelet || q.v.hood_cord !== 0 || q.parts.includes("FrontHoodie") !== zip || q.parts.includes("HoodGusset") !== zip || (zip && q.v.hood_gusset !== (kid ? 60 : 80)) || q.bad || (want && !zip && q.parts.replace(/:\d:/g, "") !== want)) bad.push(`${size} ${name}: ${e || msg.slice(0, 40)} ${q.parts}`);
     }
   }
   check(bad.length === 0, "完成形「パーカー」「ジップパーカー」（婦人・紳士・子どもの号、ひもなし）", bad.join(" / "));
-  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await settle(tp);
   check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 600 && m.length < 2500; }), "パーカーの用尺", JSON.stringify(await tp.evaluate(() => { const m = __cad.state.marker; return m && [m.error, m.length]; })));
   await tp.click("[data-tab=pat]");
   // グレーディング（子どもの 6 号が同じ組み立てで重なる）
-  await tp.click("#grade"); await tp.waitForTimeout(1500);
+  await tp.click("#grade"); await settle(tp);
   const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E" : g.mismatch ? "M" : "ok"}`));
   check(gr.length === 6 && gr.every((x) => x.endsWith(":ok")), "パーカーのグレーディング（子どもの 6 号）", gr.join(" "));
-  await tp.click("#grade"); await tp.waitForTimeout(300);
+  await tp.click("#grade"); await settle(tp);
   // 範囲の外は理由つきで止まる（まちの幅、リブを含む丈）
-  await tp.selectOption("#size", "9"); await tp.waitForTimeout(400);
+  await tp.selectOption("#size", "9"); await settle(tp);
   await num("hood_gusset", 3);
   const e1 = (await tp.textContent("#perr")).trim();
   await num("hood_gusset", 0); await num("below_waist", 12);
@@ -1871,20 +1905,20 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   const bi = await tp.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "ビッグシルエットのパーカー"));
   const bigBad = [];
   for (const size of ["5", "9", "15", "S", "XXL", "100", "120", "150"]) {
-    await tp.selectOption("#size", size); await tp.waitForTimeout(300);
-    await tp.click(`[data-style="${bi}"]`); await tp.waitForTimeout(500);
+    await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${bi}"]`); await settle(tp);
     const msg = await tp.textContent("#msg"), q = await sleeveOf(), kid = /^1\d\d$/.test(size), l = await look();
     // 比べる相手: 同じ値で、肩だけ落とさない製図
     const plain = await tp.evaluate((v) => { const wOf = (d) => { const xs = d.pieces.find((x) => x.name === "TeeSleeve").paths.filter((x) => /^stitch$/i.test(x.role)).flatMap((x) => x.pts.map((a) => a[0])); return Math.max(...xs) - Math.min(...xs); }; const d = __cad.call({ op: "draft", garment: "hoodie", values: { ...v, shoulder_drop: 0 } }); return { cap: d.fit.cap_height, w: wOf(d), w1: wOf(__cad.state.draft), l: v.sleeve_length }; }, q.v);
     if (!msg.startsWith("ビッグシルエットのパーカーにしました") || q.perr || !q.ok || q.v.shoulder_drop !== (kid ? 20 : 60) || (kid && q.v.armhole_drop !== 0) || q.v.bust_ease !== (kid ? 200 : 280) || q.v.hood_cord !== 0 || l.eyelet || l.bad || !(q.cap < plain.cap - 0.8 * q.v.shoulder_drop) || !(plain.w1 > plain.w + 15) || Math.abs(plain.l - q.l - q.v.shoulder_drop) > 1.5 || l.parts.replace(/:\d:/g, "") !== "FrontTee,BackTee,TeeSleeve,Hood,KangarooPocket,HemRib,CuffRib" || (kid && !/子どもの号に合わせて/.test(msg))) bigBad.push(`${size}: ${q.perr || msg.slice(0, 30)} ${JSON.stringify([q.v.shoulder_drop, q.v.bust_ease, plain.cap, q.cap, plain.w, plain.w1, plain.l, q.l])}`);
   }
   check(bi >= 0 && bigBad.length === 0, "完成形「ビッグシルエットのパーカー」（婦人・紳士・子どもの号: ゆとり 28 cm・肩 6 cm、子どもは 20 cm・2 cm）", bigBad.join(" / "));
-  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+  await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await settle(tp);
   check(await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error && m.length > 400; }), "ビッグシルエットのパーカーの用尺");
   await tp.click("[data-tab=pat]");
   // T シャツ: ラグラン袖・袖なしでは欄を使わない（理由を出し、製図には 0 を送る）。落とすときだけゆとりを 30 cm まで入れられる
-  await tp.selectOption("#garment", "tee"); await tp.waitForTimeout(500);
-  await tp.selectOption("#size", "9"); await tp.waitForTimeout(400);
+  await tp.selectOption("#garment", "tee"); await settle(tp);
+  await tp.selectOption("#size", "9"); await settle(tp);
   await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   const teeLook = () => tp.evaluate(() => { const c = __cad.state, el = document.getElementById("f-shoulder_drop"); return { off: el.readOnly, why: (document.getElementById("un-shoulder_drop") || {}).textContent || "", sent: __cad.toSend(c.values.tee || {}).shoulder_drop, perr: document.getElementById("perr").textContent.trim(), ok: c.draftOk, cap: c.draft && c.draft.fit.cap_height, parts: c.geo.parts.map((q) => q.name).join() }; });
   await num("bust_ease", 20);
@@ -1903,8 +1937,8 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(/バストのゆとりは −4〜15 cm/.test(t0.perr) && t1.perr === "" && t1.ok && /身幅に比べて大きすぎます/.test(t2.perr), "T シャツの落とした肩: 落とすときだけゆとり 30 cm まで、身幅が足りないと理由を出す", JSON.stringify([t0.perr, t1.perr, t2.perr]));
   check(t3.off && /ラグラン袖には肩先がない/.test(t3.why) && t3.sent === 0 && /15 cm/.test(t3.perr) && t4.off && /袖なしでは肩を落としません/.test(t4.why) && t4.sent === 0 && !t5.off && t5.sent === 50 && t5.perr === "" && t5.cap < 60, "T シャツの落とした肩: ラグラン袖・袖なしでは欄を使わない（理由つき、0 を送る）", JSON.stringify([t3, t4, t5]));
   // ---- 217: 211〜216 の残り ----
-  const applyStyle = async (nm) => { await tp.click("[data-tab=pat]"); await tp.click(`[data-style="${await tp.evaluate((nm) => __cad.STYLE_PRESETS.findIndex((x) => x[0] === nm), nm)}"]`); await tp.waitForTimeout(500); await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; })); };
-  const pick = async (id, size) => { await tp.click("[data-tab=pat]"); await tp.selectOption("#garment", id); await tp.waitForTimeout(300); await tp.selectOption("#size", size); await tp.waitForTimeout(400); await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; })); };
+  const applyStyle = async (nm) => { await tp.click("[data-tab=pat]"); await tp.click(`[data-style="${await tp.evaluate((nm) => __cad.STYLE_PRESETS.findIndex((x) => x[0] === nm), nm)}"]`); await settle(tp); await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; })); };
+  const pick = async (id, size) => { await tp.click("[data-tab=pat]"); await tp.selectOption("#garment", id); await settle(tp); await tp.selectOption("#size", size); await settle(tp); await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; })); };
   const cmOf = async (...ids) => { const o = []; for (const id of ids) o.push(await tp.inputValue("#f-" + id)); o.push((await tp.textContent("#perr")).trim()); return o.join(); };
   // 完成形を切り替えたとき、前の完成形が決めたゆとりは残さない（V-15）。自分で直したゆとりは残る
   {
@@ -1936,7 +1970,7 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   }
   // グレーディング（V-16）: 肩を落とした T シャツ・パーカー、子どもの号のベスト・パーカーで、どの号も重なる
   {
-    const grades = async () => { if (!(await tp.evaluate(() => __cad.state.grade))) await tp.click("#grade"); await tp.waitForTimeout(900); const g = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E" : g.mismatch ? "M" : "ok"}`).join(" ")); const why = await tp.evaluate(() => (document.getElementById("gwhy") || {}).textContent || ""); const tips = await tp.$$eval("#glegend span[title]", (xs) => xs.length); await tp.click("#grade"); await tp.waitForTimeout(300); return { g, why, tips }; };
+    const grades = async () => { if (!(await tp.evaluate(() => __cad.state.grade))) await tp.click("#grade"); await settle(tp); const g = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E" : g.mismatch ? "M" : "ok"}`).join(" ")); const why = await tp.evaluate(() => (document.getElementById("gwhy") || {}).textContent || ""); const tips = await tp.$$eval("#glegend span[title]", (xs) => xs.length); await tp.click("#grade"); await settle(tp); return { g, why, tips }; };
     const bad = [];
     const want = { 9: "5:ok 7:ok 9:ok 11:ok 13:ok 15:ok", M: "S:ok M:ok L:ok XL:ok XXL:ok", 120: "100:ok 110:ok 120:ok 130:ok 140:ok 150:ok" };
     for (const [id, size, style, set] of [["hoodie", "9", "ビッグシルエットのパーカー", {}], ["hoodie", "M", "ビッグシルエットのパーカー", {}], ["hoodie", "120", "ビッグシルエットのパーカー", {}], ["hoodie", "120", "ジップパーカー", {}], ["hoodie", "M", "ジップパーカー", { bust_ease: 28, shoulder_drop: 4 }], ["tee", "9", "Tシャツ", { bust_ease: 25, shoulder_drop: 4 }], ["tee", "M", "Tシャツ", { bust_ease: 25, shoulder_drop: 4 }], ["tee", "120", "Tシャツ", { bust_ease: 20, shoulder_drop: 2 }], ["vest", "120", "スーツのベスト", {}], ["vest", "120", null, { lining: 0 }]]) {
@@ -1974,9 +2008,9 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
 // review_sheet.py（217）: --help・知らないオプション・.xlsx でない名前を、出力のファイル名にしない
 {
   // カーディガン（D-01〜D-20）: ニットの前あき。前立てのリブ（ボタン穴の印）・裾と袖口のリブ。V ネックか丸首、ポケットを選べる
-  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
-  await tp.selectOption("#garment", "cardigan"); await tp.waitForTimeout(600);
+  await tp.selectOption("#garment", "cardigan"); await settle(tp);
   await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
   const look = () => tp.evaluate(() => {
     const c = __cad.state, g = c.meta.garments.find((x) => x.id === "cardigan"), v = __cad.toSend(c.values.cardigan || {}), h = __cad.figHeight("cardigan");
@@ -1985,8 +2019,8 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.readOnly || e.disabled); };
     return { names: g.fields.map((x) => x.name), rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), lines: [s.line.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "裾回り", "裾のリブ", "着丈", "前立て", "衿ぐりの帯", "衿ぐりのリブ", "袖幅", "袖丈", "袖口のリブ"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, holes: band ? (band.notch || []).filter((n) => n.length === 2 && Math.abs(n[0][1] - n[1][1]) < 1e-6 && Math.abs(Math.abs(n[0][0] - n[1][0]) - (c.draft.fit.button_diameter + 3)) < 1e-6).length : -1, btn: band ? (band.labels || []).map((l) => l.en).join() : "", vOff: off("v_depth"), dOff: off("neck_drop"), why: ["v_depth", "neck_drop"].map((k) => (document.getElementById("un-" + k) || {}).textContent || "").join("|"), chk: __cad.checks(c.geo, "cardigan").map((x) => x[0]).join() };
   });
-  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
-  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await tp.waitForTimeout(600); };
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await settle(tp); };
   const r = await look();
   check(r.names.join() === "bust,hip,back_length,shoulder_width,neck,bust_ease,hip_ease,seam_allowance,below_waist,v_neck,v_depth,neck_drop,neck_widen,armhole_drop,shoulder_drop,sleeve_length,cuff_width,band_width,band_ratio,band_buttons,hem_rib,hem_ratio,cuff_rib,cuff_ratio,cardigan_pocket" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.bust_ease, r.v.below_waist, r.v.sleeve_length, r.v.v_neck, r.v.v_depth, r.v.band_width, r.v.band_buttons, r.v.hem_rib, r.v.cardigan_pocket].join() === "100,220,580,1,220,30,5,50,0", "カーディガンの欄と既定（V ネック・前立て 3 cm・ボタン 5 個）、号は婦人・紳士・子ども", JSON.stringify(r.v));
   check(r.parts === "FrontCardigan:2:,BackTee:1:,TeeSleeve:2:,CardiganBand:2:,CardiganNeckBand:2:,HemRibBack:1:,HemRibFront:2:,CuffRib:2:" && r.perr === "", "カーディガンのパーツ（前身頃 2・前立て 2・衿ぐりの帯 2・裾のリブは後ろ 1 + 前 2、芯なし）", r.parts + " " + r.perr);
@@ -2004,15 +2038,15 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   check(["ポケット（左右）の口は裏に伸び止めテープ", "衿ぐりのリブを外表に二つ折りにし", "上の端を衿ぐりのリブの上に"].every((k) => z.spec.includes(k)) && !z.spec.includes("後ろ中心の端どうし") && !z.bad, "丸首・ポケットの作り方メモ", z.spec.slice(-300));
   // 号: 紳士と子ども
   const sized = {};
-  for (const size of ["L", "100", "150"]) { await tp.selectOption("#size", size); await tp.waitForTimeout(600); sized[size] = await look(); }
+  for (const size of ["L", "100", "150"]) { await tp.selectOption("#size", size); await settle(tp); sized[size] = await look(); }
   check(Object.values(sized).every((q) => q.perr === "" && !q.bad && q.holes === 7) && sized.L.f[0] === 1080 && sized.L.ease === "バスト:140:normal" && sized.L.v.below_waist === 240 && sized.L.spec.includes("紳士は着る人の左の前立て") && !sized.L.spec.includes("子ども服の安全"), "紳士の号（ゆとり 14 cm・丈 24 cm、ボタン穴は左の前立て）", JSON.stringify([sized.L.perr, sized.L.f, sized.L.ease]));
   check([sized["100"].v.band_width, sized["100"].v.hem_rib, sized["100"].v.cuff_rib, sized["100"].v.neck_widen, sized["100"].v.sleeve_length].join() === "25,40,40,0,330" && sized["100"].f[0] === 620 && sized["150"].v.sleeve_length === 495 && ["100", "150"].every((k) => sized[k].spec.includes("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける") && sized[k].spec.includes("女の子は着る人の右、男の子は左")), "子どもの号（前立て 2.5 cm・リブ 4 cm、作り方メモにボタンの安全のひとこと）", JSON.stringify(sized["100"].v));
   // 完成形
   const ps = await tp.evaluate(() => ["カーディガン", "丸首のカーディガン"].map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1]]; }));
   const styled = [];
   for (const size of ["9", "XXL", "100", "150"]) for (const k of [0, 1]) {
-    await tp.selectOption("#size", size); await tp.waitForTimeout(400);
-    await tp.click(`[data-style="${ps[k][0]}"]`); await tp.waitForTimeout(700);
+    await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${ps[k][0]}"]`); await settle(tp);
     const q = await look(); styled.push([size, k, q]);
   }
   check(ps.map((x) => x[1]).join() === "cardigan,cardigan" && ps.every((x) => x[0] >= 0), "完成形「カーディガン」「丸首のカーディガン」はアイテム「カーディガン（ニット）」", JSON.stringify(ps));
@@ -2032,9 +2066,9 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     const idx = await tp.evaluate((ns) => ns.map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1]]; }), names);
     const nofit = []; let n = 0;
     for (let k = 0; k < names.length; k++) for (const size of ["9", "15", "S", "XL", "XXL", "100", "150"]) {
-      await tp.selectOption("#garment", idx[k][1]); await tp.waitForTimeout(200);
-      await tp.selectOption("#size", size); await tp.waitForTimeout(300);
-      await tp.click(`[data-style="${idx[k][0]}"]`); await tp.waitForTimeout(500);
+      await tp.selectOption("#garment", idx[k][1]); await settle(tp);
+      await tp.selectOption("#size", size); await settle(tp);
+      await tp.click(`[data-style="${idx[k][0]}"]`); await settle(tp);
       const res = await tp.evaluate(() => {
         const c = __cad.state, parts = c.geo.parts.map(({ name, stitch, cut, darts, grain, notch, labels }) => ({ name, stitch, cut, darts, grain, notch, labels }));
         const long = c.geo.parts.filter((q) => /Rib|Band/.test(q.name)).map((q) => Math.max(...q.cut.map((a) => a[0])) - Math.min(...q.cut.map((a) => a[0])));
@@ -2045,24 +2079,24 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
     }
     check(idx.every((x) => x[0] >= 0) && n === 35 && nofit.length === 0, "カーディガンとパーカーの完成形 × 号: 110 cm 幅・150 cm 幅（一方向）・二つ折りの 150 cm 幅に入る（リブと前立ては 74 cm まで）", nofit.join(" / "));
     // 画面の用尺: 紳士 XXL のカーディガン（V ネック）を二つ折りの 150 cm 幅で
-    await tp.selectOption("#garment", "cardigan"); await tp.waitForTimeout(200);
-    await tp.selectOption("#size", "XXL"); await tp.waitForTimeout(300);
-    await tp.click(`[data-style="${idx[0][0]}"]`); await tp.waitForTimeout(500);
-    await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", "150"); await tp.check("#folded"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+    await tp.selectOption("#garment", "cardigan"); await settle(tp);
+    await tp.selectOption("#size", "XXL"); await settle(tp);
+    await tp.click(`[data-style="${idx[0][0]}"]`); await settle(tp);
+    await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", "150"); await tp.check("#folded"); await tp.click("#mkrun"); await settle(tp);
     const mx = await tp.evaluate(() => { const m = __cad.state.marker; return m && [m.error || "", m.folded, m.usable, m.length]; });
     check(mx && mx[0] === "" && mx[1] === true && mx[2] === 740 && mx[3] > 1000 && mx[3] < 2500, "紳士 XXL のカーディガンが二つ折りの 150 cm 幅に入る（前立ては V あき止まりではぐ）", JSON.stringify(mx));
     // M-07: とても長い丈で 110 cm 幅に入らないときは、入らないパーツの名前と長さを言う
     await tp.uncheck("#folded"); await tp.selectOption("#fw", "110"); await tp.click("[data-tab=pat]");
-    await tp.selectOption("#size", "9"); await tp.waitForTimeout(300);
+    await tp.selectOption("#size", "9"); await settle(tp);
     await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
     await flag("v_neck", 0); await flag("cardigan_pocket", 0);
     await num("band_buttons", 10); await num("hem_rib", 10); await num("band_width", 5); await num("back_length", 52); await num("below_waist", 60);
     const long = await tp.evaluate(() => { const c = __cad.state, q = c.geo.parts.find((x) => x.name === "CardiganBand"); return [document.getElementById("perr").textContent.trim(), c.values.cardigan.below_waist, Math.max(...q.cut.map((a) => a[0])) - Math.min(...q.cut.map((a) => a[0]))]; });
-    await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+    await tp.click("[data-tab=mark]"); await tp.click("#mkrun"); await settle(tp);
     const t110 = (await tp.textContent("#mkres")).trim();
-    await tp.check("#folded"); await tp.selectOption("#fw", "150"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+    await tp.check("#folded"); await tp.selectOption("#fw", "150"); await tp.click("#mkrun"); await settle(tp);
     const tfold = (await tp.textContent("#mkres")).trim();
-    await tp.uncheck("#folded"); await tp.click("#mkrun"); await tp.waitForTimeout(1200);
+    await tp.uncheck("#folded"); await tp.click("#mkrun"); await settle(tp);
     const ok150 = await tp.evaluate(() => { const m = __cad.state.marker; return !!m && !m.error; });
     check(long[1] === 600 && long[2] > 1080 && t110 === `前立てが使える幅 108 cm に入りません（前立ては、生地幅の向きに ${(long[2] / 10).toFixed(1)} cm あります。縫い代込み）。生地幅を広くするか、丈・身幅を小さくしてください。` && tfold === `前立てが使える幅 74 cm に入りません（前立ては、生地幅の向きに ${(long[2] / 10).toFixed(1)} cm あります。縫い代込み）。二つ折りをやめるか、生地幅を広くしてください。` && ok150, "とても長い丈: 用尺の文が、入らないパーツの名前と長さを言う（110 cm 幅・二つ折り。広げた 150 cm 幅には入る）", JSON.stringify([long, t110, tfold, ok150]));
     await tp.click("[data-tab=pat]");

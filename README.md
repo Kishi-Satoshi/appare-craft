@@ -442,7 +442,7 @@ SolidCraft を入れなくても、ブラウザで同じ型紙を製図できる
 
 ```sh
 web/build.sh   # pattern-web を wasm32 にビルドして web/dist/index.html を作る
-node web/test/smoke.mjs   # 画面の一通りの確認（Playwright。全アイテム、縫い代、合印、保存と開く、グレーディング、出力）
+node web/test/smoke.mjs   # 画面の一通りの確認（Playwright、4 コアで 2 分半ほど: 全アイテム、縫い代、合印、保存と開く、グレーディング、出力）。「ok  名前」「FAIL 名前」を 1 行ずつ出し、FAIL があれば終了コード 1
 node web/test/presets.mjs # 完成形 26 それぞれで PDF・DXF・SVG・用尺・メモ・グレーディング・ネスト図を通しで確認
 node web/tools/provisional.mjs --check   # 仮の決め一覧の付録がコードと合っているか（合っていなければ --check なしで作り直す）
 ```
