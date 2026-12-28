@@ -45,6 +45,9 @@ pub struct BodiceMeasurements {
     /// 裾広がり（仮の決め C-14）: 腰の高さから下で、前後それぞれの脇を裾で外へ出す量（mm。0 でまっすぐ）。
     /// 欄の一覧には入れない（ブラウザ版のコートだけが入れる）。
     pub hem_flare: f64,
+    /// 切り替えなしのシャツワンピース（仮の決め B-47）: 0.5 以上で、ウエストから下の丈の上限を
+    /// `SHIRT_DRESS_BELOW_MAX` に広げる（形は変えない）。欄の一覧には入れない（ブラウザ版のシャツカラーのアイテムだけが入れる）。
+    pub shirt_dress: f64,
 }
 
 impl Default for BodiceMeasurements {
@@ -66,6 +69,7 @@ impl Default for BodiceMeasurements {
             shoulder_pad: 0.0,
             coat: 0.0,
             hem_flare: 0.0,
+            shirt_dress: 0.0,
             below_waist: 0.0,
             hip: 910.0,
             hip_ease: 60.0,
@@ -84,6 +88,8 @@ pub const BUST_EASE_MAX: f64 = 500.0;
 pub const BELOW_WAIST_RANGE: (f64, f64) = (50.0, 400.0);
 /// コートのウエストから下の丈の上限（mm、仮の決め C-02。ひざ下〜ふくらはぎまで）。
 pub const COAT_BELOW_MAX: f64 = 900.0;
+/// 切り替えなしのシャツワンピース（仮の決め B-47）のウエストから下の丈の上限（mm。ふくらはぎまで。コートと同じ）。
+pub const SHIRT_DRESS_BELOW_MAX: f64 = 900.0;
 /// 腰囲のゆとりの上限（mm）と、コートの上限（仮の決め C-02。上着の上に重ねる分）。
 pub const HIP_EASE_MAX: f64 = 200.0;
 pub const COAT_HIP_EASE_MAX: f64 = 300.0;
@@ -163,6 +169,9 @@ pub fn validate_long(m: &BodiceMeasurements) -> Result<(), (String, String)> {
     let coat = m.coat >= 0.5;
     let (below_max, ease_max) = if coat {
         (COAT_BELOW_MAX, COAT_HIP_EASE_MAX)
+    } else if m.shirt_dress >= 0.5 {
+        // シャツワンピース（B-47）: 丈だけ広げる（腰囲のゆとりの上限はそのまま）
+        (SHIRT_DRESS_BELOW_MAX, HIP_EASE_MAX)
     } else {
         (BELOW_WAIST_RANGE.1, HIP_EASE_MAX)
     };

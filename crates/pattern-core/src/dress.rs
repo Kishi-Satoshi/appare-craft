@@ -255,6 +255,17 @@ pub fn skirt_button_drops(pitch: f64, length: f64) -> Vec<f64> {
     out
 }
 
+/// 切り替えなしのシャツワンピース（仮の決め B-48）: 身頃のボタンの数の範囲（台衿のボタンは数えない）。
+pub const STRAIGHT_BUTTONS_RANGE: (usize, usize) = (2, 14);
+
+/// 切り替えなしのシャツワンピース（B-48）の身頃のボタンの間隔と高さ: 台衿のボタン（高さ `top_y`）から下へ同じ間隔で
+/// `n` 個、いちばん下が裾（前中心の高さ `hem_y`）の `BUTTON_ABOVE_HEM` 上に来る。戻り値は（間隔, 上から順の高さ）。
+/// ウエストに縫い目がないので、前あきのワンピース（B-38）の「縫い目は 2 個のまん中」は要らない。
+pub fn straight_button_heights(top_y: f64, hem_y: f64, n: usize) -> (f64, Vec<f64>) {
+    let pitch = (top_y - hem_y - BUTTON_ABOVE_HEM) / n.max(1) as f64;
+    (pitch, (1..=n).map(|k| top_y - pitch * k as f64).collect())
+}
+
 /// 前あきのワンピースのスカート（B-37〜B-41）: 前スカートは前端までの半分（左右 2 枚）、後ろスカートは今までと同じ形で
 /// ファスナーのあき止まりの印がない。`open.facing` が 0 でなければスカートの見返し（前端に縫う帯、左右 2 枚）も作る。
 /// `front_half` は前身頃のウエストの縫い目（脇から前端まで。持ち出しを含む）。持ち出しの幅にはギャザーを寄せない。

@@ -124,9 +124,20 @@ pub const SIDE_SLIT_RANGE: (f64, f64) = (100.0, 400.0);
 /// 脇線の裾の側が、止まりの SIDE_SLIT_EXT 上まで縦の直線であること（コートの腰から下。裾広がりとは一緒に使えない）。
 /// 戻り値はスリット止まりの高さ（y）。
 pub fn side_slit(piece: &mut Piece, length: f64) -> Result<f64, (String, String)> {
+    side_slit_at(piece, length, 4, "coat_side_slit")
+}
+
+/// `side_slit` の、脇の線の番号（出来上がり線・縫い代の元線の `si` 本目が脇、`si + 1` 本目が裾）と、エラーの欄の名前を
+/// 渡す形（仮の決め B-49）。ヨークで切った後ろ身頃（後ろ中心 → ヨーク線 → 袖ぐり → 脇 → 裾）は `si` = 3。
+pub fn side_slit_at(
+    piece: &mut Piece,
+    length: f64,
+    si: usize,
+    field: &str,
+) -> Result<f64, (String, String)> {
     let bad = || {
         (
-            "coat_side_slit".to_string(),
+            field.to_string(),
             "脇の裾の側が縦の直線ではないので、脇のスリットを作れません（脇・裾の点の編集を取り消してください）"
                 .to_string(),
         )
@@ -142,10 +153,10 @@ pub fn side_slit(piece: &mut Piece, length: f64) -> Result<f64, (String, String)
             .map(|(i, _)| i)
     };
     let e = SIDE_SLIT_EXT;
-    let si = nth(piece, Role::Stitch, 4).ok_or_else(bad)?;
-    let s = geom::control_points(&piece.paths[si]);
+    let sp = nth(piece, Role::Stitch, si).ok_or_else(bad)?;
+    let s = geom::control_points(&piece.paths[sp]);
     let n = s.len();
-    if n < 2 || !matches!(piece.paths[si].curve, Curve::Polyline { .. }) {
+    if n < 2 || !matches!(piece.paths[sp].curve, Curve::Polyline { .. }) {
         return Err(bad());
     }
     let (above, hem) = (s[n - 2], s[n - 1]);
@@ -155,8 +166,8 @@ pub fn side_slit(piece: &mut Piece, length: f64) -> Result<f64, (String, String)
     }
     let x = hem.0;
     let (ai, hi) = (
-        nth(piece, Role::AllowanceBase, 4).ok_or_else(bad)?,
-        nth(piece, Role::AllowanceBase, 5).ok_or_else(bad)?,
+        nth(piece, Role::AllowanceBase, si).ok_or_else(bad)?,
+        nth(piece, Role::AllowanceBase, si + 1).ok_or_else(bad)?,
     );
     let mut a = geom::control_points(&piece.paths[ai]);
     let h = geom::control_points(&piece.paths[hi]);

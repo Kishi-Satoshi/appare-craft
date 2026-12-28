@@ -164,3 +164,21 @@ fn pitch_from_the_stand_button_keeps_the_waist_seam_midway() {
     // 衿なしの前あき（1 個目が衿ぐりの 1.5 cm 下）より間隔が狭い（ボタンが 1 個多いので）
     assert!(p < button_pitch(305.0, waist, n));
 }
+
+/// 切り替えなしのシャツワンピース（仮の決め B-48）: 台衿のボタンから同じ間隔で、いちばん下が裾の 15 cm 上。
+#[test]
+fn straight_buttons_run_from_the_stand_to_above_the_hem() {
+    // 台衿のボタン 335、裾（前中心）−600、身頃のボタン 9 個
+    let (top, hem, n) = (335.0, -600.0, 9);
+    let (p, ys) = straight_button_heights(top, hem, n);
+    assert_eq!(ys.len(), n);
+    assert!((p - (335.0 + 600.0 - BUTTON_ABOVE_HEM) / 9.0).abs() < 1e-9);
+    // 1 個目は台衿のボタンの p 下、あとも同じ間隔、最後は裾の `BUTTON_ABOVE_HEM` 上
+    assert!((top - ys[0] - p).abs() < 1e-9);
+    assert!(ys.windows(2).all(|w| (w[0] - w[1] - p).abs() < 1e-9));
+    assert!((ys[n - 1] - hem - BUTTON_ABOVE_HEM).abs() < 1e-9);
+    // 数を増やすと間隔は狭くなる。丈が短いと下限（4 cm）を割る（呼ぶ側が止める）
+    assert!(straight_button_heights(top, hem, 14).0 < p);
+    assert!(straight_button_heights(top, -50.0, 9).0 < BUTTON_PITCH_MIN);
+    assert_eq!(STRAIGHT_BUTTONS_RANGE, (2, 14));
+}

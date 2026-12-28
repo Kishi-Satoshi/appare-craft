@@ -175,6 +175,9 @@ const UNUSED = [
   ["bow_tie", (v) => v === 0, ["bow_width"], "ボウタイを付けないときは使いません"],
   ["below_waist", (v) => v === 0, ["shirttail"], "裾のカーブは腰丈の身頃（ウエストから下の丈を入れたとき）に付けます"],
   ["shirttail", (v) => v !== 0, ["top_hem"], "裾のカーブのときは、細い三つ折りなので折り代は縫い代と同じにします"],
+  // 切り替えなしのシャツワンピースの脇スリット（仮の決め B-49）: 「シャツワンピースにする」を入れたときだけ。裾のカーブとは一緒に使えない
+  ["shirt_dress", (v) => v < 0.5, ["shirt_side_slit"], "「シャツワンピースにする」を入れると使えます（丈を伸ばした身頃の両脇の裾に作ります）"],
+  ["shirttail", (v, all) => v !== 0 && all.shirt_dress >= 0.5, ["shirt_side_slit"], "裾のカーブとは一緒に使えません（裾のカーブを 0 にすると使えます）"],
   ["cuff_height", (v) => v === 0, ["sleeve_placket"], "剣ボロはカフスのあきの始末なので、カフスがないときは使いません"],
   ["cuff_height", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "カフスを付けるとパフスリーブは使いません"],
   ["sleeve_flare", (v) => v !== 0, ["puff_sleeve", "puff_amount"], "フレア袖にはパフスリーブを使いません"],
@@ -358,6 +361,8 @@ function redraft() {
   if (state.garment === "wrap" && d.fit.band_length != null) fi.push(`前スカートは前中心から ${cm1(d.fit.wrap_reach)} cm 先まであり、上前と下前は前中心を合わせて ${cm1(2 * d.fit.wrap_reach)} cm 重なります。${d.fit.wrap_ext_darts != null ? `前中心から先のダーツは ${d.fit.wrap_ext_darts} 本です（前端がダーツの位置やその手前に来るときは入れません）。` : ""}${d.fit.wrap_round_arc != null ? `前端の裾の丸みは長さ ${cm1(d.fit.wrap_round_arc)} cm で、丸みの所は縫い代の幅で裁ちます（バイアステープを 1 枚につき ${cm1(d.fit.wrap_round_tape)} cm、2 枚分）。` : ""}ウエストベルトは ${cm1(d.fit.band_length)} cm（スカートのウエストの縫い目と同じ長さ。着たときのウエストは ${cm1(d.fit.closed_waist)} cm）です。` + (d.fit.tie_long != null ? `ひもは長い方 ${cm1(d.fit.tie_long)} cm・短い方 ${cm1(d.fit.tie_short)} cm（幅 ${cm1(d.fit.tie_width)} cm）。長いひもは左脇の通し口から出して後ろを回し、右脇で結びます。` : `ボタンは直径 ${cm1(d.fit.button_diameter)} cm くらいを 2 個（外と内）。ボタンの位置を動かすと、ウエストを 2 cm ほど調節できます。`));
   // キャミソール・スリップドレス（仮の決め U-03・U-04・U-09・U-10）: 肩ひも・脇・かぶって着ること・バイアス裁ち
   if (state.garment === "camisole" && d.fit.strap_length != null) fi.push((d.fit.adjuster_size != null ? `肩ひもは ${cm1(d.fit.strap_length)} cm（仕上がり幅 ${cm1(d.fit.strap_width)} cm、縫い代は別）を 2 本。縫って返してから ${cm1(d.fit.strap_loop)} cm ずつ切り取ってリングのループにします。金具は内側の幅 ${Math.round(d.fit.adjuster_size)} mm の 8 の字カンとリングを 2 個ずつ。着たときの基準の長さは ${cm1(d.fit.strap_run)} cm で、${cm1(d.fit.strap_adjust)} cm まで長くできます（短くもできます）。前後の脇は` : `肩ひもは ${cm1(d.fit.strap_length)} cm（仕上がり幅 ${cm1(d.fit.strap_width)} cm、縫い代は別。着て合わせるための余分 3 cm を含む）を 2 本。前後の脇は`) + ` ${cm1(d.fit.side_back)} cm` + (d.fit.bust_dart > 0 ? `（前は胸ダーツ ${cm1(d.fit.bust_dart)} cm を縫ったあと）` : "") + `で同じ長さです。あきはなく、かぶって着ます（仕上がりのバスト ${cm1(d.fit.bust_round)} cm）。` + ((state.values.camisole || {}).bias_cut >= 0.5 ? "バイアス裁ち: 生地を広げて 1 枚ずつ裁ち、裾を縫う前に一晩つるして伸びを落ち着かせます。" : "") + (d.fit.tape_neck != null ? `上端はバイアステープで始末します（見返しなし）: 両折り 12.7 mm 幅のテープを、前の衿ぐりに ${cm1(d.fit.tape_neck)} cm、袖ぐりから後ろの上端のひと回りに ${cm1(d.fit.tape_round)} cm（どちらも両端の折り込みと余分 3 cm を含む。合わせて ${cm1(d.fit.tape_neck + d.fit.tape_round)} cm）。` : ""));
+  // 切り替えなしのシャツワンピース（仮の決め B-48）: ボタンの数と間隔
+  if (state.garment === "bodice_sleeve_shirt" && d.fit.shirt_dress_buttons) fi.push(`シャツワンピースのボタンは ${1 + d.fit.shirt_dress_buttons} 個（台衿 1 個 + 身頃 ${d.fit.shirt_dress_buttons} 個、台衿のボタンから同じ間隔で ${cm1(d.fit.shirt_dress_pitch)} cm）。いちばん下のボタンは裾の 15 cm 上で、そこから裾までは開きます。ウエストに縫い目はありません。`);
   // 前あきのワンピース（仮の決め B-38・B-39）: ボタンの数と間隔
   if (state.garment === "dress" && d.fit.dress_buttons) fi.push((d.fit.dress_collar === "shirt" ? `前あきのボタンは ${1 + d.fit.dress_buttons[0] + d.fit.dress_buttons[1]} 個（台衿 1 個 + 身頃 ${d.fit.dress_buttons[0]} 個 + スカート ${d.fit.dress_buttons[1]} 個、台衿のボタンから同じ間隔で ${cm1(d.fit.dress_button_pitch)} cm。ウエストの縫い目は 2 個のまん中）。` : `前あきのボタンは ${d.fit.dress_buttons[0] + d.fit.dress_buttons[1]} 個（身頃 ${d.fit.dress_buttons[0]} 個 + スカート ${d.fit.dress_buttons[1]} 個、間隔 ${cm1(d.fit.dress_button_pitch)} cm。ウエストの縫い目は 2 個のまん中）。`) + `いちばん下のボタンから裾までは開きます。後ろ中心は縫い合わせます（ファスナーなし）。` + ({ shirt: "衿はシャツカラー（台衿と上衿。台衿は前端まで）です。", flat: "衿はフラットカラー（丸衿。前中心まで）です。", stand: "衿はスタンドカラー（前中心で突き合わせ。持ち出しには衿が付きません）です。" }[d.fit.dress_collar] || ""));
   $("fitinfo").textContent = fi.join(" ");
@@ -603,6 +608,7 @@ const SHAPE_TOGGLES = [
   ["back_vent", ["BackBodice", "BackJacketLining"], "後ろ中心"],
   ["hem_flare", ["FrontBodice", "BackBodice", "FrontJacketLining", "BackJacketLining"], "脇と裾"],
   ["coat_side_slit", ["FrontBodice", "BackBodice", "FrontJacketLining", "BackJacketLining"], "脇の裾"],
+  ["shirt_side_slit", ["FrontBodice", "BackBodice"], "脇の裾"],
   ["yoke_depth", ["FrontSkirt", "BackSkirt"], "腰まわり"],
   ["cuff_height", ["Sleeve"], "袖口"],
   ["sleeve_vent", ["UpperSleeve", "UnderSleeve"], "袖口"],
@@ -809,6 +815,8 @@ const STYLE_PRESETS = [
   ["前あきワンピース", "dress", { front_extension: 15, buttons: 4, sleeve_length: 250, cuff_width: 280, skirt_gather: 1.5, skirt_flare: 60, seam_pocket: 1 }, "衿なし・前あき（ボタンは身頃 4 個 + スカートへ同じ間隔で続く）・半袖・裾が少し広がるギャザースカート・脇ポケット・後ろファスナーなし"],
   // シャツワンピース（仮の決め B-42〜B-46）: 前あきのワンピースにシャツカラー（台衿と上衿）。いちばん上のボタンは台衿、共布ベルトを結ぶ
   ["シャツワンピース", "dress", { front_extension: 15, buttons: 4, shirt_collar: 1, sleeve_length: 250, cuff_width: 280, skirt_gather: 1.5, skirt_flare: 60, seam_pocket: 1, sash: 1 }, "シャツカラー（台衿と上衿）・前あき（ボタンは台衿 1 個 + 身頃 4 個 + スカートへ同じ間隔で続く）・半袖・裾が少し広がるギャザースカート・脇ポケット・共布ベルト・後ろファスナーなし"],
+  // 切り替えなしのシャツワンピース（仮の決め B-47〜B-50）: シャツの身頃をひざ丈まで伸ばした箱型（ウエストの縫い目・ダーツなし）。5 つめはボタンを並べる所
+  ["ストレートシャツワンピース", "bodice_sleeve_shirt", { shirt_dress: 1, below_waist: 600, dartless: 1, buttons: 9, cuff_height: 50, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, shirttail: 0, shirt_side_slit: 150 }, "ウエストの切り替えなし（ストンとした箱型）・シャツカラー・前あき（ボタンは台衿 1 個 + 身頃 9 個、裾の 15 cm 上まで）・後ろヨークとひだ・長袖のカフス・胸ポケット・ひざ丈（ウエストから 60 cm）・両脇にスリット 15 cm", "ワンピース"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -826,6 +834,9 @@ const KID_STYLE = {
   "V ネックワンピース": [{ neck_v: (r) => Math.round(0.14 * r.back_length), cuff_width: null, sleeve_length: null }, "五分袖・浅い V ネック・裾が少し広がるギャザースカート・脇ポケット"],
   // シャツワンピース（仮の決め B-45）: 衿は子どもの号の小さめの値（号の値のまま）。背丈 30 cm 未満は身頃のボタン 3 個
   "シャツワンピース": [{ cuff_width: null, sleeve_length: null, buttons: (r) => (r.back_length < 300 ? 3 : 4) }, "小さめのシャツカラー（台衿 2.5 cm・上衿 3.5 cm・衿先 5 cm）・前あき（ボタンは台衿 1 個 + 身頃 3〜4 個 + スカートへ同じ間隔で続く）・五分袖・裾が少し広がるギャザースカート・脇ポケット・共布ベルト（結んだ先 30 cm）"],
+  // 切り替えなしのシャツワンピース（仮の決め B-50）: 丈は身長 × 0.28（ひざ丈。スリップドレスと同じ）、ボタンはどの号も身頃 6 個（間隔 5.7〜9.7 cm）。
+  // 丈が短くて脇スリットは入らない（止まりは腰の高さの 9 cm 下まで）ので付けない。ヨーク・カフスは号の値
+  "ストレートシャツワンピース": [{ below_waist: (r, h) => Math.round(0.28 * h * 10 / 5) * 5, buttons: 6, shirt_side_slit: 0, shirt_yoke: null, cuff_height: null }, "ウエストの切り替えなし・小さめのシャツカラー・前あき（ボタンは台衿 1 個 + 身頃 6 個、裾の 15 cm 上まで）・後ろヨークとひだ・小さめの胸ポケット・ひざ丈（身長 × 0.28。脇スリットは丈が短いので付けません。ボタンはしっかり付ける）"],
   "前あきワンピース": [{ cuff_width: null, sleeve_length: null, buttons: (r) => (r.back_length < 300 ? 3 : 4) }, "衿なし・前あき（ボタンは身頃 3〜4 個 + スカートへ同じ間隔で続く）・五分袖・裾が少し広がるギャザースカート・脇ポケット"],
   "ショートパンツ": [{ length: (r) => Math.round(0.45 * r.length), hem_width: (r) => Math.round(1.4 * r.hem_width) }, "股下 5〜8 cm・ゴムのウエスト・脇ポケット"],
   "キュロット": [{ length: (r) => Math.round(0.55 * r.length), hem_width: (r) => Math.round(1.5 * r.hem_width), crotch_ease: null, front_tuck: 15 }, "ひざ丈・裾の広いパンツ・前タック・脇ポケット"],
@@ -1525,7 +1536,9 @@ function silhouette(id, v, h, back, noPocket) {
       else if (below > hd) pts.push([hx, -hd], [hx, -below]); else pts.push([wx + (hx - wx) * (below / hd), -below]);
       hemY = -below;
       // コートの脇のスリット（C-21）: 両脇の裾から止まりまで（前姿・後ろ姿とも。裾広がりがあるときは作らない）
-      const ss = id === "coat" && fl === 0 ? Math.min(n("coat_side_slit", 0), below - hd - 90) : 0;
+      // シャツワンピースの脇スリット（仮の決め B-49）: コートと同じ描き方（裾のカーブがあるときは作らない）
+      const shirtDress = id === "bodice_sleeve_shirt" && on("shirt_dress");
+      const ss = id === "coat" && fl === 0 ? Math.min(n("coat_side_slit", 0), below - hd - 90) : shirtDress && n("shirttail", 0) === 0 ? Math.min(n("shirt_side_slit", 0), below - hd - 90) : 0;
       if (ss >= 100) { for (const s of [1, -1]) line.push(slitAt(s * hx, -below, ss, s)); notes.push(`脇のスリット ${(ss / 10).toFixed(1)} cm（両脇）`); }
       // シャツの裾のカーブ: 脇で r 上げ、中心へなだらかに下げる
       const tail = id === "bodice_sleeve_shirt" ? n("shirttail", 0) : 0;
@@ -1562,6 +1575,13 @@ function silhouette(id, v, h, back, noPocket) {
     if (!vest && !B && n("front_extension", 0) > 0 && id !== "dress") {
       if (db) { for (const y of tcBtn) for (const x of [-dbO, dbO]) line.push(`M${(x - 4).toFixed(1)} ${(-y).toFixed(1)}h8`); line.push(D([[-dbX, tcY], [-dbX, hemY]], false)); }
       else if (tcN) for (const y of tcBtn) line.push(`M-4 ${(-y).toFixed(1)}h8`);
+      else if (id === "bodice_sleeve_shirt" && on("shirt_dress")) {
+        // 切り替えなしのシャツワンピース（仮の決め B-48）: 前中心の線を衿ぐりから裾まで。いちばん上のボタンは台衿のまん中、そこから同じ間隔で裾の 15 cm 上まで
+        const nb = Math.max(2, Math.round(n("buttons", 5))), by0 = NY - cd + n("stand_height", 30) / 2, pt = (by0 - (hemY + 150)) / nb;
+        line.push(D([[0, NY - cd], [0, hemY]], false));
+        for (let k = 0; k <= nb; k++) line.push(`M-4 ${(-(by0 - k * pt)).toFixed(1)}h8`);
+        notes.push(`シャツワンピース（ボタン ${nb + 1} 個）`);
+      }
       else { const by0 = tc ? tcY - 15 : NY - cd - 25; for (let k = 0; k < n("buttons", 5); k++) { const y = by0 - k * ((by0 - (id === "coat" ? Math.max(hemY + 40, -200) : hemY + 40)) / Math.max(1, n("buttons", 5) - 1)); line.push(`M-4 ${(-y).toFixed(1)}h8`); } }
     }
     if (tc) {
@@ -2182,6 +2202,8 @@ function finishedSizes(id, geo, v) {
     if (dh && db && dfit.dress_ext) row("裾回り", 2 * (hem0(dh) - dfit.dress_ext) + mult(db) * hem0(db), null, "スカートの裾線の長さ（ボタンを掛けた 1 周）");
     // ジャケット・コートの裾回り（仮の決め J-65）: 前は前中心（x = 0）から脇、後ろは後ろ中心（ベンツの持ち出しは除く）から脇までの
     // 裾線（下端から 4 cm 以内の横向きの辺。裾広がりのカーブも入る）の長さ × 2。ボタンを掛けた 1 周（持ち出しの重なりは数えない）
+    // シャツワンピースの脇スリット（仮の決め B-49）
+    if (id === "bodice_sleeve_shirt" && (v.shirt_dress || 0) >= 0.5 && (v.shirt_side_slit || 0) > 0 && !((v.shirttail || 0) > 0)) row("脇スリット", v.shirt_side_slit, null, "両脇の裾からスリット止まりの合印まで（前後で同じ）");
     if (jacketLike(id) && fb && bb) {
       const hemFrom = (p, lo) => {
         const q = p.stitch || [], y0 = Math.min(...ys(p));
@@ -3136,12 +3158,17 @@ function sewStepsOf(parts, garment, vals) {
   const sleeveVent = jacketLike(garment) && v("sleeve_vent") > 0 && has("UpperSleeve") && has("UnderSleeve");
   // コートの脇のスリット（C-21〜C-25。後ろ身頃に芯の印があるとき）
   const sideSlit = garment === "coat" && v("coat_side_slit") > 0 && any((p) => (p.labels || []).some((l) => /^FUSE SLIT /.test(l.en || "")));
+  // 切り替えなしのシャツワンピース（仮の決め B-47〜B-49）: 前身頃・後ろ身頃の脇にスリット止まりの合印があるとき
+  const shirtDress = garment === "bodice_sleeve_shirt" && on("shirt_dress"), shirtFit = (state.draft && state.draft.fit) || {};
+  const shirtSlit = shirtDress && v("shirt_side_slit") > 0 && !(v("shirttail") > 0);
   const vent = jacketLike(garment) && v("back_vent") > 0, fuseVent = any((p) => (p.labels || []).some((l) => /^FUSE VENT /.test(l.en || "")));
   if (any((p) => p.fusn)) st.push("接着芯を貼る（裁断の一覧の「芯」の枚数）。" + (jacketLike(garment) ? "前身頃は全体に、見返しにも貼る。" + (has("TailoredCollar") ? "衿は表衿・裏衿の両方に貼る（表衿の芯は半身を左右 2 枚、後ろ中心で突き合わせる。裏衿の芯は裏衿と同じバイアスで 2 枚）。" : "") + (fuseHem ? "後ろ身頃の裾と袖口は、裁ち端から折り代 + 1 cm の帯（パーツに書いた高さ）に貼る（折り山を 1 cm 越える）。" + (sleeveVent ? "袖口のあきがあるので、外袖・内袖の袖口の帯は持ち出しも入れて、あき止まりの 1 cm 上まで貼る。" : "") : "") + (fuseVent ? "後ろ身頃のベンツの持ち出しにも、後ろ中心の 1 cm 内・ベンツ止まりの 1 cm 上まで貼る（左右とも）。" : "") + (sideSlit ? "後ろ身頃の脇のスリットの見返しにも、脇線の 1 cm 内・見返しの上の端の 1 cm 上まで貼る（左右とも。前身頃は全体に貼るので見返しも入る）。" : "") : garment === "vest" ? "前身頃は全体に、見返しにも貼る" + (has("VestWelt") ? "（腰の箱ポケットの口布も）" : "") + "。" : ""));
   const bodLin = has("FrontBodiceLining");
   // ジャケットの裏地（身頃と袖、見返しつき。J-07〜）
   const jl = has("FrontJacketLining");
   const plk = has("FrontPlacket");
+  // シャツワンピースのボタンの文（仮の決め B-48）。表前立てのときは数と間隔だけ
+  const shirtButtons = (only) => (only ? "" : "前あきにボタンホールを作り、ボタンを付ける。") + `ボタンは ${1 + shirtFit.shirt_dress_buttons} 個（台衿 1 個 + 身頃 ${shirtFit.shirt_dress_buttons} 個。型紙の印の位置。台衿のボタンから同じ間隔で ${cm1(shirtFit.shirt_dress_pitch || 0)} cm）。いちばん下のボタンは裾の 15 cm 上で、そこから裾までは開けておく（歩くゆとり。裾まで留めたいときは、同じ間隔で印を足す）。`;
   st.push(bodLin ? "縫い代の端をロックミシンかジグザグミシンで始末する（身頃の裏地に包まれる縫い代はしなくてよい）。" : jl ? "縫い代の端をロックミシンかジグザグミシンで始末する（裏地に隠れる縫い代は、ほつれにくい生地ならしなくてよい）。" : "縫い代の端をロックミシンかジグザグミシンで始末する（裏地・見返しの見えない端も）。");
   const darts = any((p) => p.darts && p.darts.length && !p.name.endsWith("Lining") && p.name !== "Waistband" && p.name !== "BeltLoop"
     && p.name !== "Cuff" && !p.name.startsWith("Placket") && p.name !== "FrontPlacket" && p.name !== "BowTie" && !(plk && p.name === "FrontBodice" && p.darts.every((d) => d.length <= 2)) && !(p.name === "Sleeve" && has("Cuff")) && p.name !== "UpperSleeve" && p.name !== "UnderSleeve"); // カフスつきの袖の印はタック（袖口の手順で書く）。2 枚袖の印は袖口のあきの折り山（J-29）
@@ -3469,8 +3496,9 @@ function sewStepsOf(parts, garment, vals) {
     if (sleeve && !two) st.push(puff ? "袖山の合印の間に粗ミシンを 2 本かけてギャザーを寄せ、袖ぐりに合わせて付ける。" : "袖山にいせを入れて、袖を袖ぐりに付ける。");
     if (has("PlacketOver")) st.push("袖口のあきの後ろ側に短冊、前側に剣ボロを付け、剣ボロの先をあき止まりの上で押さえる。タックをたたむ（袖下を縫う前に）。カフスのボタン穴は剣ボロ側の端に。");
     else if (has("Cuff")) st.push("袖口のあきとタックを作る（袖下を縫う前に）。");
-    st.push((sleeve && !two ? "脇と袖下を続けて縫う。" : "脇を縫う。") + (sideSlit ? `脇は、裾の側をスリット止まりの合印（裾から ${+(v("coat_side_slit") / 10).toFixed(1)} cm）まで縫い残し、止まりは返し縫いをする。止まりから上の縫い代は割る（見返しの上の斜めの辺の付け根で、縫い代に止まりのきわまで切り込みを入れると割りやすい）。` : ""));
+    st.push((sleeve && !two ? "脇と袖下を続けて縫う。" : "脇を縫う。") + (sideSlit || shirtSlit ? `脇は、裾の側をスリット止まりの合印（裾から ${+(v(shirtSlit ? "shirt_side_slit" : "coat_side_slit") / 10).toFixed(1)} cm）まで縫い残し、止まりは返し縫いをする。止まりから上の縫い代は割る（見返しの上の斜めの辺の付け根で、縫い代に止まりのきわまで切り込みを入れると割りやすい）。` : ""));
     if (sideSlit) st.push("脇のスリットの見返し: 前後とも、見返し（脇線の外へ出た幅 4 cm + 縫い代）を脇線で裏へ折ってアイロンで押さえる。脇線が折り山で、スリットの端になる（前後・左右とも同じ作り）。裏地なしのときは、裾を折り上げてから見返しを折り、見返しの端の縫い代を折ってまつる。");
+    if (shirtSlit) st.push("脇スリットの見返し: 前後とも、見返し（脇線の外へ出た幅 4 cm + 縫い代）の端の縫い代を折り、裾を折り代の線で三つ折りにして縫ってから、見返しを脇線で裏へ折ってアイロンで押さえる。脇線が折り山で、スリットの端になる（前後・左右とも同じ作り）。見返しの端を表からステッチで押さえ、スリット止まりの上はかんぬき止めか、斜めのステッチで補強する。");
     if (two) {
       st.push("外袖と内袖を中表に合わせ、後ろの縫い目（ひじの合印 2 本）と前の縫い目（ひじの合印 1 本）を縫って筒にする。縫い目の長さは同じなので、ひじの合印と上下の端を合わせて平らに縫う。縫い代は割る（前の縫い目は、ひじのあたりの縫い代をアイロンで少し伸ばすと落ち着く）。");
       if (sleeveVent) st.push(`袖口のあき（あきみせ＝開かない飾りのあき）: 後ろの縫い目は、袖山からあき止まりの合印（袖口から ${+(v("sleeve_vent") / 10).toFixed(1)} cm）まで縫い、続けて持ち出しの上の斜めの辺と外の端を、袖口の折り代の端まで縫う（外袖と内袖の持ち出しは同じ形）。あき止まりの角で内袖の縫い代だけに切り込みを入れ、あき止まりから上の縫い代は割り、持ち出しは 2 枚重ねたまま折り山の線（袖口とあき止まりを結ぶ線）で外袖の側へ倒す。外袖の持ち出しが見返しに、内袖の持ち出しがその下に重なる。`);
@@ -3527,12 +3555,13 @@ function sewStepsOf(parts, garment, vals) {
     } else st.push(v("below_waist") && v("shirttail") > 0 ? "裾は脇で上がるカーブなので、0.5〜0.6 cm 幅の細い三つ折りにして縫う（カーブの所はアイロンで少しずつ折る）" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : jacketLike(garment) && v("below_waist") ? "裾の端をロックミシンで始末し、折り代の線で折り上げて奥をまつる（三つ折りにしない）" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" + flareHem + (vent ? "ベンツは、持ち出しと見返しの端をロックミシンで始末し、裾を折り上げてから見返しを折り山で折って裾にまつる。ベンツ止まりの斜めの辺を表から押さえる。" : "") : v("below_waist") ? "裾を折り代の線で三つ折りにして縫う" + (longFacing() ? "（前見返しは裾で中表に縫って返してから）" : "") + "。" : "裾を始末する。");
     if (plk) {
       st.push("左前（型紙の向きのまま裁った方）は、前立て線の内側の細い破線で前端を裁ち落としてある。表前立てを芯を貼ってから中表に左前の前端へ縫い、折り山で折り返して内側をくるみ、両端にステッチをかける。");
-      st.push("表前立てにボタンホール（縦、印の位置）を作り、右前（見返しのある方）のボタン付けの印にボタンを付ける。");
+      st.push("表前立てにボタンホール（縦、印の位置）を作り、右前（見返しのある方）のボタン付けの印にボタンを付ける。" + (shirtDress && shirtFit.shirt_dress_buttons ? shirtButtons(true) : ""));
     } else if (longFacing() && jacketLike(garment) && has("TailoredCollar") && v("double_breasted") >= 0.5) {
       // ダブルの前合わせ（仮の決め J-60）
       const rows = lapelStyle(v("lapel_buttons")) || 2, top = jacketLap === "m" ? "紳士の合わせで、上前（上に重なる前身頃）は着る人の左。" : jacketLap === "w" ? "婦人の合わせで、上前（上に重なる前身頃）は着る人の右。" : "";
       st.push(`ダブルの前合わせのボタン: 2 列 × ${rows} 段（型紙の印の位置。ウエストをまん中に ${lapelPitch(vals.back_length) / 10} cm おき。左右の前身頃は同じ形）。${top}上前には、外の列（前端から ${dbLen(20, vals.shoulder_width) / 10} cm の横線の印）にボタンホールを作り、内の列（十字の印）に飾りのボタンを付ける。下前には、内の列（十字の印）にボタンを付けて、上前のボタンホールを掛ける。下前の前端は内側で留める: 下前の外の列のいちばん上の印にボタンホールを作り、上前の見返しの側の、内の列のいちばん上の印の所に小さいボタンを付ける。折り返り止まりは 1 段目の 1.5 cm 上で、そこから上は折り返すのでボタンは付けない。`);
     } else if (dressOpen) st.push(`前あきにボタンホールを作り（上に重なる側の前中心。婦人・子どもの女児は着る人の右、紳士・男児は左）、ボタンを付ける。` + (dressCol === "shirt" ? `ボタンは ${1 + dressBtn[0] + dressBtn[1]} 個（台衿 1 個 + 身頃 ${dressBtn[0]} 個 + スカート ${dressBtn[1]} 個。型紙の印の位置。台衿のボタンから同じ間隔で ${cm1(dressFit.dress_button_pitch || 0)} cm）。台衿は、身頃のボタンホールと同じ側の端にボタンホール（横）、反対の端の十字の印にボタンを付ける（型紙の印は、着る人の左がボタンホール。着る人の右を上に重ねるときは、印を左右逆に写す。台衿は左右対称）。` : `ボタンは ${dressBtn[0] + dressBtn[1]} 個（身頃 ${dressBtn[0]} 個 + スカート ${dressBtn[1]} 個。型紙の印の位置、間隔 ${cm1(dressFit.dress_button_pitch || 0)} cm）。`) + `ウエストの縫い目は 2 個のまん中に来る。いちばん下のボタンから裾までは開けておく（歩くゆとり）。`);
+    else if (longFacing() && shirtDress && shirtFit.shirt_dress_buttons) st.push(shirtButtons());
     else if (longFacing()) st.push("前あきにボタンホールを作り、ボタンを付ける。" + (has("TailoredCollar") && lapelStyle(v("lapel_buttons")) ? `テーラードカラーのボタンは ${lapelStyle(v("lapel_buttons"))} 個（型紙の印の位置。ウエストをまん中に ${lapelPitch(vals.back_length) / 10} cm おき）。折り返り止まりは 1 個目のボタンの 1.5 cm 上で、そこから上は折り返すのでボタンは付けない。` : "") + (jacketLike(garment) ? jacketLap === "m" ? "紳士の合わせ（着る人の左が上）: ボタンホールは着る人の左の前身頃に、ボタンは右の前身頃に付ける（左右の前身頃は同じ形）。" : jacketLap === "w" ? "婦人の合わせ（着る人の右が上）: ボタンホールは着る人の右の前身頃に、ボタンは左の前身頃に付ける（左右の前身頃は同じ形）。" : "" : ""));
     else if (on("back_opening")) st.push("後ろ中心をあき止まりから下を縫う。あきは見返しのある所は見返しと一緒に、その下は縫い代を折ってステッチで始末し、衿ぐりの上にループとボタンを付ける。");
     else if (garment !== "dress") st.push("注: この型紙には前あきがありません（衿ぐりが頭を通る大きさか確かめてください）。");
@@ -3797,7 +3826,7 @@ $("fopen").addEventListener("click", () => {
   if (!state.openAll) state.open = Object.fromEntries([...new Set(G().fields.map((f) => f.group))].map((g) => [g, false]));
   panelState();
 });
-$("styles").innerHTML = STYLE_GROUPS.map(([label, re]) => `<span class="sg">${esc(label)}</span>` + STYLE_PRESETS.map((p, i) => re.test(p[1]) ? `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>` : "").join("")).join("");
+$("styles").innerHTML = STYLE_GROUPS.map(([label, re]) => `<span class="sg">${esc(label)}</span>` + STYLE_PRESETS.map((p, i) => (p[4] ? p[4] === label : re.test(p[1])) ? `<button type="button" class="btn" data-style="${i}" title="${esc(p[3])}">${esc(p[0])}</button>` : "").join("")).join("");
 $("profapply").addEventListener("click", profileApply);
 $("profsave").addEventListener("click", profileSave);
 $("profdel").addEventListener("click", profileDelete);

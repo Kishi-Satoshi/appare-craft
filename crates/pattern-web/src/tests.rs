@@ -18525,3 +18525,394 @@ fn dress_collar_fields() {
         }
     }
 }
+
+/// 閉じた折れ線 `a` と `b` の辺が交わるか（端で触れるだけは数えない）。
+fn crosses(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+    let side = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    let seg = |c: &[(f64, f64)], i: usize| (c[i], c[(i + 1) % c.len()]);
+    (0..a.len()).any(|i| {
+        let (p, q) = seg(a, i);
+        (0..b.len()).any(|j| {
+            let (r, t) = seg(b, j);
+            side(p, q, r) * side(p, q, t) < -1e-9 && side(r, t, p) * side(r, t, q) < -1e-9
+        })
+    })
+}
+
+/// 点 `q` が閉じた折れ線 `c` の中にあるか。
+fn inside_poly(c: &[(f64, f64)], q: (f64, f64)) -> bool {
+    let mut odd = false;
+    for i in 0..c.len() {
+        let (a, b) = (c[i], c[(i + 1) % c.len()]);
+        if (a.1 > q.1) != (b.1 > q.1) && q.0 < a.0 + (q.1 - a.1) * (b.0 - a.0) / (b.1 - a.1) {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+/// 切り替えなしのシャツワンピース（仮の決め B-47〜B-50）: シャツカラーのアイテムの欄「シャツワンピースにする」と
+/// 「脇スリットの長さ」。入れなければ今までと同じ。入れると丈を 90 cm まで伸ばせ、ボタンは台衿から同じ間隔で
+/// 裾の 15 cm 上まで、両脇の裾にスリット。
+#[test]
+fn shirt_dress_fields() {
+    const ID: &str = "bodice_sleeve_shirt";
+    let piece = |d: &Value, n: &str| -> Value {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+            .unwrap_or_else(|| panic!("{n} がない"))
+    };
+    // ボタンの印（前中心の外 2 mm から内へ 12 mm の横線）の高さ（上から）
+    let buttons = |p: &Value| -> Vec<f64> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch" && q["pts"].as_array().unwrap().len() == 2)
+            .filter(|q| {
+                let (a, b) = (&q["pts"][0], &q["pts"][1]);
+                (a[0].as_f64().unwrap() + 2.0).abs() < 1e-6
+                    && (b[0].as_f64().unwrap() - 10.0).abs() < 1e-6
+                    && a[1] == b[1]
+            })
+            .map(|q| q["pts"][0][1].as_f64().unwrap())
+            .collect()
+    };
+    let stitch = |p: &Value| -> Vec<Vec<(f64, f64)>> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Stitch")
+            .map(|q| pts(&q["pts"]))
+            .collect()
+    };
+    let notches = |p: &Value| -> usize {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let err = |v: Value| -> (String, String) {
+        let r = call_json(json!({"op": "draft", "garment": ID, "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        (
+            r["field"].as_str().unwrap().to_string(),
+            r["reason"].as_str().unwrap().to_string(),
+        )
+    };
+    // ---- 欄: シャツカラーのアイテムにだけあり、既定は 0（チェックと長さ）
+    let m = call_json(json!({"op": "meta"}));
+    for g in m["garments"].as_array().unwrap() {
+        let fs = g["fields"].as_array().unwrap();
+        let f = |n: &str| fs.iter().find(|f| f["name"] == n);
+        if g["id"] == ID {
+            let (a, b) = (f("shirt_dress").unwrap(), f("shirt_side_slit").unwrap());
+            assert_eq!((&a["default"], &a["unit"]), (&json!(0.0), &json!("flag")));
+            assert_eq!((&b["default"], &b["unit"]), (&json!(0.0), &json!("mm")));
+            assert_eq!(
+                (&a["group"], &b["group"]),
+                (&json!("length"), &json!("length"))
+            );
+        } else {
+            assert!(
+                f("shirt_dress").is_none() && f("shirt_side_slit").is_none(),
+                "{}",
+                g["id"]
+            );
+        }
+    }
+    // ---- 入れなければ今までと同じ（0 を送っても、送らなくても）
+    for base in [
+        json!({}),
+        json!({"below_waist": 400.0, "buttons": 8.0}),
+        json!({"below_waist": 250.0, "dartless": 1.0, "shirt_yoke": 70.0, "shirttail": 60.0, "front_placket": 1.0}),
+    ] {
+        let mut v = base.clone();
+        v["shirt_dress"] = json!(0.0);
+        v["shirt_side_slit"] = json!(0.0);
+        assert_eq!(
+            draft_with(ID, base.clone()).to_string(),
+            draft_with(ID, v).to_string(),
+            "{base}"
+        );
+    }
+    // 入れなければ丈は 40 cm まで（長くする方法を言って止める）。入れても 90 cm まで、丈 0 では使えない
+    let (f, why) = err(json!({"below_waist": 600.0}));
+    assert_eq!(f, "below_waist");
+    assert!(
+        why.contains("シャツワンピースにする") && why.contains("90 cm"),
+        "{why}"
+    );
+    assert_eq!(err(json!({"shirt_dress": 1.0})).0, "below_waist");
+    assert_eq!(
+        err(json!({"shirt_dress": 1.0, "below_waist": 910.0})).0,
+        "below_waist"
+    );
+    assert_eq!(err(json!({"below_waist": 910.0})).0, "below_waist");
+    // ---- 40 cm までの丈で入れると、変わるのは前身頃のボタンの印だけ（輪郭・ほかのパーツは同じ）
+    let off = draft_with(ID, json!({"below_waist": 400.0, "buttons": 7.0}));
+    let on = draft_with(
+        ID,
+        json!({"below_waist": 400.0, "buttons": 7.0, "shirt_dress": 1.0}),
+    );
+    assert!(off["fit"]["shirt_dress_pitch"].is_null());
+    for (a, b) in off["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(on["pieces"].as_array().unwrap())
+    {
+        assert_eq!(a["name"], b["name"]);
+        if a["name"] == "FrontBodice" {
+            assert_eq!(stitch(a), stitch(b));
+            assert_eq!(buttons(a).len(), 7);
+            assert_eq!(buttons(b).len(), 7);
+            assert_ne!(buttons(a), buttons(b));
+        } else {
+            assert_eq!(a.to_string(), b.to_string(), "{}", a["name"]);
+        }
+    }
+    // ---- ボタン（B-48）: いちばん上は台衿（高さのまん中）。そこから同じ間隔で、いちばん下は裾の 15 cm 上
+    // 衿ぐりの前中心の高さは、今までのシャツの 1 個目（衿ぐりから 6 cm 下）から、裾は前端の下の端から読む
+    let neck = buttons(&piece(&off, "FrontBodice"))[0] + 60.0;
+    for (below, n, stand) in [(600.0, 9, 30.0), (900.0, 14, 35.0), (300.0, 5, 25.0)] {
+        let d = draft_with(
+            ID,
+            json!({"shirt_dress": 1.0, "below_waist": below, "buttons": n, "stand_height": stand}),
+        );
+        let fb = piece(&d, "FrontBodice");
+        let ys = buttons(&fb);
+        let hem = stitch(&fb)[0][0].1;
+        let top = neck + 0.5 * stand;
+        let p = d["fit"]["shirt_dress_pitch"].as_f64().unwrap();
+        assert_eq!(d["fit"]["shirt_dress_buttons"], n);
+        assert_eq!(ys.len(), n as usize, "{below}");
+        assert!(
+            (p - (top - hem - 150.0) / n as f64).abs() < 1e-6,
+            "{below}: {p}"
+        );
+        assert!((top - ys[0] - p).abs() < 1e-6, "{below}");
+        assert!(
+            ys.windows(2).all(|w| (w[0] - w[1] - p).abs() < 1e-6),
+            "{below}"
+        );
+        assert!((ys[ys.len() - 1] - hem - 150.0).abs() < 1e-6, "{below}");
+        assert!(
+            d["warnings"].as_array().unwrap().is_empty(),
+            "{}",
+            d["warnings"]
+        );
+    }
+    // 9 号・丈 60 cm・9 個で 8.7 cm
+    let d9 = draft_with(
+        ID,
+        json!({"shirt_dress": 1.0, "below_waist": 600.0, "buttons": 9.0}),
+    );
+    assert!((d9["fit"]["shirt_dress_pitch"].as_f64().unwrap() - 87.4).abs() < 0.1);
+    // 数の範囲は 2〜14。狭すぎる間隔（4 cm 未満）は止め、広すぎる間隔（12 cm 超）は注意
+    for bad in [1.0, 15.0] {
+        assert_eq!(
+            err(json!({"shirt_dress": 1.0, "below_waist": 600.0, "buttons": bad})).0,
+            "buttons"
+        );
+    }
+    assert_eq!(
+        err(json!({"shirt_dress": 1.0, "below_waist": 100.0, "buttons": 9.0})).0,
+        "buttons"
+    );
+    let wide = draft_with(
+        ID,
+        json!({"shirt_dress": 1.0, "below_waist": 900.0, "buttons": 5.0}),
+    );
+    assert!(
+        wide["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["field"] == "buttons"),
+        "{}",
+        wide["warnings"]
+    );
+    // ---- 脇スリット（B-49）: 前後の身頃の脇にスリット止まりの合印が 1 本ずつ。出来上がり線は変わらない
+    // （後ろ身頃と右の列は、脇の見返しの分だけ右へずれる）。ヨークで切った後ろ身頃でも同じ
+    for extra in [
+        json!({}),
+        json!({"shirt_yoke": 70.0, "back_pleat": 20.0}),
+        json!({"shirt_yoke": 70.0, "back_pleat": 20.0, "back_fold": 1.0, "front_yoke": 25.0, "front_placket": 1.0, "dartless": 1.0}),
+    ] {
+        let mut v = json!({"shirt_dress": 1.0, "below_waist": 600.0, "buttons": 9.0});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let plain = draft_with(ID, v.clone());
+        v["shirt_side_slit"] = json!(150.0);
+        let slit = draft_with(ID, v.clone());
+        for name in ["FrontBodice", "BackBodice"] {
+            let (a, b) = (piece(&plain, name), piece(&slit, name));
+            assert_eq!(notches(&b), notches(&a) + 1, "{extra} {name}");
+            let (sa, sb) = (stitch(&a), stitch(&b));
+            let dx = sb[0][0].0 - sa[0][0].0;
+            assert_eq!(
+                dx,
+                if name == "BackBodice" { 50.0 } else { 0.0 },
+                "{extra} {name}"
+            );
+            for (qa, qb) in sa.iter().zip(&sb) {
+                assert_eq!(qa.len(), qb.len());
+                for (x, y) in qa.iter().zip(qb) {
+                    assert!((y.0 - x.0 - dx).abs() < 1e-9 && (y.1 - x.1).abs() < 1e-9);
+                }
+            }
+            // 裁ち線は脇で見返しの幅（4 cm）+ 縫い代だけ外へ出る
+            let cut = |d: &Value| -> f64 {
+                let r = render_of(d);
+                let p = r["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["name"] == name)
+                    .unwrap()
+                    .clone();
+                let b = bbox(&pts(&p["cut"]));
+                b[2] - b[0]
+            };
+            assert!(
+                (cut(&slit) - cut(&plain) - 40.0).abs() < 1e-6,
+                "{extra} {name}"
+            );
+        }
+        assert!(slit["warnings"].as_array().unwrap().is_empty());
+    }
+    // スリットの決まり: シャツワンピースにしたときだけ、裾のカーブとは一緒に使えない、10〜40 cm で
+    // 止まりは腰の高さの 9 cm 下まで（丈 60 cm で 31 cm まで、丈 38 cm では作れない）
+    for (v, why) in [
+        (
+            json!({"below_waist": 400.0, "shirt_side_slit": 100.0}),
+            "シャツワンピースにする",
+        ),
+        (
+            json!({"shirt_dress": 1.0, "below_waist": 600.0, "shirttail": 60.0, "shirt_side_slit": 150.0}),
+            "裾のカーブ",
+        ),
+        (
+            json!({"shirt_dress": 1.0, "below_waist": 600.0, "shirt_side_slit": 50.0}),
+            "10〜31",
+        ),
+        (
+            json!({"shirt_dress": 1.0, "below_waist": 600.0, "shirt_side_slit": 320.0}),
+            "10〜31",
+        ),
+        (
+            json!({"shirt_dress": 1.0, "below_waist": 380.0, "shirt_side_slit": 100.0}),
+            "39 cm 以上",
+        ),
+    ] {
+        let (f, reason) = err(v.clone());
+        assert_eq!(f, "shirt_side_slit", "{v}");
+        assert!(reason.contains(why), "{v}: {reason}");
+    }
+    assert!(
+        draft_with(
+            ID,
+            json!({"shirt_dress": 1.0, "below_waist": 600.0, "buttons": 9.0, "shirt_side_slit": 310.0})
+        )["warnings"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // ---- 全部の号（婦人 6・紳士 5・子ども 6）× 欄の組み合わせ: 注意なし・パーツが重ならない・描画から用尺まで
+    let g = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == ID)
+        .unwrap()
+        .clone();
+    let rows = g["sizes"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 17);
+    for row in &rows {
+        let kid = row["table"] == "k";
+        // 子どもの丈は身長 × 0.28（完成形と同じ、B-50）。脇スリットは丈が 39 cm 以上のときだけ
+        let below = if kid {
+            (0.28 * row["name"].as_str().unwrap().parse::<f64>().unwrap() * 10.0 / 5.0).round()
+                * 5.0
+        } else {
+            600.0
+        };
+        let n = if kid { 6.0 } else { 9.0 };
+        let slit = if below >= 390.0 { 100.0 } else { 0.0 };
+        for extra in [
+            json!({"shirttail": 0.0}),
+            json!({"shirttail": 0.0, "shirt_side_slit": slit, "dartless": 1.0, "shirt_yoke": if kid { 50.0 } else { 70.0 }, "back_pleat": 20.0, "chest_pocket": 1.0}),
+            json!({"shirttail": 0.0, "shirt_side_slit": slit, "shirt_yoke": 0.0, "front_yoke": 0.0, "back_pleat": 0.0, "back_fold": 0.0, "facing_width": 0.0, "front_placket": 0.0}),
+            json!({"shirttail": 40.0, "dartless": 1.0, "button_down": 1.0}),
+        ] {
+            let mut v = row["values"].clone();
+            v["shirt_dress"] = json!(1.0);
+            v["below_waist"] = json!(below);
+            v["buttons"] = json!(n);
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let what = format!("{} {extra}", row["label"]);
+            let d = draft_with(ID, v);
+            assert!(
+                d["warnings"].as_array().unwrap().is_empty(),
+                "{what}: {}",
+                d["warnings"]
+            );
+            let p = d["fit"]["shirt_dress_pitch"].as_f64().unwrap();
+            assert!((40.0..=120.0).contains(&p), "{what}: {p}");
+            assert_eq!(
+                buttons(&piece(&d, "FrontBodice")).len(),
+                n as usize,
+                "{what}"
+            );
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{what}: {r}");
+            let parts = r["parts"].as_array().unwrap();
+            // 裁ち線どうしが重ならない。囲む四角が重なるだけのとき（丈を伸ばした後ろ身頃の腰の出の上に袖が並ぶ。
+            // 今までの腰丈のシャツでも 11 号から上で同じ）は、線が交わらず、互いの中に入っていないことを見る
+            let cuts: Vec<Vec<(f64, f64)>> = parts.iter().map(|p| pts(&p["cut"])).collect();
+            let bb: Vec<[f64; 4]> = cuts.iter().map(|c| bbox(c)).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    if a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                        || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0
+                    {
+                        continue;
+                    }
+                    assert!(
+                        !crosses(&cuts[i], &cuts[j])
+                            && !inside_poly(&cuts[i], cuts[j][0])
+                            && !inside_poly(&cuts[j], cuts[i][0]),
+                        "{what}: {} と {} が重なる",
+                        parts[i]["name"],
+                        parts[j]["name"]
+                    );
+                }
+            }
+            for q in [
+                json!({"op": "dxf", "parts": r["parts"], "counts": true}),
+                json!({"op": "pdf", "parts": r["parts"], "counts": true}),
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0, "one_way": false}),
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 900.0, "fusible": true}),
+            ] {
+                let o = call_json(q.clone());
+                assert_eq!(o["ok"], true, "{what} {}: {o}", q["op"]);
+            }
+        }
+    }
+}

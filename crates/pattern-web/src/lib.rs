@@ -3272,6 +3272,93 @@ fn waist_seams(pieces: &[Piece]) -> Result<(f64, f64), (String, String)> {
     Ok((one("FrontBodice")?, one("BackBodice")?))
 }
 
+/// 切り替えなしのシャツワンピース（仮の決め B-48）: 前身頃のボタンの印を、台衿のボタン（高さのまん中）から同じ間隔で
+/// `buttons` 個、いちばん下が裾の 15 cm 上に来る印に置き換える。返すのは間隔と身頃のボタンの数。
+fn shirt_dress_buttons(
+    pieces: &mut [Piece],
+    values: &Value,
+    buttons: usize,
+) -> Result<(f64, usize), (String, String)> {
+    let (lo, hi) = dress::STRAIGHT_BUTTONS_RANGE;
+    if !(lo..=hi).contains(&buttons) {
+        return Err(fail(
+            "buttons",
+            format!(
+                "シャツワンピースのボタンの数は {lo}〜{hi} 個にしてください（台衿のボタンは数えません）"
+            ),
+        ));
+    }
+    let mut stand = ShirtCollarOptions::default().stand_height;
+    read_into(values, [("stand_height", &mut stand)]);
+    let front = pieces
+        .iter_mut()
+        .find(|p| p.name == "FrontBodice")
+        .ok_or_else(|| fail("", "前身頃がありません"))?;
+    // 身頃は仮に 2 個（1 個目は衿ぐりの前中心から `SHIRT_FIRST_BUTTON` 下）で作ってある。前端の下の端が裾の高さ
+    let first = lapel::button_heights(front)
+        .into_iter()
+        .fold(f64::MIN, f64::max);
+    let hem = outline::body_outline(front, Role::Stitch)
+        .map(|o| geom::control_points(o.center)[0].1)
+        .ok_or_else(|| fail("", "前身頃の線が足りません"))?;
+    if first == f64::MIN || !stand.is_finite() {
+        return Err(fail("buttons", "前身頃のボタンの印が見つかりません"));
+    }
+    let top = first + SHIRT_FIRST_BUTTON + 0.5 * stand;
+    let (pitch, ys) = dress::straight_button_heights(top, hem, buttons);
+    if pitch < dress::BUTTON_PITCH_MIN {
+        return Err(fail(
+            "buttons",
+            "ボタンの間が 4 cm より狭くなります。ボタンの数を減らすか、丈を長くしてください",
+        ));
+    }
+    lapel::set_buttons(front, &ys);
+    Ok((pitch, buttons))
+}
+
+/// シャツワンピースの脇スリット（仮の決め B-49）: コートの脇のスリット（C-21・C-22）と同じ作り（脇線で折り返す
+/// 幅 4 cm の見返しと、スリット止まりの合印）を前後の身頃の脇に付ける。長さは 10〜40 cm で、見返しの上の端が
+/// 腰の高さ（ウエストから 20 cm 下）の 5 cm 下より下（脇がまっすぐな所）。`back_side` は後ろ身頃の脇の線の番号。
+fn shirt_side_slit(
+    pieces: &mut [Piece],
+    below: f64,
+    slit: f64,
+    back_side: usize,
+) -> Result<(), (String, String)> {
+    const F: &str = "shirt_side_slit";
+    let (min, hi) = SIDE_SLIT_RANGE;
+    let need = HIP_DEPTH + SIDE_SLIT_HIP + SIDE_SLIT_EXT;
+    let max = (below - need).min(hi);
+    if max < min {
+        return Err(fail(
+            F,
+            format!(
+                "丈が短いので脇スリットを作れません（0 にするか、ウエストから下の丈を {:.0} cm 以上にしてください）",
+                (min + need) / 10.0
+            ),
+        ));
+    }
+    if !slit.is_finite() || !(min..=max).contains(&slit) {
+        return Err(fail(
+            F,
+            format!(
+                "脇スリットの長さは 0（なし）か {:.0}〜{:.1} cm にしてください（今の丈では、スリット止まりは腰の高さの {:.0} cm 下まで。丈を長くすると長くできます）",
+                min / 10.0,
+                max / 10.0,
+                (SIDE_SLIT_HIP + SIDE_SLIT_EXT) / 10.0
+            ),
+        ));
+    }
+    for (name, si) in [("FrontBodice", 4), ("BackBodice", back_side)] {
+        let p = pieces
+            .iter_mut()
+            .find(|p| p.name == name)
+            .ok_or_else(|| fail(F, "身頃がありません"))?;
+        pattern_core::slit::side_slit_at(p, slit, si, F)?;
+    }
+    Ok(())
+}
+
 /// 前あきのワンピース（仮の決め B-38・B-39）: 前身頃のボタンの印を、ウエストの縫い目が 2 個のまん中に来る間隔の印に
 /// 置き換える。返すのは スカートに渡す値・身頃のボタンの数・スカートのボタンの数。見返しの幅は、身頃の前見返し
 /// （前あきの長い見返し）のウエストの辺の長さ（見返しがなければ 0 = スカートの見返しも作らない）。
@@ -4035,7 +4122,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
                 | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan" | "wrap_tie"
                 | "cardigan_raglan" | "bias_cut" | "cami_binding" | "cami_adjuster"
-                | "shirt_collar" => "flag",
+                | "shirt_collar" | "shirt_dress" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4093,6 +4180,12 @@ const MEN_COAT_SLEEVE: (f64, f64) = (30.0, 40.0);
 /// 右の列は袖・衿（名前で）と、左端が後ろ身頃の脇の上（袖ぐりの底）より右にあるパーツ。後ろ身頃の列は、
 /// 左端が後ろ身頃の左端より右にある残りのパーツ（形は変えない）。
 fn spread_for_flare(pieces: &mut [Piece], flare: f64) {
+    spread_columns(pieces, flare, 4);
+}
+
+/// `spread_for_flare` の、後ろ身頃の脇の線の番号（出来上がり線の `back_side` 本目）を渡す形。
+/// ヨークで切った後ろ身頃（シャツワンピースの脇スリット、仮の決め B-49）は 3。
+fn spread_columns(pieces: &mut [Piece], flare: f64, back_side: usize) {
     let left = |p: &Piece| {
         p.paths
             .iter()
@@ -4105,8 +4198,13 @@ fn spread_for_flare(pieces: &mut [Piece], flare: f64) {
         return;
     };
     // 後ろ身頃の脇の上（袖ぐりの底）。袖はこれより右に置かれる
-    let Some(under) = outline::body_outline(back, Role::Stitch)
-        .and_then(|o| geom::control_points(o.side).first().map(|q| q.0))
+    let Some(under) = back
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch)
+        .nth(back_side)
+        .filter(|_| back_side != 4 || outline::body_outline(back, Role::Stitch).is_some())
+        .and_then(|q| geom::control_points(q).first().map(|q| q.0))
     else {
         return;
     };
@@ -5326,6 +5424,22 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 f.extend(fields_json(
                     &[("sleeve_placket", 0.0, "袖口の剣ボロ（カフスのあきの始末）")],
                     "sleeve",
+                ));
+                // 切り替えなしのシャツワンピース（仮の決め B-47〜B-49）: 既定は 0 = 今までどおり（丈は 40 cm まで）
+                f.extend(fields_json(
+                    &[
+                        (
+                            "shirt_dress",
+                            0.0,
+                            "シャツワンピースにする（丈を 90 cm まで。ボタンは台衿から同じ間隔で裾の 15 cm 上まで）",
+                        ),
+                        (
+                            "shirt_side_slit",
+                            0.0,
+                            "脇スリットの長さ（シャツワンピースの両脇の裾、0 でなし）",
+                        ),
+                    ],
+                    "length",
                 ));
             }
             if id != "dress" {
@@ -7127,6 +7241,33 @@ fn draft(v: &Value) -> Res {
                     m.top_hem = m.seam_allowance;
                 }
             }
+            // 切り替えなしのシャツワンピース（仮の決め B-47）: シャツカラーのアイテムを、ウエストの縫い目なしで丈を伸ばす
+            let mut shirt_dress = 0.0;
+            if id == "bodice_sleeve_shirt" {
+                read_into(values, [("shirt_dress", &mut shirt_dress)]);
+            }
+            let shirt_dress = shirt_dress >= 0.5;
+            if shirt_dress {
+                m.shirt_dress = 1.0;
+                if m.below_waist == 0.0 {
+                    return Err(fail(
+                        "below_waist",
+                        "シャツワンピースには「ウエストから下の丈」を入れてください（ひざ丈で 60 cm 前後）",
+                    ));
+                }
+            } else if id == "bodice_sleeve_shirt"
+                && m.below_waist > pattern_core::bodice::BELOW_WAIST_RANGE.1
+                && m.below_waist <= pattern_core::bodice::SHIRT_DRESS_BELOW_MAX
+            {
+                return Err(fail(
+                    "below_waist",
+                    format!(
+                        "ウエストから下の丈は {:.0} cm までです。それより長くするときは「シャツワンピースにする」を入れてください（{:.0} cm まで）",
+                        pattern_core::bodice::BELOW_WAIST_RANGE.1 / 10.0,
+                        pattern_core::bodice::SHIRT_DRESS_BELOW_MAX / 10.0
+                    ),
+                ));
+            }
             // 肩パッドの分（J-13）はジャケットだけ: 前後の肩先を厚さの分だけ上げる。袖・見返し・裏地は
             // 同じ採寸値（肩先）から作るので、そのまま付いてくる
             if jacket_like(id) {
@@ -7297,8 +7438,9 @@ fn draft(v: &Value) -> Res {
                     lapel::DB_BUTTON_IN,
                     lapel::DB_EXTENSION,
                 )?
-            } else if style_n > 0 || vest || (id == "dress" && ext > 0.0) {
+            } else if style_n > 0 || vest || (id == "dress" && ext > 0.0) || shirt_dress {
                 // ボタンの印はあとで置き換えるので、「ボタンの数」は使わない（仮に 2 個で作る）。
+                // シャツワンピース（B-48）は、すぐ下で台衿のボタンから同じ間隔の印に置き換える。
                 // 前あきのワンピース（B-38）は、スカートを足す所で数と間隔を確かめて置き換える。
                 // シャツカラー（B-43）では 1 個目を台衿のボタンの下（衿ぐりから 6 cm）に下げる。ほかは `first` = 0
                 bodice_block_opening(&m, raise, narrow, ext, 2, first)?
@@ -7388,6 +7530,11 @@ fn draft(v: &Value) -> Res {
                 if !lapel::set_buttons(front, &ys) {
                     return Err(fail("", "ボタンの印が見つかりません"));
                 }
+            }
+            if shirt_dress {
+                let (pitch, n) = shirt_dress_buttons(&mut pieces, values, buttons)?;
+                fitv["shirt_dress_pitch"] = json!(pitch);
+                fitv["shirt_dress_buttons"] = json!(n);
             }
             let mut w = warnings_bodice(&m);
             if m.below_waist > 0.0 {
@@ -8924,6 +9071,30 @@ fn draft(v: &Value) -> Res {
                     let fl = if p.name == "FrontBodice" { flat } else { 0.0 };
                     pattern_core::shirtyoke::add_shirttail(p, si, tail, fl)?;
                 }
+            }
+            // 脇スリット（仮の決め B-49）: シャツワンピースにしたときだけ。裾のカーブとは一緒に使えない
+            let (mut slit, mut sd) = (0.0, 0.0);
+            read_into(
+                values,
+                [("shirt_side_slit", &mut slit), ("shirt_dress", &mut sd)],
+            );
+            if slit != 0.0 {
+                if sd < 0.5 {
+                    return Err(fail(
+                        "shirt_side_slit",
+                        "脇スリットは「シャツワンピースにする」を入れたときに使えます",
+                    ));
+                }
+                if tail != 0.0 {
+                    return Err(fail(
+                        "shirt_side_slit",
+                        "脇スリットと裾のカーブは一緒に使えません（どちらかを 0 にしてください）",
+                    ));
+                }
+                let back_side = if depth != 0.0 { 3 } else { 4 };
+                shirt_side_slit(&mut pieces, below, slit, back_side)?;
+                // 脇の見返し（幅 + 縫い代）が隣の列にかからないように、コートの脇のスリット（C-25）と同じ決まりでずらす
+                spread_columns(&mut pieces, SIDE_SLIT_EXT + seam, back_side);
             }
             // 表前立て（いちばん最後: 前身頃の線は後ろに足す）
             let mut plk = 0.0;
