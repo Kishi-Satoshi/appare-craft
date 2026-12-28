@@ -389,6 +389,13 @@ function redraft() {
       : `ベルトは ${cm1(f.belt_length)} cm（本体の上の辺と同じ長さ。仕上がり幅 ${sw} cm）、腰ひもは ${cm1(f.tie_length)} cm を 2 本（ベルトの両端に挟んで縫い、後ろで結ぶ）。${open}。`);
     if (f.apron_pocket) fi.push(`ポケットは幅 ${cm1(f.apron_pocket[0])} × 深さ ${cm1(f.apron_pocket[1])} cm を中心に 1 枚（口はウエストから ${cm1(f.apron_pocket[2])} cm 下）。`);
   }
+  // スモック（仮の決め X-15）: 衿ぐりの一周とゴム・バイアステープ・ラグラン線・袖口のゴム・ポケット
+  if (state.garment === "smock" && d.fit.neck_round != null) {
+    const f = d.fit;
+    fi.push(`平らに伸ばした衿ぐりの一周は ${cm1(f.neck_round)} cm（頭まわり + 2 cm = ${cm1(f.head_need)} cm 以上）。衿ぐりはバイアステープ ${cm1(f.neck_tape)} cm（両折り 18 mm 幅）をゴム通しにして、ゴムで絞ります（ゴムの長さの目安は ${cm1(f.neck_elastic)} cm = 首回り × 1.3。首に当てて、きつくない長さに合わせます）。ひも・ボタンはなく、かぶって着ます。ラグラン線は身頃と袖で ${cm1(f.smock_raglan)} cm、前後の脇は ${cm1(f.side_seam)} cm、袖下は ${cm1(f.smock_underarm)} cm です。`
+      + (f.cuff_elastic != null ? `袖口は折り代をゴム通しにして絞ります（ゴムの長さの目安は、長袖の手首で ${cm1(f.cuff_elastic)} cm。半袖は腕に巻いて決めます）。` : "袖口は三つ折りで、ゴムは通しません。"));
+    if (f.smock_pocket) fi.push(`ポケットは幅 ${cm1(f.smock_pocket[0])} × 深さ ${cm1(f.smock_pocket[1])} cm を前身頃の左右に 1 枚ずつ（口はウエストから ${cm1(f.smock_pocket[2])} cm 下）。`);
+  }
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
   d.pieces = ap.pieces;
@@ -664,6 +671,8 @@ const SHAPE_TOGGLES = [
   ["apron_waist", ["ApronBody", "ApronStrap", "ApronNeckStrap", "ApronTie", "ApronBelt"], "本体とひも"],
   ["apron_tie", ["ApronStrap", "ApronNeckStrap", "ApronTie"], "ひも"],
   ["apron_pocket", ["ApronBody", "ApronPocket"], "本体とポケット"],
+  // スモック（仮の決め X-10）: ポケットを付ける・なくすと、前身頃の印とポケットのパーツが変わる
+  ["smock_pocket", ["SmockFront", "SmockPocket"], "前身頃とポケット"],
   // キャミソール（仮の決め U-07）: 胸ダーツを付ける・なくすと、前身頃の脇の長さとダーツの線が変わる
   ["cami_dart", ["CamiFront", "CamiFrontFacing"], "前身頃と前見返し"],
   // キャミソール（仮の決め U-21・U-23）: バイアステープの始末は見返しがなくなり、肩ひもの置き場所が変わる。金具は肩ひもが長くなる
@@ -859,6 +868,9 @@ const STYLE_PRESETS = [
   ["クロスバックエプロン", "apron", { apron_tie: 0, apron_waist: 0 }, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（結ぶひもなし、頭からかぶる）・ひざ丈（ウエストから 55 cm）・中心にポケット"],
   ["胸当てエプロン", "apron", { apron_tie: 1 }, "胸当てつき・首ひも（両端を縫い付ける輪）と腰ひも 2 本（後ろで結ぶ）・ひざ丈（ウエストから 55 cm）・中心にポケット"],
   ["カフェエプロン", "apron", { apron_waist: 1, apron_length: 450, apron_width: 700 }, "腰だけのエプロン（胸当てなし）・ベルトと腰ひも 2 本（後ろで結ぶ）・丈 45 cm・幅 70 cm・中心にポケット"],
+  // スモック（仮の決め X-17）: 長袖で袖口ゴムのスモックと、袖口を絞らない半袖のスモック。どちらもひも・ボタンなし
+  ["スモック", "smock", { smock_cuff_elastic: 1 }, "ラグラン袖・衿ぐりと袖口はゴム（ひも・ボタンなし、かぶって着る）・長袖・腰が隠れる丈（ウエストから 25 cm）・前の左右にポケット"],
+  ["半袖のスモック", "smock", { smock_sleeve: 330, smock_cuff: 340, smock_cuff_elastic: 0 }, "ラグラン袖・衿ぐりはゴム（ひも・ボタンなし、かぶって着る）・半袖（袖口は三つ折り、ゴムなし）・腰が隠れる丈（ウエストから 25 cm）・前の左右にポケット"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -929,6 +941,9 @@ const KID_STYLE = {
   "クロスバックエプロン": [{}, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（結ぶひもなし、頭からかぶる）・ひざ上の丈・中心にポケット（幅・丈・胸当ては号の値）"],
   "胸当てエプロン": [{ apron_tie: 0 }, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（子どもの号では首ひも・腰ひもを付けません。頭からかぶる）・ひざ上の丈・中心にポケット（幅・丈・胸当ては号の値）"],
   "カフェエプロン": [{ apron_waist: 0, apron_length: null, apron_width: null }, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（子どもの号では、ひもで結ぶだけの腰エプロンは作りません。頭からかぶる）・ひざ上の丈・中心にポケット（幅・丈・胸当ては号の値）"],
+  // 子どものスモック（仮の決め X-12・X-17）: 丈・袖丈・袖口・ポケットは号の値。半袖は 袖丈 = 身長 × 0.22、袖口 = 胸囲 × 0.3 + 10 cm
+  "スモック": [{}, "ラグラン袖・衿ぐりと袖口はゴム（ひも・ボタンなし、かぶって着る）・長袖・おしりが隠れる丈・前の左右にポケット（丈・袖丈・袖口は号の値）"],
+  "半袖のスモック": [{ smock_sleeve: (r, h) => Math.round(2.2 * h / 5) * 5, smock_cuff: (r) => Math.round((0.3 * r.bust + 100) / 5) * 5 }, "ラグラン袖・衿ぐりはゴム（ひも・ボタンなし、かぶって着る）・半袖（袖丈は身長 × 0.22。袖口は三つ折り、ゴムなし）・おしりが隠れる丈・前の左右にポケット"],
   // 子どものサロペットスカート（仮の決め R-11）: 丈・胸当て・肩ひもの幅は号の値
   "サロペットスカート": [{}, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト・肩ひもは後ろで交差（ずり落ちにくい）・胸当てのポケット・脇ポケット（丈・胸当ては号の値。ボタンはしっかり付ける）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
@@ -950,7 +965,7 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french|smock)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger)$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 // 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
 // 紳士の号で当てるときの差し替え（仮の決め G-24）: [差し替え, 紳士用のひとこと]。関数は号の値から計算（KID_STYLE と同じ形）。
@@ -1362,6 +1377,15 @@ function checks() {
     if (fff) out.push(["前の衿ぐりと見返しの差", L(frf, 3) - L(fff, 1), 3, "前身頃の衿ぐり − 前見返しの衿ぐり"]);
     if (fbf) out.push(["後ろの衿ぐりと見返しの差", L(frb, 3) - L(fbf, 1), 3, "後ろ身頃の衿ぐり − 後ろ見返しの衿ぐり"]);
     if (fff && fbf) out.push(["見返しの肩の差", L(fff, 0) - L(fbf, 0), 3, "前見返しの肩 − 後ろ見返しの肩"]);
+  }
+  // スモック（仮の決め X-15）: 身頃の線は 脇 0・ラグラン線 1・衿ぐり 2・ラグラン線 3・脇 4・裾 5、袖は 袖下 0・ラグラン線 1・上の辺 2・ラグラン線 3・袖下 4・袖口 5
+  const smf = by("SmockFront"), smb = by("SmockBack"), sms = by("SmockSleeve");
+  if (smf && smb && sms) {
+    const L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+    out.push(["前後の脇線の差", L(smf, 0) - L(smb, 0), 3, "前の脇 − 後ろの脇"]);
+    out.push(["前のラグラン線の差", L(smf, 1) - L(sms, 1), 3, "前身頃のラグラン線 − 袖のラグラン線"]);
+    out.push(["後ろのラグラン線の差", L(smb, 1) - L(sms, 3), 3, "後ろ身頃のラグラン線 − 袖のラグラン線"]);
+    out.push(["袖下の左右の差", L(sms, 0) - L(sms, 4), 3, "袖下の前側 − 後ろ側"]);
   }
   // エプロン（仮の決め E-15）: 本体の線は 脇 0・袖ぐり 1・上の辺 2・袖ぐり 3・脇 4・裾 5（腰エプロンは 脇 0・上の辺 1・脇 2・裾 3）
   const apb = by("ApronBody");
@@ -2110,6 +2134,36 @@ function silhouette(id, v, h, back, noPocket) {
     hemY = Math.min(hemY, -len);
     notes.push(`丈 ${(len / 10).toFixed(1)} cm（ウエストから）`, wOnly ? "腰エプロン（ベルトと腰ひも）" : tie ? "首ひもと腰ひも（後ろで結ぶ）" : "肩ひもは後ろで交差（結ぶひもなし）");
   }
+  else if (id === "smock") {
+    // スモック（仮の決め X-16）: ゴムで絞った衿ぐり（首の付け根の少し外）から、肩の線と腕に沿って袖を描き、
+    // 脇の上の端（胸の線 − 下がり）から裾までの台形につなぐ。ラグラン線は衿ぐりの端から脇の上の端へ
+    const len = n("below_waist", 250), be = bust + n("bust_ease", 240), ya = 0.45 * bl - Math.round(0.08 * bl / 5) * 5, fall = ya + len;
+    const hemC = be + 4 * n("smock_flare", 20);
+    const xb = fw(be), xh = Math.min(fw(hemC), xb + fall * Math.tan((35 * Math.PI) / 180));
+    const x0 = nw - 8, dxs = sw / 2 - x0, dys = SY - NY, ls = Math.hypot(dxs, dys) || 1;
+    // 衿ぐりの端: 首の付け根の横から、ゴムの長さ（首回り × 1.3）の分だけ外
+    const gx = Math.min(sw / 2 - 15 * sc, x0 + 0.3 * neck / (2 * Math.PI)), gy = NY + dys * (gx - x0) / dxs, yc = gy - (B ? 8 : 22) * sc;
+    const S = n("smock_sleeve", 650), el = on("smock_cuff_elastic"), toTip = Math.hypot(sw / 2 - gx, SY - gy);
+    const rem = Math.max(20 * sc, Math.min(armL + 10 * sc, S - toTip)), out = [Math.cos(0.21), Math.sin(0.21)];
+    const armW = 60 * sc, cw = el ? armW + 16 * sc : Math.max(armW + 16 * sc, Math.min(n("smock_cuff", 280) * 0.36, armW + 60 * sc));
+    const tip = [sw / 2 + 6 * sc, SY + 5 * sc];
+    const co = [sw / 2 + armDir[0] * rem + out[0] * 8 * sc, SY + armDir[1] * rem + out[1] * 8 * sc], ci = [co[0] - cw * out[0], co[1] - cw * out[1]];
+    // 袖下が脇の上の端より上に来ない（半袖）ように、内側の点は脇の上の端より外・下に
+    const cin = [Math.max(ci[0], xb + 4 * sc), Math.min(ci[1], ya - 6 * sc)];
+    const half = [[0, yc], [0.6 * gx, yc + 0.35 * (gy - yc)], [gx, gy], tip, co, cin, [xb, ya], [xh, -len]];
+    garm.push(D(mir(half)));
+    for (const s of [1, -1]) {
+      line.push(D([[s * gx, gy], [s * xb, ya]], false));
+      line.push(wave(s * 0.15 * gx, yc - 5 * sc, s * gx, gy - 6 * sc));
+      if (el) { const u = 14 * sc; line.push(wave(s * (co[0] - armDir[0] * u), co[1] - armDir[1] * u, s * (cin[0] - armDir[0] * u), cin[1] - armDir[1] * u)); }
+    }
+    if (!B && pos("smock_pocket")) {
+      const pw0 = n("smock_pocket", 140), pw = Math.min(pw0 * PK, xb - 24), pd = Math.round(1.1 * pw0 / 5) * 5 * PK, py = -Math.round(0.15 * len / 5) * 5, px = Math.max(pw / 2 + 8, 0.5 * xb);
+      if (pw > 20) { for (const s of [1, -1]) line.push(pocketD(s * px - pw / 2, py, pw, pd)); notes.push("ポケット"); }
+    }
+    hemY = Math.min(hemY, -len);
+    notes.push(`丈 ${(len / 10).toFixed(1)} cm（ウエストから）`, `裾まわり ${(hemC / 10).toFixed(0)} cm`, "ラグラン袖・衿ぐりゴム（ひも・ボタンなし）", el ? "袖口ゴム" : "袖口は三つ折り");
+  }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
@@ -2246,6 +2300,23 @@ function finishedSizes(id, geo, v) {
       row("衿ぐりの一周", (fit.neck_front || 0) + (fit.neck_back || 0), null, "前 + 後ろの衿ぐり");
       row("頭を通す開き", fit.head_opening, null, (fit.back_slit != null ? "衿ぐりの一周 + 後ろあき × 2。" : "衿ぐりの一周。") + "頭まわり + 2 cm（" + ((fit.head_need || 0) / 10).toFixed(1) + " cm）以上");
       if (fit.back_slit != null) row("後ろあき", fit.back_slit, null, "後ろ中心の衿ぐりからあき止まりまで");
+    }
+  } else if (id === "smock") {
+    // スモック（仮の決め X-15）: バスト（脇の上の端のすぐ下）・ヒップ（腰の線が裾より上のときだけ）・裾回り・着丈・袖丈・袖幅・袖口・衿ぐり・ゴム
+    const f = by("SmockFront"), b = by("SmockBack"), sl = by("SmockSleeve"), fit = (state.draft && state.draft.fit) || {};
+    if (f && b && sl) {
+      const ya = 0.45 * v.back_length - Math.round(0.08 * v.back_length / 5) * 5, hy = -0.47 * v.back_length, L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+      row("バスト", chord(f, ya - 1) + chord(b, ya - 1), v.bust, "脇の上の端のすぐ下の一周");
+      if (fit.hip_round > 0) row("ヒップ", chord(f, hy) + chord(b, hy), v.hip, "ウエストから 背丈 × 0.47 下の一周");
+      row("裾回り", L(f, 5) + L(b, 5), null, "前後の裾の線");
+      row("着丈", fit.smock_back, null, "後ろ中心の衿ぐりから裾まで");
+      row("袖丈", fit.smock_sleeve, null, "衿ぐりから袖口まで（袖のまん中で）");
+      row("袖幅", fit.sleeve_width, null, "脇の上の端の高さの一周");
+      row("袖口の一周", L(sl, 5), null, fit.cuff_elastic != null ? "絞る前。ゴムの目安は長袖の手首で " + cm1(fit.cuff_elastic) + " cm" : "ゴムなし（三つ折り）");
+      row("衿ぐりの一周", L(f, 2) + L(b, 2) + 2 * L(sl, 2), null, "平らに伸ばした長さ（前 + 後ろ + 袖の上の辺 × 2）。頭まわり + 2 cm（" + cm1(fit.head_need || 0) + " cm）以上");
+      row("衿ぐりのゴム", fit.neck_elastic, null, "目安（首回り × 1.3）。首に当てて、きつくない長さに");
+      row("衿ぐりのバイアステープ", fit.neck_tape, null, "両折り 18 mm 幅。衿ぐりの一周 + 重ねる分 3 cm");
+      if (fit.smock_pocket) { row("ポケットの幅", fit.smock_pocket[0], null, "前の左右に 1 枚ずつ"); row("ポケットの深さ", fit.smock_pocket[1], null, "口の折り返し 3 cm は別"); }
     }
   } else if (id === "apron") {
     // エプロン（仮の決め E-15）: 本体の幅・丈・着丈（胸当ての上から裾）・胸当ての幅・ひもの長さ・頭を通す輪・後ろの開き・ポケット
@@ -2448,7 +2519,7 @@ function finishedSizes(id, geo, v) {
   }
   // ゆとりの目安（V-07）: 表に出す 0.5 cm 単位の値で分ける（mm）。織物の身頃・スカート・パンツと編み物の T シャツで別
   // キャミソールのバイアス裁ち（仮の決め U-04・U-16）は、ゆとり 3 cm から（生地が伸びて体に沿う）
-  const band = id === "french" ? [60, 240] : id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
+  const band = id === "smock" ? [100, 320] : id === "french" ? [60, 240] : id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
   for (const r of out) if (r.ease != null) { const e = Math.round(r.ease / 5) * 5; r.fit = e < band[0] ? "tight" : e > band[1] ? "loose" : "normal"; }
   return out;
 }
@@ -3339,6 +3410,9 @@ function sewSteps(parts, garment, vals) {
   // 子どもの号のエプロン（仮の決め E-12）
   if (garment === "apron" && figHeight(garment))
     st.push("子ども服の安全: 肩ひもは両端をしっかり縫い付け（四角に縫って、中に × のステッチ）、首にかけるひも・結ぶひも・リボン・垂れ下がる端は付けない（首まわりのひも・外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）。着たまま遊具で遊ばせない。");
+  // 子どもの号のスモック（仮の決め X-13）
+  if (garment === "smock" && figHeight(garment))
+    st.push("子ども服の安全: 衿ぐりと袖口は、中に通したゴムだけで絞り、絞るひも（ドローコード）・結ぶひも・リボン・垂れ下がる端は付けない（首まわりのひもは引っかかるおそれがあります。JIS L 4129 の考え方）。ゴムは首に当てて、指が 2 本入るゆるさにし、きつくしない。ゴムの端は重ねてしっかり縫い、通し口は縫いふさぐ。名札は安全ピンではなく、縫い付けるかアイロン接着のものにする。");
   // 子どもの号のサロペットスカート（仮の決め R-15）
   if (garment === "salopette" && figHeight(garment))
     st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。肩ひもの先はボタンから 2 cm までにし、垂れ下がる端やひも・コード・リボンは付けない（JIS L 4129 の考え方）。後ろのゴムはきつくしすぎない。");
@@ -3550,6 +3624,23 @@ function sewStepsOf(parts, garment, vals) {
     st.push("前後の脇を、袖口から裾まで続けて縫う（ウエストの合印を合わせる）。縫い代を始末し、袖口の所は後ろへ倒して 1 cm ほど返し縫いで押さえる。");
     st.push("裾を三つ折り（折り代の半分ずつ）にして縫う。" + (v("french_front_drop") > 0 ? "前の裾は中心が少し下がっている（前下がり）ので、カーブに沿って折る。" : ""));
     st.push(slit ? "着方: 後ろあきのボタンを外して、頭からかぶって着る。" : "着方: あきはないので、頭からかぶって着る。頭が通りにくいときは、衿ぐりを広くするか、後ろあきを付ける。");
+    return st;
+  }
+  if (garment === "smock") {
+    // スモック（仮の決め X-16）
+    const sfit = (state.draft && state.draft.fit) || {}, hem = v("hem_allowance") || 30, el = sfit.cuff_elastic != null;
+    const fold = `折り代 ${cm1(hem)} cm を三つ折り（1 cm 折ってから残りを折る）`;
+    // 裏地・見返しはないので、縫い代の端の始末は、縫い合わせる 3 種類の線だけ
+    if (st.length && /^縫い代の端をロックミシン/.test(st[st.length - 1])) st.pop();
+    st.push("水通しをして、地の目を整えてから裁つ。ラグラン線・袖下・脇の縫い代の端は、縫ったあとで 2 枚一緒にロックミシンかジグザグミシンで始末する（衿ぐりはバイアステープで、袖口と裾は三つ折りで包む）。");
+    if (has("SmockPocket")) st.push("ポケットを作る（2 枚）: 口を折り返し（3 cm）で三つ折りにして縫い、まわりの縫い代を裏へ折る。前身頃の表の印（口の両端の L 字と、底の中心の印）に合わせて、左右に縫い付ける（口の両端は返し縫いか三角に縫ってしっかり留める）。");
+    st.push("袖と身頃のラグラン線を縫う: 袖 2 枚を、前身頃と後ろ身頃の間に 1 枚ずつ中表に合わせ、4 本のラグラン線を衿ぐりから脇の上の端まで縫う（袖は左右同じ形なので、どちらの辺を前にしてもよい）。縫い代は 2 枚一緒に始末して、身頃の側へ倒す。衿ぐりが 1 つの輪になる。");
+    st.push(`衿ぐりにゴム通しを付ける: バイアステープ（両折り 18 mm 幅、${cm1(sfit.neck_tape || 0)} cm）の片方の折り目を開き、衿ぐりの表に中表に合わせて、折り目の上を一周縫う（始まりと終わりは後ろ中心で 1 cm 折って突き合わせ、ここがゴムの通し口になる）。テープを裏へ返して、衿ぐりの際とテープの端の 2 か所にステッチをかける。`);
+    st.push(`衿ぐりにゴムを通す: 8〜10 mm 幅のゴムを通し、両端を 1〜2 cm 重ねてしっかり縫う。長さの目安は ${cm1(sfit.neck_elastic || 0)} cm + 重ねる分（首回り × 1.3。首に当てて、指が 2 本入るゆるさに合わせる）。通し口は手でまつってふさぐ。ひもを通して結ぶ形にはしない。`);
+    st.push("袖下と脇を続けて縫う: 袖口から脇の上の端を通って裾まで、前後を中表に合わせて 1 本で縫う（脇の上の端で、ラグラン線の縫い目どうしを合わせる）。縫い代を始末して後ろへ倒す。" + (el ? "袖口の折り代の所は、ゴムの通し口として 2 cm 縫い残す。" : ""));
+    st.push(el ? `袖口を${fold}にして、ゴム通しを縫う。8〜10 mm 幅のゴムを通し、両端を重ねてしっかり縫ってから、通し口を縫いふさぐ。ゴムの長さの目安は、長袖の手首で ${cm1(sfit.cuff_elastic)} cm + 重ねる分（半袖は腕に巻いて、きつくない長さに決める）。` : `袖口を${fold}にして縫う（ゴムは通さない）。`);
+    st.push(`裾を${fold}にして縫う。`);
+    st.push("着方: あき・ひも・ボタンはないので、頭からかぶって着る（衿ぐりのゴムが伸びて頭が通る）。");
     return st;
   }
   if (garment === "apron") {
