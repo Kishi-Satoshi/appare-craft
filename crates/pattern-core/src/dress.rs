@@ -223,6 +223,160 @@ pub fn dress_linings(
     )
 }
 
+/// 前あきのワンピース（仮の決め B-37〜B-41）: いちばん下のボタンから裾まで空ける長さの下限（mm）。
+pub const BUTTON_ABOVE_HEM: f64 = 150.0;
+/// 前あきのワンピース: ボタンの間隔の下限（mm）。身頃の前あき（bodice.rs）と同じ。
+pub const BUTTON_PITCH_MIN: f64 = 40.0;
+
+/// 前あきのスカートに渡す値（mm）。
+#[derive(Debug, Clone, Copy)]
+pub struct FrontOpening {
+    /// 持ち出し（前中心から前端まで）。
+    pub ext: f64,
+    /// スカートの見返しの幅（前端から。身頃の前見返しのウエストの幅と同じ。0 で見返しを作らない）。
+    pub facing: f64,
+    /// ボタンの間隔（`button_pitch`）。
+    pub pitch: f64,
+}
+
+/// 前あきのワンピースのボタンの間隔: 1 個目（高さ `first_y`）から数えて `bodice_buttons` 個目が、
+/// ウエストの縫い目（前中心の高さ `waist_y`）の半間隔だけ上に来る間隔（B-38）。縫い目は 2 個のボタンのまん中になる。
+pub fn button_pitch(first_y: f64, waist_y: f64, bodice_buttons: usize) -> f64 {
+    (first_y - waist_y) / (bodice_buttons as f64 - 0.5)
+}
+
+/// スカートのボタンの位置（ウエストの縫い目から下へ、mm）: 半間隔下から同じ間隔で、
+/// 裾から `BUTTON_ABOVE_HEM` 上まで（B-38）。スカートが短くても 1 個は付ける（縫い目の半間隔下）。
+pub fn skirt_button_drops(pitch: f64, length: f64) -> Vec<f64> {
+    let mut out = vec![0.5 * pitch];
+    while out[out.len() - 1] + pitch <= length - BUTTON_ABOVE_HEM + 1e-9 {
+        out.push(out[out.len() - 1] + pitch);
+    }
+    out
+}
+
+/// 前あきのワンピースのスカート（B-37〜B-41）: 前スカートは前端までの半分（左右 2 枚）、後ろスカートは今までと同じ形で
+/// ファスナーのあき止まりの印がない。`open.facing` が 0 でなければスカートの見返し（前端に縫う帯、左右 2 枚）も作る。
+/// `front_half` は前身頃のウエストの縫い目（脇から前端まで。持ち出しを含む）。持ち出しの幅にはギャザーを寄せない。
+pub fn dress_skirts_open(
+    s: &DressSkirt,
+    seam: f64,
+    front_half: f64,
+    back_half: f64,
+    top: f64,
+    open: &FrontOpening,
+) -> Result<Vec<Piece>, Fail> {
+    validate_dress_skirt(s, seam)?;
+    if !(open.ext > 0.0 && open.ext < front_half && open.pitch >= BUTTON_PITCH_MIN) {
+        return Err(err(
+            "buttons",
+            "ボタンの間が 4 cm より狭くなります。ボタンの数を減らしてください",
+        ));
+    }
+    let h = s.length;
+    let (y0, y1) = (top - h, top);
+    let extra = s.hem - seam;
+    let f = s.flare;
+    let ext = open.ext;
+    // 前の半分: 左の辺が前端、持ち出し（平ら）、前中心、ギャザーの幅、脇
+    let wg = (front_half - ext) * s.gather;
+    let fw = ext + wg;
+    let bw = back_half * s.gather;
+    let gap = 100.0 + 2.0 * seam;
+    let bx = fw + f + gap;
+    let outline = |dx: f64, w: f64| {
+        if f == 0.0 {
+            vec![
+                rect(Role::Stitch, dx, y0, dx + w, y1),
+                rect(Role::AllowanceBase, dx, y0 - extra, dx + w, y1),
+            ]
+        } else {
+            let mut v = flared(Role::Stitch, dx, y0, (w, h, f), false, 0.0);
+            v.extend(flared(Role::AllowanceBase, dx, y0, (w, h, f), false, extra));
+            v
+        }
+    };
+    let top_notch = |x: f64| poly(Role::Notch, &[(x, y1 - 0.1), (x, y1 - 5.1)], false);
+    let grain = |x: f64| poly(Role::Grain, &[(x, y0 + h * 0.2), (x, y1 - h * 0.2)], false);
+    let piece =
+        |name: &str, en: &str, ja: &str, at: (f64, f64), x_min: f64, paths: Vec<Path>| Piece {
+            name: name.into(),
+            paths,
+            labels: vec![Label {
+                at: pt(at.0, at.1),
+                text_en: en.into(),
+                text_ja: ja.into(),
+                height: 8.0,
+            }],
+            outside: (x_min - 100.0, y0 - extra - 100.0),
+        };
+    let mut out = Vec::new();
+    // 前スカート（半分）
+    let mut paths = outline(0.0, fw);
+    // 上端の合印: 前中心と、ギャザーの幅のまん中（身頃のウエストの合印に合う）
+    paths.push(top_notch(ext));
+    paths.push(top_notch(ext + 0.5 * wg));
+    // 裾の前中心（裾の折り代を折る前に、左右の前中心を合わせる目印）
+    paths.push(poly(
+        Role::Notch,
+        &[(ext, y0 + 0.1), (ext, y0 + 5.1)],
+        false,
+    ));
+    // ボタンの位置（身頃と同じ形の印: 前中心の外 2 mm から内へ 12 mm の横線）
+    for d in skirt_button_drops(open.pitch, h) {
+        paths.push(poly(
+            Role::Notch,
+            &[(ext - 2.0, y1 - d), (ext + 10.0, y1 - d)],
+            false,
+        ));
+    }
+    paths.push(grain(ext + wg * 0.375));
+    out.push(piece(
+        "DressFrontSkirtHalf",
+        "FRONT SKIRT",
+        "前スカート（前あき、左右 2 枚）",
+        (ext + wg * 0.5, y0 + h * 0.5),
+        0.0,
+        paths,
+    ));
+    // 後ろスカート（後ろ中心で切る半分。ファスナーは付けないので、あき止まりの印はない）
+    let mut paths = outline(bx, bw);
+    for fr in NOTCH_FRACTIONS {
+        paths.push(top_notch(bx + bw * fr));
+    }
+    paths.push(grain(bx + bw * 0.375));
+    out.push(piece(
+        "DressBackSkirt",
+        "BACK SKIRT",
+        "後ろスカート",
+        (bx + bw * 0.5, y0 + h * 0.5),
+        bx,
+        paths,
+    ));
+    // スカートの見返し: 前端に縫う帯（丈と裾の折り代はスカートと同じ）
+    if open.facing > 0.0 {
+        let x = bx + bw + f + gap;
+        let w = open.facing;
+        let mut paths = vec![
+            rect(Role::Stitch, x, y0, x + w, y1),
+            rect(Role::AllowanceBase, x, y0 - extra, x + w, y1),
+        ];
+        if ext < w {
+            paths.push(top_notch(x + ext));
+        }
+        paths.push(grain(x + 0.5 * w));
+        out.push(piece(
+            "DressSkirtFacing",
+            "SKIRT FACING",
+            "前スカート見返し（左右 2 枚）",
+            (x + 0.5 * w, y0 + h * 0.5),
+            x,
+            paths,
+        ));
+    }
+    Ok(out)
+}
+
 fn build(
     s: &DressSkirt,
     seam: f64,
@@ -300,3 +454,7 @@ fn build(
     }
     out
 }
+
+#[cfg(test)]
+#[path = "dress_tests.rs"]
+mod tests;

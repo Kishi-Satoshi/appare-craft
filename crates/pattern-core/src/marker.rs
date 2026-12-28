@@ -79,6 +79,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "FrontCardigan" => (2, true),
         // 巻きスカート（A-10）: 前スカートは左右 2 枚（上前と下前）。後ろスカート WrapBack・ひも WrapTieLong・WrapTieShort は 1 枚
         "WrapFront" => (2, true),
+        // 前あきのワンピース（B-37・B-39）: 前スカートの半分とスカートの見返しは左右 2 枚
+        "DressFrontSkirtHalf" | "DressSkirtFacing" => (2, true),
         // キャミソール（U-14）: 肩ひもは同じ形を 2 本（前身頃 CamiFront・後ろ身頃 CamiBack・見返し CamiFrontFacing・
         // CamiBackFacing は左右つないだ形を 1 枚ずつ）
         "CamiStrap" => (2, false),
@@ -201,6 +203,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "FrontFacing" | "BackFacing" | "FrontArmFacing" | "BackArmFacing" | "FrontAllFacing"
         | "BackAllFacing" | "FrontFacingLong" => Some(cut_counts(sketch)),
         "FrontFacingRight" | "FrontPlacket" => Some((1, false)),
+        // 前あきのワンピースのスカートの見返し（B-39）: 身頃の前見返しと同じく全体に貼る
+        "DressSkirtFacing" => Some(cut_counts(sketch)),
         "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "FlyFacing"
         | "FlyShield" => Some((1, false)),
         // サロペットスカートの平らなベルト（R-03・R-10）は表の 1 枚に貼る。後ろのゴム通しのベルトには貼らない

@@ -18024,3 +18024,212 @@ fn wrap_lap_and_round_fields() {
             .is_none_or(|a| a.is_empty())
     );
 }
+
+/// 前あきのワンピース（仮の決め B-37〜B-41）: 持ち出し 0 は今までと同じ。持ち出しを入れると前スカートが半分 2 枚になり、
+/// ボタンはウエストの縫い目をはさんで同じ間隔で裾の手前まで続く。全部の号 × 欄の組み合わせで描画・DXF・用尺・PDF まで。
+#[test]
+fn dress_front_opening_fields() {
+    let base = draft_ok("dress");
+    let zero = draft_with("dress", json!({"front_extension": 0.0, "buttons": 6.0}));
+    assert_eq!(base.to_string(), zero.to_string());
+    for k in ["dress_button_pitch", "dress_buttons", "dress_ext"] {
+        assert!(base["fit"].get(k).is_none(), "{k}");
+    }
+    let piece = |d: &Value, n: &str| -> Option<Value> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    // ボタンの印（前中心の外 2 mm から内へ 12 mm の横線）の高さ。`cf` は前中心の x
+    let buttons = |p: &Value, cf: f64| -> Vec<f64> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch" && q["pts"].as_array().unwrap().len() == 2)
+            .filter(|q| {
+                let (a, b) = (&q["pts"][0], &q["pts"][1]);
+                (a[0].as_f64().unwrap() - (cf - 2.0)).abs() < 1e-6
+                    && (b[0].as_f64().unwrap() - (cf + 10.0)).abs() < 1e-6
+                    && a[1] == b[1]
+            })
+            .map(|q| q["pts"][0][1].as_f64().unwrap())
+            .collect()
+    };
+    let notch_n = |p: &Value| {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch")
+            .count()
+    };
+    let xs = |p: &Value| -> (f64, f64) {
+        let mut r = (f64::MAX, f64::MIN);
+        for q in p["paths"].as_array().unwrap() {
+            if q["role"] == "Stitch" {
+                for c in q["pts"].as_array().unwrap() {
+                    let x = c[0].as_f64().unwrap();
+                    r = (r.0.min(x), r.1.max(x));
+                }
+            }
+        }
+        r
+    };
+    let d = draft_with("dress", json!({"front_extension": 15.0}));
+    assert!(piece(&d, "DressFrontSkirt").is_none());
+    let (fb, fs, bs, sf) = (
+        piece(&d, "FrontBodice").unwrap(),
+        piece(&d, "DressFrontSkirtHalf").unwrap(),
+        piece(&d, "DressBackSkirt").unwrap(),
+        piece(&d, "DressSkirtFacing").unwrap(),
+    );
+    let fl = piece(&d, "FrontFacingLong").unwrap();
+    // 既定は身頃 4 個・9 号でスカート 5 個、間隔 8.76 cm
+    assert_eq!(d["fit"]["dress_buttons"], json!([4, 5]));
+    let pitch = d["fit"]["dress_button_pitch"].as_f64().unwrap();
+    assert!((pitch - 87.58).abs() < 0.01, "{pitch}");
+    let (by, sy) = (buttons(&fb, 0.0), buttons(&fs, 15.0));
+    assert_eq!((by.len(), sy.len()), (4, 5));
+    // 身頃のウエスト（前端の下の端）とスカートの上端をつなぐと、縫い目をはさんで同じ間隔
+    let waist = fb["paths"][0]["pts"][0][1].as_f64().unwrap();
+    let top = fs["paths"][0]["pts"][2][1].as_f64().unwrap();
+    let mut down: Vec<f64> = by.iter().map(|y| waist - y).collect();
+    down.extend(sy.iter().map(|y| top - y));
+    for w in down.windows(2) {
+        assert!((w[1] - w[0] - pitch).abs() < 1e-6, "{down:?}");
+    }
+    assert!((down[3] + 0.5 * pitch).abs() < 1e-6 && (down[4] - 0.5 * pitch).abs() < 1e-6);
+    // いちばん下のボタンは裾から 15 cm 以上
+    assert!(600.0 - down[down.len() - 1] >= 150.0);
+    // 前スカートの上辺 = 持ち出し +（前身頃の縫い目 − 持ち出し）× ギャザー
+    let fh = d["fit"]["waist_seam_front"].as_f64().unwrap();
+    let (x0, x1) = xs(&fs);
+    assert!((x1 - x0 - (15.0 + (fh - 15.0) * 1.8)).abs() < 1e-6);
+    // 持ち出しを除いた前身頃の縫い目は、後ろファスナーのときの前の半身と同じ
+    let fh0 = base["fit"]["waist_seam_front"].as_f64().unwrap();
+    assert!((fh - 15.0 - fh0).abs() < 1e-6);
+    // スカートの見返しの幅 = 身頃の前見返しのウエストの幅
+    let (fx0, fx1) = xs(&sf);
+    let flx = {
+        let bottom = fl["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|q| q["role"] == "Stitch")
+            .unwrap()["pts"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let (a, z) = (&bottom[0], &bottom[bottom.len() - 1]);
+        a[0].as_f64().unwrap() - z[0].as_f64().unwrap()
+    };
+    assert!((fx1 - fx0 - 65.0).abs() < 0.5 && (fx1 - fx0) >= flx - 1e-6);
+    // 後ろスカートは後ろファスナーのときと同じ幅で、あき止まりの印がない
+    let bs0 = piece(&base, "DressBackSkirt").unwrap();
+    let (w, w0) = (xs(&bs), xs(&bs0));
+    assert!(((w.1 - w.0) - (w0.1 - w0.0)).abs() < 1e-6);
+    assert_eq!(notch_n(&bs) + 1, notch_n(&bs0));
+    // 身頃のボタンの数を変えると間隔とスカートの数が変わる
+    let d6 = draft_with("dress", json!({"front_extension": 15.0, "buttons": 6.0}));
+    assert_eq!(d6["fit"]["dress_buttons"][0], 6);
+    assert!(d6["fit"]["dress_button_pitch"].as_f64().unwrap() < pitch);
+    assert!(d6["fit"]["dress_buttons"][1].as_u64().unwrap() > 5);
+    // 見返しを作らないとスカートの見返しもない
+    let nf = draft_with(
+        "dress",
+        json!({"front_extension": 15.0, "facing_width": 0.0}),
+    );
+    assert!(piece(&nf, "DressSkirtFacing").is_none() && piece(&nf, "FrontFacingLong").is_none());
+    // 一緒に使えない欄
+    for (v, field) in [
+        (json!({"front_extension": 15.0, "lining": 1.0}), "lining"),
+        (
+            json!({"front_extension": 15.0, "bow_tie": 500.0}),
+            "bow_tie",
+        ),
+        (
+            json!({"front_extension": 15.0, "neck_square": 60.0}),
+            "neck_square",
+        ),
+        (
+            json!({"front_extension": 15.0, "buttons": 8.0, "neck_v": 80.0}),
+            "buttons",
+        ),
+        (json!({"front_extension": 15.0, "buttons": 1.0}), "buttons"),
+        (json!({"front_extension": 15.0, "buttons": 9.0}), "buttons"),
+        (json!({"front_extension": 5.0}), "front_extension"),
+        (json!({"front_extension": 35.0}), "front_extension"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "dress", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    // 全部の号 × 欄の組み合わせ
+    let m = call_json(json!({"op": "meta"}));
+    let rows = m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "dress")
+        .unwrap()["sizes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(rows.len(), 12);
+    for row in &rows {
+        // 子どもの号はスカートが短いので、広がりは丈の 1/4（上限は丈の 3 割）
+        let len = row["values"]["skirt_length"].as_f64().unwrap_or(600.0);
+        let fl = (0.25 * len).round();
+        let plain = if fl >= 150.0 { 1.0 } else { 1.5 };
+        for extra in [
+            json!({}),
+            json!({"front_extension": 20.0, "skirt_flare": fl, "seam_pocket": 1.0, "sash": 1.0}),
+            json!({"dress_sleeveless": 1.0, "skirt_flare": fl, "skirt_gather": plain}),
+            json!({"neck_v": 30.0, "pocket_width": 100.0, "pocket_depth": 110.0, "buttons": 3.0}),
+        ] {
+            let mut v = row["values"].clone();
+            v["front_extension"] = json!(15.0);
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let what = format!("{} {extra}", row["label"]);
+            let d = draft_with("dress", v);
+            assert!(d["warnings"].as_array().unwrap().is_empty(), "{what}: {d}");
+            let p = d["fit"]["dress_button_pitch"].as_f64().unwrap();
+            assert!(p >= 40.0, "{what}: {p}");
+            let (nb, ns) = (
+                d["fit"]["dress_buttons"][0].as_u64().unwrap() as usize,
+                d["fit"]["dress_buttons"][1].as_u64().unwrap() as usize,
+            );
+            let ext = d["fit"]["dress_ext"].as_f64().unwrap();
+            let (fb, fs) = (
+                piece(&d, "FrontBodice").unwrap(),
+                piece(&d, "DressFrontSkirtHalf").unwrap(),
+            );
+            assert_eq!(buttons(&fb, 0.0).len(), nb, "{what}");
+            assert_eq!(buttons(&fs, ext).len(), ns, "{what}");
+            assert!(ns >= 1, "{what}");
+            // 前端はまっすぐ（前スカートのいちばん左が x = 0、身頃は −持ち出し）
+            assert!((xs(&fs).0).abs() < 1e-9 && (xs(&fb).0 + ext).abs() < 1e-9);
+            let r = render_of(&d);
+            for q in [
+                json!({"op": "dxf", "parts": r["parts"], "counts": true}),
+                json!({"op": "pdf", "parts": r["parts"], "counts": true}),
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0, "one_way": false}),
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 900.0, "fusible": true}),
+            ] {
+                let o = call_json(q.clone());
+                assert_eq!(o["ok"], true, "{what} {}: {o}", q["op"]);
+            }
+        }
+    }
+    // 裁つ枚数と芯: 前スカートの半分とスカートの見返しは左右 2 枚、見返しには芯
+    let r = render_of(&d);
+    let dx = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+    let text = dx["dxf"].as_str().unwrap();
+    assert!(text.contains("CUT 2 (1 PAIR) / FUSE 2"), "no fused pair");
+}
