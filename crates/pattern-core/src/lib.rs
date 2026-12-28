@@ -47,6 +47,7 @@ pub mod stai;
 pub mod sweat;
 pub mod tee;
 pub mod tuck;
+pub mod tulip;
 pub mod twopiece;
 pub mod vest;
 pub mod wrap;

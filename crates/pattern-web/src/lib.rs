@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 30] = [
+const GARMENTS: [(&str, &str); 31] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -73,6 +73,7 @@ const GARMENTS: [(&str, &str); 30] = [
     ("hat", "帽子（バケットハット）"),
     ("bloomers", "かぼちゃパンツ・ブルマ（ベビー・子ども）"),
     ("stai", "スタイ・よだれかけ（ベビー）"),
+    ("tulip", "帽子（6 枚はぎのチューリップハット）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -4152,7 +4153,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
     list.iter()
         .map(|(n, v, ja)| {
             let unit = match *n {
-                "sweep" | "peplum_sweep" | "hat_slope" => "deg",
+                "sweep" | "peplum_sweep" | "hat_slope" | "tulip_slope" => "deg",
                 "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" | "hem_ratio"
                 | "cuff_ratio" | "leg_ratio" | "band_ratio" | "leggings_fit" => "ratio",
                 "tiers" => "count",
@@ -5182,6 +5183,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         // スタイ（仮の決め ST-01）: 採寸の欄は 首回り・縫い代。形の欄は ゆとり・丈・幅・帯の幅
         "stai" => {
             let m = pattern_core::stai::StaiMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
+        // チューリップハット（仮の決め TH-01）: 採寸の欄は 頭まわり・縫い代。形の欄は ゆとり・クラウンの深さ・つばの幅・つばの傾き
+        "tulip" => {
+            let m = pattern_core::tulip::TulipMeasurements::default();
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
@@ -6428,6 +6435,10 @@ fn size_rows(id: &str) -> Vec<Value> {
     if id == "stai" {
         return stai_rows();
     }
+    // チューリップハット（仮の決め TH-12）: バケットハットと同じ、頭まわりの表（h）と子どもの表だけ
+    if id == "tulip" {
+        return tulip_rows();
+    }
     let mut rows: Vec<Value> = WEB_SIZES
         .iter()
         .map(|&(n, w, h, b, sw)| {
@@ -6546,6 +6557,36 @@ fn hat_rows() -> Vec<Value> {
     rows
 }
 
+/// チューリップハットの号の行（仮の決め TH-12・TH-13）: バケットハットと同じ頭まわりの表（`table` は h）と、子ども 100〜150
+/// （頭まわりは同じ式）。どの行も、クラウンの深さとつばの幅は頭まわりから。
+fn tulip_rows() -> Vec<Value> {
+    use pattern_core::tulip;
+    let row = |name: String, table: &str, label: String, head: f64| {
+        json!({"name": name, "table": table, "label": label, "values": {
+            "head": head,
+            "tulip_crown": tulip::crown_for(head),
+            "tulip_brim": tulip::brim_for(head),
+        }})
+    };
+    let mut rows: Vec<Value> = HAT_HEADS
+        .iter()
+        .map(|&h| {
+            let cm = format!("{}", h / 10.0);
+            row(cm.clone(), "h", format!("頭まわり {cm} cm"), h)
+        })
+        .collect();
+    for (n, _) in KIDS_SIZES.iter() {
+        let height: f64 = n.parse().unwrap_or(100.0);
+        rows.push(row(
+            n.to_string(),
+            "k",
+            format!("子ども {n}"),
+            pattern_core::french::kid_head(height),
+        ));
+    }
+    rows
+}
+
 /// ベビーの表（身長 cm の名前。胸囲, ウエスト, ヒップ, 背丈, 首回り, 頭まわり, 股上; mm）。独自の仮の値（仮の決め BL-12）。
 /// おむつの分は入れない体の寸法（おむつの分は、アイテムの側でゆとりとして足す）。子どもの表（100〜）の手前につながる。
 /// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）と 首回り（スタイ。仮の決め ST-12）。ほかの列は、ロンパースなどのために置いてある。
@@ -6606,12 +6647,13 @@ fn stai_rows() -> Vec<Value> {
         .collect()
 }
 
-/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12・ST-12）。
+/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12・ST-12・TH-12）。
 fn default_size(id: &str) -> Option<&'static str> {
     match id {
         "hat" => Some(HAT_DEFAULT_SIZE),
         "bloomers" => Some(BLOOMERS_DEFAULT_SIZE),
         "stai" => Some(STAI_DEFAULT_SIZE),
+        "tulip" => Some(HAT_DEFAULT_SIZE),
         _ => None,
     }
 }
@@ -9231,6 +9273,34 @@ fn draft(v: &Value) -> Res {
                 fitv[k] = json!(x);
             }
             (ps, stai::warnings_stai(&m))
+        }
+        // 6 枚はぎの帽子・チューリップハット（仮の決め TH-01〜TH-20）
+        "tulip" => {
+            use pattern_core::tulip;
+            let mut m = tulip::TulipMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = tulip::tulip_pieces(&m)?;
+            for (k, x) in [
+                ("head_line", info.head_line),
+                ("tulip_panel", info.panel_width),
+                ("tulip_hem", info.hem_round),
+                ("tulip_hem_width", info.hem_width),
+                ("tulip_sag", info.sag),
+                ("tulip_seam", info.seam),
+                ("tulip_length", info.length),
+                ("tulip_tip", info.tip),
+                ("tulip_tip_total", info.tip_total),
+                ("tulip_dome", info.dome),
+                ("tulip_straight", info.straight),
+                ("tulip_span", info.span),
+                ("tulip_drop", info.drop),
+                ("tulip_crown", m.crown),
+                ("tulip_brim", m.brim),
+                ("tulip_panels", tulip::PANELS as f64),
+            ] {
+                fitv[k] = json!(x);
+            }
+            (ps, tulip::warnings_tulip(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

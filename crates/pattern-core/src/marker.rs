@@ -99,6 +99,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // 帽子（Z-02）: 表と裏を同じ型紙で裁つ。トップは 表 1 + 裏 1、サイド・ブリムは前後の 2 枚ずつで 表 2 + 裏 2
         "HatTop" => (2, false),
         "HatSide" | "HatBrim" => (4, false),
+        // チューリップハット（TH-02）: 同じ形のパネルを、表 6 + 裏 6
+        "TulipPanel" => (12, false),
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
         // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚
