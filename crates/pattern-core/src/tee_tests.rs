@@ -219,7 +219,7 @@ fn raglan_lines_and_necklines_match() {
     }
     let cap = cap_points(wb, wf, ch, 600.0, 1.0);
     let (rgf, rgb) = (raglan_half(&hf), raglan_half(&hb));
-    let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, 600.0 - ch).unwrap();
+    let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, 600.0 - ch, false).unwrap();
     let low_b = spline_len(&sl.paths[0].1);
     let low_f = spline_len(&sl.paths[7].1);
     assert!((low_b - spline_len(&rgb.arm_low)).abs() < 5.0, "{low_b}");
