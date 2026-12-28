@@ -672,3 +672,67 @@ fn hem_flare_is_for_the_coat_with_enough_length() {
     .unwrap();
     assert_eq!(format!("{a:?}"), format!("{c:?}"));
 }
+
+/// 切り替えなしのシャツワンピース（仮の決め B-47）: 印を入れたときだけ、ウエストから下の丈を 90 cm まで伸ばせる。
+/// 腰囲のゆとりの上限と裾広がり（コートだけ）は変わらない。形は印で変わらない。
+#[test]
+fn shirt_dress_flag_only_widens_the_length_range() {
+    let mut m = BodiceMeasurements {
+        below_waist: 600.0,
+        ..BodiceMeasurements::default()
+    };
+    assert_eq!(validate_long(&m).unwrap_err().0, "below_waist");
+    m.shirt_dress = 1.0;
+    assert!(validate_long(&m).is_ok());
+    m.below_waist = SHIRT_DRESS_BELOW_MAX;
+    assert!(validate_long(&m).is_ok());
+    m.below_waist = SHIRT_DRESS_BELOW_MAX + 1.0;
+    assert_eq!(validate_long(&m).unwrap_err().0, "below_waist");
+    m.below_waist = 600.0;
+    m.hip_ease = HIP_EASE_MAX + 10.0;
+    assert_eq!(validate_long(&m).unwrap_err().0, "hip_ease");
+    m.hip_ease = 60.0;
+    m.hem_flare = 60.0;
+    assert_eq!(validate_long(&m).unwrap_err().0, "hem_flare");
+    // 40 cm までの形は、印があってもなくても同じ
+    let short = BodiceMeasurements {
+        below_waist: 400.0,
+        ..BodiceMeasurements::default()
+    };
+    let flagged = BodiceMeasurements {
+        shirt_dress: 1.0,
+        ..short.clone()
+    };
+    assert_eq!(
+        format!("{:?}", bodice_block(&short).unwrap()),
+        format!("{:?}", bodice_block(&flagged).unwrap())
+    );
+}
+
+/// 脇スリットの線の番号（仮の決め B-49）: `side_slit` は 5 本目（番号 4）の脇。番号と欄の名前を渡す形は、
+/// 同じ番号なら同じ形で、脇でない線を渡すと欄の名前つきで止まる。
+#[test]
+fn side_slit_at_takes_the_side_index_and_field() {
+    use crate::slit::{side_slit, side_slit_at};
+    let m = BodiceMeasurements {
+        below_waist: 600.0,
+        shirt_dress: 1.0,
+        ..BodiceMeasurements::default()
+    };
+    let pieces = bodice_block(&m).unwrap();
+    for name in ["FrontBodice", "BackBodice"] {
+        let p = pieces.iter().find(|p| p.name == name).unwrap();
+        let (mut a, mut b) = (p.clone(), p.clone());
+        let ya = side_slit(&mut a, 150.0).unwrap();
+        let yb = side_slit_at(&mut b, 150.0, 4, "shirt_side_slit").unwrap();
+        assert_eq!(ya, yb);
+        assert!((ya - (-600.0 + 150.0)).abs() < 30.0, "{name}: {ya}");
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        // 合印が 1 本増える
+        assert_eq!(b.paths.len(), p.paths.len() + 1);
+        let mut c = p.clone();
+        let e = side_slit_at(&mut c, 150.0, 3, "shirt_side_slit").unwrap_err();
+        assert_eq!(e.0, "shirt_side_slit");
+        assert_eq!(format!("{c:?}"), format!("{p:?}"));
+    }
+}

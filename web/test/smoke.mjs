@@ -2587,6 +2587,92 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
+  // 切り替えなしのシャツワンピース（B-47〜B-50）: シャツカラーのアイテムの「シャツワンピースにする」で、ウエストの縫い目なしで
+  // 丈を 90 cm まで伸ばす。ボタンは台衿から同じ間隔で裾の 15 cm 上まで。両脇の裾にスリット。入れなければ今までどおり
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  const SH = "bodice_sleeve_shirt";
+  await tp.selectOption("#garment", SH); await settle(tp);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate((SH) => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === SH), v = __cad.toSend(c.values[SH] || {}), h = __cad.figHeight(SH);
+    const s = __cad.silhouette(SH, v, h), sb = __cad.silhouette(SH, v, h, true);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.disabled || e.readOnly || e.getAttribute("aria-disabled") === "true"); };
+    const why = (k) => { const e = document.getElementById("un-" + k); return e ? e.textContent : ""; };
+    const fb = c.draft.pieces.find((q) => q.name === "FrontBodice");
+    // ボタンの印（前中心の外 2 mm から内へ 12 mm の横線）と、スリット止まりの合印（脇線から内へ 5 mm の横線）
+    const two = (q) => q.role === "Notch" && q.pts.length === 2 && q.pts[0][1] === q.pts[1][1];
+    const btn = fb.paths.filter((q) => two(q) && Math.abs(q.pts[0][0] + 2) < 1e-6 && Math.abs(q.pts[1][0] - 10) < 1e-6).length;
+    const stops = ["FrontBodice", "BackBodice"].map((n) => c.draft.pieces.find((q) => q.name === n).paths.filter((q) => two(q) && Math.abs(Math.abs(q.pts[0][0] - q.pts[1][0]) - 5) < 1e-6 && q.pts[0][1] < -300).length).join();
+    const fin = __cad.finishedSizes(SH, c.geo, v);
+    return { group: ["shirt_dress", "shirt_side_slit"].map((k) => (g.fields.find((f) => f.name === k) || {}).group).join(), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), lines: [s.line.length, sb.line.length], notes: s.notes.join("|"), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fitinfo: document.getElementById("fitinfo").textContent, fit: (c.draft || {}).fit || {}, off: off("shirt_side_slit"), why: why("shirt_side_slit"), msg: document.getElementById("msg").textContent, btn, stops, slitRow: (fin.find((r) => r.label === "脇スリット") || {}).finished, len: (fin.find((r) => r.label === "着丈") || {}).finished };
+  }, SH);
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const mark = async (fw) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", fw); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker); const st = await tp.evaluate(() => { const m = __cad.state.marker; return m && { err: m.error || (m.fusible && m.fusible.error) || "", meters: m.meters, fus: m.fusible && m.fusible.meters }; }); await tp.click("[data-tab=pat]"); await settle(tp); return st; };
+  const snap = (q) => JSON.stringify([q.parts, q.spec, q.lines, q.fitinfo, q.btn, q.stops, q.len]);
+  const s0 = await look();
+  check(s0.group === "length,length" && s0.v.shirt_dress === 0 && s0.v.shirt_side_slit === 0 && s0.off && /「シャツワンピースにする」を入れると使えます/.test(s0.why) && s0.fit.shirt_dress_buttons == null && !/シャツワンピース/.test(s0.fitinfo + s0.notes), "シャツワンピースの欄: 既定は切（今までのシャツ）。脇スリットは使わない欄（理由つき）", JSON.stringify([s0.group, s0.off, s0.why, s0.notes]));
+  // 入れないと丈は 40 cm まで（長くする方法を言って止める）
+  await setv("below_waist", 60);
+  const e0 = await look();
+  check(/ウエストから下の丈は 40 cm までです。それより長くするときは「シャツワンピースにする」を入れてください（90 cm まで）/.test(e0.perr), "シャツワンピースにしないと丈は 40 cm まで（長くする方法を言う）", e0.perr);
+  await flag("shirt_dress", true);
+  const w0 = await look();
+  check(/ボタンの間隔が 12 cm を超えました/.test(w0.perr) && w0.fit.shirt_dress_buttons === 5 && w0.btn === 5, "シャツワンピースにすると丈 60 cm で作れる（ボタン 5 個のままでは間隔が広いと注意）", w0.perr);
+  await setv("buttons", 9);
+  const s1 = await look();
+  check(s1.perr === "" && !s1.bad && s1.fit.shirt_dress_buttons === 9 && s1.btn === 9 && Math.abs(s1.fit.shirt_dress_pitch - 87.39) < 0.01 && /シャツワンピースのボタンは 10 個（台衿 1 個 \+ 身頃 9 個、台衿のボタンから同じ間隔で 8\.7 cm）。いちばん下のボタンは裾の 15 cm 上で、そこから裾までは開きます。ウエストに縫い目はありません。/.test(s1.fitinfo) && Math.abs(s1.len - 980) < 1 && s1.parts === "FrontBodice:2:,BackBodice:2:,Sleeve:2:,CollarStand:2:1,ShirtCollar:2:1,FrontFacingLong:2:2", "シャツワンピース: 身頃のボタン 9 個で台衿から同じ間隔 8.7 cm、着丈 98 cm、パーツはシャツと同じ（合わせの文）", JSON.stringify([s1.perr, s1.fit, s1.btn, s1.len, s1.parts, s1.fitinfo]));
+  check(/シャツワンピース（ボタン 10 個）/.test(s1.notes) && s1.lines[0] === 11 + (s0.lines[0] - 5) && s1.lines[1] === s0.lines[1] && s1.spec.includes("ボタンは 10 個（台衿 1 個 + 身頃 9 個。型紙の印の位置。台衿のボタンから同じ間隔で 8.7 cm）。いちばん下のボタンは裾の 15 cm 上で、そこから裾までは開けておく") && !s1.off, "シャツワンピース: イメージ図に前中心の線と台衿からのボタン 10 個、メモのボタンの文。脇スリットの欄が使える", JSON.stringify([s1.notes, s1.lines, s0.lines, s1.off]));
+  // 台衿を高くすると、ボタンの始まりが上がって間隔が少し広がる（上衿も一緒に広げる）
+  await setv("stand_height", 3.5); await setv("shirt_collar_width", 5);
+  const sh = await look();
+  check(sh.perr === "" && Math.abs(sh.fit.shirt_dress_pitch - s1.fit.shirt_dress_pitch - 2.5 / 9) < 0.01, "台衿を 0.5 cm 高くすると、間隔が 0.25 / 9 cm 広がる", sh.perr + " " + sh.fit.shirt_dress_pitch);
+  await setv("stand_height", 3); await setv("shirt_collar_width", 4.5);
+  // 脇スリット（B-49）
+  await setv("shirt_side_slit", 15);
+  const s2 = await look();
+  check(s2.perr === "" && !s2.bad && s2.stops === "1,1" && s1.stops === "0,0" && s2.slitRow === 150 && s2.parts === s1.parts && s2.lines[0] === s1.lines[0] + 2 && s2.lines[1] === s1.lines[1] + 2 && /脇のスリット 15\.0 cm（両脇）/.test(s2.notes), "脇スリット 15 cm: 前後の身頃にスリット止まりの合印、仕上がり寸法の行、イメージ図の両脇（前姿・後ろ姿）", JSON.stringify([s2.perr, s2.stops, s2.slitRow, s2.lines, s1.lines, s2.notes]));
+  check(["脇は、裾の側をスリット止まりの合印（裾から 15 cm）まで縫い残し", "脇スリットの見返し: 前後とも、見返し（脇線の外へ出た幅 4 cm + 縫い代）の端の縫い代を折り"].every((k) => s2.spec.includes(k)) && !/裏地の切り欠き|裏地なしのときは/.test(s2.spec) && !/脇スリット/.test(s1.spec), "脇スリット: メモの縫う順番（スリット止まりまで縫い残す・見返しを脇線で折る）", s2.spec);
+  await setv("shirt_side_slit", 35);
+  const e1 = await look();
+  check(/脇スリットの長さは 0（なし）か 10〜31\.0 cm にしてください/.test(e1.perr), "脇スリットは今の丈で作れる長さまで（丈 60 cm で 31 cm）", e1.perr);
+  await setv("shirt_side_slit", 15);
+  const sm = await mark("110");
+  check(sm && !sm.err && sm.meters > 1.6 && sm.meters < 3 && sm.fus > 0, "シャツワンピースの用尺（110 cm 幅、接着芯も）", JSON.stringify(sm));
+  // 裾のカーブとは一緒に使えない（欄は読むだけにして、製図には 0 を送る）。戻すとスリットも戻る
+  await setv("shirttail", 6);
+  const s3 = await look();
+  check(s3.perr === "" && s3.off && /裾のカーブとは一緒に使えません/.test(s3.why) && s3.v.shirt_side_slit === 0 && s3.stops === "0,0" && s3.slitRow == null && !/脇スリット/.test(s3.spec), "裾のカーブを入れると脇スリットは使わない欄（スリットなしで作る）", JSON.stringify([s3.perr, s3.off, s3.why, s3.stops]));
+  await setv("shirttail", 0);
+  check(snap(await look()) === snap(s2), "裾のカーブを 0 に戻すと脇スリットも戻る");
+  // 後ろヨークとひだ・表前立てと一緒でも作れる（ヨークで切った後ろ身頃の脇にもスリット）
+  await setv("shirt_yoke", 7); await setv("back_pleat", 2); await flag("front_placket", true);
+  const s4 = await look();
+  check(s4.perr === "" && !s4.bad && s4.stops === "1,1" && /ShirtYoke:4:/.test(s4.parts) && /FrontPlacket:1:/.test(s4.parts) && s4.btn === 9 && s4.spec.includes("表前立てにボタンホール（縦、印の位置）を作り、右前（見返しのある方）のボタン付けの印にボタンを付ける。ボタンは 10 個（台衿 1 個 + 身頃 9 個"), "シャツワンピース: 後ろヨーク・ひだ・表前立てと一緒に作れる（スリットとボタンはそのまま）", JSON.stringify([s4.perr, s4.stops, s4.parts, s4.btn]));
+  await flag("front_placket", false); await setv("back_pleat", 0); await setv("shirt_yoke", 0);
+  // 切ると今までのシャツに戻る（丈は 40 cm まで。スリットは使わない欄）
+  await flag("shirt_dress", false);
+  const e2 = await look();
+  check(/シャツワンピースにする/.test(e2.perr), "シャツワンピースを切ると、丈 60 cm は作れない（理由を言う）", e2.perr);
+  await setv("below_waist", 0); await setv("buttons", 5);
+  const s5 = await look();
+  check(snap(s5) === snap(s0) && s5.off && s5.v.shirt_side_slit === 0, "丈とボタンを戻すと、はじめのシャツと同じ（脇スリットの値は残るが使わない）", s5.perr + " " + s5.parts);
+  // 完成形「ストレートシャツワンピース」: 婦人・紳士・子どもの号で注意なしに作れる（子どもはひざ丈 = 身長 × 0.28・ボタン 6 個・スリットなし）
+  const pi = await tp.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "ストレートシャツワンピース"));
+  const grp = await tp.evaluate((i) => { let e = document.querySelector(`[data-style="${i}"]`); while (e && !e.classList.contains("sg")) e = e.previousElementSibling; return e ? e.textContent : ""; }, pi);
+  check(pi === 48 && (await tp.evaluate((i) => __cad.STYLE_PRESETS[i][1], pi)) === SH && grp === "ワンピース", "完成形「ストレートシャツワンピース」はシャツカラーのアイテムで、ワンピースの所に並ぶ", JSON.stringify([pi, grp]));
+  for (const size of ["5", "9", "15", "M", "XXL", "100", "130", "150"]) {
+    await tp.selectOption("#garment", SH); await settle(tp); await tp.selectOption("#size", size); await settle(tp);
+    await tp.click(`[data-style="${pi}"]`); await settle(tp);
+    const q = await look(), kid = +size >= 100, below = kid ? Math.round(0.28 * +size * 10 / 5) * 5 : 600, nb = kid ? 6 : 9;
+    check(q.perr === "" && !q.bad && q.v.shirt_dress === 1 && q.v.below_waist === below && q.v.buttons === nb && q.btn === nb && q.fit.shirt_dress_buttons === nb && q.fit.shirt_dress_pitch >= 55 && q.fit.shirt_dress_pitch <= 100 && q.v.shirt_side_slit === (kid ? 0 : 150) && q.stops === (kid ? "0,0" : "1,1") && q.v.shirttail === 0 && q.v.dartless === 1 && /^FrontBodice:[12]:,BackBodice:[12]:,ShirtYoke:[24]:,Sleeve:2:,/.test(q.parts) && /ChestPocket:1:$/.test(q.parts) && (kid ? /子どもの号に合わせて/.test(q.msg) && /脇スリットは丈が短いので付けません/.test(q.msg) : /ストレートシャツワンピースにしました/.test(q.msg)), `完成形「ストレートシャツワンピース」（${size}）: 注意なしで作れる`, JSON.stringify([q.perr, q.v.below_waist, q.v.buttons, q.fit, q.stops, q.parts, q.msg.slice(0, 40)]));
+  }
+  check(terrs.length === 0, "シャツワンピース: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   const { spawnSync } = await import("node:child_process");
   const { readdirSync, existsSync } = await import("node:fs");
   const tool = new URL("../tools/review_sheet.py", import.meta.url).pathname, dir = mkdtempSync(join(tmpdir(), "rs-"));
