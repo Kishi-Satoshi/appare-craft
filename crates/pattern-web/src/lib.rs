@@ -3887,7 +3887,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "chest_welt" | "double_breasted" | "hip_flap" | "vest_welt"
                 | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
-                | "sweat_raglan" | "bib_pocket" | "back_bib" => "flag",
+                | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan"
+                | "cardigan_raglan" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4898,6 +4899,8 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         m.below_waist,
                         "ウエストから裾までの丈（裾のリブを含む）",
                     ),
+                    // ラグラン袖（仮の決め H-21）
+                    o[8],
                     ("neck_drop", m.neck_drop, "前の衿ぐりを下げる量"),
                     ("neck_widen", m.neck_widen, "衿ぐりを広げる量"),
                     ("armhole_drop", m.armhole_drop, "袖ぐりを下げる量"),
@@ -5001,6 +5004,8 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                         m.below_waist,
                         "ウエストから裾までの丈（裾のリブを含む）",
                     ),
+                    // ラグラン袖（仮の決め D-21）
+                    o[10],
                     o[6],
                     o[7],
                     (
@@ -7925,7 +7930,7 @@ fn draft(v: &Value) -> Res {
         "hoodie" => {
             use pattern_core::hoodie;
             let mut m = hoodie::default_measurements();
-            // ラグラン袖・フードの有無・衿ぐりのリブの欄はない（送られても読まない）
+            // T シャツのラグラン袖・フードの有無・衿ぐりのリブの欄はない（送られても読まない。ラグラン袖は hoodie_raglan）
             read_into(
                 values,
                 m.fields_mut()
@@ -7951,6 +7956,14 @@ fn draft(v: &Value) -> Res {
             }
             if info.cord_length > 0.0 {
                 fitv["cord_length"] = json!(info.cord_length);
+            }
+            // ラグラン袖（仮の決め H-21）: ラグラン線の長さと裄丈（ふつうの袖では出さない）
+            if info.raglan_front > 0.0 {
+                fitv["raglan_front"] = json!(info.raglan_front);
+                fitv["raglan_sleeve_front"] = json!(info.raglan_sleeve_front);
+                fitv["raglan_back"] = json!(info.raglan_back);
+                fitv["raglan_sleeve_back"] = json!(info.raglan_sleeve_back);
+                fitv["yuki"] = json!(info.yuki);
             }
             (ps, hoodie::warnings_hoodie(&m, &o))
         }
@@ -7989,7 +8002,7 @@ fn draft(v: &Value) -> Res {
         "cardigan" => {
             use pattern_core::cardigan;
             let mut m = cardigan::default_measurements();
-            // ラグラン袖・フード・衿ぐりのリブ・折り代の欄はない（送られても読まない）
+            // T シャツのラグラン袖・フード・衿ぐりのリブ・折り代の欄はない（送られても読まない。ラグラン袖は cardigan_raglan）
             read_into(
                 values,
                 m.fields_mut().into_iter().filter(|(k, _)| {
@@ -8029,6 +8042,14 @@ fn draft(v: &Value) -> Res {
             if info.pocket_width > 0.0 {
                 fitv["pocket_width"] = json!(info.pocket_width);
                 fitv["pocket_depth"] = json!(info.pocket_depth);
+            }
+            // ラグラン袖（仮の決め D-21）: ラグラン線の長さと裄丈（ふつうの袖では出さない）
+            if info.raglan_front > 0.0 {
+                fitv["raglan_front"] = json!(info.raglan_front);
+                fitv["raglan_sleeve_front"] = json!(info.raglan_sleeve_front);
+                fitv["raglan_back"] = json!(info.raglan_back);
+                fitv["raglan_sleeve_back"] = json!(info.raglan_sleeve_back);
+                fitv["yuki"] = json!(info.yuki);
             }
             (ps, cardigan::warnings_cardigan(&m, &o))
         }

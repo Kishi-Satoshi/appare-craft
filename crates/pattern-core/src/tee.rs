@@ -369,7 +369,7 @@ pub(crate) fn notches_on(pts: &[P], d: f64, toward: P, double: bool, dx: f64) ->
         .collect()
 }
 
-fn spline_len(pts: &[P]) -> f64 {
+pub(crate) fn spline_len(pts: &[P]) -> f64 {
     geom::length(&geom::spline_points(pts, geom::PER))
 }
 
@@ -739,21 +739,21 @@ fn raglan_neck(neck_half: f64) -> f64 {
     (0.25 * neck_half).clamp(25.0, 45.0)
 }
 
-/// ラグランにしたときの身頃の右半分の線。
-struct RaglanHalf {
+/// ラグランにしたときの身頃の右半分の線。パーカー（hoodie.rs）・カーディガン（cardigan.rs）の前身頃も使う。
+pub(crate) struct RaglanHalf {
     /// 袖ぐりの下の部分（脇 → A）。
-    arm_low: Vec<P>,
+    pub(crate) arm_low: Vec<P>,
     /// ラグラン線（A → N）。
-    rag: Vec<P>,
+    pub(crate) rag: Vec<P>,
     /// 身頃に残る衿ぐり（左右の N を結ぶ、中心を通る）。
-    neck_body: Vec<P>,
+    pub(crate) neck_body: Vec<P>,
     /// 袖へ移す衿ぐり（N → 首の横）。
-    neck_sleeve_pts: Vec<P>,
+    pub(crate) neck_sleeve_pts: Vec<P>,
     /// 袖へ移す衿ぐりの長さ。
     sleeve_neck: f64,
 }
 
-fn raglan_half(h: &Half) -> RaglanHalf {
+pub(crate) fn raglan_half(h: &Half) -> RaglanHalf {
     let arm = geom::spline_points(&[h.armpit, h.under, h.cross, h.sp], geom::PER);
     let ah = geom::length(&arm);
     let (lo, _) = split_at_len(&arm, NOTCH_AT * ah);
@@ -788,7 +788,7 @@ fn mirv(v: &[P]) -> Vec<P> {
     v.iter().map(|&p| mir(p)).collect()
 }
 
-fn revv(v: &[P]) -> Vec<P> {
+pub(crate) fn revv(v: &[P]) -> Vec<P> {
     v.iter().rev().cloned().collect()
 }
 

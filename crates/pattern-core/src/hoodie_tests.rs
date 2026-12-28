@@ -774,3 +774,238 @@ fn hem_rib_is_split_at_the_sides_and_fits_folded_150() {
         }
     }
 }
+
+fn stitch_paths(p: &Piece) -> Vec<&Path> {
+    p.paths.iter().filter(|q| q.role == Role::Stitch).collect()
+}
+
+fn path_len(q: &Path) -> f64 {
+    geom::length(&geom::sample(q, geom::PER))
+}
+
+/// ラグラン袖（H-21〜H-23）: どの号でも、かぶり・前あき・3 枚はぎ・ポケットなしの組み合わせで作れ、ラグラン線
+/// （袖ぐりの下の部分とラグラン線のそれぞれ）が身頃と袖で 0.05 mm より近く合い、フードの付け線は
+/// 型紙から測った衿ぐり（前身頃 + 袖の前 + 袖の後ろ + 後ろ身頃）に合い、パーツが交わらず重ならない。
+#[test]
+fn raglan_seams_and_hood_match_in_every_row_and_form() {
+    for (name, m, o0) in rows() {
+        for (zip, g, k) in [
+            (0.0, 0.0, 1.0),
+            (1.0, 0.0, 1.0),
+            (0.0, 60.0, 0.0),
+            (1.0, 100.0, 1.0),
+            (1.0, 80.0, 0.0),
+        ] {
+            let o = HoodieOptions {
+                front_zip: zip,
+                hood_gusset: g,
+                kangaroo: k,
+                raglan: 1.0,
+                ..o0.clone()
+            };
+            let what = format!("{name} zip{zip} g{g} k{k}");
+            let (ps, info) = hoodie_pieces(&m, &o).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            let off = HoodieOptions {
+                raglan: 0.0,
+                ..o.clone()
+            };
+            let (ps0, info0) = hoodie_pieces(&m, &off).unwrap();
+            // パーツの名前と並びは、ふつうの袖と同じ
+            assert_eq!(names(&ps), names(&ps0), "{what}");
+            assert!(warnings_hoodie(&m, &o).is_empty(), "{what}");
+            // ラグラン線: まとめの長さ
+            for (a, b) in [
+                (info.raglan_front, info.raglan_sleeve_front),
+                (info.raglan_back, info.raglan_sleeve_back),
+            ] {
+                assert!(a > 100.0 && (a - b).abs() < 0.05, "{what}: {a} {b}");
+            }
+            assert_eq!(info0.raglan_front, 0.0);
+            // 型紙から 1 本ずつ測る。身頃の仕上がり線の終わりは …、衿ぐり、ラグラン線、袖ぐりの下、脇（1〜2 本）、裾
+            let front = &ps[0];
+            assert_eq!(
+                front.name,
+                if zip >= 0.5 {
+                    "FrontHoodie"
+                } else {
+                    "FrontTee"
+                }
+            );
+            let (fs, bs, ss) = (
+                stitch_paths(front),
+                stitch_paths(piece(&ps, "BackTee")),
+                stitch_paths(piece(&ps, "TeeSleeve")),
+            );
+            let tail = if m.below_waist - o.hem_rib > 200.0 {
+                3
+            } else {
+                2
+            };
+            let (fi, bi) = (fs.len() - tail - 2, bs.len() - tail - 2);
+            assert_eq!(ss.len(), 11, "{what}");
+            for (body, sleeve, label) in [
+                (fs[fi], ss[7], "前のラグラン線"),
+                (fs[fi + 1], ss[8], "前の袖ぐりの下"),
+                (bs[bi], ss[2], "後ろのラグラン線"),
+                (bs[bi + 1], ss[1], "後ろの袖ぐりの下"),
+            ] {
+                let (x, y) = (path_len(body), path_len(sleeve));
+                assert!((x - y).abs() < 0.05, "{what} {label}: {x} {y}");
+            }
+            // 前あきの前身頃のラグラン線は、かぶりの前身頃（tee_build）の右のラグラン線と同じ点
+            if zip >= 0.5 {
+                let pull = HoodieOptions {
+                    front_zip: 0.0,
+                    ..o.clone()
+                };
+                let (pp, _) = hoodie_pieces(&m, &pull).unwrap();
+                let ps_ = stitch_paths(&pp[0]);
+                let pi = ps_.len() - tail - 2;
+                for d in 0..2 {
+                    assert_eq!(
+                        geom::control_points(fs[fi + d]),
+                        geom::control_points(ps_[pi + d]),
+                        "{what}"
+                    );
+                }
+            }
+            // 衿ぐり: 前身頃（かぶりは左右、前あきは半分）+ 袖の前・後ろ（左右）+ 後ろ身頃
+            let nf = if zip >= 0.5 {
+                2.0 * path_len(fs[1])
+            } else {
+                path_len(fs[fi - 1])
+            };
+            let around = nf + 2.0 * (path_len(ss[3]) + path_len(ss[6])) + path_len(bs[bi - 1]);
+            assert!(
+                (around - info.neckline).abs() < 0.05,
+                "{what}: {around} {}",
+                info.neckline
+            );
+            assert!((info.hood_base - info.neckline).abs() < 1e-9, "{what}");
+            let base = stitch_len(piece(&ps, "Hood"), 2);
+            assert!(
+                (2.0 * base + g - info.neckline).abs() < 0.2,
+                "{what}: {base}"
+            );
+            // 衿ぐりは、ふつうの袖の衿ぐり（同じ線を切り分けたもの）とほぼ同じ長さ
+            assert!((info.neckline - info0.neckline).abs() < 3.0, "{what}");
+            // フードの付け線の合印: ふつうの袖は肩の 1 本、ラグラン袖は前のラグラン線・肩のダーツ・後ろのラグラン線
+            // （3 枚はぎで後ろのラグラン線がまちにかかるときは 2 本）
+            let marks = |ps: &[Piece]| {
+                piece(ps, "Hood")
+                    .paths
+                    .iter()
+                    .filter(|q| q.role == Role::Notch)
+                    .count()
+            };
+            let extra = marks(&ps) - marks(&ps0);
+            assert!(extra == 2 || (g > 0.0 && extra == 1), "{what}: {extra}");
+            if g == 0.0 {
+                assert_eq!(extra, 2, "{what}");
+            }
+            for p in &ps {
+                for role in [Role::Stitch, Role::AllowanceBase] {
+                    let c = geom::contour(p, role, geom::PER);
+                    assert!(!geom::self_intersects(&c), "{what}: {}", p.name);
+                    assert!(geom::signed_area(&c).abs() > 100.0, "{what}: {}", p.name);
+                }
+            }
+            let bb: Vec<_> = ps.iter().map(|p| bounds(p, Role::AllowanceBase)).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a.2.min(b.2) - a.0.max(b.0) <= 0.0 || a.3.min(b.3) - a.1.max(b.1) <= 0.0,
+                        "{what}: {} と {}",
+                        ps[i].name,
+                        ps[j].name
+                    );
+                }
+            }
+            // 裄丈・リブ・ファスナーは、ふつうの袖と同じ
+            assert_eq!(info.yuki, info0.yuki);
+            assert_eq!(info.hem_rib_length, info0.hem_rib_length);
+            assert_eq!(info.zip_length, info0.zip_length);
+        }
+    }
+}
+
+/// ラグラン袖の既定の形（H-21・H-22）: 後ろ身頃と袖は T シャツのラグラン（tee_build）そのまま、前あきの前身頃は
+/// かぶりの前身頃の右半分（前中心がまっすぐ）。裄丈は 後ろ中心 → 首の横 → 肩先 → 袖口。
+#[test]
+fn raglan_hoodie_reuses_the_fitted_tee_raglan() {
+    let m = default_measurements();
+    let o = HoodieOptions {
+        raglan: 1.0,
+        ..HoodieOptions::default()
+    };
+    let (ps, info) = hoodie_pieces(&m, &o).unwrap();
+    let b = body_measurements(&m, &o);
+    assert_eq!(b.raglan, 1.0);
+    let (tp, _) = tee::tee_build(&b).unwrap();
+    assert_eq!(ps[1], tp[1]);
+    assert_eq!(ps[2], tp[2]);
+    assert!(ps[2].labels[0].text_ja.contains("ラグラン袖"));
+    assert!((700.0..800.0).contains(&info.yuki), "{}", info.yuki);
+    let zip = HoodieOptions {
+        front_zip: 1.0,
+        ..o.clone()
+    };
+    let (zs, zi) = hoodie_pieces(&m, &zip).unwrap();
+    let (x0, _, x1, y1) = bounds(&zs[0], Role::Stitch);
+    let (px0, _, px1, py1) = bounds(&ps[0], Role::Stitch);
+    assert!(x0.abs() < 1e-9 && (x1 - px1).abs() < 1e-6 && (px0 + px1).abs() < 1e-6);
+    // ラグランの前身頃は首の横まで届かない（その先の衿ぐりは袖の上）
+    assert!((y1 - py1).abs() < 1e-6);
+    let (_, _, _, y_set) = bounds(
+        &hoodie_pieces(
+            &m,
+            &HoodieOptions {
+                front_zip: 1.0,
+                ..HoodieOptions::default()
+            },
+        )
+        .unwrap()
+        .0[0],
+        Role::Stitch,
+    );
+    assert!(y1 < y_set - 10.0, "{y1} {y_set}");
+    assert!(
+        (zi.neckline - info.neckline).abs() < 1.0,
+        "{} {}",
+        zi.neckline,
+        info.neckline
+    );
+    assert!(zi.zip_length > 400.0);
+}
+
+/// ラグラン袖と「肩を落とす量」は一緒に使えない（H-24）。欄の名前はパーカーのもの。
+#[test]
+fn raglan_rejects_drop_shoulder_and_bad_flag() {
+    let o = HoodieOptions {
+        raglan: 1.0,
+        ..HoodieOptions::default()
+    };
+    let m = TeeMeasurements {
+        shoulder_drop: 30.0,
+        bust_ease: 280.0,
+        ..default_measurements()
+    };
+    let e = hoodie_pieces(&m, &o).unwrap_err();
+    assert_eq!(e.0, "shoulder_drop");
+    assert!(e.1.contains("ラグラン袖では使えません"), "{e:?}");
+    let bad = HoodieOptions {
+        raglan: 2.0,
+        ..HoodieOptions::default()
+    };
+    let e = hoodie_pieces(&default_measurements(), &bad).unwrap_err();
+    assert_eq!(e.0, "hoodie_raglan");
+    // ラグラン線が袖下より下になる形は、パーカーの欄の名前で断る
+    let short = TeeMeasurements {
+        sleeve_length: 200.0,
+        ..default_measurements()
+    };
+    if let Err(e) = hoodie_pieces(&short, &o) {
+        assert_ne!(e.0, "raglan", "{e:?}");
+    }
+}

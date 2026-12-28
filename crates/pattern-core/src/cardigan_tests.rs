@@ -533,3 +533,196 @@ fn bands_fit_folded_150() {
     let info = cardigan_pieces(&m, &o).unwrap().1;
     assert_eq!((info.band_length, info.neck_band_length), (455.0, 374.0));
 }
+
+fn stitch_paths(p: &Piece) -> Vec<&Path> {
+    p.paths.iter().filter(|q| q.role == Role::Stitch).collect()
+}
+
+fn path_len(q: &Path) -> f64 {
+    geom::length(&geom::sample(q, geom::PER))
+}
+
+/// ラグラン袖（D-21〜D-23）: どの号でも、V ネック・丸首・ポケットの組み合わせで作れ、ラグラン線（袖ぐりの下の部分と
+/// ラグラン線のそれぞれ）が身頃と袖で 0.05 mm より近く合い、衿ぐり（前身頃 + 袖の前 + 袖の後ろ + 後ろ身頃）を型紙から
+/// 測った長さがまとめと合い、帯・リブの長さがその衿ぐりから決まり、パーツが交わらず重ならない。
+#[test]
+fn raglan_seams_and_bands_match_in_every_row_and_form() {
+    for (name, m, o0) in rows() {
+        for (v, pk) in [(1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (0.0, 1.0)] {
+            let o = CardiganOptions {
+                v_neck: v,
+                cardigan_pocket: pk,
+                band_buttons: if v >= 0.5 { 5.0 } else { 7.0 },
+                raglan: 1.0,
+                ..o0.clone()
+            };
+            let what = format!("{name} v{v} p{pk}");
+            let (ps, info) = cardigan_pieces(&m, &o).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            let off = CardiganOptions {
+                raglan: 0.0,
+                ..o.clone()
+            };
+            let (ps0, info0) = cardigan_pieces(&m, &off).unwrap();
+            assert_eq!(names(&ps), names(&ps0), "{what}");
+            assert!(warnings_cardigan(&m, &o).is_empty(), "{what}");
+            for (a, b) in [
+                (info.raglan_front, info.raglan_sleeve_front),
+                (info.raglan_back, info.raglan_sleeve_back),
+            ] {
+                assert!(a > 100.0 && (a - b).abs() < 0.05, "{what}: {a} {b}");
+            }
+            assert_eq!(info0.raglan_front, 0.0);
+            // 後ろ身頃と袖は T シャツのラグラン（tee_build）そのまま
+            let (tp, _) = tee::tee_build(&body_measurements(&m, &o)).unwrap();
+            assert_eq!(ps[1], tp[1], "{what}");
+            assert_eq!(ps[2], tp[2], "{what}");
+            // 前身頃のラグラン線と袖ぐりの下は、かぶりの前身頃（tee_build）の右の線と同じ点
+            let (fs, bs, ss, ts) = (
+                stitch_paths(&ps[0]),
+                stitch_paths(&ps[1]),
+                stitch_paths(&ps[2]),
+                stitch_paths(&tp[0]),
+            );
+            let tail = if m.below_waist - o.hem_rib > 200.0 {
+                3
+            } else {
+                2
+            };
+            let (fi, bi, ti) = (
+                fs.len() - tail - 2,
+                bs.len() - tail - 2,
+                ts.len() - tail - 2,
+            );
+            // 前身頃の仕上がり線: 前端、衿ぐり、ラグラン線、袖ぐりの下、脇、裾
+            assert_eq!(fi, 2, "{what}");
+            for d in 0..2 {
+                assert_eq!(
+                    geom::control_points(fs[fi + d]),
+                    geom::control_points(ts[ti + d]),
+                    "{what}"
+                );
+            }
+            assert_eq!(ss.len(), 11, "{what}");
+            for (body, sleeve, label) in [
+                (fs[fi], ss[7], "前のラグラン線"),
+                (fs[fi + 1], ss[8], "前の袖ぐりの下"),
+                (bs[bi], ss[2], "後ろのラグラン線"),
+                (bs[bi + 1], ss[1], "後ろの袖ぐりの下"),
+            ] {
+                let (x, y) = (path_len(body), path_len(sleeve));
+                assert!((x - y).abs() < 0.05, "{what} {label}: {x} {y}");
+            }
+            // 衿ぐり（左右）: 前身頃の衿ぐり + 袖の前・後ろ + 後ろ身頃
+            let (nfb, sf, sb, nbb) = (
+                path_len(fs[1]),
+                path_len(ss[6]),
+                path_len(ss[3]),
+                path_len(bs[bi - 1]) / 2.0,
+            );
+            let around = 2.0 * (nfb + sf + sb + nbb);
+            assert!(
+                (around - info.neckline).abs() < 0.05,
+                "{what}: {around} {}",
+                info.neckline
+            );
+            // V の線・丸首の衿ぐりは、ラグラン線の上の点 N で終わる（首の横までは行かない）
+            let neck_end = *geom::control_points(fs[1]).last().unwrap();
+            let rag_top = geom::control_points(fs[2])[0];
+            assert_eq!(neck_end, rag_top, "{what}");
+            // 帯・リブの長さと合印
+            if v >= 0.5 {
+                let want = (nfb * BAND_SLOPE_RATIO + (sf + sb + nbb) * o.band_ratio).round();
+                assert!((info.neck_band_length - want).abs() < 1.01, "{what}");
+                // V あき止まりは同じ、帯の長さは ふつうの袖とほぼ同じ（同じ衿ぐりを切り分けただけ）
+                assert_eq!(info.front_edge, info0.front_edge);
+                assert_eq!(info.band_length, info0.band_length);
+                assert!(
+                    (info.neck_band_length - info0.neck_band_length).abs() < 12.0,
+                    "{what}: {} {}",
+                    info.neck_band_length,
+                    info0.neck_band_length
+                );
+                // 合印: 両端の折り山 2 本 + （前のラグラン線・肩のダーツ・後ろのラグラン線）× 両方の端
+                assert_eq!(
+                    notches(piece(&ps, "CardiganNeckBand")).len(),
+                    2 + 6,
+                    "{what}"
+                );
+                assert_eq!(notches(piece(&ps0, "CardiganNeckBand")).len(), 2 + 2);
+            } else {
+                assert!(
+                    (info.neck_rib_length - (around * o.band_ratio).round()).abs() < 1.01,
+                    "{what}"
+                );
+                assert!(
+                    (info.neck_rib_length - info0.neck_rib_length).abs() < 8.0,
+                    "{what}"
+                );
+                assert_eq!(
+                    notches(piece(&ps, "CardiganNeckRib")).len(),
+                    2 + 14,
+                    "{what}"
+                );
+            }
+            for p in &ps {
+                closed_simple(p);
+            }
+            let boxes: Vec<_> = ps
+                .iter()
+                .map(|p| {
+                    let c = geom::contour(p, Role::AllowanceBase, geom::PER);
+                    let c = geom::offset(&c, m.seam_allowance);
+                    c.iter()
+                        .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| {
+                            (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1))
+                        })
+                })
+                .collect();
+            for i in 3..boxes.len() {
+                for j in 0..i {
+                    let (a, b) = (boxes[i], boxes[j]);
+                    let apart = a.2 < b.0 || b.2 < a.0 || a.3 < b.1 || b.3 < a.1;
+                    assert!(apart, "{what}: {} / {}", ps[i].name, ps[j].name);
+                }
+            }
+            // ボタン・リブ・ポケット・裄丈は、ふつうの袖と同じ（丸首の前端の上は、点を取り直した衿ぐりの分だけわずかに違う）
+            assert!((info.front_edge - info0.front_edge).abs() < 0.2, "{what}");
+            assert!(
+                (info.button_pitch - info0.button_pitch).abs() < 0.2,
+                "{what}"
+            );
+            assert_eq!(info.hem_rib_length, info0.hem_rib_length);
+            assert_eq!(info.pocket_width, info0.pocket_width);
+            assert_eq!(info.yuki, info0.yuki);
+        }
+    }
+}
+
+/// ラグラン袖と「肩を落とす量」は一緒に使えない（D-24）。欄の名前はカーディガンのもの。
+#[test]
+fn raglan_rejects_drop_shoulder_and_bad_flag() {
+    let o = CardiganOptions {
+        raglan: 1.0,
+        ..CardiganOptions::default()
+    };
+    let m = TeeMeasurements {
+        shoulder_drop: 20.0,
+        bust_ease: 200.0,
+        ..default_measurements()
+    };
+    let e = cardigan_pieces(&m, &o).unwrap_err();
+    assert_eq!(e.0, "shoulder_drop");
+    assert!(e.1.contains("ラグラン袖では使えません"), "{e:?}");
+    let bad = CardiganOptions {
+        raglan: -1.0,
+        ..CardiganOptions::default()
+    };
+    assert_eq!(
+        cardigan_pieces(&default_measurements(), &bad)
+            .unwrap_err()
+            .0,
+        "cardigan_raglan"
+    );
+    let (_, info) = cardigan_pieces(&default_measurements(), &o).unwrap();
+    assert!((700.0..800.0).contains(&info.yuki), "{}", info.yuki);
+}
