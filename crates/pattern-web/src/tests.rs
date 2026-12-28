@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 30] = [
+const ALL: [&str; 31] = [
+    "tulip",
     "stai",
     "bloomers",
     "hat",
@@ -53,7 +54,7 @@ const ALL: [&str; 30] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 30);
+    assert_eq!(g.len(), 31);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -89,6 +90,8 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "hat",
             // かぼちゃパンツ（BL-12）: ベビー 6 + 子ども 6（婦人の号の行はない）
             "bloomers",
+            // チューリップハット（TH-12）: 頭まわりの表 6 + 子ども 6（バケットハットと同じ表）
+            "tulip",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -20566,7 +20569,7 @@ fn hat_meta_lists_its_fields_and_head_size_rows() {
     for x in m["garments"].as_array().unwrap() {
         assert_eq!(
             x.get("default_size").is_some(),
-            x["id"] == "hat" || x["id"] == "bloomers" || x["id"] == "stai",
+            x["id"] == "hat" || x["id"] == "bloomers" || x["id"] == "stai" || x["id"] == "tulip",
             "{}",
             x["id"]
         );
@@ -21509,4 +21512,298 @@ fn stai_refuses_bad_values_and_ignores_other_fields() {
     assert_eq!(base["fit"]["stai_length"], 140.0);
     assert_eq!(base["fit"]["stai_strap"], 45.0);
     assert_eq!(base["seam"], 10.0);
+}
+
+fn tulip_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "tulip")
+        .unwrap()
+        .clone()
+}
+
+/// チューリップハットの欄と号（仮の決め TH-01・TH-12・TH-13）: 採寸 2 + 形 4。チェックの欄はなく、ひも・ゴム・ボタン・金具を使う欄もない
+/// （子どもの号で切る欄はない）。号は、バケットハットと同じ頭まわりの表 6（52〜62 cm、既定 56）+ 子ども 6 で、頭まわりの値も同じ。
+#[test]
+fn tulip_meta_lists_its_fields_and_head_size_rows() {
+    let g = tulip_meta();
+    assert_eq!(g["ja"], "帽子（6 枚はぎのチューリップハット）");
+    assert_eq!(g["default_size"], "56");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "head",
+            "seam_allowance",
+            "tulip_ease",
+            "tulip_crown",
+            "tulip_brim",
+            "tulip_slope"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        assert_eq!(
+            x["unit"],
+            if n == "tulip_slope" { "deg" } else { "mm" },
+            "{x}"
+        );
+        assert_eq!(
+            x["group"],
+            if n.starts_with("tulip_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        // ひも・ゴム・コード・リボン・ボタン・スナップ・金具の欄はない
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            ![
+                "ひも",
+                "ゴム",
+                "コード",
+                "リボン",
+                "ボタン",
+                "スナップ",
+                "金具",
+                "ハトメ"
+            ]
+            .iter()
+            .any(|w| ja.contains(w))
+        );
+    }
+    let d: Vec<f64> = f.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(d, [560.0, 10.0, 15.0, 160.0, 60.0, 60.0]);
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "hhhhhhkkkkkk");
+    assert_eq!(rows[2]["label"], "頭まわり 56 cm");
+    assert_eq!(rows[7]["label"], "子ども 110");
+    for r in rows {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["head", "tulip_brim", "tulip_crown"], "{r}");
+        let head = v["head"].as_f64().unwrap();
+        assert_eq!(v["tulip_crown"], (0.29 * head / 5.0).round() * 5.0);
+        assert_eq!(v["tulip_brim"], (0.105 * head / 5.0).round() * 5.0);
+    }
+    // 既定の行（56）は、欄の既定と同じ値
+    for (k, x) in rows[2]["values"].as_object().unwrap() {
+        let fd = f.iter().find(|y| y["name"] == k.as_str()).unwrap();
+        assert_eq!(&fd["default"], x, "{k}");
+    }
+    // 行の名前・表・頭まわりは、バケットハットと同じ（同じ頭まわりの表を使う）。バケットハットの行は変えていない
+    let hat = hat_meta();
+    let hrows = hat["sizes"].as_array().unwrap();
+    assert_eq!(rows.len(), hrows.len());
+    for (a, b) in rows.iter().zip(hrows) {
+        assert_eq!(a["name"], b["name"]);
+        assert_eq!(a["table"], b["table"]);
+        assert_eq!(a["label"], b["label"]);
+        assert_eq!(a["values"]["head"], b["values"]["head"]);
+        assert_eq!(a["values"]["tulip_brim"], b["values"]["hat_brim"]);
+        let mut keys: Vec<&str> = b["values"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["hat_brim", "hat_height", "head"]);
+    }
+}
+
+/// チューリップハットの形（仮の決め TH-03〜TH-06）: どの行でも注意なしに作れ、パネルの幅 × 6 = 頭まわり + ゆとり、
+/// 裾の一周 = 頭まわりの線 + 2π × つばの幅 × cos 傾き。完成形「つば広のチューリップハット」の値（大人・子ども）でも作れる。
+#[test]
+fn tulip_panel_matches_in_every_size() {
+    let g = tulip_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let brim = row["values"]["tulip_brim"].as_f64().unwrap();
+        for extra in [
+            json!({}),
+            json!({"tulip_brim": 75.0, "tulip_slope": 50.0}),
+            json!({"tulip_brim": brim + 15.0, "tulip_slope": 50.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("tulip", v.clone());
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let ps = d["pieces"].as_array().unwrap();
+            let names: Vec<&str> = ps.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            assert_eq!(names, ["TulipPanel"]);
+            let fit = &d["fit"];
+            let get = |k: &str| fit[k].as_f64().unwrap();
+            let head = v["head"].as_f64().unwrap();
+            let (b, slope) = (
+                v["tulip_brim"].as_f64().unwrap(),
+                v["tulip_slope"].as_f64().unwrap(),
+            );
+            assert_eq!(get("head_line"), head + 15.0);
+            assert_eq!(get("tulip_panels"), 6.0);
+            assert!((6.0 * get("tulip_panel") - head - 15.0).abs() < 1e-9);
+            let hem = head + 15.0 + 2.0 * std::f64::consts::PI * b * slope.to_radians().cos();
+            assert!((get("tulip_hem") - hem).abs() < 0.01, "{row}");
+            assert_eq!(get("tulip_length"), v["tulip_crown"].as_f64().unwrap() + b);
+            // どの行も、クラウンの深さは丸みの長さ（かぶり口 ÷ 4）より深い: てっぺんの角は半球の舟形の 331.6°、下にまっすぐな部分
+            assert!((get("tulip_tip_total") - 331.6).abs() < 0.1);
+            assert_eq!(get("tulip_dome"), (head + 15.0) / 4.0);
+            assert!(get("tulip_straight") > 10.0 && get("tulip_straight") < 30.0);
+            let r = render_of(&d);
+            let parts = r["parts"].as_array().unwrap();
+            let len = |i: usize| parts[0]["curves"][i]["len"].as_f64().unwrap();
+            assert_eq!(parts[0]["curves"].as_array().unwrap().len(), 3);
+            // 画面が測る長さで: 裾 × 6 = 裾の一周、左右のはぎ目は同じ長さ
+            assert!((6.0 * len(0) - hem).abs() < 0.5, "{row} {}", len(0));
+            assert!((len(1) - len(2)).abs() < 1e-6);
+            assert!((len(1) - get("tulip_seam")).abs() < 0.5);
+            // 枚数: 表 6 + 裏 6 = 12。反転はしない。接着芯はない
+            assert_eq!(parts[0]["cutn"][0], 12, "{}", parts[0]["cutn"]);
+            assert_eq!(parts[0]["cutn"][1], false);
+            assert!(parts[0]["fusn"].is_null());
+        }
+    }
+}
+
+/// チューリップハットの用尺（仮の決め TH-14）: 表と裏を同じ生地で裁つ 12 枚で、
+/// どの行も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。接着芯の用尺はない。
+#[test]
+fn tulip_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("tulip"));
+    let m = marker(&r["parts"], 1100.0, false);
+    assert_eq!(m["placed"].as_array().unwrap().len(), 12);
+    let g = tulip_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [json!({}), json!({"tulip_brim": 75.0, "tulip_slope": 50.0})] {
+            let v = coat_row_values(&g, row, &extra);
+            let r = render_of(&draft_with("tulip", v));
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                let m = marker(&r["parts"], width, folded);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    (0.3..=1.0).contains(&meters),
+                    "{} {extra} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let dxf = x["dxf"].as_str().unwrap();
+            assert!(dxf.contains("TULIP PANEL"));
+            assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 6);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "TH"}));
+            assert!(p["pages"].as_u64().unwrap() >= 1, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// チューリップハットの決まり（仮の決め TH-01・TH-04・TH-06・TH-09）: 範囲の外は断る。ほかのアイテムの欄
+/// （バケットハットの欄も）は読まない。既定を送っても同じ。バケットハットの製図は、チューリップハットの欄を読まない。
+#[test]
+fn tulip_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"head": 400.0}), "head"),
+        (json!({"head": 700.0}), "head"),
+        (json!({"tulip_ease": 50.0}), "tulip_ease"),
+        (json!({"tulip_crown": 100.0}), "tulip_crown"),
+        (json!({"tulip_crown": 240.0}), "tulip_crown"),
+        (json!({"tulip_crown": 125.0}), "tulip_crown"),
+        (json!({"tulip_brim": 30.0}), "tulip_brim"),
+        (json!({"tulip_brim": 110.0}), "tulip_brim"),
+        (json!({"tulip_slope": 40.0}), "tulip_slope"),
+        (json!({"tulip_slope": 85.0}), "tulip_slope"),
+        (
+            json!({"tulip_brim": 40.0, "tulip_slope": 45.0}),
+            "tulip_slope",
+        ),
+        (json!({"seam_allowance": 20.0}), "seam_allowance"),
+        (json!({"head": "x"}), "head"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "tulip", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "tulip", "values": {"head": 700.0}}));
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("頭まわりは 44〜66 cm"),
+        "{r}"
+    );
+    let r = call_json(json!({"op": "draft", "garment": "tulip", "values": {"tulip_crown": 125.0}}));
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("クラウンの深さを 13.5 cm 以上にしてください"),
+        "{r}"
+    );
+    // 浅いクラウン・深いクラウン・目にかかるつば・きついゆとりは注意
+    let d = draft_with("tulip", json!({"tulip_crown": 140.0}));
+    assert_eq!(d["warnings"][0]["field"], "tulip_crown");
+    assert!(
+        d["warnings"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("14.0 cm は浅く"),
+        "{d}"
+    );
+    let d = draft_with("tulip", json!({"tulip_crown": 190.0}));
+    assert_eq!(d["warnings"][0]["field"], "tulip_crown");
+    let d = draft_with("tulip", json!({"tulip_brim": 80.0}));
+    assert_eq!(d["warnings"][0]["field"], "tulip_brim");
+    let d = draft_with("tulip", json!({"tulip_ease": 0.0}));
+    assert_eq!(d["warnings"][0]["field"], "tulip_ease");
+    let base = draft_ok("tulip");
+    assert_eq!(base["warnings"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        draft_with(
+            "tulip",
+            json!({"bust": 500.0, "waist": 900.0, "hip": 700.0, "length": 300.0, "back_length": 300.0,
+                "neck_width": 100.0, "hood": 1.0, "hood_cord": 1.0, "waist_cord": 1.0, "apron_tie": 1.0,
+                "wrap_tie": 1.0, "sash": 1.0, "hem_allowance": 50.0, "lining": 1.0, "elastic_waist": 1.0,
+                "hat_ease": 0.0, "hat_height": 130.0, "hat_taper": 0.0, "hat_brim": 120.0, "hat_slope": 15.0})
+        ),
+        base
+    );
+    let g = tulip_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("tulip", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["head_line"], 575.0);
+    assert_eq!(base["fit"]["tulip_crown"], 160.0);
+    assert_eq!(base["fit"]["tulip_brim"], 60.0);
+    assert_eq!(base["fit"]["tulip_length"], 220.0);
+    assert_eq!(base["seam"], 10.0);
+    // バケットハットは、チューリップハットの欄を読まない
+    assert_eq!(
+        draft_with(
+            "hat",
+            json!({"tulip_ease": 0.0, "tulip_crown": 230.0, "tulip_brim": 100.0, "tulip_slope": 80.0})
+        ),
+        draft_ok("hat")
+    );
 }
