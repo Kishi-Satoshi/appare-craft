@@ -7901,7 +7901,7 @@ fn draft(v: &Value) -> Res {
             }
             (ps, cardigan::warnings_cardigan(&m, &o))
         }
-        // ジョガーパンツ（仮の決め G-01〜G-22）: パンツのゴム入りウエストの形に、裾のリブ（裾のリブなしでは折り代）・二つ折りのウエストベルト（前・後ろ）を足す
+        // ジョガーパンツ（仮の決め G-01〜G-24）: パンツのゴム入りウエストの形に、裾のリブ（裾のリブなしでは折り代）・二つ折りのウエストベルト（前・後ろ）を足す
         "jogger" => {
             use pattern_core::jogger;
             let mut m = jogger::default_measurements();
@@ -7987,7 +7987,7 @@ fn draft(v: &Value) -> Res {
             }
             (ps, w)
         }
-        // サロペットスカート（仮の決め R-01〜R-16）: ギャザースカートの前・後ろに、ベルト・胸当て・肩ひもを足す
+        // サロペットスカート（仮の決め R-01〜R-19）: ギャザースカートの前・後ろに、ベルト・胸当て・肩ひもを足す
         "salopette" => {
             use pattern_core::salopette;
             let mut m = salopette::default_measurements();
@@ -8004,6 +8004,10 @@ fn draft(v: &Value) -> Res {
             fitv["strap_length"] = json!(info.strap_length);
             fitv["button_diameter"] = json!(info.button_diameter);
             fitv["front_belt"] = json!(info.front_belt);
+            if info.side_opening > 0.0 {
+                // 左脇あきの長さ（仮の決め R-19）
+                fitv["side_opening"] = json!(info.side_opening);
+            }
             if info.opening > 0.0 {
                 fitv["waist_opening"] = json!(info.opening);
                 fitv["back_belt"] = json!(info.back_belt);
@@ -9376,6 +9380,9 @@ fn marker_op(v: &Value) -> Res {
     let mut pieces = Vec::new();
     let mut anchors = Vec::new();
     let all = parts_of(v);
+    let usable = marker::usable_width(width) / if folded { 2.0 } else { 1.0 };
+    // 二つ折りで、幅が広くて入らないので輪で裁つことにしたパーツ（仮の決め R-17）
+    let mut auto_fold = Vec::new();
     for p in parts_of(v) {
         let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
         if p.cut.len() < 3 || (fusible && fus.is_none()) || (!fusible && lining_cloth(&p) != lining)
@@ -9452,7 +9459,27 @@ fn marker_op(v: &Value) -> Res {
             _ => outline,
         };
         // 二つ折り: 輪のパーツは 1 回で 1 枚（枚数のまま）、ほかは 2 層で 2 枚ずつ（左右の対は自然にできる）
-        let fold = if folded { fold_x } else { None };
+        let mut fold = if folded { fold_x } else { None };
+        let mut outline = outline;
+        // 幅の広い長方形のスカート（仮の決め R-17）: 1 枚が使える幅（生地幅の半分）に入らず、半分なら入るときは、
+        // 型紙を中心で半分に折って折り山に付ける（輪で裁つ）。入るとき・左右対称でないときは今までどおり
+        if folded && fold.is_none() && marker::folds_when_wide(&p.name) {
+            let (lo, hi) = outline
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |a, q| {
+                    (a.0.min(q.0), a.1.max(q.0))
+                });
+            let rows = |w: f64| (w / marker::CELL - 1e-9).ceil();
+            let fits = |w: f64| rows(w) <= (usable / marker::CELL + 1e-9).floor();
+            if !fits(hi - lo)
+                && fits((hi - lo) / 2.0)
+                && let Some((half, cx)) = marker::fold_half(&outline, grain)
+            {
+                outline = half;
+                fold = Some(cx);
+                auto_fold.push(p.name.clone());
+            }
+        }
         let (count, mirror_second) = if folded && fold.is_none() {
             if count % 2 == 1 {
                 spare.push(p.name.clone());
@@ -9494,7 +9521,6 @@ fn marker_op(v: &Value) -> Res {
             },
         ));
     }
-    let usable = marker::usable_width(width) / if folded { 2.0 } else { 1.0 };
     let l = marker::layout_matched(&pieces, &anchors, usable, one_way, repeat).map_err(|e| {
         fail(
             if repeat != (0.0, 0.0) {
@@ -9518,7 +9544,7 @@ fn marker_op(v: &Value) -> Res {
         .iter()
         .map(|p| json!({"name": p.name, "outline": pts_json(&p.outline), "mirrored": p.mirrored, "rotated": p.rotated, "anchor": p.anchor.map(|a| [a.0, a.1]), "fold": p.fold}))
         .collect();
-    Ok(json!({
+    let mut out = json!({
         "length": l.length,
         "meters": marker::meters(l.length),
         "efficiency": l.efficiency,
@@ -9534,7 +9560,12 @@ fn marker_op(v: &Value) -> Res {
             } else {
                 "Marker"
             }, repeat, folded)),
-    }))
+    });
+    // 輪で裁つことにしたパーツがあるときだけ足す（ないときの答えは今までと同じ）
+    if !auto_fold.is_empty() {
+        out["auto_fold"] = json!(auto_fold);
+    }
+    Ok(out)
 }
 
 // ---- wasm の入口 ----

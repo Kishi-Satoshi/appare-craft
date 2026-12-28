@@ -415,3 +415,81 @@ fn bias_pieces_are_turned_45_degrees() {
     let l = layout(&[sq(((20.0, 20.0), (20.0, 60.0)))], 1000.0, false).unwrap();
     assert!((extent(&l.placed[0].outline).0 - 100.0).abs() < 1e-9);
 }
+
+// ---- 二つ折りで幅の広いスカートを輪で裁つ（仮の決め R-17） ----
+
+#[test]
+fn fold_half_cuts_a_symmetric_outline_at_its_centre() {
+    // 縫い代込み 760 × 640 の長方形（婦人 15 号のサロペットスカートの前スカート）、地の目は縦
+    let o = [
+        (-10.0, -30.0),
+        (750.0, -30.0),
+        (750.0, 610.0),
+        (-10.0, 610.0),
+    ];
+    let (half, cx) = fold_half(&o, ((270.0, 120.0), (270.0, 480.0))).unwrap();
+    assert!((cx - 370.0).abs() < 1e-9);
+    assert!((area(&half) - area(&o) / 2.0).abs() < 1e-6);
+    assert!(half.iter().all(|q| q.0 >= cx - 1e-9));
+    assert_eq!(half.iter().filter(|q| (q.0 - cx).abs() < 1e-9).count(), 2);
+    // 半身は 74 cm の半分の幅に入り、折り山に付く
+    let l = layout(
+        &[MarkerPiece {
+            name: "FrontTier1".into(),
+            outline: half,
+            grain: ((270.0, 120.0), (270.0, 480.0)),
+            count: 1,
+            mirror_second: false,
+            fold: Some(cx),
+        }],
+        740.0,
+        false,
+    )
+    .unwrap();
+    assert_valid(&l, 740.0);
+    assert!(l.placed[0].fold);
+    assert!((l.length - 640.0).abs() < 1e-9);
+    let ys: Vec<f64> = l.placed[0].outline.iter().map(|q| q.1).collect();
+    assert!(ys.iter().any(|y| y.abs() < 1e-9));
+    assert!(ys.iter().all(|&y| y <= 380.0 + 1e-9));
+}
+
+#[test]
+fn fold_half_refuses_sideways_grain_and_lopsided_outlines() {
+    let o = [(0.0, 0.0), (800.0, 0.0), (800.0, 600.0), (0.0, 600.0)];
+    // 地の目が横（輪の線と平行でない）
+    assert!(fold_half(&o, ((100.0, 300.0), (700.0, 300.0))).is_none());
+    // 左右対称でない（片方の角を編集した）
+    let lop = [(0.0, 0.0), (800.0, 0.0), (800.0, 600.0), (20.0, 600.0)];
+    assert!(fold_half(&lop, ((300.0, 100.0), (300.0, 500.0))).is_none());
+    // 台形（左右対称）は切れる
+    let trap = [(0.0, 0.0), (800.0, 0.0), (700.0, 600.0), (100.0, 600.0)];
+    let (half, cx) = fold_half(&trap, ((300.0, 100.0), (300.0, 500.0))).unwrap();
+    assert!((cx - 400.0).abs() < 1e-9);
+    assert!((area(&half) - area(&trap) / 2.0).abs() < 1e-6);
+}
+
+#[test]
+fn only_the_rectangular_skirt_panels_fold_when_wide() {
+    for n in ["FrontTier1", "BackTier1", "FrontTier3", "BackTier12"] {
+        assert!(folds_when_wide(n), "{n}");
+    }
+    for n in [
+        "FrontTier",
+        "FrontTierX",
+        "FrontSkirt",
+        "HemRib",
+        "JoggerWaistFront",
+        "Bib",
+    ] {
+        assert!(!folds_when_wide(n), "{n}");
+    }
+}
+
+#[test]
+fn side_opening_pieces_are_single_and_fused() {
+    for n in ["SideOpeningFacing", "SideOpeningUnderlap"] {
+        assert_eq!(cut_counts(n), (1, false));
+        assert_eq!(fusible_counts(n), Some((1, false)));
+    }
+}

@@ -1,11 +1,11 @@
-//! サロペットスカート（胸当てと肩ひもの付いたギャザースカート、仮の決め R-01〜R-16）。
+//! サロペットスカート（胸当てと肩ひもの付いたギャザースカート、仮の決め R-01〜R-19）。
 //!
 //! 新しい製図式は作らず、スカートはギャザースカート（gather.rs、段なし）の前・後ろの長方形を使う。足すのは:
 //! - ウエスト: 前は平らなウエストベルト（表・裏の 2 枚。上の辺のはぎ目に胸当てを挟む）、後ろは二つ折りのゴム通しのベルト
 //!   （あきなし、はいて着る。R-03）。「後ろ当て」を付けるときは、一周の平らなベルト（表・裏の 2 枚、左脇あき）にする（R-10）
 //! - 胸当て: 上が狭い台形を表・裏の 2 枚（R-05）。上の両角にボタン穴の印（R-08）
 //! - 肩ひも: 二つ折りの帯を 2 本。後ろのベルト（か後ろ当て）に縫い付け、前はボタン 2 個で長さを変える（R-07・R-08）
-//! - 胸当てのポケット（R-09）、後ろ当て（R-10）は選択
+//! - 胸当てのポケット（R-09）、後ろ当て（R-10）は選択。後ろ当てを付けると左脇あきになり、あきの見返しと持ち出しを足す（R-18・R-19）
 //!
 //! 座標は gather.rs と同じ（mm、スカートの裾が y = 0、上が +y）。ベルトと肩ひもはスカートの下、胸当ては右に置く。
 
@@ -71,6 +71,12 @@ pub const POCKET_MIN: (f64, f64) = (60.0, 50.0);
 pub const BACK_BIB_RATIO: f64 = 0.5;
 /// 左脇あきのベルトの持ち出し（mm、R-10）。ギャザースカートのベルトと同じ。
 pub const BELT_OVERLAP: f64 = 30.0;
+/// 左脇あきの長さ ÷（ウエスト + ゆとり）と、長さの範囲（mm、5 mm 単位。仮の決め R-19）。スカート丈の半分までにする。
+pub const SIDE_OPENING_RATIO: f64 = 0.28;
+pub const SIDE_OPENING_RANGE: (f64, f64) = (120.0, 180.0);
+/// 左脇あきの見返し・持ち出しの幅（仕上がり、mm。持ち出しはベルトの持ち出しと同じ）と、あき止まりから下へ伸ばす長さ（mm、R-18）。
+pub const SIDE_OPENING_WIDTH: f64 = BELT_OVERLAP;
+pub const SIDE_OPENING_BELOW: f64 = 20.0;
 /// パーツを並べるすき間（縫い代の外から、mm）。
 pub const GAP: f64 = 40.0;
 
@@ -213,6 +219,18 @@ pub fn back_bib_height(o: &SalopetteOptions) -> f64 {
     } else {
         0.0
     }
+}
+
+/// 左脇あきの長さ（ウエストの縫い目からあき止まりまで、mm。後ろ当てを付けないときは 0。仮の決め R-19）:
+/// （ウエスト + ゆとり）× 0.28 を 5 mm 単位に丸めて 12〜18 cm、スカート丈の半分まで。
+/// ベルトを開いた一周（W + あき × 2）がヒップを通る長さ（婦人 9 号で 65 + 36 = 101 cm、ヒップ 91 cm）。
+pub fn side_opening(m: &GatherMeasurements, o: &SalopetteOptions) -> f64 {
+    if !has_back_bib(o) {
+        return 0.0;
+    }
+    round5(SIDE_OPENING_RATIO * (m.waist + m.waist_ease))
+        .clamp(SIDE_OPENING_RANGE.0, SIDE_OPENING_RANGE.1)
+        .min((m.length / 10.0).floor() * 5.0)
 }
 
 /// 肩ひもの中心（胸当ての中心から左右へ、mm）。
@@ -361,6 +379,8 @@ pub struct SalopetteInfo {
     pub back_bib_height: f64,
     /// 胸当てのポケットの幅と深さ（付けないときは 0）。
     pub pocket: (f64, f64),
+    /// 左脇あきの長さ（後ろゴムは 0。R-19）。
+    pub side_opening: f64,
 }
 
 fn pt(p: P) -> Pt {
@@ -462,7 +482,7 @@ fn trapezoid(
 }
 
 /// サロペットスカートの型紙: 前スカート・後ろスカート・ベルト（後ろゴムは前と後ろの 2 種、左脇あきは 1 種）・
-/// 胸当て・（ポケット）・（後ろ当て）・肩ひも の順。
+/// 胸当て・（ポケット）・（後ろ当て・脇あきの見返し・脇あきの持ち出し）・肩ひも の順。
 pub fn salopette_pieces(
     m: &GatherMeasurements,
     o: &SalopetteOptions,
@@ -498,6 +518,7 @@ pub fn salopette_pieces(
         bib_bottom: bib_b,
         back_bib_height: bb_h,
         pocket: (0.0, 0.0),
+        side_opening: side_opening(m, o),
     };
     if has_back_bib(o) {
         // 左脇あき（R-10）: 一周のベルトを表・裏の 2 枚（左端が左脇の前、W/4 が前中心、W/2 が右脇、3W/4 が後ろ中心、
@@ -519,6 +540,25 @@ pub fn salopette_pieces(
             &eighths,
             &tops,
         ));
+        // あき止まりの印（R-18・R-19）: 左脇は、前スカートの図の右の端・後ろスカートの図の左の端
+        // （右脇だけの脇ポケットの印は反対の端に付く）
+        let op = info.side_opening;
+        for (p, right) in out.iter_mut().take(2).zip([true, false]) {
+            let x0 = if right { w } else { w + 100.0 };
+            let d = if right { -1.0 } else { 1.0 };
+            let y = m.length - op;
+            p.paths.push(poly(
+                Role::Notch,
+                &[(x0 + 0.1 * d, y), (x0 + 5.1 * d, y)],
+                false,
+            ));
+            p.labels.push(label(
+                (x0 + 45.0 * d, y - 2.0),
+                "OPENING END",
+                "あき止まり",
+                4.0,
+            ));
+        }
     } else {
         // 後ろゴム（R-03）: 前は平らなベルト（前スカートのギャザーを寄せて付ける）、後ろは後ろスカートの上の辺と同じ長さのゴム通し
         let (lf, lb) = (waist / 2.0, w);
@@ -605,6 +645,82 @@ pub fn salopette_pieces(
             ("BACK BIB", "後ろ当て（表・裏の 2 枚）"),
             (cx, bib_h + step),
             (bib_b, bib_t, bb_h),
+        ));
+        // 左脇あきの見返し（前の端）と持ち出し（後ろの端、二つ折り）（R-18）: 後ろ当ての上に並べる。
+        // 上の辺がウエスト、あき止まりの印から下へ 2 cm。地の目は縦（スカートの丈の向き）
+        let op = info.side_opening;
+        let (lp, y0) = (op + SIDE_OPENING_BELOW, bib_h + step + bb_h + step);
+        let upright = |name: &str, names: (&str, &str), x0: f64, wd: f64, fold: bool| {
+            let rect = [(x0, y0), (x0 + wd, y0), (x0 + wd, y0 + lp), (x0, y0 + lp)];
+            let mut paths = vec![
+                poly(Role::Stitch, &rect, true),
+                poly(Role::AllowanceBase, &rect, true),
+                poly(
+                    Role::Grain,
+                    &[
+                        (x0 + 0.3 * wd, y0 + 0.2 * lp),
+                        (x0 + 0.3 * wd, y0 + 0.8 * lp),
+                    ],
+                    false,
+                ),
+            ];
+            // あき止まりの印（両方の長い辺）と、持ち出しの折り山の印（上下の端のまん中）
+            let ye = y0 + SIDE_OPENING_BELOW;
+            for (x, d) in [(x0, 1.0), (x0 + wd, -1.0)] {
+                paths.push(poly(
+                    Role::Notch,
+                    &[(x + 0.1 * d, ye), (x + 5.1 * d, ye)],
+                    false,
+                ));
+            }
+            if fold {
+                for (y, d) in [(y0, 1.0), (y0 + lp, -1.0)] {
+                    paths.push(poly(
+                        Role::Notch,
+                        &[(x0 + wd / 2.0, y + 0.1 * d), (x0 + wd / 2.0, y + 5.1 * d)],
+                        false,
+                    ));
+                }
+            }
+            // 幅が狭いので、名前はパーツの上に書く（その下に、付ける側。持ち出しは二つ折り）
+            let labels = vec![
+                label(
+                    (x0 + wd / 2.0, y0 + lp + seam + 30.0),
+                    names.0,
+                    names.1,
+                    4.0,
+                ),
+                label(
+                    (x0 + wd / 2.0, y0 + lp + seam + 12.0),
+                    if fold { "BACK, DOUBLED" } else { "FRONT" },
+                    if fold {
+                        "後ろ・二つ折り"
+                    } else {
+                        "前に付ける"
+                    },
+                    4.0,
+                ),
+            ];
+            Piece {
+                name: name.into(),
+                paths,
+                labels,
+                outside: (x0 - 100.0, y0 - 100.0),
+            }
+        };
+        out.push(upright(
+            "SideOpeningFacing",
+            ("SIDE OPENING FACING", "脇あきの見返し"),
+            x_bib,
+            SIDE_OPENING_WIDTH,
+            false,
+        ));
+        out.push(upright(
+            "SideOpeningUnderlap",
+            ("SIDE OPENING UNDERLAP", "脇あきの持ち出し"),
+            x_bib + SIDE_OPENING_WIDTH + step + 40.0,
+            2.0 * SIDE_OPENING_WIDTH,
+            true,
         ));
     }
 

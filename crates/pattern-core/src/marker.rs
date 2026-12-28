@@ -80,7 +80,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
         // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚
-        // （後ろのゴム通しのベルト SalopetteBackBelt と胸当てのポケット BibPocket は 1 枚）
+        // （後ろのゴム通しのベルト SalopetteBackBelt と胸当てのポケット BibPocket は 1 枚。
+        // 左脇あきの見返し SideOpeningFacing・持ち出し SideOpeningUnderlap も 1 枚ずつ、R-18）
         "Bib" | "BackBib" | "Strap" | "SalopetteFrontBelt" | "SalopetteBelt" => (2, false),
         // ジョガーパンツ（G-05）: 裾のリブは同じ向きに 2 枚（ウエストベルトは前 JoggerWaistFront・後ろ JoggerWaistBack が 1 枚ずつ、G-14）
         "AnkleRib" => (2, false),
@@ -140,6 +141,57 @@ pub fn unfold(cut: &[P], fx: f64) -> Result<Vec<P>, String> {
     Ok(out)
 }
 
+/// 二つ折りで、幅が使える幅を超えたら輪で裁つパーツか（仮の決め R-17）: ギャザースカート・サロペットスカートの
+/// 長方形の前スカート・後ろスカート（`FrontTier1`・`BackTier2` など）。ほかのパーツは今までどおり「入りません」と断る。
+pub fn folds_when_wide(sketch: &str) -> bool {
+    ["FrontTier", "BackTier"].iter().any(|p| {
+        sketch
+            .strip_prefix(p)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// 裁ち線が、地の目線と平行な中心の線で左右対称なら、その右半分（中心の線の上に輪の辺）と中心の x を返す
+/// （仮の決め R-17。二つ折りの生地で、型紙を半分に折って中心を折り山に合わせる裁ち方）。
+/// 地の目線が縦（y の向き）でない・左右対称でない（点を編集した）ときは None。
+pub fn fold_half(outline: &[P], grain: (P, P)) -> Option<(Vec<P>, f64)> {
+    const TOL: f64 = 0.01;
+    let (gx, gy) = (grain.1.0 - grain.0.0, grain.1.1 - grain.0.1);
+    if outline.len() < 3 || gy.abs() < 1.0 || (gx / gy).abs() > (1.0f64).to_radians().tan() {
+        return None;
+    }
+    let lo = outline.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
+    let hi = outline
+        .iter()
+        .map(|q| q.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let cx = (lo + hi) / 2.0;
+    let symmetric = outline.iter().all(|&(x, y)| {
+        outline
+            .iter()
+            .any(|q| (q.0 - (2.0 * cx - x)).abs() < TOL && (q.1 - y).abs() < TOL)
+    });
+    if !symmetric {
+        return None;
+    }
+    // x >= cx の側で切る（Sutherland–Hodgman）
+    let n = outline.len();
+    let mut half: Vec<P> = Vec::new();
+    for i in 0..n {
+        let (a, b) = (outline[i], outline[(i + 1) % n]);
+        let (ia, ib) = (a.0 >= cx - 1e-9, b.0 >= cx - 1e-9);
+        if ia {
+            half.push((a.0.max(cx), a.1));
+        }
+        if ia != ib && (a.0 - cx).abs() > 1e-9 && (b.0 - cx).abs() > 1e-9 {
+            let t = (cx - a.0) / (b.0 - a.0);
+            half.push((cx, a.1 + t * (b.1 - a.1)));
+        }
+    }
+    half.dedup_by(|p, q| (p.0 - q.0).hypot(p.1 - q.1) < 1e-9);
+    (half.len() >= 3).then_some((half, cx))
+}
+
 /// 接着芯を貼るパーツと芯の枚数（2 枚目を反転するか）。芯を貼らないパーツは None（仮の決め）。
 /// 見返しは表と同じ枚数、衿は表衿だけ、カフスは二つ折りの 1 枚に全体、フラップは表側だけ。
 pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
@@ -151,6 +203,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         | "FlyShield" => Some((1, false)),
         // サロペットスカートの平らなベルト（R-03・R-10）は表の 1 枚に貼る。後ろのゴム通しのベルトには貼らない
         "SalopetteFrontBelt" | "SalopetteBelt" => Some((1, false)),
+        // 左脇あきの見返しと持ち出し（R-18）: 1 枚ずつ、全体に貼る（パンツの前あきの見返し・持ち出しと同じ）
+        "SideOpeningFacing" | "SideOpeningUnderlap" => Some((1, false)),
         "Cuff" | "PocketFlap" | "HipFlap" => Some((2, false)),
         "PlacketOver" => Some((2, true)),
         // 胸の箱ポケットの口布は 1 枚の全体に貼る（仮の決め J-53）

@@ -215,6 +215,8 @@ fn back_bib_uses_side_opening() {
             "Bib",
             "BibPocket",
             "BackBib",
+            "SideOpeningFacing",
+            "SideOpeningUnderlap",
             "Strap"
         ]
     );
@@ -430,4 +432,112 @@ fn sweep_no_overlap() {
         }
     }
     assert!(n > 500, "{n}");
+}
+
+/// 左脇あきの長さ（R-19）: （ウエスト + ゆとり）× 0.28 を 5 mm 単位、12〜18 cm、スカート丈の半分まで。後ろゴムは 0。
+#[test]
+fn side_opening_length_follows_the_waist() {
+    let bb = SalopetteOptions {
+        back_bib: 1.0,
+        ..SalopetteOptions::default()
+    };
+    let at = |waist: f64, length: f64| {
+        side_opening(
+            &GatherMeasurements {
+                waist,
+                length,
+                ..default_measurements()
+            },
+            &bb,
+        )
+    };
+    // 婦人 5・9・15 号、子ども 100・150
+    assert_eq!(
+        [
+            at(580.0, 600.0),
+            at(640.0, 600.0),
+            at(730.0, 600.0),
+            at(480.0, 300.0),
+            at(590.0, 445.0)
+        ],
+        [165.0, 180.0, 180.0, 135.0, 170.0]
+    );
+    // とても細い・短い
+    assert_eq!(at(400.0, 600.0), 120.0);
+    assert_eq!(at(640.0, 200.0), 100.0);
+    assert_eq!(
+        side_opening(&default_measurements(), &SalopetteOptions::default()),
+        0.0
+    );
+    // 号の表のウエスト（48〜73 cm）では、ベルトを開いた一周（W + あき × 2）が ウエスト × 1.45 + 2 cm（はけるかの目安、R-03）より長い
+    for waist in [480.0, 520.0, 590.0, 640.0, 730.0] {
+        let w = waist + 10.0;
+        assert!(
+            w + 2.0 * at(waist, 600.0) >= OPENING_RATIO * waist + OPENING_BASE,
+            "{waist}"
+        );
+    }
+}
+
+/// 左脇あきの見返しと持ち出し（R-18）: 幅 3 cm と 二つ折りの 6 cm、長さ = あき + 2 cm。あき止まりの印は
+/// 見返し・持ち出しの両方の長い辺と、前スカートの右の端・後ろスカートの左の端。後ろゴムでは作らない。
+#[test]
+fn side_opening_has_a_facing_and_an_underlap() {
+    let m = default_measurements();
+    let o = SalopetteOptions {
+        back_bib: 1.0,
+        ..SalopetteOptions::default()
+    };
+    let (ps, info) = salopette_pieces(&m, &o).unwrap();
+    assert_eq!(info.side_opening, 180.0);
+    let by = |n: &str| ps.iter().find(|p| p.name == n).unwrap();
+    let (f, u) = (by("SideOpeningFacing"), by("SideOpeningUnderlap"));
+    let (fb, ub) = (bbox(&stitch(f)), bbox(&stitch(u)));
+    assert_eq!((fb.2 - fb.0, fb.3 - fb.1), (30.0, 200.0));
+    assert_eq!((ub.2 - ub.0, ub.3 - ub.1), (60.0, 200.0));
+    assert_eq!(f.labels[0].text_ja, "脇あきの見返し");
+    assert_eq!(u.labels[0].text_ja, "脇あきの持ち出し");
+    assert_eq!(u.labels[0].text_en, "SIDE OPENING UNDERLAP");
+    assert_eq!(f.labels[1].text_ja, "前に付ける");
+    assert_eq!(u.labels[1].text_ja, "後ろ・二つ折り");
+    // あき止まりの印: 下から 2 cm、左右の辺
+    for (p, b, extra) in [(f, fb, 0), (u, ub, 2)] {
+        let ns = notches(p);
+        assert_eq!(ns.len(), 2 + extra, "{}", p.name);
+        let ends: Vec<_> = ns
+            .iter()
+            .filter(|n| (n[0].1 - (b.1 + 20.0)).abs() < 1e-9)
+            .collect();
+        assert_eq!(ends.len(), 2, "{}", p.name);
+        // 地の目は縦
+        let g = p.paths.iter().find(|q| q.role == Role::Grain).unwrap();
+        let g = geom::control_points(g);
+        assert_eq!(g[0].0, g[1].0);
+        assert_eq!(marker::cut_counts(&p.name), (1, false));
+        assert_eq!(marker::fusible_counts(&p.name), Some((1, false)));
+    }
+    // 持ち出しの折り山の印は幅のまん中（上下の端）
+    let folds: Vec<_> = notches(u)
+        .into_iter()
+        .filter(|n| (n[0].0 - (ub.0 + 30.0)).abs() < 1e-9)
+        .collect();
+    assert_eq!(folds.len(), 2);
+    // スカートのあき止まり: 前は右の端（x = 幅）、後ろは左の端。上の辺から 18 cm
+    let (front, back) = (by("FrontTier1"), by("BackTier1"));
+    let (b0, b1) = (bbox(&stitch(front)), bbox(&stitch(back)));
+    let side = |p: &Piece, x: f64| {
+        notches(p)
+            .into_iter()
+            .filter(|n| (n[0].0 - x).abs() < 0.2 && (n[0].1 - (m.length - 180.0)).abs() < 1e-9)
+            .count()
+    };
+    assert_eq!((side(front, b0.2), side(front, b0.0)), (1, 0));
+    assert_eq!((side(back, b1.0), side(back, b1.2)), (1, 0));
+    assert_eq!(front.labels[1].text_ja, "あき止まり");
+    assert_eq!(back.labels[1].text_ja, "あき止まり");
+    // 後ろゴム（既定）では、見返し・持ち出し・あき止まりの印はない
+    let (ps, info) = salopette_pieces(&m, &SalopetteOptions::default()).unwrap();
+    assert_eq!(info.side_opening, 0.0);
+    assert!(!names(&ps).iter().any(|n| n.starts_with("SideOpening")));
+    assert!(ps.iter().take(2).all(|p| p.labels.len() == 1));
 }

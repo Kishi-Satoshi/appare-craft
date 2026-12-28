@@ -16076,7 +16076,15 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
             if on("back_bib") {
                 assert!(d["fit"]["waist_opening"].is_null());
                 assert_eq!(fit("front_belt"), waist);
+                // 左脇あき（R-19）: ベルトを開いた一周（W + あき × 2）がヒップ + 4 cm 以上
+                assert!(
+                    waist + 2.0 * fit("side_opening") >= hip(name) + 40.0,
+                    "{name}: あき {} ヒップ {}",
+                    fit("side_opening"),
+                    hip(name)
+                );
             } else {
+                assert!(d["fit"]["side_opening"].is_null());
                 assert_eq!(fit("front_belt"), waist / 2.0);
                 assert_eq!(fit("back_belt"), waist * num("gather") / 2.0);
                 assert_eq!(fit("waist_opening"), fit("front_belt") + fit("back_belt"));
@@ -16116,7 +16124,8 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
                 want.push("BibPocket");
             }
             if on("back_bib") {
-                want.push("BackBib");
+                // 左脇あきの見返しと持ち出し（R-18）
+                want.extend(["BackBib", "SideOpeningFacing", "SideOpeningUnderlap"]);
             }
             want.push("Strap");
             if on("seam_pocket") {
@@ -16143,8 +16152,10 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
                     _ => (1, false),
                 };
                 assert_eq!((n, mirror), w, "{name} {pn}");
-                // 芯は平らなベルトの表の 1 枚だけ（ゴム通しのベルトには貼らない）
-                let fused = pn == "SalopetteFrontBelt" || pn == "SalopetteBelt";
+                // 芯は平らなベルトの表の 1 枚と、左脇あきの見返し・持ち出し（ゴム通しのベルトには貼らない）
+                let fused = pn == "SalopetteFrontBelt"
+                    || pn == "SalopetteBelt"
+                    || pn.starts_with("SideOpening");
                 assert_eq!(!p["fusn"].is_null(), fused, "{pn}");
                 if fused {
                     assert_eq!(p["fusn"], json!([1, false]));
@@ -16170,8 +16181,8 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
                     );
                 }
             }
-            // 用尺: 110 cm 幅・150 cm 幅（一方向）に入る。二つ折りの 150 cm 幅は、スカートの幅（ウエスト × ギャザー分量 ÷ 2）が
-            // 74 cm までの号（既定のギャザー分量では婦人 13 号まで）
+            // 用尺: 110 cm 幅・150 cm 幅（一方向）・二つ折りの 150 cm 幅に、どの号も入る。二つ折りでスカートの幅
+            // （ウエスト × ギャザー分量 ÷ 2 + 縫い代）が 74 cm を超える号（既定では婦人 15 号）は、前後のスカートを輪で裁つ（R-17）
             for (width, one_way, folded) in [
                 (1100.0, false, false),
                 (1500.0, true, false),
@@ -16181,9 +16192,37 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
                     json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
                         "one_way": one_way, "folded": folded}),
                 );
-                let fits =
-                    !folded || waist * num("gather") / 2.0 + 2.0 * num("seam_allowance") <= 740.0;
-                assert_eq!(m["ok"], fits, "{name} {extra} {width} {folded}: {m}");
+                assert_eq!(m["ok"], true, "{name} {extra} {width} {folded}: {m}");
+                let wide = waist * num("gather") / 2.0 + 2.0 * num("seam_allowance") > 740.0;
+                if folded && wide {
+                    assert_eq!(m["auto_fold"], json!(["FrontTier1", "BackTier1"]), "{name}");
+                    assert_eq!(
+                        m["spare"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter(|s| s.as_str().unwrap().contains("Tier"))
+                            .count(),
+                        0
+                    );
+                    for q in m["placed"].as_array().unwrap() {
+                        let tier = q["name"].as_str().unwrap().contains("Tier");
+                        assert_eq!(q["fold"], tier, "{name} {q}");
+                        if tier {
+                            // 半身（幅の半分 + 縫い代）が折り山 y = 0 に付く
+                            let ys: Vec<f64> = pts(&q["outline"]).iter().map(|p| p.1).collect();
+                            let top = ys.iter().cloned().fold(f64::MIN, f64::max);
+                            assert!(ys.iter().any(|y| y.abs() < 1e-6));
+                            assert!(
+                                (top - (waist * num("gather") / 4.0 + num("seam_allowance"))).abs()
+                                    < 1e-6,
+                                "{name} {top}"
+                            );
+                        }
+                    }
+                } else {
+                    assert!(m.get("auto_fold").is_none(), "{name} {extra}: {m}");
+                }
             }
             let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
             assert_eq!(x["ok"], true, "{x}");

@@ -1665,7 +1665,7 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
-  // サロペットスカート（R-01〜R-16）: ギャザースカートに胸当て・肩ひも。後ろゴム（あきなし）か、後ろ当て + 左脇あき。交差・ポケットを選べる
+  // サロペットスカート（R-01〜R-19）: ギャザースカートに胸当て・肩ひも。後ろゴム（あきなし）か、後ろ当て + 左脇あき。交差・ポケットを選べる
   // （製図は欄の change・input の中で同期に終わるので、待ちは短くてよい。全体の時間を延ばさない）
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForSelector("rect[data-h]");
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
@@ -1694,9 +1694,24 @@ await p.click("#helpclose"); await settle(p);
   // 後ろ当て: 一周のベルト（左脇あき）・後ろ当て、肩ひもは後ろ当ての高さだけ短い。脇ポケットは右脇だけ
   await flag("back_bib", 1);
   const y = await look();
-  check(y.parts === "FrontTier1:1:,BackTier1:1:,SalopetteBelt:2:1,Bib:2:,BibPocket:1:,BackBib:2:,Strap:2:,SeamPocketBagOne:2:" && y.perr === "" && y.f[7] === 621 - 115 && y.f[2] === 650 && y.f[6] === 115 && y.ease === "", "後ろ当て（一周のベルト・後ろ当て 2 枚、肩ひもは 11.5 cm 短い、右脇だけの袋布）", y.parts + " " + y.perr + " " + y.f + " " + y.ease);
+  check(y.parts === "FrontTier1:1:,BackTier1:1:,SalopetteBelt:2:1,Bib:2:,BibPocket:1:,BackBib:2:,SideOpeningFacing:1:1,SideOpeningUnderlap:1:1,Strap:2:,SeamPocketBagOne:2:" && y.perr === "" && y.f[7] === 621 - 115 && y.f[2] === 650 && y.f[6] === 115 && y.ease === "", "後ろ当て（一周のベルト・後ろ当て 2 枚、肩ひもは 11.5 cm 短い、右脇だけの袋布）", y.parts + " " + y.perr + " " + y.f + " " + y.ease);
   check(/ウエストベルトは 65\.0 cm（持ち出し 3 cm 別、左脇あき）/.test(y.fit) && !/ゴム/.test(y.fit) && /後ろ当て・左脇あき（ボタン）/.test(y.notesB) && y.shapes[2] === 4 && ["後ろ当ても表と裏を中表に合わせ", "左脇はあき止まり", "ベルトの持ち出し（後ろの左の端）にボタン"].every((k) => y.spec.includes(k)) && !/ゴム/.test(y.spec) && !y.bad, "後ろ当ての合わせ込みの文・イメージ図・縫う順番（ゴムなし）", y.fit + " / " + y.notesB);
+  // 左脇あきの見返しと持ち出し（R-18・R-19）: あきは 18 cm（9 号）。パーツの名前・あき止まりの印・合わせ込みの文・仕上がり寸法・縫う順番
+  const so = await tp.evaluate(() => { const c = __cad.state, by = (n) => c.geo.parts.find((q) => q.name === n), fin = __cad.finishedSizes("salopette", c.geo, __cad.toSend(c.values.salopette)); return { ja: ["SideOpeningFacing", "SideOpeningUnderlap"].map((n) => by(n).ja), end: ["FrontTier1", "BackTier1"].map((n) => by(n).labels.map((l) => l.ja).join("/")), open: Math.round((fin.find((q) => q.label === "左脇のあき") || {}).finished), fit: c.draft.fit.side_opening }; });
+  check(so.ja.join() === "脇あきの見返し,脇あきの持ち出し" && so.end.join() === "前スカート/あき止まり,後ろスカート/あき止まり" && so.open === 180 && so.fit === 180, "左脇あきの見返し・持ち出し（芯 1 枚ずつ）とあき止まりの印（あき 18 cm）", JSON.stringify(so));
+  check(/左脇のあきはウエストの縫い目から 18\.0 cm（あき止まりの印まで。前の端に見返し、後ろの端に持ち出しを付ける）/.test(y.fit) && ["ウエストの縫い目から 18.0 cm 下", "脇あきの見返しと持ち出しの裏に接着芯を貼る", "持ち出しを折り山の印で外表に二つ折りにし", "スナップを 1 組付ける"].every((k) => y.spec.includes(k)) && !y.spec.includes("12 cm くらい"), "左脇あきの合わせ込みの文と縫う順番（見返し・持ち出し）", y.fit);
   await flag("back_bib", 0); await flag("strap_cross", 1); await flag("bib_pocket", 0); await flag("seam_pocket", 0);
+  const so0 = await look();
+  check(!/SideOpening/.test(so0.parts) && !/左脇のあき/.test(so0.fin) && !/脇あきの見返し|脇あきの持ち出し/.test(so0.spec.join ? so0.spec.join() : so0.spec), "後ろゴムでは、脇あきの見返し・持ち出しを作らない", so0.parts);
+  // 二つ折りの 150 cm 幅（R-17）: 婦人 15 号は前後のスカートが 76 cm（縫い代込み）で使える幅 74 cm を超えるので、輪で裁つ。13 号は今までどおり
+  for (const [size, auto] of [["15", true], ["13", false]]) {
+    await tp.selectOption("#size", size); await settle(tp);
+    await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", "150"); await tp.check("#folded"); await tp.click("#mkrun"); await settle(tp);
+    const mk = await tp.evaluate(() => { const m = __cad.state.marker || {}; return { err: m.error || "", auto: (m.auto_fold || []).join(), spare: (m.spare || []).join(), fold: (m.placed || []).filter((q) => q.fold).map((q) => q.name).sort().join(), meters: m.meters, text: document.getElementById("mkres").textContent }; });
+    check(mk.err === "" && mk.auto === (auto ? "FrontTier1,BackTier1" : "") && mk.fold === (auto ? "BackTier1,FrontTier1" : "") && /Tier/.test(mk.spare) !== auto && mk.meters > 1 && mk.meters <= 2.2 && /前スカート・後ろスカートは 1 枚が使える幅（74\.0 cm）より広いので、型紙を中心で半分に折り、中心の線を折り山に合わせて輪で裁ちます/.test(mk.text) === auto, `二つ折りの 150 cm 幅（${size} 号）: ${auto ? "前後のスカートを輪で裁つ（文で伝える）" : "今までどおり 2 層で裁つ"}`, JSON.stringify(mk));
+    await tp.uncheck("#folded"); await tp.click("[data-tab=pat]"); await settle(tp);
+  }
+  await tp.selectOption("#size", "9"); await settle(tp);
   // 子どもの号: 丈・背丈・胸当て・肩ひもの幅は号の値。作り方メモに安全のひとこと
   await tp.selectOption("#size", "100"); await settle(tp);
   const k = await look();
@@ -1787,13 +1802,19 @@ await p.click("#helpclose"); await settle(p);
   const sw = await tp.evaluate(() => ["スウェットパンツ", "スウェットのショートパンツ"].map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1], !!__cad.KID_STYLE[n]]; }));
   check(sw.every((x) => x[0] >= 0 && x[1] === "jogger" && x[2]), "完成形「スウェットパンツ」「スウェットのショートパンツ」はアイテム「ジョガーパンツ（ニット）」（子どもの号の差し替えあり）", JSON.stringify(sw));
   const ribState = () => tp.evaluate(() => ({ off: ["hem_rib", "leg_ratio"].map((k) => document.getElementById("f-" + k).readOnly), why: (document.getElementById("un-hem_rib") || {}).textContent || "", raw: __cad.state.values.jogger, tog: (__cad.SHAPE_TOGGLES.find((x) => x[0] === "no_rib") || [])[1], unused: __cad.state.geo.parts.filter((q) => q.name === "FrontPants" || q.name === "BackPants").map((q) => Math.round(Math.min(...q.cut.map((a) => a[1])))) }));
-  const want = { "9": [[920, 400], [450, 600]], "M": [[970, 400], [450, 600]], "100": [[540, 270], [252, 390]], "150": [[890, 395], [410, 575]] };
-  for (const size of ["9", "M", "100", "150"]) for (const [j, short] of [[0, false], [1, true]]) {
+  // 紳士のスウェットパンツの裾の一周は号で変わる（G-24: 表の裾幅 − 2 cm。S 40〜XXL 48 cm）。婦人は 40 cm のまま
+  const want = { "9": [[920, 400], [450, 600]], "15": [[920, 400], [450, 600]], "S": [[950, 400], [450, 600]], "M": [[970, 420], [450, 600]], "L": [[990, 440], [450, 600]], "XL": [[1000, 460], [450, 600]], "XXL": [[1010, 480], [450, 600]], "100": [[540, 270], [252, 390]], "150": [[890, 395], [410, 575]] };
+  // 裾のリブなしの欄の名前（G-23）: 丈と裾の一周の欄に「リブ」を出さない。リブありに戻すと元の名前
+  const labs = () => tp.evaluate(() => ["length", "hem_width", "hem_rib", "leg_ratio"].map((k) => document.getElementById("f-" + k).closest("label").querySelector("span").textContent));
+  const lab0 = await labs();
+  for (const size of Object.keys(want)) for (const [j, short] of [[0, false], [1, true]]) {
     await tp.selectOption("#size", size); await settle(tp);
     await tp.click(`[data-style="${sw[j][0]}"]`); await settle(tp);
     const q = await look(), u = await ribState(), nm = short ? "スウェットのショートパンツ" : "スウェットパンツ";
     check(q.perr === "" && q.parts === "FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,SeamPocketBag:4:" && q.v.no_rib === 1 && q.v.seam_pocket === 1 && q.v.waist_cord === 0 && !q.eyelet && !q.bad && [q.v.length, q.v.hem_width].join() === want[size][j].join(), `完成形「${nm}」（${size}）: 裾のリブなし・脇ポケットつき・注意なし（丈と裾の一周）`, JSON.stringify([q.perr, q.parts, q.v]));
     check(u.off.join() === "true,true" && /裾のリブを付けないので使いません/.test(u.why) && u.unused.join() === "-30,-30", `「${nm}」（${size}）: リブの欄は使えない。裁ち線は裾の 3 cm 下`, JSON.stringify(u));
+    const lb = await labs();
+    check(lb[0] === "パンツ丈（仕上がり。裾は折り返し）" && lb[1] === "裾の一周（仕上がり）" && !/リブ/.test(lb[0] + lb[1]) && lb[2] === lab0[2] && lb[3] === lab0[3], `「${nm}」（${size}）: 丈と裾の一周の欄の名前に「リブ」を出さない`, lb.join(" / "));
     check(q.fin === "ヒップ,わたり（片脚）,裾回り（片脚）,ウエストベルト,脇丈" && q.f[2] === q.v.hem_width && Math.abs(q.f[5] - (q.v.length + 14)) <= 12 && q.ease === "ヒップ:normal", `「${nm}」（${size}）: 仕上がり寸法（裾のリブの行なし。裾回りは裾の一周、脇丈は丈のまま）`, JSON.stringify([q.fin, q.f, q.ease]));
     check(new RegExp(`^ゴムのウエスト,裾は折り返し（リブなし）,脇ポケット,丈 ${(q.v.length / 10).toFixed(1)} cm,裾まわり（片脚）${(q.v.hem_width / 10).toFixed(0)} cm$`).test(q.notes) && /^後ろ姿,ゴムのウエスト,裾は折り返し（リブなし）/.test(q.notesB) && q.lines.join() === "7,5", `「${nm}」（${size}）: イメージ図（まっすぐな脚・裾の折り返しの線）`, q.notes + " / " + q.lines);
     check(/裾は 3 cm 折り返して縫う（リブなし）。/.test(q.fit) && !/裾のリブは片脚/.test(q.fit) && q.spec.includes("裾を折り代の線（3 cm）で 1 回折り") && !q.spec.includes("裾のリブを中表") && q.spec.includes("前と後ろのウエストベルトを中表に合わせ") && q.chk === "前後の脇線の差（パンツ）,前後の股下線の差", `「${nm}」（${size}）: 合わせ込みの文・縫う順番（裾は折り返し）・縫い合わせのチェック`, q.fit + " / " + q.chk);
@@ -1809,7 +1830,11 @@ await p.click("#helpclose"); await settle(p);
   const s4 = await tp.textContent("#perr");
   check(s5.parts.startsWith("FrontPants:2:,BackPants:2:,JoggerWaistFront:1:,JoggerWaistBack:1:,SeamPocketBag") && !s5.bad && /股下 5 cm から/.test(s4), "裾のリブなしの丈は股下 5 cm から（パンツと同じ決まり）", s5.perr + " / " + s4);
   await tp.fill("#f-length", "45"); await tp.dispatchEvent("#f-length", "input"); await settle(tp);
+  const sheetJa = () => tp.evaluate(() => { const g = __cad.state.meta.garments.find((x) => x.id === "jogger"), v = __cad.state.values.jogger; return ["length", "hem_width"].map((k) => __cad.fieldJa(g, g.fields.find((f) => f.name === k), v)).join(); });
+  const sj1 = await sheetJa();
   await flag("no_rib", 0);
+  const lab1 = await labs(), sj0 = await sheetJa();
+  check(lab0.join() === "パンツ丈（裾のリブを含む）,裾の一周（リブを付ける線）,裾のリブの幅（仕上がり）,裾のリブの長さ ÷ 裾の一周（倍）" && lab1.join() === lab0.join() && sj1 === "パンツ丈（仕上がり。裾は折り返し）,裾の一周（仕上がり）" && sj0 === "パンツ丈（裾のリブを含む）,裾の一周（リブを付ける線）", "リブありに戻すと欄の名前も戻る（仕様書の表も同じ名前）", lab0.join() + " / " + lab1.join() + " / " + sj1);
   const back0 = await ribState();
   check(/20〜50 cm/.test(await tp.textContent("#perr")) && back0.off.join() === "false,false", "リブありに戻すと、裾の一周 60 cm は今までどおり断る（リブの欄は使える）", await tp.textContent("#perr"));
   // 完成形「ジョガーパンツ」に戻すと、裾のリブが戻る（前の完成形の値は残らない）
