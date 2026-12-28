@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 21] = [
+const GARMENTS: [(&str, &str); 22] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -64,6 +64,7 @@ const GARMENTS: [(&str, &str); 21] = [
     ("cardigan", "カーディガン（ニット）"),
     ("salopette", "サロペットスカート"),
     ("sweat", "トレーナー（ニット・ラグラン袖）"),
+    ("wrap", "巻きスカート（ラップ）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -3887,7 +3888,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "chest_welt" | "double_breasted" | "hip_flap" | "vest_welt"
                 | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
-                | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan"
+                | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan" | "wrap_tie"
                 | "cardigan_raglan" => "flag",
                 _ => "mm",
             };
@@ -4466,6 +4467,7 @@ fn garment_fields(id: &str) -> Vec<Value> {
         "flare",
         "pleat",
         "salopette",
+        "wrap",
     ]
     .contains(&id)
     {
@@ -4832,6 +4834,14 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     "style",
                 ));
             }
+        }
+        // 巻きスカート（仮の決め A-01）: A ラインの採寸の欄に、裾の広がりと留め方の欄
+        "wrap" => {
+            f.extend(fields_json(&skirt.fields(), "body"));
+            f.extend(fields_json(
+                &pattern_core::wrap::WrapOptions::default().fields(),
+                "style",
+            ));
         }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
         // ジョガーパンツ（仮の決め G-01）: パンツの採寸の欄（ウエストのゆとりと裾の折り代はなし）と、リブ・ウエストの欄
@@ -5836,6 +5846,14 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("length", (0.5 * v[8]).round().max(350.0));
             put("flare", 30.0);
         }
+        // 子どもの巻きスカート（仮の決め A-08）: 子どもの A ライン（S-14）と同じ値。ひもの欄は画面で使えなくする
+        "wrap" => {
+            put("waist", v[1]);
+            put("hip", v[2]);
+            put("hip_depth", v[6]);
+            put("length", (0.5 * v[8]).round().max(350.0));
+            put("flare", 30.0);
+        }
         "dress" => {
             // 子どものワンピース: 胸・ウエスト・肩・背丈・首は表から。ウエストのゆとりは、シャツと同じ式で
             // ダーツと脇のしぼりを小さく（子どもは胸とウエストの差が小さい）。胸のゆとりは肩幅との釣り合いで 13 cm（シャツと同じ）。スカート丈はひざ丈の目安でパンツ丈（ウエストから足首）の 0.55 倍、
@@ -5886,7 +5904,9 @@ fn size_rows(id: &str) -> Vec<Value> {
                     "waist": w,
                     "bib_width": pattern_core::salopette::bib_width_for(b),
                 }),
-                "tight" | "aline" | "pants" | "pleat" | "jogger" => json!({"waist": w, "hip": h}),
+                "tight" | "aline" | "pants" | "pleat" | "jogger" | "wrap" => {
+                    json!({"waist": w, "hip": h})
+                }
                 "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
                 "tee" | "hoodie" | "cardigan" | "sweat" => {
                     json!({"hip": h, "bust": b, "shoulder_width": sw})
@@ -5935,6 +5955,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             | "bodice_sleeve_flat"
             | "bodice_sleeve_collar"
             | "salopette"
+            | "wrap"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
@@ -8184,6 +8205,29 @@ fn draft(v: &Value) -> Res {
             }
             (ps, salopette::warnings_salopette(&m, &o))
         }
+        // 巻きスカート（仮の決め A-01〜A-16）: A ラインの前・後ろを作り替え、ベルトとひも（かボタンの印）を足す
+        "wrap" => {
+            use pattern_core::wrap;
+            let mut m = SkirtMeasurements::default();
+            read_into(values, m.fields_mut());
+            let mut o = wrap::WrapOptions::default();
+            read_into(values, o.fields_mut());
+            let (ps, info) = wrap::wrap_pieces(&m, &o)?;
+            fitv["wrap_reach"] = json!(info.reach);
+            fitv["waist_seam_front"] = json!(info.front_seam);
+            fitv["waist_seam_ext"] = json!(info.ext_seam);
+            fitv["waist_seam_back"] = json!(info.back_seam);
+            fitv["band_length"] = json!(info.band_length);
+            fitv["closed_waist"] = json!(info.closed_waist);
+            if info.ties {
+                fitv["tie_long"] = json!(info.tie_long);
+                fitv["tie_short"] = json!(info.tie_short);
+                fitv["tie_width"] = json!(info.tie_width);
+            } else {
+                fitv["button_diameter"] = json!(info.button_diameter);
+            }
+            (ps, wrap::warnings_wrap(&m, &o))
+        }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
     let seam = values
@@ -8363,6 +8407,7 @@ fn draft(v: &Value) -> Res {
             "pleat",
             "jogger",
             "salopette",
+            "wrap",
         ]
         .contains(&id)
         {
