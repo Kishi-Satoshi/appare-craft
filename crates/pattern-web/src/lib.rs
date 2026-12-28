@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 28] = [
+const GARMENTS: [(&str, &str); 29] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -71,6 +71,7 @@ const GARMENTS: [(&str, &str); 28] = [
     ("smock", "スモック（ラグラン袖・衿ぐりゴム）"),
     ("leggings", "レギンス・スパッツ（ニット）"),
     ("hat", "帽子（バケットハット）"),
+    ("bloomers", "かぼちゃパンツ・ブルマ（ベビー・子ども）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -5171,6 +5172,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
+        // かぼちゃパンツ（仮の決め BL-01）: 採寸の欄は ウエスト・ヒップ・股上・縫い代。形の欄は ゆとり・股上に足す量・股下・ゴムの幅
+        "bloomers" => {
+            let m = pattern_core::bloomers::BloomersMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
         // ジョガーパンツ（仮の決め G-01）: パンツの採寸の欄（ウエストのゆとりと裾の折り代はなし）と、リブ・ウエストの欄
         "jogger" => {
@@ -6406,6 +6413,10 @@ fn size_rows(id: &str) -> Vec<Value> {
     if id == "hat" {
         return hat_rows();
     }
+    // かぼちゃパンツ（仮の決め BL-12）: ベビーの表（b）と子どもの表だけ（婦人・紳士の号の行はない）
+    if id == "bloomers" {
+        return bloomers_rows();
+    }
     let mut rows: Vec<Value> = WEB_SIZES
         .iter()
         .map(|&(n, w, h, b, sw)| {
@@ -6524,15 +6535,64 @@ fn hat_rows() -> Vec<Value> {
     rows
 }
 
+/// ベビーの表（身長 cm の名前。胸囲, ウエスト, ヒップ, 背丈, 首回り, 頭まわり, 股上; mm）。独自の仮の値（仮の決め BL-12）。
+/// おむつの分は入れない体の寸法（おむつの分は、アイテムの側でゆとりとして足す）。子どもの表（100〜）の手前につながる。
+/// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）だけ。ほかの列は、スタイ・ロンパースなどのために置いてある。
+const BABY_SIZES: [(&str, [f64; 7]); 6] = [
+    ("50", [340.0, 330.0, 340.0, 150.0, 220.0, 340.0, 115.0]),
+    ("60", [420.0, 400.0, 410.0, 170.0, 230.0, 410.0, 130.0]),
+    ("70", [450.0, 420.0, 440.0, 190.0, 240.0, 445.0, 140.0]),
+    ("80", [480.0, 450.0, 470.0, 210.0, 250.0, 470.0, 155.0]),
+    ("90", [500.0, 470.0, 510.0, 230.0, 260.0, 490.0, 170.0]),
+    ("95", [510.0, 475.0, 535.0, 240.0, 265.0, 500.0, 175.0]),
+];
+/// かぼちゃパンツで最初に選ぶ行（仮の決め BL-12）。欄の既定はこの行の値。
+const BLOOMERS_DEFAULT_SIZE: &str = "80";
+
+/// かぼちゃパンツの号の行（仮の決め BL-12・BL-13）: ベビー 50〜95（`table` は b）と、子ども 100〜150。
+/// どの行も、ヒップのゆとり・股上に足す量・股下を持つ（ベビーはおむつの分だけ大きい）。
+fn bloomers_rows() -> Vec<Value> {
+    use pattern_core::bloomers;
+    let row = |name: &str, baby: bool, waist: f64, hip: f64, crotch: f64| {
+        let height: f64 = name.parse().unwrap_or(80.0) * 10.0;
+        json!({"name": name, "table": if baby { "b" } else { "k" },
+            "label": format!("{} {name}", if baby { "ベビー" } else { "子ども" }), "values": {
+            "waist": waist,
+            "hip": hip,
+            "crotch_depth": crotch,
+            "bloomers_ease": bloomers::ease_for(hip, baby),
+            "bloomers_rise": bloomers::rise_add_for(baby),
+            "bloomers_inseam": bloomers::inseam_for(height),
+        }})
+    };
+    let mut rows: Vec<Value> = BABY_SIZES
+        .iter()
+        .map(|(n, v)| row(n, true, v[1], v[2], v[6]))
+        .collect();
+    for (n, v) in KIDS_SIZES.iter() {
+        rows.push(row(n, false, v[1], v[2], v[7]));
+    }
+    rows
+}
+
+/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12）。
+fn default_size(id: &str) -> Option<&'static str> {
+    match id {
+        "hat" => Some(HAT_DEFAULT_SIZE),
+        "bloomers" => Some(BLOOMERS_DEFAULT_SIZE),
+        _ => None,
+    }
+}
+
 fn meta() -> Value {
     let garments: Vec<Value> = GARMENTS
         .iter()
         .map(|(id, ja)| {
             let mut g =
                 json!({"id": id, "ja": ja, "fields": garment_fields(id), "sizes": size_rows(id)});
-            // 号の表に「9」のないアイテム（帽子、Z-12）だけ、最初に選ぶ行の名前を付ける
-            if *id == "hat" {
-                g["default_size"] = json!(HAT_DEFAULT_SIZE);
+            // 号の表に「9」のないアイテム（帽子 Z-12・かぼちゃパンツ BL-12）だけ、最初に選ぶ行の名前を付ける
+            if let Some(name) = default_size(id) {
+                g["default_size"] = json!(name);
             }
             g
         })
@@ -9088,6 +9148,31 @@ fn draft(v: &Value) -> Res {
                 fitv[k] = json!(x);
             }
             (ps, hat::warnings_hat(&m))
+        }
+        // かぼちゃパンツ・ブルマ（仮の決め BL-01〜BL-20）
+        "bloomers" => {
+            use pattern_core::bloomers;
+            let mut m = bloomers::BloomersMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = bloomers::bloomers_pieces(&m)?;
+            for (k, x) in [
+                ("hip_round", info.hip_round),
+                ("bloomers_thigh", info.thigh),
+                ("bloomers_hem", info.hem),
+                ("waist_edge", info.waist_edge),
+                ("waist_elastic", info.elastic),
+                ("bloomers_casing", info.casing),
+                ("bloomers_leg_elastic", info.leg_elastic),
+                ("bloomers_hem_fold", info.hem_fold),
+                ("inseam", info.inseam),
+                ("crotch_front", info.crotch_front),
+                ("crotch_back", info.crotch_back),
+                ("bloomers_depth", info.rise),
+                ("bloomers_side", info.side),
+            ] {
+                fitv[k] = json!(x);
+            }
+            (ps, bloomers::warnings_bloomers(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

@@ -3,6 +3,7 @@
 pub mod aline;
 pub mod apron;
 pub mod belt;
+pub mod bloomers;
 pub mod bodice;
 pub mod camisole;
 pub mod cardigan;

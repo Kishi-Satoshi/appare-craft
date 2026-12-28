@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 28] = [
+const ALL: [&str; 29] = [
+    "bloomers",
     "hat",
     "leggings",
     "smock",
@@ -51,7 +52,7 @@ const ALL: [&str; 28] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 28);
+    assert_eq!(g.len(), 29);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -85,6 +86,8 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "leggings",
             // 帽子（Z-12）: 頭まわりの表 6 + 子ども 6（婦人の号の行はない）
             "hat",
+            // かぼちゃパンツ（BL-12）: ベビー 6 + 子ども 6（婦人の号の行はない）
+            "bloomers",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -13053,9 +13056,18 @@ fn size_rows_sit_inside_the_ranges() {
                     .find(|f| f["name"] == k)?;
                 row["values"][k].as_f64().or(f["default"].as_f64())
             };
+            // かぼちゃパンツ（BL-01）は、ベビーの寸法まで入る自分の範囲を持つ
+            let (wr, hr) = if id == "bloomers" {
+                (
+                    pattern_core::bloomers::WAIST_RANGE,
+                    pattern_core::bloomers::HIP_RANGE,
+                )
+            } else {
+                (WAIST_RANGE, HIP_RANGE)
+            };
             let checks = [
-                ("waist", WAIST_RANGE.0, WAIST_RANGE.1),
-                ("hip", HIP_RANGE.0, HIP_RANGE.1),
+                ("waist", wr.0, wr.1),
+                ("hip", hr.0, hr.1),
                 ("bust", BUST_RANGE.0, BUST_RANGE.1),
                 ("belt_width", BELT_WIDTH_RANGE.0, BELT_WIDTH_RANGE.1),
                 ("bust_ease", f64::MIN, BUST_EASE_MAX),
@@ -20553,7 +20565,7 @@ fn hat_meta_lists_its_fields_and_head_size_rows() {
     for x in m["garments"].as_array().unwrap() {
         assert_eq!(
             x.get("default_size").is_some(),
-            x["id"] == "hat",
+            x["id"] == "hat" || x["id"] == "bloomers",
             "{}",
             x["id"]
         );
@@ -20843,5 +20855,349 @@ fn hat_refuses_bad_values_and_ignores_other_fields() {
     assert_eq!(base["fit"]["hat_top_round"], 515.0);
     assert_eq!(base["fit"]["hat_height"], 85.0);
     assert_eq!(base["fit"]["hat_brim"], 60.0);
+    assert_eq!(base["seam"], 10.0);
+}
+
+fn bloomers_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "bloomers")
+        .unwrap()
+        .clone()
+}
+
+/// かぼちゃパンツの欄と号（仮の決め BL-01・BL-12・BL-13）: 採寸 4 + 形 4。チェックの欄はなく、ひも・ボタン・スナップ・金具を使う欄もない
+/// （ベビー・子どもの号で切る欄はない）。ベビー 6（表の名前は b）+ 子ども 6。婦人・紳士の行はない。最初の行は 80 で、欄の既定と同じ値。
+#[test]
+fn bloomers_meta_lists_its_fields_and_baby_rows() {
+    let g = bloomers_meta();
+    assert_eq!(g["ja"], "かぼちゃパンツ・ブルマ（ベビー・子ども）");
+    assert_eq!(g["default_size"], "80");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "waist",
+            "hip",
+            "crotch_depth",
+            "seam_allowance",
+            "bloomers_ease",
+            "bloomers_rise",
+            "bloomers_inseam",
+            "bloomers_elastic"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        // チェックの欄はない（号で切る欄がない）
+        assert_eq!(x["unit"], "mm", "{x}");
+        assert_eq!(
+            x["group"],
+            if n.starts_with("bloomers_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        // ひも・コード・リボン・ボタン・スナップ・金具・ファスナーの欄はない
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            ![
+                "ひも",
+                "コード",
+                "リボン",
+                "ボタン",
+                "スナップ",
+                "金具",
+                "ファスナー"
+            ]
+            .iter()
+            .any(|w| ja.contains(w)),
+            "{ja}"
+        );
+    }
+    let d: Vec<f64> = f.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(d, [450.0, 470.0, 155.0, 10.0, 235.0, 50.0, 40.0, 15.0]);
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "bbbbbbkkkkkk");
+    let names: Vec<&str> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "50", "60", "70", "80", "90", "95", "100", "110", "120", "130", "140", "150"
+        ]
+    );
+    assert_eq!(rows[3]["label"], "ベビー 80");
+    assert_eq!(rows[6]["label"], "子ども 100");
+    for (i, r) in rows.iter().enumerate() {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "bloomers_ease",
+                "bloomers_inseam",
+                "bloomers_rise",
+                "crotch_depth",
+                "hip",
+                "waist"
+            ],
+            "{r}"
+        );
+        let get = |k: &str| v[k].as_f64().unwrap();
+        let (baby, height) = (i < 6, names[i].parse::<f64>().unwrap() * 10.0);
+        assert_eq!(
+            get("bloomers_ease"),
+            (if baby { 0.5 } else { 0.4 } * get("hip") / 5.0).round() * 5.0
+        );
+        assert_eq!(get("bloomers_rise"), if baby { 50.0 } else { 30.0 });
+        assert_eq!(get("bloomers_inseam"), (0.05 * height / 5.0).round() * 5.0);
+        // 体の寸法は、号が上がると小さくならない（ベビー 95 → 子ども 100 の境も）
+        if i > 0 {
+            let p = &rows[i - 1]["values"];
+            for k in ["waist", "hip", "crotch_depth"] {
+                assert!(get(k) > p[k].as_f64().unwrap(), "{k} {r}");
+            }
+        }
+    }
+    // 80 の行は、欄の既定と同じ値（最初の画面と、80 を選んだ画面が同じ）
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        if let Some(v) = rows[3]["values"].get(n) {
+            assert_eq!(v, &x["default"], "{n}");
+        }
+    }
+    // 子どもの行の体の寸法は、ほかのアイテム（レギンス）の子どもの行と同じ
+    let lg = leggings_meta();
+    for (a, b) in rows[6..].iter().zip(&lg["sizes"].as_array().unwrap()[6..]) {
+        assert_eq!(a["name"], b["name"]);
+        for k in ["waist", "hip", "crotch_depth"] {
+            assert_eq!(a["values"][k], b["values"][k], "{k}");
+        }
+    }
+}
+
+/// かぼちゃパンツの縫い合わせ（仮の決め BL-03〜BL-10）: どの号でも注意なしに作れ、股下の前側と後ろ側は同じ長さ、
+/// 上の辺はヒップとおなかを通り、裾は裾のゴムより大きい。完成形「すっきりしたブルマ」の値でも作れる。
+#[test]
+fn bloomers_seams_match_in_every_size() {
+    let g = bloomers_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let v = coat_row_values(&g, row, &json!({}));
+        let d = draft_with("bloomers", v.clone());
+        assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+        let ps = d["pieces"].as_array().unwrap();
+        assert_eq!(ps.len(), 1);
+        assert_eq!(ps[0]["name"], "BloomersLeg");
+        let fit = &d["fit"];
+        let get = |k: &str| fit[k].as_f64().unwrap();
+        let val = |k: &str| v[k].as_f64().unwrap();
+        assert_eq!(get("hip_round"), val("hip") + val("bloomers_ease"));
+        assert!((get("bloomers_thigh") - 0.65 * get("hip_round")).abs() < 1e-9);
+        assert_eq!(
+            get("waist_elastic"),
+            (0.9 * val("waist") / 5.0).round() * 5.0
+        );
+        assert_eq!(
+            get("bloomers_leg_elastic"),
+            ((0.55 * val("hip") + 15.0) / 5.0).round() * 5.0
+        );
+        assert!(get("waist_edge") >= val("hip") + 80.0, "{row}");
+        assert!(get("waist_edge") >= val("waist") + 40.0, "{row}");
+        let gather = get("bloomers_hem") / get("bloomers_leg_elastic");
+        assert!(gather > 1.3 && gather < 1.8, "{row} {gather}");
+        assert_eq!(
+            get("bloomers_depth"),
+            val("crotch_depth") + val("bloomers_rise")
+        );
+        assert_eq!(
+            get("bloomers_side"),
+            get("bloomers_depth") + val("bloomers_inseam")
+        );
+        assert_eq!(get("bloomers_casing"), 30.0);
+        assert_eq!(get("bloomers_hem_fold"), 20.0);
+        let r = render_of(&d);
+        let parts = r["parts"].as_array().unwrap();
+        let c = parts[0]["curves"].as_array().unwrap();
+        assert_eq!(c.len(), 6);
+        let len = |i: usize| c[i]["len"].as_f64().unwrap();
+        assert!((len(0) - len(4)).abs() < 1e-6, "{row}");
+        assert!((len(4) - get("inseam")).abs() < 0.5, "{row}");
+        assert!((len(1) - get("crotch_back")).abs() < 0.5);
+        assert!((len(3) - get("crotch_front")).abs() < 0.5);
+        assert!(len(1) > len(3) + 20.0, "{row}");
+        assert!((2.0 * len(2) - get("waist_edge")).abs() < 0.5);
+        assert!((len(5) - get("bloomers_hem")).abs() < 1e-6);
+        assert_eq!(parts[0]["cutn"][0], 2);
+        assert_eq!(parts[0]["cutn"][1], true);
+        // すっきりしたブルマ（完成形と同じ式: ゆとりは号の値 − 6 cm、股下は号の値 − 1.5 cm）
+        let slim = json!({
+            "bloomers_ease": val("bloomers_ease") - 60.0,
+            "bloomers_inseam": val("bloomers_inseam") - 15.0,
+        });
+        let s = draft_with("bloomers", coat_row_values(&g, row, &slim));
+        assert_eq!(s["warnings"].as_array().unwrap().len(), 0, "{row} {s}");
+        let sf = |k: &str| s["fit"][k].as_f64().unwrap();
+        assert!(sf("hip_round") < get("hip_round") && sf("bloomers_side") <= get("bloomers_side"));
+        assert!(sf("waist_edge") >= val("waist") + 40.0, "{row}");
+        assert!(sf("bloomers_hem") >= sf("bloomers_leg_elastic") + 20.0);
+    }
+}
+
+/// かぼちゃパンツの枚数と用尺（仮の決め BL-14）: 脚のパーツを左右対称に 2 枚。接着芯はない。
+/// どの号も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。
+#[test]
+fn bloomers_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("bloomers"));
+    let parts = r["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 1);
+    assert!(parts[0]["fusn"].is_null());
+    assert_eq!(parts[0]["cutn"][0], 2);
+    let fus = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+        "one_way": false, "folded": false, "fusible": true}),
+    );
+    assert!(
+        fus["ok"] == false || fus["placed"].as_array().is_some_and(|a| a.is_empty()),
+        "{fus}"
+    );
+    // 既定（ベビー 80）: 広げた 110 cm 幅に 2 枚が横に並ぶ
+    let m = marker(&r["parts"], 1100.0, false);
+    assert_eq!(m["meters"], 0.4, "{m}");
+    let g = bloomers_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let v = coat_row_values(&g, row, &json!({}));
+        let d = draft_with("bloomers", v);
+        let r = render_of(&d);
+        for (width, folded) in [
+            (1100.0, false),
+            (1500.0, false),
+            (1100.0, true),
+            (1500.0, true),
+        ] {
+            // 二つ折りの 110 cm 幅（使える幅 54 cm）には、ベビー 95 と子ども 110 から上の幅（縫い代込みで 54 cm より広い）は入らない（BL-14）
+            let m = call_json(
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+                "one_way": false, "folded": folded, "fusible": false}),
+            );
+            if folded && m["ok"] == false {
+                // 二つ折りの 150 cm 幅（使える幅 74 cm）に入らないのは、子ども 150 だけ
+                assert!(width < 1200.0 || row["name"] == "150", "{row}");
+                assert!(m["reason"].as_str().unwrap().contains("入りません"), "{m}");
+                assert!(
+                    row["name"].as_str().unwrap().parse::<f64>().unwrap() >= 95.0,
+                    "{row}"
+                );
+                continue;
+            }
+            let m = marker(&r["parts"], width, folded);
+            let meters = m["meters"].as_f64().unwrap();
+            assert!(
+                meters > 0.1 && meters <= 1.0,
+                "{} {width} {folded}: {meters}",
+                row["name"]
+            );
+            assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+        let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+        assert_eq!(x["ok"], true, "{x}");
+        let dxf = x["dxf"].as_str().unwrap();
+        assert!(dxf.contains("BLOOMERS LEG"));
+        assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 8);
+        let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "BL"}));
+        assert!(p["pages"].as_u64().unwrap() >= 2, "{p}");
+        assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+    }
+}
+
+/// かぼちゃパンツの決まり（仮の決め BL-01・BL-09・BL-10）: 範囲の外は断る。ほかのアイテムの欄は読まない。既定を送っても同じ。
+#[test]
+fn bloomers_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"bloomers_ease": 50.0}), "bloomers_ease"),
+        (json!({"bloomers_ease": 450.0}), "bloomers_ease"),
+        (json!({"bloomers_rise": 120.0}), "bloomers_rise"),
+        (json!({"bloomers_rise": -5.0}), "bloomers_rise"),
+        (json!({"bloomers_inseam": 5.0}), "bloomers_inseam"),
+        (json!({"bloomers_inseam": 150.0}), "bloomers_inseam"),
+        (json!({"bloomers_elastic": 40.0}), "bloomers_elastic"),
+        (json!({"crotch_depth": 350.0}), "crotch_depth"),
+        (json!({"waist": 900.0}), "waist"),
+        (json!({"hip": 1100.0}), "hip"),
+        (json!({"seam_allowance": 20.0}), "seam_allowance"),
+        (
+            json!({"waist": 600.0, "hip": 500.0, "bloomers_ease": 100.0}),
+            "bloomers_ease",
+        ),
+        (
+            json!({"hip": 500.0, "bloomers_ease": 80.0, "bloomers_inseam": 120.0}),
+            "bloomers_inseam",
+        ),
+        (json!({"hip": "x"}), "hip"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "bloomers", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(
+        json!({"op": "draft", "garment": "bloomers", "values": {"bloomers_inseam": 150.0}}),
+    );
+    assert!(
+        r["reason"].as_str().unwrap().contains("股下は 1〜12 cm"),
+        "{r}"
+    );
+    // ゆとりが小さい・股上に足す量が小さいと注意
+    let d = draft_with(
+        "bloomers",
+        json!({"bloomers_ease": 100.0, "bloomers_rise": 10.0}),
+    );
+    let w = d["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 2, "{d}");
+    assert_eq!(w[0]["field"], "bloomers_ease");
+    assert!(
+        w[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("ふくらみが出にくく"),
+        "{d}"
+    );
+    assert_eq!(w[1]["field"], "bloomers_rise");
+    let base = draft_ok("bloomers");
+    assert_eq!(base["warnings"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        draft_with(
+            "bloomers",
+            json!({"bust": 500.0, "length": 300.0, "hem_width": 100.0, "hip_ease": 200.0,
+                "belt_width": 80.0, "waist_cord": 1.0, "hem_rib": 90.0, "no_rib": 1.0,
+                "seam_pocket": 1.0, "side_pocket": 1.0, "back_pocket": 1.0, "hip_depth": 90.0,
+                "crotch_ease": 60.0, "elastic_waist": 1.0, "front_fly": 1.0, "inseam": 300.0,
+                "hem_allowance": 40.0, "leggings_fit": 0.8, "head": 500.0, "hat_ease": 30.0})
+        ),
+        base
+    );
+    let g = bloomers_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("bloomers", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["hip_round"], 705.0);
+    assert_eq!(base["fit"]["waist_elastic"], 405.0);
+    assert_eq!(base["fit"]["bloomers_leg_elastic"], 275.0);
+    assert_eq!(base["fit"]["bloomers_side"], 245.0);
     assert_eq!(base["seam"], 10.0);
 }
