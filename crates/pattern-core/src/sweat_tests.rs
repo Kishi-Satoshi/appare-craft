@@ -90,6 +90,15 @@ fn piece<'a>(ps: &'a [Piece], name: &str) -> &'a Piece {
         .unwrap_or_else(|| panic!("{name} がない"))
 }
 
+/// パーツの仕上がり線（描いた順）。
+fn stitches(p: &Piece) -> Vec<&crate::model::Path> {
+    p.paths.iter().filter(|q| q.role == Role::Stitch).collect()
+}
+
+fn len_of(p: &crate::model::Path) -> f64 {
+    geom::length(&geom::sample(p, geom::PER))
+}
+
 fn stitch_len(p: &Piece, i: usize) -> f64 {
     len_of(stitches(p)[i])
 }
@@ -240,24 +249,22 @@ fn raglan_lines_match_between_body_and_sleeve_for_every_size() {
     assert!(drawn >= 17 + 2 * 12, "{drawn}");
 }
 
-/// 袖下の側を合わせる直し（Q-07）は T シャツのラグラン袖には掛けない（T シャツの出力は変えない）。
+/// 袖下の側を合わせる直し（T-19・Q-07）は袖だけを変える。228 から T シャツのラグラン袖にも掛かる
+/// （`tee_build` は合わせた形。合わせる前の形 `tee_build_fit(.., false)` はどのアイテムも使わない）。
 #[test]
-fn fit_only_changes_the_sleeve_and_tee_is_untouched() {
+fn fit_only_changes_the_sleeve_and_tee_build_is_fitted() {
     let (m, o) = (default_measurements(), SweatOptions::default());
     let b = body_measurements(&m, &o);
-    let (plain, _) = tee::tee_build(&b).unwrap();
-    let (same, _) = tee::tee_build_fit(&b, false).unwrap();
+    let (plain, _) = tee::tee_build_fit(&b, false).unwrap();
     let (fit, _) = tee::tee_build_fit(&b, true).unwrap();
-    assert_eq!(plain, same);
+    let (built, _) = tee::tee_build(&b).unwrap();
+    assert_eq!(built, fit);
     for (a, z) in plain.iter().zip(&fit) {
         assert_eq!(a == z, a.name != "TeeSleeve", "{}", a.name);
     }
     // 直さないと 9 号で 1 mm 以上の差が残る（袖のほうが長い）
-    let (sb, sf) = sleeve_raglan_len(&plain[2]);
-    let (rb, rf) = (
-        body_raglan_len(&plain[1], false),
-        body_raglan_len(&plain[0], false),
-    );
+    let r = tee::raglan_seams(&b, &plain).unwrap();
+    let (sb, sf, rb, rf) = (r.sleeve_back, r.sleeve_front, r.back, r.front);
     assert!(sb - rb > 1.0 && sf - rf > 1.0, "{sb} {rb} {sf} {rf}");
     // 直す量は小さい: 袖の外枠は 5 mm も変わらない
     let (p, f) = (

@@ -731,6 +731,9 @@ pub(crate) fn resample(pts: &[P], n: usize) -> Vec<P> {
     v
 }
 
+/// ラグラン線の長さ（脇・袖下の端から衿ぐりまで）の、身頃と袖の差の上限（mm。これを超えたら作らない。仮の決め T-19）。
+pub const RAGLAN_TOLERANCE: f64 = 1.0;
+
 /// ラグラン線の点 N の、首の横から衿ぐりに沿った距離（衿ぐりの半分の 1/4、25〜45 mm）。
 fn raglan_neck(neck_half: f64) -> f64 {
     (0.25 * neck_half).clamp(25.0, 45.0)
@@ -863,7 +866,7 @@ fn sleeve_raglan(
     let (cbp, cfp) = (bl[bl.len() - 1], fl[fl.len() - 1]);
     let ab = rgb.rag[0];
     let af = rgf.rag[0];
-    // トレーナー（仮の決め Q-07、`fit`）: 袖下からラグラン線の端までが身頃の脇から A までと同じ長さになるように、
+    // 長さ合わせ（仮の決め T-19、`fit`）: 袖下からラグラン線の端までが身頃の脇から A までと同じ長さになるように、
     // 肩の部分を A へ向かう線に沿って `e` だけずらす（−15〜25 mm の中で二分法。合う量が無ければずらさない）。
     // 袖下の側の線は、袖山の下の部分を袖下の点のまわりに回して伸び縮みさせ、端を A に合わせた形
     let slide = |h: &Half, a: P, aim: P, mirror: bool, e: f64| {
@@ -1079,12 +1082,55 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
 }
 
 /// `tee_pieces` の、欄の範囲の検査をしない形（呼ぶ側が検査する。パーカー hoodie.rs はゆとりなどの範囲が違う）。
+/// ラグラン袖は、袖下の側の線を身頃と同じ長さに合わせる（仮の決め T-19）。
 pub(crate) fn tee_build(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
-    tee_build_fit(m, false)
+    tee_build_fit(m, true)
 }
 
-/// `tee_build` に、ラグラン袖の袖下の側の線を身頃と同じ長さに合わせる選択 `fit` を足した形（トレーナー sweat.rs が使う。
-/// `false` なら `tee_build` と同じ出力）。
+/// ラグランの身頃と袖の、脇・袖下の端から衿ぐりまでの縫い線の長さ（袖ぐりの下の部分 + ラグラン線。仮の決め T-19）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RaglanSeams {
+    pub front: f64,
+    pub sleeve_front: f64,
+    pub back: f64,
+    pub sleeve_back: f64,
+}
+
+/// `tee_pieces` などが作ったパーツ（前身頃・後ろ身頃・袖の順）から、ラグランの縫い線の長さを測る。ラグラン袖でなければ `None`。
+/// 仕上がり線の並び: 身頃（`body_outline_raglan`）は …、衿ぐり、ラグラン線、袖ぐりの下、脇（腰があれば 2 本）、裾。
+/// 袖（`tee_build_fit`・`sleeve_raglan`）は 後ろの袖下、後ろの下の部分、後ろのラグラン線、衿ぐり、肩のダーツ 2 本、
+/// 衿ぐり、前のラグラン線、前の下の部分、前の袖下、袖口。
+pub fn raglan_seams(m: &TeeMeasurements, pieces: &[Piece]) -> Option<RaglanSeams> {
+    if m.raglan < 0.5 || pieces.len() < 3 || pieces[2].name != "TeeSleeve" {
+        return None;
+    }
+    let stitches = |p: &Piece| -> Vec<f64> {
+        p.paths
+            .iter()
+            .filter(|q| q.role == Role::Stitch)
+            .map(|q| geom::length(&geom::sample(q, geom::PER)))
+            .collect()
+    };
+    let body = |p: &Piece, front: bool| -> Option<f64> {
+        let s = stitches(p);
+        let tail = if half(m, front).hip.is_some() { 3 } else { 2 };
+        let n = s.len().checked_sub(tail + 2)?;
+        Some(s[n] + s[n + 1])
+    };
+    let s = stitches(&pieces[2]);
+    if s.len() < 10 {
+        return None;
+    }
+    Some(RaglanSeams {
+        front: body(&pieces[0], true)?,
+        sleeve_front: s[8] + s[7],
+        back: body(&pieces[1], false)?,
+        sleeve_back: s[1] + s[2],
+    })
+}
+
+/// `tee_build` の、ラグラン袖の袖下の側の線を身頃と同じ長さに合わせるか（`fit`）を選べる形。
+/// `false` は合わせる前の形（仮の決め T-11 だけ。どのアイテムも使わず、テストで比べるために残す）。
 pub(crate) fn tee_build_fit(m: &TeeMeasurements, fit: bool) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     let hf = half(m, true);
     let hb = half(m, false);
@@ -1291,6 +1337,23 @@ pub(crate) fn tee_build_fit(m: &TeeMeasurements, fit: bool) -> Result<(Vec<Piece
         outside: (sx, l + shift + 200.0),
     });
     let sleeve_right = sx + maxx;
+    // ラグラン線の長さ（脇・袖下から衿ぐりまで）が身頃と袖で合わないときは作らない（仮の決め T-19）
+    if fit
+        && let Some(r) = raglan_seams(m, &pieces)
+        && ((r.front - r.sleeve_front).abs() > RAGLAN_TOLERANCE
+            || (r.back - r.sleeve_back).abs() > RAGLAN_TOLERANCE)
+    {
+        return Err(fail(
+            "raglan",
+            format!(
+                "ラグラン線の長さが身頃と袖で合いません（前 {:.1}・{:.1} cm、後ろ {:.1}・{:.1} cm）。袖ぐりを下げる量かゆとりを見直してください",
+                r.front / 10.0,
+                r.sleeve_front / 10.0,
+                r.back / 10.0,
+                r.sleeve_back / 10.0
+            ),
+        ));
+    }
 
     if m.hood >= 0.5 {
         // フードの付け線の合印: 前中心から、肩（ラグランなら前後のラグラン線と肩ダーツ）

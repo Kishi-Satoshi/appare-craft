@@ -16600,6 +16600,65 @@ fn sweat_meta_lists_only_the_fields_a_sweatshirt_uses() {
     }
 }
 
+/// T シャツのラグラン袖（T-19）: どの号（婦人・紳士・子ども）でも、フードなし・フードつき・完成形「ラグランパーカー」の値で
+/// 作れ、ラグラン線の長さ（脇・袖下から衿ぐりまで）が身頃と袖で合い、パーツが自分と重ならない。ふつうの袖には長さを出さない。
+/// ラグラン袖を持つアイテムは T シャツとトレーナーだけ（パーカー・カーディガンに欄はない）。
+#[test]
+fn tee_raglan_lines_match_for_every_size() {
+    let meta = call_json(json!({"op": "meta"}));
+    let garments = meta["garments"].as_array().unwrap();
+    let with_raglan: Vec<&str> = garments
+        .iter()
+        .filter(|g| {
+            g["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"].as_str().unwrap().contains("raglan"))
+        })
+        .map(|g| g["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(with_raglan, ["tee", "sweat"]);
+    let g = garments.iter().find(|x| x["id"] == "tee").unwrap();
+    let rows = g["sizes"].as_array().unwrap();
+    assert!(rows.len() >= 17, "{}", rows.len());
+    for row in rows {
+        for extra in [
+            json!({"raglan": 1.0}),
+            json!({"raglan": 1.0, "hood": 1.0}),
+            json!({"raglan": 1.0, "hood": 1.0, "kangaroo": 1.0, "sleeve_length": 600.0,
+                "cuff_width": 220.0, "below_waist": 260.0, "bust_ease": 120.0}),
+            json!({"raglan": 1.0, "armhole_drop": 30.0, "neck_widen": 20.0}),
+        ] {
+            let v = coat_row_values(g, row, &extra);
+            let d = call_json(json!({"op": "draft", "garment": "tee", "values": v}));
+            let what = format!("{}{} {extra}", row["table"], row["name"]);
+            // 号の値そのままは必ず作れる。袖ぐりを下げた形は、子どもの小さい号で断られてもよい（ラグランの長さが理由ではない）
+            if d["ok"] != true {
+                assert!(
+                    extra.get("armhole_drop").is_some() && d["field"] != "raglan",
+                    "{what}: {d}"
+                );
+                continue;
+            }
+            let fit = &d["fit"];
+            for (a, b) in [
+                ("raglan_front", "raglan_sleeve_front"),
+                ("raglan_back", "raglan_sleeve_back"),
+            ] {
+                let (x, y) = (fit[a].as_f64().unwrap(), fit[b].as_f64().unwrap());
+                assert!(x > 100.0 && (x - y).abs() < 0.05, "{what}: {a} {x} {y}");
+            }
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{what}: {r}");
+        }
+        let d = draft_with("tee", coat_row_values(g, row, &json!({})));
+        assert!(d["fit"]["raglan_front"].is_null(), "{}", row["name"]);
+    }
+}
+
 /// どの号でも（Q-09・Q-10）、ラグラン袖・ふつうの袖が注意なしに作れ、ラグラン線の長さが身頃と袖で合い（Q-07）、
 /// パーツが重ならず、110 cm 幅・150 cm 幅（一方向）・二つ折りの 150 cm 幅・二つ折りの 110 cm 幅に並ぶ。
 #[test]

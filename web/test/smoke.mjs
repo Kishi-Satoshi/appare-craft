@@ -390,6 +390,11 @@ check(await st(() => __cad.state.geo.parts.find((q) => q.name === "Sleeve").curv
   check(n2 === "FrontTee,BackTee,TeeSleeve,Hood", "ラグランパーカー（T シャツの作り）のパーツ", n2);
   const sp = await st(() => __cad.specHtml());
   check(sp.includes("ラグラン線で縫い合わせる") && sp.includes("後ろの丸みを縫う") && !sp.includes("リブを中表"), "ラグランパーカー（T シャツの作り）の縫う順番");
+  // T-19: T シャツのラグラン袖も、ラグラン線の長さ（脇・袖下から衿ぐりまで）が身頃と袖で同じ。どの号でも
+  const rg = await st(() => { const f = __cad.state.draft.fit; return [f.raglan_front - f.raglan_sleeve_front, f.raglan_back - f.raglan_sleeve_back, f.raglan_front, document.getElementById("fitinfo").textContent]; });
+  check(Math.abs(rg[0]) < 0.05 && Math.abs(rg[1]) < 0.05 && rg[2] > 200 && /ラグラン線（脇・袖下から衿ぐりまで）は前 [\d.]+ cm・後ろ [\d.]+ cm で、身頃と袖で同じ長さに合わせました/.test(rg[3]) && sp.includes("身頃と袖は同じ長さなので伸ばさない"), "T シャツのラグラン袖: ラグラン線の長さが身頃と袖で合う", JSON.stringify(rg));
+  const rgAll = await st(() => { const g = __cad.state.meta.garments.find((x) => x.id === "tee"), def = Object.fromEntries(g.fields.map((f) => [f.name, f.default])); return g.sizes.map((r) => { const d = __cad.call({ op: "draft", garment: "tee", values: { ...def, ...r.values, raglan: 1, hood: 1 } }); return d.ok ? Math.max(Math.abs(d.fit.raglan_front - d.fit.raglan_sleeve_front), Math.abs(d.fit.raglan_back - d.fit.raglan_sleeve_back)) : 99; }); });
+  check(rgAll.length >= 17 && rgAll.every((x) => x < 0.05), "T シャツのラグラン袖: どの号でもラグラン線の長さが合う", JSON.stringify(rgAll));
   await p.uncheck("#f-raglan"); await p.dispatchEvent("#f-raglan", "change"); await settle(p);
   await p.uncheck("#f-hood"); await p.dispatchEvent("#f-hood", "change"); await settle(p);
   // 紳士・子どものサイズ表

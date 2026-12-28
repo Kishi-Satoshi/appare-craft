@@ -7912,6 +7912,13 @@ fn draft(v: &Value) -> Res {
             fitv["cap_height"] = json!(info.cap_height);
             fitv["neckline"] = json!(info.neckline);
             fitv["rib_length"] = json!(info.rib_length);
+            // ラグラン線の長さ（脇・袖下から衿ぐりまで。身頃と袖で合わせてある。仮の決め T-19）
+            if let Some(r) = pattern_core::tee::raglan_seams(&m, &ps) {
+                fitv["raglan_front"] = json!(r.front);
+                fitv["raglan_sleeve_front"] = json!(r.sleeve_front);
+                fitv["raglan_back"] = json!(r.back);
+                fitv["raglan_sleeve_back"] = json!(r.sleeve_back);
+            }
             (ps, warnings_tee(&m))
         }
         // パーカー（仮の決め H-01〜H-20）: T シャツの身頃・袖・フードに、裾と袖口のリブ・前のポケット・前あきのファスナーを足す

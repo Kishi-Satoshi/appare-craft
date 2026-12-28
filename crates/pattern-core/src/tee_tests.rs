@@ -160,6 +160,93 @@ fn closed_ok(ps: &[Piece]) {
     }
 }
 
+/// ラグランの縫い線（脇・袖下の端から衿ぐりまで）が、前・後ろとも身頃と袖で同じ長さ（差 0.05 mm 未満。T-19）。
+/// 肩のダーツの 2 本の辺は同じ長さ（差 0.5 mm 未満）で、身頃の肩線から 2 mm 以内。
+fn seams_match(m: &TeeMeasurements, ps: &[Piece], what: &str) {
+    let r = raglan_seams(m, ps).unwrap_or_else(|| panic!("{what}: ラグランの線が測れない"));
+    assert!(r.front > 100.0 && r.back > r.front, "{what}: {r:?}");
+    assert!((r.front - r.sleeve_front).abs() < 0.05, "{what}: {r:?}");
+    assert!((r.back - r.sleeve_back).abs() < 0.05, "{what}: {r:?}");
+    let s: Vec<f64> = ps[2]
+        .paths
+        .iter()
+        .filter(|q| q.role == Role::Stitch)
+        .map(|q| geom::length(&geom::sample(q, geom::PER)))
+        .collect();
+    let h = half(m, false);
+    let shoulder = (h.sp.0 - h.snp.0).hypot(h.sp.1 - h.snp.1);
+    assert!(
+        (s[4] - s[5]).abs() < 0.5,
+        "{what}: ダーツ {} {}",
+        s[4],
+        s[5]
+    );
+    assert!((s[4] - shoulder).abs() < 2.0, "{what}: {} {shoulder}", s[4]);
+}
+
+/// T シャツのラグラン袖（フードなし・あり、完成形「ラグランパーカー」の値も）: どの号・ゆとり・袖ぐり・衿ぐりでも、
+/// 作れたものはラグランの縫い線が身頃と袖で合う（T-19）。号の値そのまま（T シャツの既定とパーカーの値）は必ず作れる。
+#[test]
+fn raglan_seams_match_for_every_size_and_option() {
+    let mut drawn = 0;
+    for &(name, ..) in WEB_SIZES.iter() {
+        for hood in [0.0, 1.0] {
+            for base in [
+                TeeMeasurements {
+                    raglan: 1.0,
+                    ..sized(name)
+                },
+                parka(name),
+            ] {
+                for ease in [-80.0, -40.0, 0.0, 60.0, 180.0] {
+                    for drop in [0.0, 10.0, 30.0, 60.0] {
+                        for (nd, nw) in [(0.0, 0.0), (30.0, 0.0), (0.0, 20.0), (40.0, 40.0)] {
+                            let m = TeeMeasurements {
+                                hood,
+                                bust_ease: base.bust_ease + ease,
+                                armhole_drop: base.armhole_drop + drop,
+                                neck_drop: base.neck_drop + nd,
+                                neck_widen: base.neck_widen + nw,
+                                ..base.clone()
+                            };
+                            let what = format!("{name} {hood} {ease} {drop} {nd} {nw}");
+                            let (ps, _) = match tee_pieces(&m) {
+                                Ok(x) => x,
+                                Err(e) => {
+                                    // 合わせる前の形で作れたものは、合わせても作れる（長さ合わせが理由で断られない）
+                                    assert!(
+                                        validate_tee(&m).is_err()
+                                            || tee_build_fit(&m, false).is_err(),
+                                        "{what}: {e:?}"
+                                    );
+                                    assert!(
+                                        ease != 0.0 || drop != 0.0 || nd != 0.0 || nw != 0.0,
+                                        "{what}: {e:?}"
+                                    );
+                                    continue;
+                                }
+                            };
+                            drawn += 1;
+                            seams_match(&m, &ps, &what);
+                            closed_ok(&ps);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 半分以上の組み合わせが作れる（断られるのは、ゆとりの範囲の外・フードが浅すぎる・肩幅が広すぎるとき）
+    assert!(drawn > 1000, "{drawn}");
+}
+
+/// ふつうの袖には `raglan_seams` は値を返さない。
+#[test]
+fn raglan_seams_is_none_for_a_set_in_sleeve() {
+    let m = TeeMeasurements::default();
+    let (ps, _) = tee_pieces(&m).unwrap();
+    assert_eq!(raglan_seams(&m, &ps), None);
+}
+
 #[test]
 fn raglan_and_hood_draft_for_every_size_and_option() {
     for &(name, ..) in WEB_SIZES.iter() {
@@ -181,6 +268,7 @@ fn raglan_and_hood_draft_for_every_size_and_option() {
                         let names: Vec<&str> = ps.iter().map(|p| p.name.as_str()).collect();
                         assert_eq!(names, ["FrontTee", "BackTee", "TeeSleeve", "Hood"]);
                         closed_ok(&ps);
+                        seams_match(&m, &ps, &format!("{name} {ease} {drop} {widen} {len}"));
                     }
                 }
             }
@@ -206,7 +294,8 @@ fn raglan_lines_and_necklines_match() {
         // 袖ぐりの下の部分は脇から NOTCH_AT
         assert!((spline_len(&rg.arm_low) - NOTCH_AT * ah).abs() < 1.0);
     }
-    // 袖の袖下からラグラン線の端までが、身頃の脇から A までと合う（差 5 mm 未満）
+    // 袖の袖下からラグラン線の端までが、身頃の脇から A までと合う（T-19: 差 0.05 mm 未満。
+    // 合わせる前の形 `fit = false` は 5 mm 未満で、228 より前の T シャツの出力）
     let hf = half(&m, true);
     let hb = half(&m, false);
     let (ahf, _) = half_lengths(&hf);
@@ -219,11 +308,17 @@ fn raglan_lines_and_necklines_match() {
     }
     let cap = cap_points(wb, wf, ch, 600.0, 1.0);
     let (rgf, rgb) = (raglan_half(&hf), raglan_half(&hb));
-    let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, 600.0 - ch, false).unwrap();
+    let draw = |fit| sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, 600.0 - ch, fit).unwrap();
+    let old = draw(false);
+    let old_b = spline_len(&old.paths[0].1) - spline_len(&rgb.arm_low);
+    let old_f = spline_len(&old.paths[7].1) - spline_len(&rgf.arm_low);
+    assert!(old_b.abs() < 5.0 && old_f.abs() < 5.0, "{old_b} {old_f}");
+    assert!(old_b.abs() > 0.05 || old_f.abs() > 0.05, "{old_b} {old_f}");
+    let sl = draw(true);
     let low_b = spline_len(&sl.paths[0].1);
     let low_f = spline_len(&sl.paths[7].1);
-    assert!((low_b - spline_len(&rgb.arm_low)).abs() < 5.0, "{low_b}");
-    assert!((low_f - spline_len(&rgf.arm_low)).abs() < 5.0, "{low_f}");
+    assert!((low_b - spline_len(&rgb.arm_low)).abs() < 0.05, "{low_b}");
+    assert!((low_f - spline_len(&rgf.arm_low)).abs() < 0.05, "{low_f}");
     // ラグラン線は回して移すだけなので長さが同じ
     assert!((spline_len(&sl.paths[1].1) - spline_len(&rgb.rag)).abs() < 0.1);
     // 肩のダーツが開いている（前と後ろの首の横が離れている）
