@@ -79,6 +79,9 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "FrontCardigan" => (2, true),
         // 巻きスカート（A-10）: 前スカートは左右 2 枚（上前と下前）。後ろスカート WrapBack・ひも WrapTieLong・WrapTieShort は 1 枚
         "WrapFront" => (2, true),
+        // キャミソール（U-14）: 肩ひもは同じ形を 2 本（前身頃 CamiFront・後ろ身頃 CamiBack・見返し CamiFrontFacing・
+        // CamiBackFacing は左右つないだ形を 1 枚ずつ）
+        "CamiStrap" => (2, false),
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
         // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚

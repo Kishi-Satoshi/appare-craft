@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 22] = [
+const ALL: [&str; 23] = [
+    "camisole",
     "wrap",
     "sweat",
     "salopette",
@@ -45,7 +46,7 @@ const ALL: [&str; 22] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 22);
+    assert_eq!(g.len(), 23);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -72,6 +73,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "bodice_sleeve_collar",
             "salopette",
             "wrap",
+            "camisole",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -17484,4 +17486,285 @@ fn wrap_refuses_ties_for_children_and_ignores_other_fields() {
         .map(|p| p["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["FrontSkirt", "BackSkirt", "Waistband", "Tie"]);
+}
+
+fn camisole_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "camisole")
+        .unwrap()
+        .clone()
+}
+
+/// キャミソールの欄と号（仮の決め U-01・U-12）: 採寸 8 + 形 6。婦人 6 + 子ども 6。子どもは胸ダーツなし・肩ひも 1.5 cm。
+#[test]
+fn camisole_meta_lists_its_fields_and_rows() {
+    let g = camisole_meta();
+    assert_eq!(g["ja"], "キャミソール・スリップドレス");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "bust",
+            "hip",
+            "back_length",
+            "below_waist",
+            "bust_ease",
+            "hip_ease",
+            "seam_allowance",
+            "hem_allowance",
+            "cami_rise",
+            "cami_dip",
+            "cami_dart",
+            "cami_flare",
+            "cami_strap",
+            "bias_cut"
+        ]
+    );
+    let of = |n: &str| f.iter().find(|x| x["name"] == n).unwrap().clone();
+    assert_eq!(of("bias_cut")["unit"], "flag");
+    // 使えない欄は画面が既定を送るので、選ぶ形（バイアス裁ち）の既定は オフ
+    assert_eq!(of("bias_cut")["default"], 0.0);
+    assert_eq!(of("cami_dart")["default"], 20.0);
+    assert_eq!(of("cami_rise")["default"], 85.0);
+    assert_eq!(of("below_waist")["default"], 200.0);
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwkkkkkk");
+    // 婦人の号は胸ダーツの幅を変えない（既定 2 cm のまま。号の差で動くと、0 にした形のグレーディングが崩れる）
+    for r in &rows[..6] {
+        assert!(r["values"].get("cami_dart").is_none(), "{r}");
+        assert_eq!(r["values"].as_object().unwrap().len(), 2);
+    }
+    for r in &rows[6..] {
+        let v = &r["values"];
+        assert_eq!(v["cami_strap"], 15.0, "{r}");
+        assert_eq!(v["cami_dart"], 0.0);
+        assert_eq!(v["cami_dip"], 20.0);
+        let bl = v["back_length"].as_f64().unwrap();
+        assert_eq!(
+            v["cami_rise"].as_f64().unwrap(),
+            pattern_core::camisole::rise_for(bl)
+        );
+        // 子どもの号に、ひも・リボンの欄はない（肩ひもは両端を縫い付ける）
+        assert!(v.get("bias_cut").is_none());
+    }
+}
+
+/// キャミソールの縫い合わせ（仮の決め U-03・U-07・U-08）: どの号でも、前後の脇（ダーツを縫ったあと）が同じ長さで、
+/// 見返しの上端は身頃の上端と同じ長さ。バイアス裁ちのスリップドレスでも同じ。注意は出ない。
+#[test]
+fn camisole_seams_match_in_every_size() {
+    let g = camisole_meta();
+    let len = |p: &Value, i: usize| p["curves"][i]["len"].as_f64().unwrap();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"bias_cut": 1.0, "cami_dart": 0.0, "bust_ease": 40.0,
+                "cami_flare": 60.0, "below_waist": 600.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("camisole", v.clone());
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let fit = &d["fit"];
+            let (sf, sb) = (
+                fit["side_front"].as_f64().unwrap(),
+                fit["side_back"].as_f64().unwrap(),
+            );
+            assert!((sf - sb).abs() < 1e-6, "{} {sf} {sb}", row["name"]);
+            let r = render_of(&d);
+            let parts = r["parts"].as_array().unwrap();
+            let by = |n: &str| parts.iter().find(|p| p["name"] == n).unwrap();
+            let (f, b) = (by("CamiFront"), by("CamiBack"));
+            let (ff, bf) = (by("CamiFrontFacing"), by("CamiBackFacing"));
+            let dart = v["cami_dart"].as_f64().unwrap();
+            // 描いた線でも: 前の脇 − ダーツ = 後ろの脇
+            assert!((len(f, 0) - dart - len(b, 0)).abs() < 1e-6);
+            assert!((len(f, 0) - dart - sf).abs() < 1e-6);
+            let top = |p: &Value, n: usize| (1..=n).map(|i| len(p, i)).sum::<f64>();
+            assert!((top(f, 5) - top(ff, 5)).abs() < 1e-6);
+            assert!((top(b, 3) - top(bf, 3)).abs() < 1e-6);
+            // 画面の線の長さは細かく刻んで測るので、製図の側の値とは 1 mm 未満の差
+            assert!((top(f, 5) - fit["top_front"].as_f64().unwrap()).abs() < 1.0);
+            assert!((len(ff, 0) - len(bf, 0)).abs() < 1e-6);
+            assert_eq!(
+                f["darts"].as_array().unwrap().len(),
+                if dart > 0.0 { 2 } else { 0 }
+            );
+            // 仕上がりのバスト = バスト + ゆとり
+            let want = v["bust"].as_f64().unwrap() + v["bust_ease"].as_f64().unwrap();
+            assert!((fit["bust_round"].as_f64().unwrap() - want).abs() < 1e-6);
+        }
+    }
+}
+
+/// キャミソールの枚数と用尺（仮の決め U-10・U-14、M-08）: 身頃と見返しは 1 枚ずつ、肩ひもは 2 本、芯なし。
+/// 二つ折りでは、たて地の身頃は輪か 2 層の短いほう。バイアス裁ちは輪にせず、広げた生地でも長くなる。
+#[test]
+fn camisole_cut_counts_and_marker() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("camisole"));
+    let counts: Vec<(String, u64, bool, bool)> = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap().to_string(),
+                p["cutn"][0].as_u64().unwrap(),
+                p["cutn"][2].as_bool().unwrap(),
+                p["fusn"].is_array(),
+            )
+        })
+        .collect();
+    let want = [
+        ("CamiFront", 1, false, false),
+        ("CamiBack", 1, false, false),
+        ("CamiFrontFacing", 1, false, false),
+        ("CamiBackFacing", 1, false, false),
+        ("CamiStrap", 2, false, false),
+    ];
+    assert_eq!(counts.len(), want.len());
+    for (c, w) in counts.iter().zip(want) {
+        assert_eq!((c.0.as_str(), c.1, c.2, c.3), w);
+    }
+    let flat = marker(&r["parts"], 1100.0, false)["meters"]
+        .as_f64()
+        .unwrap();
+    // 9 号・丈 20 cm: 110 cm 幅の広げた生地で 0.8 m
+    assert_eq!(flat, 0.8);
+    let fold = marker(&r["parts"], 1100.0, true);
+    let auto: Vec<&str> = fold["auto_fold"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(
+        auto.contains(&"CamiFront") && auto.contains(&"CamiBack"),
+        "{auto:?}"
+    );
+    // バイアス裁ち: 輪にしない（二つ折りの半分の幅に入らなければ、広げて裁つ）。用尺はたて地より長い
+    let rb = render_of(&draft_with(
+        "camisole",
+        json!({"bias_cut": 1.0, "cami_dart": 0.0}),
+    ));
+    for width in [1100.0, 1500.0] {
+        let mb = call_json(
+            json!({"op": "marker", "parts": rb["parts"], "fabric_width": width,
+            "one_way": false, "folded": true}),
+        );
+        if mb["ok"] == true {
+            for n in mb["auto_fold"].as_array().into_iter().flatten() {
+                assert!(["CamiStrap"].contains(&n.as_str().unwrap()), "{n}");
+            }
+            for q in mb["placed"].as_array().unwrap() {
+                assert_eq!(q["fold"], false, "{q}");
+            }
+        } else {
+            assert_eq!(mb["field"], "fabric_width", "{mb}");
+        }
+    }
+    let bias_flat = marker(&rb["parts"], 1100.0, false)["meters"]
+        .as_f64()
+        .unwrap();
+    assert!(bias_flat > flat, "{bias_flat} {flat}");
+    // どの号も、110 cm 幅・150 cm 幅の広げた生地と二つ折りに入る。バイアス裁ちのスリップドレス（丈 60 cm）は 150 cm 幅を広げて
+    let g = camisole_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let check = |extra: Value, ways: &[(f64, bool)]| {
+            let v = coat_row_values(&g, row, &extra);
+            let r = render_of(&draft_with("camisole", v));
+            for &(width, folded) in ways {
+                let m = marker(&r["parts"], width, folded);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    meters > 0.3 && meters <= 3.5,
+                    "{} {width} {folded}: {meters}",
+                    row["name"]
+                );
+            }
+        };
+        check(
+            json!({}),
+            &[
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ],
+        );
+        check(
+            json!({"below_waist": 600.0, "cami_flare": 60.0}),
+            &[(1100.0, false), (1500.0, false), (1500.0, true)],
+        );
+        check(
+            json!({"bias_cut": 1.0, "cami_dart": 0.0, "below_waist": 600.0, "cami_flare": 60.0}),
+            &[(1500.0, false)],
+        );
+    }
+}
+
+/// キャミソールの決まり（仮の決め U-04）: あきがないので、かぶれないゆとりは断る。ほかのアイテムの欄は読まない。
+#[test]
+fn camisole_refuses_unwearable_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"bust_ease": 40.0}), "bust_ease"),
+        (json!({"bias_cut": 1.0, "bust_ease": 20.0}), "bust_ease"),
+        (json!({"cami_dip": 80.0}), "cami_dip"),
+        (json!({"cami_dart": 40.0}), "cami_dart"),
+        (
+            json!({"back_length": 250.0, "cami_rise": 55.0, "cami_dip": 20.0}),
+            "cami_dart",
+        ),
+        (json!({"cami_strap": 60.0}), "cami_strap"),
+        (json!({"below_waist": 1300.0}), "below_waist"),
+        (json!({"bias_cut": 2.0}), "bias_cut"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "camisole", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "camisole", "values": {"bust_ease": 40.0}}));
+    assert!(r["reason"].as_str().unwrap().contains("6 cm"), "{r}");
+    assert_eq!(
+        draft_with("camisole", json!({"bias_cut": 1.0, "bust_ease": 40.0}))["warnings"][0]["field"],
+        "cami_dart"
+    );
+    let base = draft_ok("camisole");
+    assert_eq!(
+        draft_with(
+            "camisole",
+            json!({"waist": 500.0, "shoulder_width": 300.0, "neck": 300.0, "facing_width": 0.0,
+                "front_extension": 20.0, "seam_pocket": 1.0, "lining": 1.0, "flare": 100.0})
+        ),
+        base
+    );
+    let names: Vec<&str> = base["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "CamiFront",
+            "CamiBack",
+            "CamiFrontFacing",
+            "CamiBackFacing",
+            "CamiStrap"
+        ]
+    );
 }

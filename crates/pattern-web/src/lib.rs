@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 22] = [
+const GARMENTS: [(&str, &str); 23] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -65,6 +65,7 @@ const GARMENTS: [(&str, &str); 22] = [
     ("salopette", "サロペットスカート"),
     ("sweat", "トレーナー（ニット・ラグラン袖）"),
     ("wrap", "巻きスカート（ラップ）"),
+    ("camisole", "キャミソール・スリップドレス"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -3889,7 +3890,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
                 | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan" | "wrap_tie"
-                | "cardigan_raglan" => "flag",
+                | "cardigan_raglan" | "bias_cut" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4842,6 +4843,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 &pattern_core::wrap::WrapOptions::default().fields(),
                 "style",
             ));
+        }
+        // キャミソール・スリップドレス（仮の決め U-01）: 採寸の欄と、上端・胸ダーツ・裾・肩ひも・バイアス裁ちの欄
+        "camisole" => {
+            let m = pattern_core::camisole::CamisoleMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
         }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
         // ジョガーパンツ（仮の決め G-01）: パンツの採寸の欄（ウエストのゆとりと裾の折り代はなし）と、リブ・ウエストの欄
@@ -5854,6 +5861,19 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("length", (0.5 * v[8]).round().max(350.0));
             put("flare", 30.0);
         }
+        // 子どものキャミソール（仮の決め U-12・U-13）: 丈は子どもの T シャツと同じ（ウエストから下）、上端は背丈から、
+        // 胸ダーツなし、肩ひもは太め。ひも・リボンは付けない
+        "camisole" => {
+            use pattern_core::camisole;
+            put("bust", v[0]);
+            put("hip", v[2]);
+            put("back_length", v[4]);
+            put("below_waist", v[11]);
+            put("cami_rise", camisole::rise_for(v[4]));
+            put("cami_dip", camisole::KID_DIP);
+            put("cami_dart", 0.0);
+            put("cami_strap", camisole::KID_STRAP_WIDTH);
+        }
         "dress" => {
             // 子どものワンピース: 胸・ウエスト・肩・背丈・首は表から。ウエストのゆとりは、シャツと同じ式で
             // ダーツと脇のしぼりを小さく（子どもは胸とウエストの差が小さい）。胸のゆとりは肩幅との釣り合いで 13 cm（シャツと同じ）。スカート丈はひざ丈の目安でパンツ丈（ウエストから足首）の 0.55 倍、
@@ -5907,6 +5927,8 @@ fn size_rows(id: &str) -> Vec<Value> {
                 "tight" | "aline" | "pants" | "pleat" | "jogger" | "wrap" => {
                     json!({"waist": w, "hip": h})
                 }
+                // キャミソール（仮の決め U-07・U-12）: 胸ダーツの幅は号で変えない（グレーディングで 0 にした値が動かないように）
+                "camisole" => json!({"bust": b, "hip": h}),
                 "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
                 "tee" | "hoodie" | "cardigan" | "sweat" => {
                     json!({"hip": h, "bust": b, "shoulder_width": sw})
@@ -5956,6 +5978,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             | "bodice_sleeve_collar"
             | "salopette"
             | "wrap"
+            | "camisole"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
@@ -8227,6 +8250,25 @@ fn draft(v: &Value) -> Res {
                 fitv["button_diameter"] = json!(info.button_diameter);
             }
             (ps, wrap::warnings_wrap(&m, &o))
+        }
+        // キャミソール・スリップドレス（仮の決め U-01〜U-20）
+        "camisole" => {
+            use pattern_core::camisole;
+            let mut m = camisole::CamisoleMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = camisole::camisole_pieces(&m)?;
+            fitv["side_front"] = json!(info.side_front);
+            fitv["side_back"] = json!(info.side_back);
+            fitv["top_front"] = json!(info.top_front);
+            fitv["top_back"] = json!(info.top_back);
+            fitv["bust_round"] = json!(info.bust_round);
+            fitv["hip_round"] = json!(info.hip_round);
+            fitv["hem_round"] = json!(info.hem_round);
+            fitv["strap_length"] = json!(info.strap_length);
+            fitv["strap_width"] = json!(info.strap_width);
+            fitv["front_length"] = json!(info.front_length);
+            fitv["bust_dart"] = json!(info.dart);
+            (ps, camisole::warnings_camisole(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
