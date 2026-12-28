@@ -2825,7 +2825,7 @@ await p.click("#helpclose"); await settle(p);
   // 完成形 2 つ: 婦人の号で当たる。子どもの号では、衿ぐりが狭く後ろあきつき（号の値）で、安全のひとことが出る
   const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
   const pi = (nm) => names.indexOf(nm);
-  check(names.length === 56 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 56（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
+  check(names.length === 58 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 58（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
   await tp.click(`[data-style="${pi("フレンチスリーブのチュニック")}"]`); await settle(tp);
   const p1 = await look();
   check(p1.perr === "" && p1.v.below_waist === 450 && p1.v.french_flare === 40 && p1.v.french_slit === 0 && /フレンチスリーブのチュニックにしました/.test(p1.msg), "完成形「フレンチスリーブのチュニック」（丈 45 cm・裾の広がり 4 cm）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
@@ -2939,7 +2939,7 @@ await p.click("#helpclose"); await settle(p);
   // 完成形 3 つ（エプロンの所）: 婦人の号ではそのまま当たる
   const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
   const pi = (nm) => names.indexOf(nm);
-  check(names.length === 56 && pi("クロスバックエプロン") === 53 && pi("胸当てエプロン") === 54 && pi("カフェエプロン") === 55 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")].map((e) => e.textContent); return sg.indexOf("エプロン") === sg.indexOf("キャミソール") + 1 && !!(document.querySelector('[data-style="53"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "スカート")) & 4); }), "完成形は 56（エプロンの 3 つは「エプロン」の所）", names.length + " " + pi("クロスバックエプロン"));
+  check(names.length === 58 && pi("クロスバックエプロン") === 53 && pi("胸当てエプロン") === 54 && pi("カフェエプロン") === 55 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")].map((e) => e.textContent); return sg.indexOf("エプロン") === sg.indexOf("キャミソール") + 1 && !!(document.querySelector('[data-style="53"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "スカート")) & 4); }), "完成形は 58（エプロンの 3 つは「エプロン」の所）", names.length + " " + pi("クロスバックエプロン"));
   await tp.click(`[data-style="${pi("胸当てエプロン")}"]`); await settle(tp);
   const p1 = await look();
   check(p1.perr === "" && p1.v.apron_tie === 1 && p1.parts === TIE && /胸当てエプロンにしました（胸当てつき・首ひも/.test(p1.msg), "完成形「胸当てエプロン」（首ひもと腰ひも）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
@@ -2999,6 +2999,125 @@ await p.click("#helpclose"); await settle(p);
   // 使い方に項目がある
   check(await tp.evaluate(() => /エプロン: アイテム「エプロン」は/.test(document.body.innerHTML)), "使い方にエプロンの項目");
   check(terrs.length === 0, "エプロン: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
+  // スモック（X-01〜X-20）: ラグラン袖で、衿ぐりと袖口をゴムで絞る、織物のかぶりの上っ張り。前後の身頃・袖 2 枚・ポケット 2 枚だけ。
+  // ひも・ボタン・金具を使う欄がないので、子どもの号で読むだけになる欄はない（号の値と安全のひとことだけが変わる）
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  const SM = "smock";
+  await tp.selectOption("#garment", SM); await settle(tp);
+  const openAll = () => tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  await openAll();
+  const look = () => tp.evaluate((SM) => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === SM), v = __cad.toSend(c.values[SM] || {}), h = __cad.figHeight(SM);
+    const s = __cad.silhouette(SM, v, h), sb = __cad.silhouette(SM, v, h, true), fin = __cad.finishedSizes(SM, c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    return { names: g.fields.map((x) => x.name), flags: g.fields.filter((x) => x.unit === "flag").map((x) => `${x.name}:${x.default}`).join(), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), curves: c.geo.parts.map((q) => (q.curves || []).length).join(""), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "ヒップ", "裾回り", "着丈", "袖丈", "袖幅", "袖口の一周", "衿ぐりの一周", "衿ぐりのゴム", "衿ぐりのバイアステープ"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, chk: __cad.checks().map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(2)}`).join(), offs: g.fields.filter((x) => { const e = document.getElementById("f-" + x.name); return e && (e.disabled || e.readOnly); }).map((x) => x.name).join(), why: [...document.querySelectorAll("#fields .hint.unused")].map((e) => e.textContent).join(" / "), msg: document.getElementById("msg").textContent };
+  }, SM);
+  const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const flag = async (id, on) => { await openAll(); if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await settle(tp); };
+  const PARTS = "SmockFront:1:,SmockBack:1:,SmockSleeve:2:,SmockPocket:2:";
+  const CHK = "前後の脇線の差=0.00,前のラグラン線の差=0.00,後ろのラグラン線の差=0.00,袖下の左右の差=0.00";
+  const r = await look();
+  check(r.ja === "スモック（ラグラン袖・衿ぐりゴム）" && r.names.join() === "bust,hip,back_length,neck,head,below_waist,bust_ease,seam_allowance,hem_allowance,smock_sleeve,smock_cuff,smock_cuff_elastic,smock_flare,smock_pocket" && r.flags === "smock_cuff_elastic:1" && r.rows === "wwwwwwkkkkkk" && [r.v.bust, r.v.hip, r.v.back_length, r.v.neck, r.v.head, r.v.below_waist, r.v.bust_ease, r.v.hem_allowance, r.v.smock_sleeve, r.v.smock_cuff, r.v.smock_cuff_elastic, r.v.smock_flare, r.v.smock_pocket].join() === "830,910,380,370,560,250,240,30,650,280,1,20,140" && r.perr === "" && r.offs === "" && !/ひも|コード|リボン|ボタン|金具/.test(r.names.join()), "スモックの欄と既定（チェックは袖口のゴムだけ。ひも・ボタンの欄はなく、使えない欄もない）", JSON.stringify([r.names, r.flags, r.rows, r.v, r.perr, r.offs]));
+  check(r.parts === PARTS && r.curves === "6661" && r.chk === CHK, "スモックのパーツ（身頃 1 枚ずつ、袖とポケットは 2 枚。接着芯なし。ラグラン線と脇が合う）", r.parts + " " + r.curves + " " + r.chk);
+  check(r.notes === "ポケット,丈 25.0 cm（ウエストから）,裾まわり 115 cm,ラグラン袖・衿ぐりゴム（ひも・ボタンなし）,袖口ゴム" && r.notesB === "後ろ姿,丈 25.0 cm（ウエストから）,裾まわり 115 cm,ラグラン袖・衿ぐりゴム（ひも・ボタンなし）,袖口ゴム" && r.shapes.join() === "1,8,1,6" && !r.bad, "スモックのイメージ図（前はラグラン線・衿ぐりと袖口のギャザー・ポケット、後ろはポケットなし）", r.notes + " / " + r.notesB + " / " + r.shapes);
+  check(r.fin === "バスト,ヒップ,裾回り,着丈,袖丈,袖幅,袖口の一周,衿ぐりの一周,衿ぐりのゴム,衿ぐりのバイアステープ,ポケットの幅,ポケットの深さ" && r.f.join() === "1070,1135,1149,635,650,386,280,873,480,905" && r.ease === "バスト:240:normal,ヒップ:225:normal", "スモックの仕上がり寸法（バスト + 24 cm・着丈 63.5 cm・衿ぐり 87.3 cm・ゴム 48 cm）", JSON.stringify([r.fin, r.f, r.ease]));
+  check(/平らに伸ばした衿ぐりの一周は 87\.3 cm（頭まわり \+ 2 cm = 58\.0 cm 以上）。衿ぐりはバイアステープ 90\.5 cm（両折り 18 mm 幅）をゴム通しにして、ゴムで絞ります（ゴムの長さの目安は 48\.0 cm = 首回り × 1\.3/.test(r.fit) && /ひも・ボタンはなく、かぶって着ます。ラグラン線は身頃と袖で 27\.8 cm、前後の脇は 38\.4 cm、袖下は 42\.7 cm です。袖口は折り代をゴム通しにして絞ります（ゴムの長さの目安は、長袖の手首で 19\.5 cm/.test(r.fit) && /ポケットは幅 14\.0 × 深さ 15\.5 cm を前身頃の左右に 1 枚ずつ（口はウエストから 4\.0 cm 下）/.test(r.fit), "スモックの合わせの文（衿ぐり・ゴム・テープ・ラグラン線・袖口・ポケット）", r.fit);
+  check(/水通しをして、地の目を整えてから裁つ。ラグラン線・袖下・脇の縫い代の端は/.test(r.spec) && /ポケットを作る（2 枚）/.test(r.spec) && /袖と身頃のラグラン線を縫う/.test(r.spec) && /衿ぐりにゴム通しを付ける: バイアステープ（両折り 18 mm 幅、90\.5 cm）/.test(r.spec) && /衿ぐりにゴムを通す/.test(r.spec) && /ひもを通して結ぶ形にはしない/.test(r.spec) && /袖下と脇を続けて縫う/.test(r.spec) && /ゴムの通し口として 2 cm 縫い残す/.test(r.spec) && /袖口を折り代 3\.0 cm を三つ折り（1 cm 折ってから残りを折る）にして、ゴム通しを縫う/.test(r.spec) && /裾を折り代 3\.0 cm を三つ折り/.test(r.spec) && /着方: あき・ひも・ボタンはないので、頭からかぶって着る/.test(r.spec) && !/接着芯|ファスナー|見返し|裏地|ボタンを付ける|袖山|子ども服の安全/.test(r.spec), "スモックの縫う順番（ポケット・ラグラン線・衿ぐりのゴム通しとゴム・袖下と脇・袖口・裾）", r.spec);
+  // 袖口のゴムを切る: 型紙は同じで、合わせの文・イメージ図・縫う順番からゴムが消える
+  await flag("smock_cuff_elastic", false);
+  const c1 = await look();
+  check(c1.perr === "" && c1.parts === PARTS && c1.chk === CHK && JSON.stringify(c1.f) === JSON.stringify(r.f) && /袖口は三つ折りで、ゴムは通しません。/.test(c1.fit) && !/長袖の手首/.test(c1.fit + c1.spec) && /にして縫う（ゴムは通さない）/.test(c1.spec) && !/縫い残す/.test(c1.spec) && c1.notes === "ポケット,丈 25.0 cm（ウエストから）,裾まわり 115 cm,ラグラン袖・衿ぐりゴム（ひも・ボタンなし）,袖口は三つ折り" && c1.shapes.join() === "1,6,1,4" && !c1.bad, "スモック: 袖口のゴムを切る（型紙は同じ。袖口は三つ折りだけ）", JSON.stringify([c1.perr, c1.parts, c1.f, c1.notes, c1.shapes]) + c1.fit);
+  await flag("smock_cuff_elastic", true);
+  // 半袖: 袖丈を短く・袖口を広く
+  await setv("smock_sleeve", 33); await setv("smock_cuff", 34);
+  const s1 = await look();
+  check(s1.perr === "" && s1.parts === PARTS && s1.chk === CHK && s1.f[4] === 330 && s1.f[6] === 340 && s1.f[7] === r.f[7] && /袖下は 10\.\d cm/.test(s1.fit) && !s1.bad, "スモック: 半袖（袖丈 33 cm・袖口 34 cm。袖下だけが短くなる）", JSON.stringify([s1.perr, s1.f]) + s1.fit.slice(0, 200));
+  // 断る値と注意
+  await setv("smock_sleeve", 20);
+  const e1 = await look();
+  check(/袖丈は 26 cm 以上にしてください（ラグラン線の下に、袖下が 3 cm 以上要ります）/.test(e1.perr), "スモック: 短すぎる袖丈は断る", e1.perr);
+  await setv("smock_sleeve", 65); await setv("smock_cuff", 40);
+  const e2 = await look();
+  check(/袖口の一周は 38\.5 cm 以下にしてください（袖幅まで）/.test(e2.perr), "スモック: 袖幅より広い袖口は断る", e2.perr);
+  await setv("smock_cuff", 28); await setv("hem_allowance", 1.5);
+  const e3 = await look();
+  check(/袖口にゴムを通すときは、折り代を 2 cm 以上にしてください/.test(e3.perr), "スモック: ゴム通しに足りない折り代は断る", e3.perr);
+  await setv("hem_allowance", 3);
+  await setv("bust", 50); await setv("hip", 50); await setv("neck", 26); await setv("bust_ease", 12); await setv("head", 62); await setv("smock_cuff", 20); await setv("smock_pocket", 0);
+  const e4 = await look();
+  check(/平らに伸ばした衿ぐりの一周が 5\d\.\d cm で、頭まわり \+ 2 cm（64\.0 cm）より小さく、かぶれません（バストのゆとりを増やしてください）/.test(e4.perr), "スモック: 頭が通らない衿ぐりは断る", e4.perr);
+  await setv("bust", 83); await setv("hip", 91); await setv("neck", 37); await setv("bust_ease", 24); await setv("head", 56); await setv("smock_cuff", 28);
+  const n1 = await look();
+  check(n1.perr === "" && n1.parts === "SmockFront:1:,SmockBack:1:,SmockSleeve:2:" && !/ポケット/.test(n1.notes + n1.fin + n1.fit) && !/ポケットを作る/.test(n1.spec) && n1.shapes.join() === "1,6,1,6", "スモック: ポケットなし", JSON.stringify([n1.perr, n1.parts, n1.notes, n1.shapes]));
+  await setv("smock_pocket", 30);
+  const e5 = await look();
+  check(/ポケットの幅は 8〜20 cm にしてください/.test(e5.perr), "スモック: 広すぎるポケットは断る", e5.perr);
+  await setv("smock_pocket", 14); await setv("hip", 105);
+  const w1 = await look();
+  check(/ヒップまわりのゆとりが 9 cm と少なめです/.test(w1.perr), "スモック: ヒップのゆとりが少ないと注意", w1.perr);
+  await setv("hip", 112);
+  const e6 = await look();
+  check(/ヒップ \+ 6 cm より小さくなります（バストのゆとりか裾の広がりを増やしてください）/.test(e6.perr), "スモック: ヒップが通らない値は断る", e6.perr);
+  await setv("hip", 91);
+  const back = await look();
+  check(JSON.stringify([back.parts, back.f, back.fit, back.spec, back.notes, back.chk, back.offs, back.shapes]) === JSON.stringify([r.parts, r.f, r.fit, r.spec, r.notes, r.chk, r.offs, r.shapes]), "スモック: 欄を戻すと最初と同じ", JSON.stringify([back.parts, back.f, back.perr]));
+  // 用尺: 広げた 110 cm 幅と、二つ折りの 150 cm 幅（身頃を輪に）。接着芯はない
+  const mk = async (w, fold) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", String(w)); if (fold) await tp.check("#folded"); else await tp.uncheck("#folded"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker); return tp.evaluate(() => { const m = __cad.state.marker || {}; return { meters: m.meters, auto: (m.auto_fold || []).join(), err: m.error || "", fus: m.fusible ? m.fusible.meters || 0 : null, txt: document.getElementById("mkres").textContent.slice(0, 200) }; }); };
+  const m1 = await mk(110, false), m2 = await mk(150, true);
+  check(m1.meters > 1.2 && m1.meters <= 2.2 && !m1.err && !m1.fus && m2.meters > 1.0 && m2.meters <= 2.4 && /SmockFront/.test(m2.auto) && /SmockBack/.test(m2.auto) && !m2.err && !/接着芯の用尺/.test(m1.txt), "スモックの用尺（広げた 110 cm 幅、二つ折りの 150 cm 幅は身頃を輪に。接着芯なし）", JSON.stringify([m1, m2]));
+  await tp.uncheck("#folded"); await tp.selectOption("#fw", "110"); await tp.click("[data-tab=pat]");
+  // 完成形 2 つ（トップスの所）: 婦人の号ではそのまま当たる
+  const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
+  const pi = (nm) => names.indexOf(nm);
+  check(names.length === 58 && pi("スモック") === 56 && pi("半袖のスモック") === 57 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")]; const top = sg.find((e) => e.textContent === "トップス"), jk = sg.find((e) => e.textContent === "ジャケット"), el = document.querySelector('[data-style="56"]'); return !!(top.compareDocumentPosition(el) & 4) && !!(el.compareDocumentPosition(jk) & 4); }), "完成形は 58（スモックの 2 つはトップスの所）", names.length + " " + pi("スモック"));
+  await tp.click(`[data-style="${pi("半袖のスモック")}"]`); await settle(tp);
+  const p1 = await look();
+  check(p1.perr === "" && p1.v.smock_sleeve === 330 && p1.v.smock_cuff === 340 && p1.v.smock_cuff_elastic === 0 && p1.parts === PARTS && p1.chk === CHK && /半袖のスモックにしました（ラグラン袖・衿ぐりはゴム/.test(p1.msg) && /袖口は三つ折り/.test(p1.notes), "完成形「半袖のスモック」（袖丈 33 cm・袖口 34 cm・袖口のゴムなし）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
+  await tp.click(`[data-style="${pi("スモック")}"]`); await settle(tp);
+  const p2 = await look();
+  check(JSON.stringify([p2.parts, p2.f, p2.fit, p2.notes, p2.chk]) === JSON.stringify([r.parts, r.f, r.fit, r.notes, r.chk]) && /スモックにしました/.test(p2.msg), "完成形「スモック」は既定と同じ", JSON.stringify([p2.f, p2.msg.slice(0, 80)]));
+  // 子どもの号: 読むだけになる欄はなく（ひも・ボタンの欄がない）、号の値と安全のひとこと。完成形 2 つとも当たる
+  const kids = [];
+  for (const sz of ["100", "110", "120", "130", "140", "150"]) {
+    await tp.selectOption("#size", sz); await settle(tp);
+    const k0 = await look();
+    await tp.click(`[data-style="${pi("半袖のスモック")}"]`); await settle(tp);
+    const k1 = await look();
+    await tp.click(`[data-style="${pi("スモック")}"]`); await settle(tp);
+    const k2 = await look();
+    const ok = k0.perr === "" && k0.parts === PARTS && k0.chk === CHK && k0.offs === "" && k0.why === "" && k0.v.smock_cuff_elastic === 1 && k0.v.bust_ease === 220 && k0.v.below_waist === 2 * Number(sz) && k0.f[7] >= k0.v.head + 100 && k0.f[8] >= k0.v.neck + 80 && k0.f[7] >= 1.6 * k0.f[8] && k0.ease.split(",").every((x) => x.endsWith(":normal")) && !k0.bad
+      && /子ども服の安全: 衿ぐりと袖口は、中に通したゴムだけで絞り、絞るひも（ドローコード）・結ぶひも・リボン・垂れ下がる端は付けない/.test(k0.spec) && /指が 2 本入るゆるさ/.test(k0.spec) && /名札は安全ピンではなく/.test(k0.spec)
+      && k1.perr === "" && k1.v.smock_sleeve === Math.round(2.2 * Number(sz) / 5) * 5 && k1.v.smock_cuff === Math.round((0.3 * k0.v.bust + 100) / 5) * 5 && k1.v.smock_cuff_elastic === 0 && k1.v.below_waist === k0.v.below_waist && k1.parts === PARTS && k1.chk === CHK && /子どもの号に合わせて/.test(k1.msg) && /袖丈は身長 × 0\.22/.test(k1.msg)
+      && k2.perr === "" && k2.v.smock_cuff_elastic === 1 && JSON.stringify(k2.f) === JSON.stringify(k0.f) && /子どもの号に合わせて/.test(k2.msg);
+    if (!ok) kids.push(`${sz}: ${JSON.stringify([k0.perr, k0.parts, k0.offs, k0.v, k0.f, k0.ease, k1.perr, k1.v, k1.msg.slice(0, 60), k2.perr, k2.f])}`);
+  }
+  check(kids.length === 0, "子どものスモック: 6 つの号で、使えない欄はなく、頭が通り、ゴムは首回りより長く、完成形 2 つが当たる・安全のひとこと", kids.join(" / "));
+  // 子どもの 110: 号の値
+  await tp.selectOption("#size", "110"); await settle(tp);
+  const k = await look();
+  check([k.v.bust, k.v.hip, k.v.back_length, k.v.neck, k.v.head, k.v.below_waist, k.v.bust_ease, k.v.smock_sleeve, k.v.smock_cuff, k.v.smock_pocket].join() === "560,600,265,280,520,220,220,450,200,95" && k.f.join() === "780,836,859,490,450,299,200,648,365,680", "子どものスモック 110: 号の値（バスト + 22 cm・着丈 49 cm・袖丈 45 cm・ゴム 36.5 cm）", JSON.stringify([k.v, k.f]));
+  // 婦人の号へ戻すと既定に戻る。PDF・DXF も出る
+  await tp.selectOption("#size", "9"); await settle(tp);
+  const a = await look();
+  check(a.perr === "" && JSON.stringify([a.parts, a.f]) === JSON.stringify([r.parts, r.f]) && !/子ども服の安全/.test(a.spec), "スモック: 婦人の 9 号に戻すと既定と同じ", JSON.stringify([a.parts, a.f, a.perr]));
+  const out = await tp.evaluate(async () => {
+    const c = __cad.state, parts = c.geo.parts;
+    const pdf = __cad.call({ op: "pdf", parts, note: "T" }), dxf = __cad.call({ op: "dxf", parts });
+    return { pages: pdf.pages, pdfOk: pdf.ok, dxfOk: dxf.ok, layers: ["CUT", "STITCH", "GRAIN", "NOTCH", "LABEL"].every((t) => dxf.dxf.includes(t)), labels: ["SMOCK FRONT", "SMOCK BACK", "SMOCK SLEEVE", "SMOCK POCKET"].every((t) => dxf.dxf.includes(t)) };
+  });
+  check(out.pdfOk && out.pages >= 6 && out.dxfOk && out.layers && out.labels, "スモックの PDF・DXF（4 パーツ）", JSON.stringify(out));
+  // グレーディング: 婦人の 6 号で線の数がそろう
+  await tp.click("#grade"); await until(tp, () => (__cad.state.grades || []).length > 0);
+  const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`));
+  check(gr.length === 6 && gr.every((x) => x.endsWith(":ok")), "スモックのグレーディング（婦人 6 号）", gr.join(" "));
+  await tp.click("#grade"); await until(tp, () => !__cad.state.grade);
+  // 使い方に項目がある
+  check(await tp.evaluate(() => /スモック: アイテム「スモック（ラグラン袖・衿ぐりゴム）」は/.test(document.body.innerHTML)), "使い方にスモックの項目");
+  check(terrs.length === 0, "スモック: エラーなし", terrs.join(" / "));
   await tp.close();
 }
 {

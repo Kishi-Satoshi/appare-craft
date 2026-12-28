@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 25] = [
+const ALL: [&str; 26] = [
+    "smock",
     "apron",
     "french",
     "camisole",
@@ -48,7 +49,7 @@ const ALL: [&str; 25] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 25);
+    assert_eq!(g.len(), 26);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -78,6 +79,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "camisole",
             "french",
             "apron",
+            "smock",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -19894,4 +19896,322 @@ fn apron_refuses_bad_values_and_ignores_other_fields() {
     assert_eq!(base["fit"]["strap_length"], 550.0);
     assert_eq!(base["fit"]["apron_pocket"], json!([300.0, 180.0, 100.0]));
     assert_eq!(base["fit"]["apron_total"], 820.0);
+}
+
+fn smock_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "smock")
+        .unwrap()
+        .clone()
+}
+
+/// スモックの欄と号（仮の決め X-01・X-12・X-13）: 採寸 9 + 形 5。チェックは「袖口にゴムを通す」だけで、既定は 1
+/// （ひも・ボタン・金具を使う欄がないので、子どもの号で切る欄はない）。婦人 6 + 子ども 6。
+#[test]
+fn smock_meta_lists_its_fields_and_rows() {
+    let g = smock_meta();
+    assert_eq!(g["ja"], "スモック（ラグラン袖・衿ぐりゴム）");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "bust",
+            "hip",
+            "back_length",
+            "neck",
+            "head",
+            "below_waist",
+            "bust_ease",
+            "seam_allowance",
+            "hem_allowance",
+            "smock_sleeve",
+            "smock_cuff",
+            "smock_cuff_elastic",
+            "smock_flare",
+            "smock_pocket"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        let flag = n == "smock_cuff_elastic";
+        assert_eq!(x["unit"], if flag { "flag" } else { "mm" }, "{x}");
+        assert_eq!(
+            x["group"],
+            if n.starts_with("smock_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        if flag {
+            assert_eq!(x["default"], 1.0, "{x}");
+        }
+        // ひも・コード・リボン・ボタン・金具の欄はない
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            !["ひも", "コード", "リボン", "ボタン", "金具"]
+                .iter()
+                .any(|w| ja.contains(w))
+        );
+    }
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwkkkkkk");
+    for r in &rows[..6] {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["bust", "hip"], "{r}");
+    }
+    for r in &rows[6..] {
+        let v = &r["values"];
+        let h: f64 = r["name"].as_str().unwrap().parse().unwrap();
+        assert_eq!(
+            v["head"].as_f64().unwrap(),
+            pattern_core::french::kid_head(h)
+        );
+        assert_eq!(v["below_waist"].as_f64().unwrap(), 2.0 * h);
+        assert_eq!(v["bust_ease"], 220.0);
+        assert!(v.get("smock_cuff_elastic").is_none() && v.get("seam_allowance").is_none());
+        assert!(v.get("smock_flare").is_none() && v.get("hem_allowance").is_none());
+    }
+    let k = &rows[7]["values"];
+    assert_eq!(
+        [
+            &k["bust"],
+            &k["hip"],
+            &k["back_length"],
+            &k["neck"],
+            &k["head"],
+            &k["smock_sleeve"],
+            &k["smock_cuff"],
+            &k["smock_pocket"]
+        ],
+        [560.0, 600.0, 265.0, 280.0, 520.0, 450.0, 200.0, 95.0]
+    );
+}
+
+/// スモックの縫い合わせ（仮の決め X-03〜X-08）: どの号でも注意なしに作れ、ラグラン線は身頃と袖で同じ長さ、
+/// 平らに伸ばした衿ぐりは頭を通り、ゴムで絞れる。完成形「半袖のスモック」の値（袖口のゴムなし）でも作れる。
+#[test]
+fn smock_seams_match_in_every_size() {
+    let g = smock_meta();
+    let names = |d: &Value| -> Vec<String> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        let v = coat_row_values(&g, row, &json!({}));
+        let d = draft_with("smock", v.clone());
+        assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+        assert_eq!(
+            names(&d),
+            ["SmockFront", "SmockBack", "SmockSleeve", "SmockPocket"]
+        );
+        let fit = &d["fit"];
+        let get = |k: &str| fit[k].as_f64().unwrap();
+        assert!(get("neck_round") >= get("head_need") + 80.0, "{row}");
+        assert_eq!(get("head_need"), v["head"].as_f64().unwrap() + 20.0);
+        assert!(get("neck_round") >= 1.6 * get("neck_elastic"));
+        assert!(get("neck_elastic") >= v["neck"].as_f64().unwrap() + 80.0);
+        assert!(get("cuff_elastic") < get("smock_cuff"));
+        assert_eq!(
+            get("bust_round"),
+            v["bust"].as_f64().unwrap() + v["bust_ease"].as_f64().unwrap()
+        );
+        let r = render_of(&d);
+        let parts = r["parts"].as_array().unwrap();
+        let len = |p: usize, i: usize| parts[p]["curves"][i]["len"].as_f64().unwrap();
+        for (p, part) in parts.iter().enumerate().take(3) {
+            assert_eq!(part["curves"].as_array().unwrap().len(), 6);
+            for i in [1, 3] {
+                assert!((len(p, i) - get("smock_raglan")).abs() < 1e-6, "{row}");
+            }
+        }
+        for p in 0..2 {
+            for i in [0, 4] {
+                assert!((len(p, i) - get("side_seam")).abs() < 1e-6);
+            }
+        }
+        for i in [0, 4] {
+            assert!((len(2, i) - get("smock_underarm")).abs() < 1e-6);
+        }
+        let round = len(0, 2) + len(1, 2) + 2.0 * len(2, 2);
+        assert!((round - get("neck_round")).abs() < 1.0, "{row}");
+        assert!((len(2, 5) - get("smock_cuff")).abs() < 1e-6);
+        // 半袖（完成形「半袖のスモック」と同じ式）
+        let h: f64 = row["name"].as_str().unwrap().parse().unwrap();
+        let bust = v["bust"].as_f64().unwrap();
+        let short = if kid {
+            json!({"smock_sleeve": (2.2 * h / 5.0).round() * 5.0,
+                "smock_cuff": ((0.3 * bust + 100.0) / 5.0).round() * 5.0, "smock_cuff_elastic": 0.0})
+        } else {
+            json!({"smock_sleeve": 330.0, "smock_cuff": 340.0, "smock_cuff_elastic": 0.0})
+        };
+        let s = draft_with("smock", coat_row_values(&g, row, &short));
+        assert_eq!(s["warnings"].as_array().unwrap().len(), 0, "{row} {s}");
+        assert!(s["fit"].get("cuff_elastic").is_none());
+        assert!(s["fit"]["smock_underarm"].as_f64().unwrap() >= 60.0);
+        assert_eq!(s["pieces"][0], d["pieces"][0]);
+        assert_eq!(s["pieces"][1], d["pieces"][1]);
+    }
+}
+
+/// スモックの枚数と用尺（仮の決め X-14、M-08）: 身頃は 1 枚ずつ、袖とポケットは 2 枚。接着芯はない。
+/// 二つ折りでは身頃を輪に。どの号も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。
+#[test]
+fn smock_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("smock"));
+    let counts: Vec<(String, u64)> = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            assert!(p["fusn"].is_null(), "{}", p["name"]);
+            (
+                p["name"].as_str().unwrap().to_string(),
+                p["cutn"][0].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let want: Vec<(String, u64)> = [
+        ("SmockFront", 1),
+        ("SmockBack", 1),
+        ("SmockSleeve", 2),
+        ("SmockPocket", 2),
+    ]
+    .iter()
+    .map(|&(n, c)| (n.to_string(), c))
+    .collect();
+    assert_eq!(counts, want);
+    let fold = marker(&r["parts"], 1100.0, true);
+    let auto: Vec<&str> = fold["auto_fold"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(
+        auto.contains(&"SmockFront") && auto.contains(&"SmockBack"),
+        "{auto:?}"
+    );
+    let fus = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+        "one_way": false, "folded": false, "fusible": true}),
+    );
+    assert!(
+        fus["ok"] == false || fus["placed"].as_array().is_some_and(|a| a.is_empty()),
+        "{fus}"
+    );
+    let g = smock_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"smock_pocket": 0.0, "smock_flare": 60.0, "below_waist": 450.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("smock", v);
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let r = render_of(&d);
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                let m = marker(&r["parts"], width, folded);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    meters > 0.5 && meters <= 3.2,
+                    "{} {extra} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let dxf = x["dxf"].as_str().unwrap();
+            assert!(dxf.contains("SMOCK FRONT") && dxf.contains("SMOCK SLEEVE"));
+            assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 20);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "X"}));
+            assert!(p["pages"].as_u64().unwrap() >= 2, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// スモックの決まり（仮の決め X-06・X-08・X-10・X-11）: 範囲の外は断る。ほかのアイテムの欄は読まない。既定を送っても同じ。
+#[test]
+fn smock_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"smock_sleeve": 200.0}), "smock_sleeve"),
+        (json!({"smock_cuff": 400.0}), "smock_cuff"),
+        (json!({"smock_cuff_elastic": 2.0}), "smock_cuff_elastic"),
+        (json!({"smock_flare": 200.0}), "smock_flare"),
+        (json!({"smock_pocket": 250.0}), "smock_pocket"),
+        (json!({"below_waist": 150.0}), "smock_pocket"),
+        (json!({"bust_ease": 100.0}), "bust_ease"),
+        (json!({"hip": 1100.0, "bust_ease": 150.0}), "bust_ease"),
+        (json!({"hem_allowance": 15.0}), "hem_allowance"),
+        (json!({"head": 700.0}), "head"),
+        (json!({"neck": 200.0}), "neck"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "smock", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r =
+        call_json(json!({"op": "draft", "garment": "smock", "values": {"smock_sleeve": 200.0}}));
+    assert!(
+        r["reason"].as_str().unwrap().contains("袖丈は 26 cm 以上"),
+        "{r}"
+    );
+    // ヒップのゆとりが少ないと注意
+    let d = draft_with("smock", json!({"hip": 1050.0}));
+    assert_eq!(d["warnings"][0]["field"], "bust_ease");
+    assert!(
+        d["warnings"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("ヒップまわりのゆとりが 9 cm")
+    );
+    let base = draft_ok("smock");
+    assert_eq!(
+        draft_with(
+            "smock",
+            json!({"waist": 500.0, "shoulder_width": 300.0, "facing_width": 0.0, "length": 300.0,
+                "sleeve_length": 100.0, "cuff_width": 100.0, "hood_cord": 1.0, "waist_cord": 1.0,
+                "wrap_tie": 1.0, "apron_tie": 1.0, "sash": 1.0, "bow_tie": 500.0, "seam_pocket": 1.0})
+        ),
+        base
+    );
+    let g = smock_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("smock", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["neck_elastic"], 480.0);
+    assert_eq!(base["fit"]["neck_tape"], 905.0);
+    assert_eq!(base["fit"]["cuff_elastic"], 195.0);
+    assert_eq!(base["fit"]["smock_back"], 635.0);
+    assert_eq!(base["fit"]["smock_pocket"], json!([140.0, 155.0, 40.0]));
 }

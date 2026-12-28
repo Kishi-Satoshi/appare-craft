@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 25] = [
+const GARMENTS: [(&str, &str); 26] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -68,6 +68,7 @@ const GARMENTS: [(&str, &str); 25] = [
     ("camisole", "キャミソール・スリップドレス"),
     ("french", "フレンチスリーブのトップス・チュニック"),
     ("apron", "エプロン"),
+    ("smock", "スモック（ラグラン袖・衿ぐりゴム）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -4165,9 +4166,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
                 | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan" | "wrap_tie"
                 | "cardigan_raglan" | "bias_cut" | "cami_binding" | "cami_adjuster"
-                | "shirt_collar" | "shirt_dress" | "open_collar" | "apron_tie" | "apron_waist" => {
-                    "flag"
-                }
+                | "shirt_collar" | "shirt_dress" | "open_collar" | "apron_tie" | "apron_waist"
+                | "smock_cuff_elastic" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -5148,6 +5148,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         // エプロン（仮の決め E-01）: 採寸の欄と、本体・胸当て・ひも・ポケットの欄
         "apron" => {
             let m = pattern_core::apron::ApronMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
+        // スモック（仮の決め X-01）: 採寸の欄と、袖・裾・ポケットの欄
+        "smock" => {
+            let m = pattern_core::smock::SmockMeasurements::default();
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
@@ -6297,6 +6303,22 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("apron_strap", apron::KID_STRAP);
             put("apron_pocket", apron::kid_pocket(width));
         }
+        // 子どものスモック（仮の決め X-12・X-13）: ゆとり 22 cm、丈・袖丈は身長から、袖口・ポケットは胸囲から、頭まわりは身長から。
+        // ひも・ボタン・金具のない形なので、号で切る欄はない（袖口のゴムは既定の 1 のまま）
+        "smock" => {
+            use pattern_core::smock;
+            let height: f64 = name.parse().unwrap_or(100.0);
+            put("bust", v[0]);
+            put("hip", v[2]);
+            put("back_length", v[4]);
+            put("neck", v[5]);
+            put("head", pattern_core::french::kid_head(height));
+            put("below_waist", smock::kid_length(height));
+            put("bust_ease", smock::KID_BUST_EASE);
+            put("smock_sleeve", smock::kid_sleeve(height));
+            put("smock_cuff", smock::kid_cuff(v[0]));
+            put("smock_pocket", smock::kid_pocket(v[0]));
+        }
         // 子どものキャミソール（仮の決め U-12・U-13）: 丈は子どもの T シャツと同じ（ウエストから下）、上端は背丈から、
         // 胸ダーツなし、肩ひもは太め。ひも・リボンは付けない
         "camisole" => {
@@ -6373,6 +6395,8 @@ fn size_rows(id: &str) -> Vec<Value> {
                 "camisole" => json!({"bust": b, "hip": h}),
                 // エプロン（仮の決め E-11）: 婦人の号は ウエスト・バストだけ（本体・胸当て・ひもの欄は号で変えない）
                 "apron" => json!({"waist": w, "bust": b}),
+                // スモック（仮の決め X-12）: 婦人の号は バスト・ヒップだけ（丈・袖・ポケットの欄は号で変えない）
+                "smock" => json!({"bust": b, "hip": h}),
                 // フレンチスリーブのトップス（仮の決め F-12）: 衿ぐり・袖の欄は号で変えない
                 "french" => json!({"bust": b, "hip": h, "shoulder_width": sw}),
                 "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
@@ -6427,6 +6451,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             | "camisole"
             | "french"
             | "apron"
+            | "smock"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
@@ -8904,6 +8929,40 @@ fn draft(v: &Value) -> Res {
                 fitv["apron_pocket"] = json!([info.pocket.0, info.pocket.1, info.pocket.2]);
             }
             (ps, apron::warnings_apron(&m))
+        }
+        // スモック（仮の決め X-01〜X-20）
+        "smock" => {
+            use pattern_core::smock;
+            let mut m = smock::SmockMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = smock::smock_pieces(&m)?;
+            for (k, x) in [
+                ("smock_raglan", info.raglan),
+                ("side_seam", info.side),
+                ("smock_underarm", info.underarm),
+                ("neck_round", info.neck_round),
+                ("head_need", info.head_need),
+                ("neck_elastic", info.neck_elastic),
+                ("neck_tape", info.tape),
+                ("bust_round", info.bust_round),
+                ("hem_round", info.hem_round),
+                ("smock_back", info.back_length),
+                ("smock_sleeve", info.sleeve),
+                ("sleeve_width", info.sleeve_width),
+                ("smock_cuff", info.cuff),
+            ] {
+                fitv[k] = json!(x);
+            }
+            if info.hip_round > 0.0 {
+                fitv["hip_round"] = json!(info.hip_round);
+            }
+            if info.cuff_elastic > 0.0 {
+                fitv["cuff_elastic"] = json!(info.cuff_elastic);
+            }
+            if info.pocket.0 > 0.0 {
+                fitv["smock_pocket"] = json!([info.pocket.0, info.pocket.1, info.pocket.2]);
+            }
+            (ps, smock::warnings_smock(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
