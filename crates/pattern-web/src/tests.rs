@@ -16182,7 +16182,8 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
                 }
             }
             // 用尺: 110 cm 幅・150 cm 幅（一方向）・二つ折りの 150 cm 幅に、どの号も入る。二つ折りでスカートの幅
-            // （ウエスト × ギャザー分量 ÷ 2 + 縫い代）が 74 cm を超える号（既定では婦人 15 号）は、前後のスカートを輪で裁つ（R-17）
+            // （ウエスト × ギャザー分量 ÷ 2 + 縫い代）が 74 cm を超える号（既定では婦人 15 号）は、前後のスカートを輪で裁つ（R-17）。
+            // 入る号も、輪のほうが用尺が短いか同じなので輪で裁つ（M-08）
             for (width, one_way, folded) in [
                 (1100.0, false, false),
                 (1500.0, true, false),
@@ -16194,8 +16195,19 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
                 );
                 assert_eq!(m["ok"], true, "{name} {extra} {width} {folded}: {m}");
                 let wide = waist * num("gather") / 2.0 + 2.0 * num("seam_allowance") > 740.0;
-                if folded && wide {
+                // 入る号も、輪のほうが用尺が短い（同じ）ので輪で裁つ（M-08）。どの号でも当てはまる
+                if folded {
                     assert_eq!(m["auto_fold"], json!(["FrontTier1", "BackTier1"]), "{name}");
+                    if wide {
+                        assert!(m.get("fold_shorter").is_none(), "{name} {extra}: {m}");
+                    } else {
+                        assert_eq!(m["fold_shorter"], m["auto_fold"], "{name} {extra}");
+                        assert!(
+                            m["meters"].as_f64().unwrap()
+                                <= m["two_layer_meters"].as_f64().unwrap(),
+                            "{name} {extra}: {m}"
+                        );
+                    }
                     assert_eq!(
                         m["spare"]
                             .as_array()
@@ -16222,12 +16234,224 @@ fn salopette_drafts_every_size_without_warnings_or_overlaps() {
                     }
                 } else {
                     assert!(m.get("auto_fold").is_none(), "{name} {extra}: {m}");
+                    assert!(m.get("fold_shorter").is_none(), "{name} {extra}: {m}");
                 }
             }
             let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
             assert_eq!(x["ok"], true, "{x}");
         }
     }
+}
+
+/// 二つ折りで、入る幅の長方形のスカートも（1 枚だけ裁つ左右対称のパーツ）、2 層と輪を比べて用尺の短いほう（同じなら輪）にする（仮の決め M-08）。
+#[test]
+fn folded_marker_puts_fitting_skirt_panels_on_the_fold_when_not_longer() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let tiers = json!(["FrontTier1", "BackTier1"]);
+    // サロペットスカートの婦人 13 号（スカート 71 + 2 cm、使える幅 74 cm に入る）: 2 層で 2.1 m、輪で 1.3 m
+    let sizes = call_json(json!({"op": "meta"}))["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "salopette")
+        .unwrap()["sizes"]
+        .clone();
+    let row = sizes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "13")
+        .unwrap();
+    let r = render_of(&draft_with("salopette", row["values"].clone()));
+    let m = marker(&r["parts"], 1500.0, true);
+    assert_eq!(m["auto_fold"], tiers);
+    assert_eq!(m["fold_shorter"], tiers);
+    assert_eq!(m["meters"], 1.3);
+    assert_eq!(m["two_layer_meters"], 2.1);
+    let spare: Vec<&str> = m["spare"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect();
+    assert!(!spare.iter().any(|s| s.contains("Tier")), "{spare:?}");
+    for q in m["placed"].as_array().unwrap() {
+        let tier = q["name"].as_str().unwrap().contains("Tier");
+        assert_eq!(q["fold"], tier, "{q}");
+        if tier {
+            assert!(pts(&q["outline"]).iter().any(|p| p.1.abs() < 1e-6));
+        }
+    }
+    // 広げて並べるときは変わらない（輪にしない）
+    let open = marker(&r["parts"], 1500.0, false);
+    assert!(open.get("auto_fold").is_none() && open.get("fold_shorter").is_none());
+    // 裁ち線を編集して左右対称でなくなった前スカートは、今までどおり 2 層（余分の 1 枚）。後ろスカートは輪のまま比べる
+    let mut parts = r["parts"].clone();
+    let front = parts
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|p| p["name"] == "FrontTier1")
+        .unwrap();
+    let cut = pts(&front["cut"]);
+    let top = cut.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+    let right = cut.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+    let moved: Vec<[f64; 2]> = cut
+        .iter()
+        .map(|&(x, y)| {
+            if (x - right).abs() < 1e-6 && (y - top).abs() < 1e-6 {
+                [x - 20.0, y]
+            } else {
+                [x, y]
+            }
+        })
+        .collect();
+    assert_ne!(moved, cut.iter().map(|&(x, y)| [x, y]).collect::<Vec<_>>());
+    front["cut"] = json!(moved);
+    let e = marker(&parts, 1500.0, true);
+    let auto = e.get("auto_fold").cloned().unwrap_or(json!([]));
+    assert!(!auto.as_array().unwrap().contains(&json!("FrontTier1")));
+    assert!(
+        e["spare"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("FrontTier1"))
+    );
+    assert!(
+        e["placed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|q| q["name"] != "FrontTier1" || q["fold"] == false)
+    );
+    // ギャザースカート 9 号（二つ折りの 150 cm 幅）: 用尺は 2 層と同じ 1.3 m。同じなら輪（余分の 1 枚を裁たない）
+    let g = render_of(&draft_ok("gather"));
+    let m = marker(&g["parts"], 1500.0, true);
+    assert_eq!(m["fold_shorter"], tiers);
+    assert_eq!(m["meters"], m["two_layer_meters"]);
+    assert_eq!(m["meters"], 1.3);
+    // 長方形のスカートのないアイテムは変わらない
+    let t = marker(&render_of(&draft_ok("tight"))["parts"], 1500.0, true);
+    assert!(t.get("auto_fold").is_none() && t.get("fold_shorter").is_none());
+}
+
+/// 1 枚だけ裁つ左右対称のパーツ（T シャツの身頃・フレアスカートなど）も、二つ折りで輪にできる（仮の決め M-08）。
+/// 入らなかったパーツは入るようになり、入っていたものは用尺が長くならない。置いた形は重ならず、輪のパーツは折り山に付く。
+#[test]
+fn folded_marker_folds_single_symmetric_pieces_of_other_garments() {
+    use pattern_core::marker::{Layout, Placed, check_layout};
+    // (アイテム, 生地幅, 輪にするパーツ, 224 までの 2 層の用尺（入らなかったものは None）, 輪にした用尺)
+    type Case = (&'static str, f64, &'static [&'static str], Option<f64>, f64);
+    let cases: [Case; 8] = [
+        (
+            "tee",
+            1500.0,
+            &["FrontTee", "BackTee", "NeckRib"],
+            Some(1.6),
+            1.4,
+        ),
+        ("hoodie", 1500.0, &["FrontTee", "BackTee"], Some(2.0), 1.4),
+        (
+            "hoodie",
+            1100.0,
+            &["FrontTee", "BackTee", "KangarooPocket"],
+            Some(2.5),
+            2.0,
+        ),
+        (
+            "cardigan",
+            1100.0,
+            &["BackTee", "HemRibBack"],
+            Some(2.0),
+            1.5,
+        ),
+        (
+            "jogger",
+            1500.0,
+            &["JoggerWaistFront", "JoggerWaistBack"],
+            Some(1.3),
+            1.1,
+        ),
+        ("dress", 1500.0, &["DressFrontSkirt"], Some(1.8), 1.4),
+        ("flare", 1500.0, &["FrontFlare", "BackFlare"], None, 1.4),
+        ("pleat", 1500.0, &["FrontPleat", "BackPleat"], None, 1.3),
+    ];
+    for (id, width, folds, two, meters) in cases {
+        let r = render_of(&draft_ok(id));
+        let m = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+            "one_way": false, "folded": true}),
+        );
+        assert_eq!(m["ok"], true, "{id} {width}: {m}");
+        assert_eq!(m["auto_fold"], json!(folds), "{id} {width}");
+        assert_eq!(m["meters"], meters, "{id} {width}");
+        match two {
+            // 入っていた: 2 層の用尺も返し、輪のほうが長くない
+            Some(t) => {
+                assert_eq!(m["fold_shorter"], json!(folds), "{id} {width}");
+                assert_eq!(m["two_layer_meters"], t, "{id} {width}");
+                assert!(meters <= t);
+            }
+            // 入らなかった（R-17 と同じ扱い）
+            None => assert!(m.get("fold_shorter").is_none(), "{id} {width}: {m}"),
+        }
+        let usable = m["usable"].as_f64().unwrap();
+        let placed: Vec<Placed> = m["placed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| Placed {
+                name: q["name"].as_str().unwrap().into(),
+                outline: pts(&q["outline"]),
+                mirrored: false,
+                rotated: false,
+                anchor: None,
+                fold: q["fold"].as_bool().unwrap(),
+            })
+            .collect();
+        for q in &placed {
+            let on_fold = folds.contains(&q.name.as_str());
+            assert!(!on_fold || q.fold, "{id}: {}", q.name);
+            if q.fold {
+                // 輪の線（2 点以上）が折り山 y = 0 の上
+                assert!(
+                    q.outline.iter().filter(|p| p.1.abs() < 1e-6).count() >= 2,
+                    "{id}: {}",
+                    q.name
+                );
+            }
+        }
+        // 輪にしたパーツは余分に裁たない
+        for s in m["spare"].as_array().unwrap() {
+            assert!(!folds.contains(&s.as_str().unwrap()), "{id}: {s}");
+        }
+        let l = Layout {
+            length: m["length"].as_f64().unwrap(),
+            efficiency: 0.0,
+            placed,
+        };
+        check_layout(&l, usable).unwrap_or_else(|e| panic!("{id} {width}: {e}"));
+        // 広げて並べるときは変わらない
+        let open = call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+            "one_way": false}),
+        );
+        assert!(open.get("auto_fold").is_none(), "{id}");
+    }
+    // 2 枚ずつ裁つパーツだけのアイテム（タイトスカート）と、輪の印のあるパーツは今までどおり
+    let m = call_json(
+        json!({"op": "marker", "parts": render_of(&draft_ok("bodice"))["parts"],
+            "fabric_width": 1500.0, "one_way": false, "folded": true}),
+    );
+    assert_eq!(m["ok"], true, "{m}");
+    assert!(m.get("auto_fold").is_none(), "{m}");
 }
 
 /// 段の欄・ギャザースカートのほかの欄は読まない。範囲の外は欄の名前つきで断る（cm の文）。

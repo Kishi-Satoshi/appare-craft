@@ -9383,6 +9383,9 @@ fn marker_op(v: &Value) -> Res {
     let usable = marker::usable_width(width) / if folded { 2.0 } else { 1.0 };
     // 二つ折りで、幅が広くて入らないので輪で裁つことにしたパーツ（仮の決め R-17）
     let mut auto_fold = Vec::new();
+    // 二つ折りで、2 層でも入るが輪でも裁てる 1 枚だけのパーツ（左右対称。仮の決め M-08）: (pieces の番号, 半分の形, 中心の x, 元の枚数)。
+    // 2 層と輪の両方で並べて、用尺の短いほうにする
+    let mut may_fold: Vec<(usize, Vec<P>, f64, u32)> = Vec::new();
     for p in parts_of(v) {
         let fus = fusible_of(&p.name, p.labels.iter().map(|l| l.1.as_str()));
         if p.cut.len() < 3 || (fusible && fus.is_none()) || (!fusible && lining_cloth(&p) != lining)
@@ -9461,8 +9464,9 @@ fn marker_op(v: &Value) -> Res {
         // 二つ折り: 輪のパーツは 1 回で 1 枚（枚数のまま）、ほかは 2 層で 2 枚ずつ（左右の対は自然にできる）
         let mut fold = if folded { fold_x } else { None };
         let mut outline = outline;
-        // 幅の広い長方形のスカート（仮の決め R-17）: 1 枚が使える幅（生地幅の半分）に入らず、半分なら入るときは、
-        // 型紙を中心で半分に折って折り山に付ける（輪で裁つ）。入るとき・左右対称でないときは今までどおり
+        // 1 枚だけ裁つ左右対称のパーツ（長方形のスカートなど。仮の決め R-17・M-08）: 1 枚が使える幅（生地幅の半分）に入らず、半分なら入るときは、
+        // 型紙を中心で半分に折って折り山に付ける（輪で裁つ）。入るときは 2 層と輪を比べる（仮の決め M-08）。
+        // 左右対称でないときは今までどおり
         if folded && fold.is_none() && marker::folds_when_wide(&p.name) {
             let (lo, hi) = outline
                 .iter()
@@ -9471,13 +9475,19 @@ fn marker_op(v: &Value) -> Res {
                 });
             let rows = |w: f64| (w / marker::CELL - 1e-9).ceil();
             let fits = |w: f64| rows(w) <= (usable / marker::CELL + 1e-9).floor();
-            if !fits(hi - lo)
-                && fits((hi - lo) / 2.0)
+            if fits((hi - lo) / 2.0)
                 && let Some((half, cx)) = marker::fold_half(&outline, grain)
             {
-                outline = half;
-                fold = Some(cx);
-                auto_fold.push(p.name.clone());
+                if fits(hi - lo) {
+                    // 入るパーツは、使える幅の半分より広いものだけ比べる（狭いパーツは輪にしても横が空かない。M-08）
+                    if hi - lo > usable / 2.0 {
+                        may_fold.push((pieces.len(), half, cx, count));
+                    }
+                } else {
+                    outline = half;
+                    fold = Some(cx);
+                    auto_fold.push(p.name.clone());
+                }
             }
         }
         let (count, mirror_second) = if folded && fold.is_none() {
@@ -9521,16 +9531,54 @@ fn marker_op(v: &Value) -> Res {
             },
         ));
     }
-    let l = marker::layout_matched(&pieces, &anchors, usable, one_way, repeat).map_err(|e| {
-        fail(
-            if repeat != (0.0, 0.0) {
-                "repeat"
-            } else {
-                "fabric_width"
-            },
-            ja_part_names(&e, &all),
-        )
-    })?;
+    let two = marker::layout_matched(&pieces, &anchors, usable, one_way, repeat);
+    // 入る 1 枚だけのパーツを輪にした並べ方（仮の決め M-08）: 0.1 m 単位の用尺が 2 層と同じか短ければ輪にする
+    // （同じなら輪。余分の 1 枚を裁たずにすむ）。2 層で並べられず輪なら並べられるときも輪。まとめて輪か、まとめて 2 層
+    let mut fold_shorter = Vec::new();
+    let mut two_layer_meters = None;
+    let mut chosen = None;
+    if !may_fold.is_empty() {
+        let mut alt = pieces.clone();
+        for (i, half, cx, count) in &may_fold {
+            alt[*i].outline = half.clone();
+            alt[*i].fold = Some(*cx);
+            alt[*i].count = *count;
+            alt[*i].mirror_second = false;
+        }
+        if let Ok(f) = marker::layout_matched(&alt, &anchors, usable, one_way, repeat)
+            && two.as_ref().map_or(true, |t| {
+                marker::meters(f.length) <= marker::meters(t.length)
+            })
+        {
+            two_layer_meters = two.as_ref().ok().map(|t| marker::meters(t.length));
+            fold_shorter = may_fold
+                .iter()
+                .map(|m| alt[m.0].name.clone())
+                .collect::<Vec<_>>();
+            spare.retain(|n| !fold_shorter.contains(n));
+            // 輪で裁つパーツの名前は、パーツの順に
+            auto_fold = alt
+                .iter()
+                .filter(|q| auto_fold.contains(&q.name) || fold_shorter.contains(&q.name))
+                .map(|q| q.name.clone())
+                .collect();
+            pieces = alt;
+            chosen = Some(f);
+        }
+    }
+    let l = match chosen {
+        Some(f) => f,
+        None => two.map_err(|e| {
+            fail(
+                if repeat != (0.0, 0.0) {
+                    "repeat"
+                } else {
+                    "fabric_width"
+                },
+                ja_part_names(&e, &all),
+            )
+        })?,
+    };
     // 柄合わせのときは、柄合わせなしの用尺も返す（差を見せる）
     let plain = if repeat != (0.0, 0.0) {
         marker::layout(&pieces, usable, one_way)
@@ -9564,6 +9612,11 @@ fn marker_op(v: &Value) -> Res {
     // 輪で裁つことにしたパーツがあるときだけ足す（ないときの答えは今までと同じ）
     if !auto_fold.is_empty() {
         out["auto_fold"] = json!(auto_fold);
+    }
+    // そのうち、入るけれど用尺が短いので輪にしたパーツ（仮の決め M-08）と、2 層で並べたときの用尺（並べられなければ null）
+    if !fold_shorter.is_empty() {
+        out["fold_shorter"] = json!(fold_shorter);
+        out["two_layer_meters"] = json!(two_layer_meters);
     }
     Ok(out)
 }
