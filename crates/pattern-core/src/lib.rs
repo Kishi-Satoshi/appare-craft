@@ -21,6 +21,7 @@ pub mod geom;
 pub mod hoodie;
 pub mod jogger;
 pub mod lapel;
+pub mod leggings;
 pub mod marker;
 pub mod model;
 pub mod opencollar;

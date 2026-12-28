@@ -90,6 +90,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // スモック（X-14）: 袖は左右同じ形を 2 枚、ポケットは前の左右に 2 枚（前身頃 SmockFront・後ろ身頃 SmockBack は
         // 左右つないだ形を 1 枚ずつ）
         "SmockSleeve" | "SmockPocket" => (2, false),
+        // レギンス（Y-02）: 脚のパーツは左右対称に 2 枚
+        "LeggingsLeg" => (2, true),
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
         // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚
