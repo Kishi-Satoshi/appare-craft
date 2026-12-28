@@ -2825,7 +2825,7 @@ await p.click("#helpclose"); await settle(p);
   // 完成形 2 つ: 婦人の号で当たる。子どもの号では、衿ぐりが狭く後ろあきつき（号の値）で、安全のひとことが出る
   const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
   const pi = (nm) => names.indexOf(nm);
-  check(names.length === 53 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 53（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
+  check(names.length === 56 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 56（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
   await tp.click(`[data-style="${pi("フレンチスリーブのチュニック")}"]`); await settle(tp);
   const p1 = await look();
   check(p1.perr === "" && p1.v.below_waist === 450 && p1.v.french_flare === 40 && p1.v.french_slit === 0 && /フレンチスリーブのチュニックにしました/.test(p1.msg), "完成形「フレンチスリーブのチュニック」（丈 45 cm・裾の広がり 4 cm）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
@@ -2869,6 +2869,136 @@ await p.click("#helpclose"); await settle(p);
   // 使い方に項目がある
   check(await tp.evaluate(() => /フレンチスリーブのトップス・チュニック: アイテム/.test(document.body.innerHTML)), "使い方にフレンチスリーブの項目");
   check(terrs.length === 0, "フレンチスリーブ: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
+  // エプロン（E-01〜E-20）: 平らな本体とひも。既定は結ぶひものない「後ろで交差する肩ひも」。首ひもと腰ひも・腰エプロンは
+  // 欄で選ぶ（既定は切）。子どもの号では、結ぶひもを使う 2 つの欄は選べず、完成形も交差する肩ひもに差し替える
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  const AP = "apron";
+  await tp.selectOption("#garment", AP); await settle(tp);
+  const openAll = () => tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  await openAll();
+  const look = () => tp.evaluate((AP) => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === AP), v = __cad.toSend(c.values[AP] || {}), h = __cad.figHeight(AP);
+    const s = __cad.silhouette(AP, v, h), sb = __cad.silhouette(AP, v, h, true), fin = __cad.finishedSizes(AP, c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    return { names: g.fields.map((x) => x.name), flags: g.fields.filter((x) => x.unit === "flag").map((x) => `${x.name}:${x.default}`).join(), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, raw: c.values[AP] || {}, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), curves: (c.geo.parts[0].curves || []).length, notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["本体の幅", "丈", "着丈", "胸当ての幅", "肩ひもの長さ", "首ひもの長さ", "ベルトの長さ", "腰ひもの長さ", "頭を通す輪"].map(f), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, kind: (c.draft.fit || {}).apron_kind, chk: __cad.checks().map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(2)}`).join(), offs: g.fields.filter((x) => { const e = document.getElementById("f-" + x.name); return e && (e.disabled || e.readOnly); }).map((x) => x.name).join(), why: [...document.querySelectorAll("#fields .hint.unused")].map((e) => e.textContent).join(" / "), style: c.style || "", msg: document.getElementById("msg").textContent };
+  }, AP);
+  const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const flag = async (id, on) => { await openAll(); if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await settle(tp); };
+  const CROSS = "ApronBody:1:,ApronPocket:1:,ApronStrap:2:", TIE = "ApronBody:1:,ApronPocket:1:,ApronNeckStrap:1:,ApronTie:2:", WAIST = "ApronBody:1:,ApronPocket:1:,ApronBelt:1:,ApronTie:2:";
+  const CHK = "左右の袖ぐりのカーブの差=0.00,左右の脇の差=0.00";
+  const r = await look();
+  check(r.ja === "エプロン" && r.names.join() === "waist,bust,back_length,head,seam_allowance,hem_allowance,apron_length,apron_width,apron_bib_width,apron_bib,apron_strap,apron_pocket,apron_tie,apron_tie_length,apron_waist" && r.flags === "apron_tie:0,apron_waist:0" && r.rows === "wwwwwwkkkkkk" && [r.v.waist, r.v.bust, r.v.back_length, r.v.head, r.v.hem_allowance, r.v.apron_length, r.v.apron_width, r.v.apron_bib_width, r.v.apron_bib, r.v.apron_strap, r.v.apron_pocket, r.v.apron_tie, r.v.apron_waist].join() === "640,830,380,560,30,550,800,260,270,30,300,0,0" && r.perr === "" && r.offs === "apron_tie_length", "エプロンの欄と既定（結ぶひもの欄 2 つは切。腰ひもの長さは使わない）", JSON.stringify([r.names, r.flags, r.rows, r.v, r.perr, r.offs]));
+  check(r.parts === CROSS && r.kind === "cross" && r.curves === 6 && r.chk === CHK, "エプロンのパーツ（本体・ポケット 1 枚、交差する肩ひも 2 本。接着芯なし）", r.parts + " " + r.kind + " " + r.curves + " " + r.chk);
+  check(r.notes === "ポケット,丈 55.0 cm（ウエストから）,肩ひもは後ろで交差（結ぶひもなし）" && r.notesB === "後ろ姿,丈 55.0 cm（ウエストから）,肩ひもは後ろで交差（結ぶひもなし）" && r.shapes.join() === "3,2,3,1" && !r.bad, "エプロンのイメージ図（前は胸当てと肩ひも・ポケット、後ろは交差する肩ひも）", r.notes + " / " + r.notesB + " / " + r.shapes);
+  check(r.fin === "本体の幅,丈,着丈,胸当ての幅,肩ひもの長さ,頭を通す輪,後ろの重なり,ポケットの幅,ポケットの深さ" && r.f.join() === "800,550,820,260,550,NaN,NaN,NaN,1234", "エプロンの仕上がり寸法（幅 80・着丈 82・肩ひも 55 cm）", JSON.stringify([r.fin, r.f]));
+  check(/肩ひもは 55\.0 cm（仕上がり幅 3\.0 cm、縫い代は別。着て合わせる余分 3 cm を含む）を 2 本。/.test(r.fit) && /頭からかぶって着ます（結ぶひもはありません）。頭を通す輪は 123\.4 cm（頭まわり \+ 2 cm = 58\.0 cm 以上）。後ろは 6\.0 cm 重なります/.test(r.fit) && /ポケットは幅 30\.0 × 深さ 18\.0 cm を中心に 1 枚（口はウエストから 10\.0 cm 下）/.test(r.fit), "エプロンの合わせの文（肩ひも・頭を通す輪・後ろの重なり・ポケット）", r.fit);
+  check(/本体の端はどれも三つ折りで包む/.test(r.spec) && /ポケットを作る/.test(r.spec) && /中心に縦のステッチ/.test(r.spec) && /肩ひも 2 本を作る/.test(r.spec) && /左右の袖ぐりのカーブを始末する/.test(r.spec) && /左右の脇を三つ折り/.test(r.spec) && /肩ひもの端を、上の辺の両端/.test(r.spec) && /肩ひもを後ろで交差させ/.test(r.spec) && /着方: 結ぶ所はないので/.test(r.spec) && !/首ひも|腰ひも|ベルト|ロックミシンかジグザグ|接着芯|子ども服の安全/.test(r.spec), "エプロンの縫う順番（ポケット・ひも・袖ぐり・脇・上の辺・裾・肩ひもを交差して縫い付ける）", r.spec);
+  // 首ひもと腰ひもで結ぶ: 本体は同じで、ひもが入れ替わる。腰ひもの長さの欄が使える
+  await flag("apron_tie", true);
+  const t1 = await look();
+  check(t1.perr === "" && t1.parts === TIE && t1.kind === "tie" && t1.chk === CHK && t1.offs === "" && t1.f.join() === "800,550,820,260,NaN,505,NaN,700,705" && !t1.bad, "エプロン: 首ひもと腰ひもで結ぶ（首ひも 1 本 50.5 cm・腰ひも 2 本 70 cm）", JSON.stringify([t1.perr, t1.parts, t1.offs, t1.f]));
+  check(/首ひもは 50\.5 cm（仕上がり幅 3\.0 cm。両端を胸当ての上の辺に縫い付ける輪）、腰ひもは 70\.0 cm を 2 本/.test(t1.fit) && /頭を通す輪は 70\.5 cm/.test(t1.fit) && t1.notes === "ポケット,丈 55.0 cm（ウエストから）,首ひもと腰ひも（後ろで結ぶ）" && t1.shapes.join() === "3,2,1,7" && /首ひも 1 本と腰ひも 2 本を作る/.test(t1.spec) && /首ひもの両端を、上の辺の両端/.test(t1.spec) && /腰ひもの端を 1 cm 折り込み/.test(t1.spec) && /着方: 首ひもの輪に頭を通し/.test(t1.spec) && !/肩ひも/.test(t1.spec), "エプロン: 結ぶ形の合わせの文・イメージ図・縫う順番", t1.fit + " / " + t1.notes + " / " + t1.shapes + " / " + t1.spec.slice(0, 200));
+  await setv("apron_tie_length", 20);
+  const t2 = await look();
+  check(/腰ひもの長さは 30〜120 cm にしてください/.test(t2.perr), "エプロン: 短すぎる腰ひもは断る", t2.perr);
+  await setv("apron_tie_length", 90);
+  const t3 = await look();
+  check(t3.perr === "" && t3.f[7] === 900, "エプロン: 腰ひも 90 cm", JSON.stringify([t3.perr, t3.f]));
+  await setv("apron_tie_length", 70);
+  // 腰エプロン: 本体は長方形（線 4 本）、ベルト 1 枚と腰ひも 2 本。胸当ての欄と「首ひもと腰ひも」は使わない
+  await flag("apron_waist", true);
+  const w1 = await look();
+  check(w1.perr === "" && w1.parts === WAIST && w1.kind === "waist" && w1.curves === 4 && w1.chk === "ベルトと本体の上の辺の差=0.00,左右の脇の差=0.00" && w1.offs === "apron_bib_width,apron_bib,apron_tie" && /腰エプロンには胸当てがないので使いません/.test(w1.why) && w1.fin === "本体の幅,丈,ベルトの長さ,腰ひもの長さ,後ろの重なり,ポケットの幅,ポケットの深さ" && w1.f.join() === "800,550,NaN,NaN,NaN,NaN,800,700,NaN" && !w1.bad, "エプロン: 腰エプロン（長方形の本体・ベルト・腰ひも。胸当ての欄は使わない）", JSON.stringify([w1.perr, w1.parts, w1.curves, w1.chk, w1.offs, w1.fin, w1.f]));
+  check(/ベルトは 80\.0 cm（本体の上の辺と同じ長さ。仕上がり幅 3\.0 cm）、腰ひもは 70\.0 cm を 2 本/.test(w1.fit) && w1.notes === "ポケット,丈 55.0 cm（ウエストから）,腰エプロン（ベルトと腰ひも）" && /ベルトを付ける/.test(w1.spec) && /ベルトの両端に腰ひもの端を/.test(w1.spec) && /着方: ベルトをウエストに当て/.test(w1.spec) && !/袖ぐり|胸当て|首ひも|肩ひも/.test(w1.spec), "エプロン: 腰エプロンの合わせの文・イメージ図・縫う順番", w1.fit + " / " + w1.notes + " / " + w1.spec.slice(0, 200));
+  await flag("apron_waist", false); await flag("apron_tie", false);
+  const back = await look();
+  check(JSON.stringify([back.parts, back.f, back.fit, back.spec, back.notes, back.chk, back.offs, back.shapes]) === JSON.stringify([r.parts, r.f, r.fit, r.spec, r.notes, r.chk, r.offs, r.shapes]), "エプロン: 欄を戻すと最初と同じ", JSON.stringify([back.parts, back.f, back.perr]));
+  // 断る値と注意
+  await setv("apron_bib", 36);
+  const e1 = await look();
+  check(/胸当ての高さは 10〜34 cm にしてください（上の辺は首の付け根より 4 cm 以上下）/.test(e1.perr), "エプロン: 高すぎる胸当ては断る", e1.perr);
+  await setv("apron_bib", 27); await setv("apron_width", 34);
+  const e2 = await look();
+  check(/本体の幅は 36 cm 以上にしてください/.test(e2.perr), "エプロン: 胸当てより狭い本体は断る", e2.perr);
+  await setv("apron_width", 38);
+  const e3 = await look();
+  check(/ポケットの幅は 28 cm 以下にしてください（脇から 5 cm 以上内に付けます）/.test(e3.perr), "エプロン: 本体に収まらないポケットは断る", e3.perr);
+  await setv("apron_pocket", 0); await setv("apron_width", 50);
+  const n1 = await look();
+  check(/後ろが 24 cm 開きます/.test(n1.perr) && n1.parts === "ApronBody:1:,ApronStrap:2:" && !/ポケット/.test(n1.notes + n1.fin + n1.fit) && !/ポケットを作る/.test(n1.spec) && n1.f[4] > r.f[4], "エプロン: ポケットなし。狭い本体は後ろが開く注意（肩ひもは長くなる）", JSON.stringify([n1.perr, n1.parts, n1.notes, n1.f]));
+  await setv("apron_width", 80); await setv("apron_pocket", 30);
+  // 用尺: 広げた 110 cm 幅と、二つ折りの 150 cm 幅（本体を輪に）。接着芯はない
+  const mk = async (w, fold) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", String(w)); if (fold) await tp.check("#folded"); else await tp.uncheck("#folded"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker); return tp.evaluate(() => { const m = __cad.state.marker || {}; return { meters: m.meters, auto: (m.auto_fold || []).join(), err: m.error || "", fus: m.fusible ? m.fusible.meters || 0 : null, txt: document.getElementById("mkres").textContent.slice(0, 200) }; }); };
+  const m1 = await mk(110, false), m2 = await mk(150, true);
+  check(m1.meters === 0.9 && !m1.err && !m1.fus && m2.meters > 0.5 && m2.meters <= 1.5 && /ApronBody/.test(m2.auto) && !m2.err && !/接着芯の用尺/.test(m1.txt), "エプロンの用尺（広げた 110 cm 幅で 0.9 m、二つ折りの 150 cm 幅は本体を輪に。接着芯なし）", JSON.stringify([m1, m2]));
+  await tp.uncheck("#folded"); await tp.selectOption("#fw", "110"); await tp.click("[data-tab=pat]");
+  // 完成形 3 つ（エプロンの所）: 婦人の号ではそのまま当たる
+  const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
+  const pi = (nm) => names.indexOf(nm);
+  check(names.length === 56 && pi("クロスバックエプロン") === 53 && pi("胸当てエプロン") === 54 && pi("カフェエプロン") === 55 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")].map((e) => e.textContent); return sg.indexOf("エプロン") === sg.indexOf("キャミソール") + 1 && !!(document.querySelector('[data-style="53"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "スカート")) & 4); }), "完成形は 56（エプロンの 3 つは「エプロン」の所）", names.length + " " + pi("クロスバックエプロン"));
+  await tp.click(`[data-style="${pi("胸当てエプロン")}"]`); await settle(tp);
+  const p1 = await look();
+  check(p1.perr === "" && p1.v.apron_tie === 1 && p1.parts === TIE && /胸当てエプロンにしました（胸当てつき・首ひも/.test(p1.msg), "完成形「胸当てエプロン」（首ひもと腰ひも）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
+  await tp.click(`[data-style="${pi("カフェエプロン")}"]`); await settle(tp);
+  const p2 = await look();
+  check(p2.perr === "" && p2.v.apron_waist === 1 && p2.v.apron_length === 450 && p2.v.apron_width === 700 && p2.parts === WAIST && p2.f[6] === 700 && /カフェエプロンにしました/.test(p2.msg), "完成形「カフェエプロン」（腰エプロン・丈 45 cm・幅 70 cm）", JSON.stringify([p2.perr, p2.v, p2.f, p2.msg.slice(0, 80)]));
+  await tp.click(`[data-style="${pi("クロスバックエプロン")}"]`); await settle(tp);
+  const p3 = await look();
+  check(JSON.stringify([p3.parts, p3.f, p3.fit, p3.notes, p3.chk]) === JSON.stringify([r.parts, r.f, r.fit, r.notes, r.chk]) && /クロスバックエプロンにしました/.test(p3.msg), "完成形「クロスバックエプロン」は既定と同じ", JSON.stringify([p3.f, p3.msg.slice(0, 80)]));
+  // 子どもの号: 結ぶひもを使う欄 2 つは選べず、どの完成形も交差する肩ひも（両端を縫い付ける）になる
+  const kids = [];
+  for (const sz of ["100", "110", "120", "130", "140", "150"]) {
+    await tp.selectOption("#size", sz); await settle(tp);
+    const k0 = await look();
+    await tp.click(`[data-style="${pi("胸当てエプロン")}"]`); await settle(tp);
+    const k1 = await look();
+    await tp.click(`[data-style="${pi("カフェエプロン")}"]`); await settle(tp);
+    const k2 = await look();
+    await tp.click(`[data-style="${pi("クロスバックエプロン")}"]`); await settle(tp);
+    const k3 = await look();
+    const ok = k0.perr === "" && k0.parts === CROSS && k0.kind === "cross" && k0.chk === CHK && k0.offs === "apron_tie,apron_tie_length,apron_waist" && k0.v.apron_tie === 0 && k0.v.apron_waist === 0 && k0.v.apron_strap === 25 && k0.v.apron_length === 3 * Number(sz) && k0.f[8] >= k0.v.head + 120 && !k0.bad
+      && /子どもの号では、結ぶひもは付けず、後ろで交差する肩ひも/.test(k0.why) && /子どもの号では、腰エプロンは作りません/.test(k0.why)
+      && /子ども服の安全: 肩ひもは両端をしっかり縫い付け/.test(k0.spec) && /首にかけるひも・結ぶひも・リボン・垂れ下がる端は付けない/.test(k0.spec) && !/首ひも 1 本|腰ひも 2 本|ベルトを付ける/.test(k0.spec)
+      && k1.perr === "" && k1.v.apron_tie === 0 && k1.parts === CROSS && /子どもの号では首ひも・腰ひもを付けません/.test(k1.msg) && /子どもの号に合わせて/.test(k1.msg) && JSON.stringify(k1.f) === JSON.stringify(k0.f)
+      && k2.perr === "" && k2.v.apron_waist === 0 && k2.parts === CROSS && k2.v.apron_width === k0.v.apron_width && k2.v.apron_length === k0.v.apron_length && /ひもで結ぶだけの腰エプロンは作りません/.test(k2.msg) && JSON.stringify(k2.f) === JSON.stringify(k0.f)
+      && k3.perr === "" && k3.parts === CROSS && JSON.stringify(k3.f) === JSON.stringify(k0.f) && /子どもの号に合わせて/.test(k3.msg);
+    if (!ok) kids.push(`${sz}: ${JSON.stringify([k0.perr, k0.parts, k0.offs, k0.v, k0.f, k0.why.slice(0, 40), k1.perr, k1.v.apron_tie, k1.msg.slice(0, 60), k2.perr, k2.v.apron_waist, k2.f, k3.perr])}`);
+  }
+  check(kids.length === 0, "子どものエプロン: 6 つの号で、結ぶひもの欄は選べず、完成形 3 つとも交差する肩ひも・安全のひとこと", kids.join(" / "));
+  // 子どもの 120: 号の値
+  await tp.selectOption("#size", "120"); await settle(tp);
+  const k = await look();
+  check([k.v.waist, k.v.bust, k.v.back_length, k.v.head, k.v.apron_length, k.v.apron_width, k.v.apron_bib_width, k.v.apron_bib, k.v.apron_strap, k.v.apron_pocket].join() === "520,600,280,525,360,590,185,195,25,240" && k.f[4] === 435, "子どものエプロン 120: 号の値（幅 59・丈 36・胸当て 18.5 × 19.5 cm・肩ひも 43.5 cm）", JSON.stringify([k.v, k.f]));
+  // 婦人の号で「首ひもと腰ひも」を入れてから子どもの号にすると、欄は入ったまま読むだけになり、製図には 0 が送られる。婦人の号に戻すとまた使える
+  await tp.selectOption("#size", "9"); await settle(tp);
+  await flag("apron_tie", true);
+  const a1 = await look();
+  await tp.selectOption("#size", "130"); await settle(tp);
+  const a2 = await look();
+  await tp.selectOption("#size", "9"); await settle(tp);
+  const a3 = await look();
+  check(a1.parts === TIE && a2.raw.apron_tie === 1 && a2.v.apron_tie === 0 && a2.parts === CROSS && a2.kind === "cross" && a2.perr === "" && /apron_tie/.test(a2.offs) && a3.v.apron_tie === 1 && a3.parts === TIE && a3.offs === "", "エプロン: 結ぶ形のまま子どもの号にすると、製図には交差する肩ひもが送られる（婦人の号に戻すとまた結ぶ形）", JSON.stringify([a1.parts, a2.raw.apron_tie, a2.v.apron_tie, a2.parts, a2.offs, a3.parts, a3.offs]));
+  await flag("apron_tie", false);
+  const a = await look();
+  check(a.perr === "" && JSON.stringify([a.parts, a.f]) === JSON.stringify([r.parts, r.f]), "エプロン: 婦人の 9 号に戻すと既定と同じ", JSON.stringify([a.parts, a.f, a.perr]));
+  const out = await tp.evaluate(async () => {
+    const c = __cad.state, parts = c.geo.parts;
+    const pdf = __cad.call({ op: "pdf", parts, note: "T" }), dxf = __cad.call({ op: "dxf", parts });
+    return { pages: pdf.pages, pdfOk: pdf.ok, dxfOk: dxf.ok, layers: ["CUT", "STITCH", "GRAIN", "NOTCH", "LABEL"].every((t) => dxf.dxf.includes(t)), labels: ["APRON BODY", "APRON POCKET", "SHOULDER STRAP"].every((t) => dxf.dxf.includes(t)) };
+  });
+  check(out.pdfOk && out.pages >= 6 && out.dxfOk && out.layers && out.labels, "エプロンの PDF・DXF（3 パーツ）", JSON.stringify(out));
+  // グレーディング: 婦人の 6 号で線の数がそろう（肩ひもの長さが号で変わる）
+  await tp.click("#grade"); await until(tp, () => (__cad.state.grades || []).length > 0);
+  const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`));
+  check(gr.length === 6 && gr.every((x) => x.endsWith(":ok")), "エプロンのグレーディング（婦人 6 号）", gr.join(" "));
+  await tp.click("#grade"); await until(tp, () => !__cad.state.grade);
+  // 使い方に項目がある
+  check(await tp.evaluate(() => /エプロン: アイテム「エプロン」は/.test(document.body.innerHTML)), "使い方にエプロンの項目");
+  check(terrs.length === 0, "エプロン: エラーなし", terrs.join(" / "));
   await tp.close();
 }
 {

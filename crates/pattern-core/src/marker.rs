@@ -84,6 +84,9 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // キャミソール（U-14）: 肩ひもは同じ形を 2 本（前身頃 CamiFront・後ろ身頃 CamiBack・見返し CamiFrontFacing・
         // CamiBackFacing は左右つないだ形を 1 枚ずつ）
         "CamiStrap" => (2, false),
+        // エプロン（E-13）: 交差する肩ひも・腰ひもは同じ形を 2 本（本体 ApronBody・ポケット ApronPocket・
+        // 首ひも ApronNeckStrap・ベルト ApronBelt は 1 枚ずつ）
+        "ApronStrap" | "ApronTie" => (2, false),
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
         // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚

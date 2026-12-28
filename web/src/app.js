@@ -195,6 +195,12 @@ const UNUSED = [
   ["wrap_tie", () => !!figHeight("wrap"), ["wrap_tie"], "子どもの号では、ひもは付けずにボタンで留めます（外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）"],
   // キャミソールの長さを変える金具（仮の決め U-25）: 子どもの号では付けない（欄は読むだけにして、製図には 0 を送る）
   ["cami_adjuster", () => !!figHeight("camisole"), ["cami_adjuster"], "子どもの号では、長さを変える金具は付けません（小さな金具は取れて口に入れるおそれがあり、肩ひもは両端を縫い付けます。JIS L 4129 の考え方）"],
+  // エプロンの結ぶひも（仮の決め E-12）: 子どもの号では、首ひもと腰ひも・腰エプロンは選べない（欄は読むだけにして、製図には 0 を送る = 後ろで交差する肩ひも）
+  ["apron_tie", () => !!figHeight("apron"), ["apron_tie", "apron_tie_length"], "子どもの号では、結ぶひもは付けず、後ろで交差する肩ひも（両端を縫い付ける）にします（首にかけるひも・外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）"],
+  ["apron_waist", () => !!figHeight("apron"), ["apron_waist"], "子どもの号では、腰エプロンは作りません（ひもで結んで留めるだけの形なので。JIS L 4129 の考え方）"],
+  // エプロンの形（仮の決め E-07・E-08）: 腰エプロンは胸当てと首ひもを使わない。腰ひもの長さは結ぶ形のときだけ
+  ["apron_waist", (v) => v >= 0.5 && !figHeight("apron"), ["apron_bib_width", "apron_bib", "apron_tie"], "腰エプロンには胸当てがないので使いません（ベルトと腰ひもで結びます）"],
+  ["apron_tie", (v, all) => v < 0.5 && !(all.apron_waist >= 0.5), ["apron_tie_length"], "後ろで交差する肩ひもには腰ひもがないので使いません（「首ひもと腰ひもで結ぶ」か「腰エプロンにする」を入れると使えます）"],
   // カーディガンの衿ぐり（仮の決め D-09・D-12）: V ネックは V あき止まりの深さ、丸首は前の衿ぐりを下げる量だけを使う
   ["v_neck", (v) => v < 0.5, ["v_depth"], "丸首なので使いません（V ネックにすると使えます）"],
   ["v_neck", (v) => v >= 0.5, ["neck_drop"], "V ネックでは使いません（衿ぐりは V あき止まりの深さで決まります。丸首にすると使えます）"],
@@ -374,6 +380,15 @@ function redraft() {
   if (state.garment === "dress" && d.fit.dress_buttons) fi.push((d.fit.dress_collar === "shirt" ? `前あきのボタンは ${1 + d.fit.dress_buttons[0] + d.fit.dress_buttons[1]} 個（台衿 1 個 + 身頃 ${d.fit.dress_buttons[0]} 個 + スカート ${d.fit.dress_buttons[1]} 個、台衿のボタンから同じ間隔で ${cm1(d.fit.dress_button_pitch)} cm。ウエストの縫い目は 2 個のまん中）。` : `前あきのボタンは ${d.fit.dress_buttons[0] + d.fit.dress_buttons[1]} 個（身頃 ${d.fit.dress_buttons[0]} 個 + スカート ${d.fit.dress_buttons[1]} 個、間隔 ${cm1(d.fit.dress_button_pitch)} cm。ウエストの縫い目は 2 個のまん中）。`) + `いちばん下のボタンから裾までは開きます。後ろ中心は縫い合わせます（ファスナーなし）。` + ({ shirt: "衿はシャツカラー（台衿と上衿。台衿は前端まで）です。", flat: "衿はフラットカラー（丸衿。前中心まで）です。", stand: "衿はスタンドカラー（前中心で突き合わせ。持ち出しには衿が付きません）です。" }[d.fit.dress_collar] || ""));
   // フレンチスリーブのトップス（仮の決め F-08・F-09・F-17）: 頭を通す開き・袖口・後ろあき
   if (state.garment === "french" && d.fit.head_opening != null) fi.push(`頭を通す開きは ${cm1(d.fit.head_opening)} cm（衿ぐりの一周 ${cm1(d.fit.neck_front + d.fit.neck_back)} cm` + (d.fit.back_slit != null ? ` + 後ろあき ${cm1(d.fit.back_slit)} cm × 2` : "") + `。頭まわり + 2 cm = ${cm1(d.fit.head_need)} cm 以上）。` + (d.fit.back_slit != null ? "後ろあきは、ボタン 1 個（直径 1 cm くらい）と糸ループで留めます。" : "あきはなく、かぶって着ます。") + `袖口の一周は ${cm1(d.fit.armhole_round)} cm、前後の肩は ${cm1(d.fit.shoulder_seam)} cm・脇は ${cm1(d.fit.side_seam)} cm で同じ長さです。`);
+  // エプロン（仮の決め E-15）: ひもの長さ・頭を通す輪・後ろの開き・ポケット
+  if (state.garment === "apron" && d.fit.apron_kind) {
+    const f = d.fit, sw = cm1(f.strap_width), open = f.back_open >= 0 ? `後ろは ${cm1(f.back_open)} cm 開きます` : `後ろは ${cm1(-f.back_open)} cm 重なります`;
+    const head = f.head_opening != null ? `頭を通す輪は ${cm1(f.head_opening)} cm（頭まわり + 2 cm = ${cm1(f.head_need)} cm 以上）。` : "";
+    fi.push(f.apron_kind === "cross" ? `肩ひもは ${cm1(f.strap_length)} cm（仕上がり幅 ${sw} cm、縫い代は別。着て合わせる余分 3 cm を含む）を 2 本。前は胸当ての上の辺の両端に、後ろは交差させて反対の脇の上の角に縫い付け、頭からかぶって着ます（結ぶひもはありません）。${head}${open}（ウエスト + 服の分 10 cm − 本体の幅）。`
+      : f.apron_kind === "tie" ? `首ひもは ${cm1(f.neck_length)} cm（仕上がり幅 ${sw} cm。両端を胸当ての上の辺に縫い付ける輪）、腰ひもは ${cm1(f.tie_length)} cm を 2 本（脇の上の角に縫い付けて、後ろで結ぶ）。${head}${open}。`
+      : `ベルトは ${cm1(f.belt_length)} cm（本体の上の辺と同じ長さ。仕上がり幅 ${sw} cm）、腰ひもは ${cm1(f.tie_length)} cm を 2 本（ベルトの両端に挟んで縫い、後ろで結ぶ）。${open}。`);
+    if (f.apron_pocket) fi.push(`ポケットは幅 ${cm1(f.apron_pocket[0])} × 深さ ${cm1(f.apron_pocket[1])} cm を中心に 1 枚（口はウエストから ${cm1(f.apron_pocket[2])} cm 下）。`);
+  }
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
   d.pieces = ap.pieces;
@@ -645,6 +660,10 @@ const SHAPE_TOGGLES = [
   ["wrap_tie", ["Waistband", "WrapTieLong", "WrapTieShort"], "ベルトとひも"],
   // フレンチスリーブのトップス（仮の決め F-09）: 後ろあきを付ける・なくすと、後ろ見返しの形と、後ろ身頃・後ろ見返しの印が変わる
   ["french_slit", ["FrenchBack", "FrenchBackFacing"], "後ろ身頃と後ろ見返し"],
+  // エプロン（仮の決め E-07〜E-09）: 腰エプロンは本体が長方形になり、ひもが入れ替わる。結ぶ形はひもが入れ替わる。ポケットは本体の印
+  ["apron_waist", ["ApronBody", "ApronStrap", "ApronNeckStrap", "ApronTie", "ApronBelt"], "本体とひも"],
+  ["apron_tie", ["ApronStrap", "ApronNeckStrap", "ApronTie"], "ひも"],
+  ["apron_pocket", ["ApronBody", "ApronPocket"], "本体とポケット"],
   // キャミソール（仮の決め U-07）: 胸ダーツを付ける・なくすと、前身頃の脇の長さとダーツの線が変わる
   ["cami_dart", ["CamiFront", "CamiFrontFacing"], "前身頃と前見返し"],
   // キャミソール（仮の決め U-21・U-23）: バイアステープの始末は見返しがなくなり、肩ひもの置き場所が変わる。金具は肩ひもが長くなる
@@ -836,6 +855,10 @@ const STYLE_PRESETS = [
   // 開衿（仮の決め B-51〜B-57）: 台衿のない一枚衿のシャツ。半袖の開衿シャツと、長袖のパジャマの上着（ひも・リボンは付けない）
   ["開衿シャツ", "bodice_sleeve_shirt", { open_collar: 1, open_collar_first: 80, below_waist: 200, dartless: 1, buttons: 5, sleeve_length: 250, cuff_width: 280, cuff_height: 0, sleeve_placket: 0, chest_pocket: 1, shirt_yoke: 70, back_pleat: 0, back_fold: 0, front_yoke: 0, shirttail: 0, front_placket: 0 }, "開衿（オープンカラー。台衿のない一枚衿で、前を折り返して着る）・半袖・ダーツなしの箱型・後ろヨーク・胸ポケット・腰丈 20 cm・まっすぐな裾・ボタン 5 個（1 個目は衿ぐりから 8 cm 下）"],
   ["パジャマの上着", "bodice_sleeve_shirt", { open_collar: 1, open_collar_first: 80, below_waist: 250, dartless: 1, buttons: 5, cuff_width: 260, cuff_height: 0, sleeve_placket: 0, chest_pocket: 1, shirt_yoke: 0, back_pleat: 0, back_fold: 0, front_yoke: 0, shirttail: 0, front_placket: 0 }, "開衿（オープンカラー）・長袖（カフスなし、袖口は折り代）・ダーツなしの箱型・ヨークなし・胸ポケット・腰が隠れる丈（ウエストから 25 cm）・まっすぐな裾・ボタン 5 個。下は「裾ゴムのパンツ」などゴムのウエストのパンツで"],
+  // エプロン（仮の決め E-17）: 結ぶひものないクロスバック、首ひもと腰ひもの胸当てエプロン、腰だけのカフェエプロン
+  ["クロスバックエプロン", "apron", { apron_tie: 0, apron_waist: 0 }, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（結ぶひもなし、頭からかぶる）・ひざ丈（ウエストから 55 cm）・中心にポケット"],
+  ["胸当てエプロン", "apron", { apron_tie: 1 }, "胸当てつき・首ひも（両端を縫い付ける輪）と腰ひも 2 本（後ろで結ぶ）・ひざ丈（ウエストから 55 cm）・中心にポケット"],
+  ["カフェエプロン", "apron", { apron_waist: 1, apron_length: 450, apron_width: 700 }, "腰だけのエプロン（胸当てなし）・ベルトと腰ひも 2 本（後ろで結ぶ）・丈 45 cm・幅 70 cm・中心にポケット"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -902,6 +925,10 @@ const KID_STYLE = {
   // 子どものフレンチスリーブのトップス（仮の決め F-13・F-16）: 衿ぐり・後ろあき・袖・丈は号の値。チュニックは 身長 × 0.2 の丈
   "フレンチスリーブのブラウス": [{ below_waist: null }, "身頃から続いた短い袖・後ろあき（ボタン 1 個と糸ループ。ひも・リボンは付けない）・腰丈（衿ぐり・後ろあき・丈は号の値）"],
   "フレンチスリーブのチュニック": [{ below_waist: (r, h) => Math.round(0.2 * h * 10 / 5) * 5, french_flare: 30 }, "身頃から続いた短い袖・後ろあき（ボタン 1 個と糸ループ。ひも・リボンは付けない）・腰が隠れる丈（身長 × 0.2）・裾を少し広げる"],
+  // 子どものエプロン（仮の決め E-12・E-17）: どの完成形も、結ぶひものない「後ろで交差する肩ひも」にする。幅・丈・胸当て・ひもの幅・ポケットは号の値
+  "クロスバックエプロン": [{}, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（結ぶひもなし、頭からかぶる）・ひざ上の丈・中心にポケット（幅・丈・胸当ては号の値）"],
+  "胸当てエプロン": [{ apron_tie: 0 }, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（子どもの号では首ひも・腰ひもを付けません。頭からかぶる）・ひざ上の丈・中心にポケット（幅・丈・胸当ては号の値）"],
+  "カフェエプロン": [{ apron_waist: 0, apron_length: null, apron_width: null }, "胸当てつき・肩ひもを後ろで交差させて両端を縫い付ける（子どもの号では、ひもで結ぶだけの腰エプロンは作りません。頭からかぶる）・ひざ上の丈・中心にポケット（幅・丈・胸当ては号の値）"],
   // 子どものサロペットスカート（仮の決め R-11）: 丈・胸当て・肩ひもの幅は号の値
   "サロペットスカート": [{}, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト・肩ひもは後ろで交差（ずり落ちにくい）・胸当てのポケット・脇ポケット（丈・胸当ては号の値。ボタンはしっかり付ける）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
@@ -923,7 +950,7 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger)$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 // 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
 // 紳士の号で当てるときの差し替え（仮の決め G-24）: [差し替え, 紳士用のひとこと]。関数は号の値から計算（KID_STYLE と同じ形）。
@@ -1335,6 +1362,19 @@ function checks() {
     if (fff) out.push(["前の衿ぐりと見返しの差", L(frf, 3) - L(fff, 1), 3, "前身頃の衿ぐり − 前見返しの衿ぐり"]);
     if (fbf) out.push(["後ろの衿ぐりと見返しの差", L(frb, 3) - L(fbf, 1), 3, "後ろ身頃の衿ぐり − 後ろ見返しの衿ぐり"]);
     if (fff && fbf) out.push(["見返しの肩の差", L(fff, 0) - L(fbf, 0), 3, "前見返しの肩 − 後ろ見返しの肩"]);
+  }
+  // エプロン（仮の決め E-15）: 本体の線は 脇 0・袖ぐり 1・上の辺 2・袖ぐり 3・脇 4・裾 5（腰エプロンは 脇 0・上の辺 1・脇 2・裾 3）
+  const apb = by("ApronBody");
+  if (apb) {
+    const L = (q, i) => ((q.curves || [])[i] || {}).len || 0, belt = by("ApronBelt");
+    if (belt) {
+      const xs = (belt.stitch || []).map((a) => a[0]);
+      out.push(["ベルトと本体の上の辺の差", Math.max(...xs) - Math.min(...xs) - L(apb, 1), 3, "ベルトの長さ − 本体の上の辺"]);
+      out.push(["左右の脇の差", L(apb, 0) - L(apb, 2), 3, "左の脇 − 右の脇"]);
+    } else {
+      out.push(["左右の袖ぐりのカーブの差", L(apb, 1) - L(apb, 3), 3, "左の袖ぐり − 右の袖ぐり"]);
+      out.push(["左右の脇の差", L(apb, 0) - L(apb, 4), 3, "左の脇 − 右の脇"]);
+    }
   }
   const fb = by("FrontBodice"), bb = by("BackBodice"), sl = by("Sleeve");
   // 製図直後の点の数で曲線を見分ける（点を足しても同じ線を指すように）
@@ -2030,6 +2070,46 @@ function silhouette(id, v, h, back, noPocket) {
     hemY = Math.min(hemY, -len - drop);
     notes.push(`丈 ${(len / 10).toFixed(1)} cm（ウエストから）`, `裾まわり ${(hemC / 10).toFixed(0)} cm`, pos("french_slit") ? "フレンチスリーブ・後ろあき（ボタン）" : "フレンチスリーブ・あきなし");
   }
+  else if (id === "apron") {
+    // エプロン（仮の決め E-14）: 平らな本体を、正面の幅の割合（PK）に縮めて体の前に描く。後ろ姿は、脇から回った本体の端と、
+    // 交差する肩ひも（か、首ひもと結んだ腰ひも）
+    const len = n("apron_length", 550), W = n("apron_width", 800), wOnly = on("apron_waist"), tie = on("apron_tie") && !wOnly, cross = !wOnly && !tie;
+    const xw = Math.max(40 * sc, Math.min(W * PK / 2, fw(hip) + 10 * sc)), sw2 = Math.max(6, n("apron_strap", 30) * 0.9);
+    const bh = wOnly ? 0 : Math.min(n("apron_bib", 270), SY - 30 * sc), xt = wOnly ? xw : Math.min(n("apron_bib_width", 260) * PK / 2, xw - 10);
+    const off = Math.max(sw2 / 2, xt - sw2 / 2);
+    const sx = (nw - 8 + sw / 2) / 2, sy = (NY + SY) / 2;
+    const strap = (x0, y0, x1, y1) => D([[x0 - sw2 / 2, y0], [x0 + sw2 / 2, y0], [x1 + sw2 / 2, y1], [x1 - sw2 / 2, y1]]);
+    // 後ろの開き（片側）: 正面の幅に縮める。重なるときは 0
+    const gap = Math.max(0, Math.min(xw - 12, (waist + 100 - W) / 2 * PK));
+    if (!B) {
+      if (cross) for (const s of [1, -1]) garm.push(strap(s * off, bh - 4, s * sx, sy));
+      if (tie) for (const s of [1, -1]) garm.push(strap(s * off, bh - 4, s * (nw - 2), NY - 4));
+      if (wOnly) garm.push(D(mir([[xw, 0], [xw, -len]])));
+      else {
+        const a = xw - xt, arm = [0, 1, 2, 3, 4].map((k) => { const t = (k * 22.5 * Math.PI) / 180; return [xw - a * Math.cos(t), bh - bh * Math.sin(t)]; });
+        garm.push(D(mir(arm.concat([[xw, -len]]))));
+      }
+      if (wOnly) line.push(D([[-xw, -sw2], [xw, -sw2]], false));
+      const pw = Math.min(n("apron_pocket", 300) * PK, 2 * xw - 30), pd = Math.min(200, Math.round(0.6 * n("apron_pocket", 300) / 5) * 5) * PK, py = -Math.min(100, Math.round(0.2 * len / 5) * 5);
+      if (pos("apron_pocket") && pw > 30) { line.push(pocketD(-pw / 2, py, pw, pd)); if (pw > 150 * PK) line.push(D([[0, py], [0, py - pd]], false)); notes.push("ポケット"); }
+    } else {
+      // 脇から後ろへ回った本体（左右）。重なるときは 1 枚に見え、中心の少し横に端の線
+      if (gap > 0) for (const s of [1, -1]) garm.push(D([[s * gap, 0], [s * xw, 0], [s * xw, -len], [s * gap, -len]]));
+      else { garm.push(D(mir([[xw, 0], [xw, -len]]))); line.push(D([[8, 0], [8, -len]], false)); }
+      const ex = Math.max(gap, 8);
+      if (cross) for (const s of [1, -1]) garm.push(strap(s * sx, sy, -s * ex, 0));
+      if (tie) line.push(D([[-(nw - 2), NY - 4], [0, NY - 12], [nw - 2, NY - 4]], false));
+      if (!cross) {
+        // 結んだ腰ひも: 中心の結び目と、輪 2 つ・垂れ 2 本
+        const y0 = wOnly ? -sw2 / 2 : -4, q = Math.min(1, sc);
+        if (wOnly) line.push(D([[-xw, -sw2], [xw, -sw2]], false));
+        line.push(D([[-ex, y0], [ex, y0]], false));
+        for (const s of [1, -1]) { line.push(D([[0, y0], [s * 34 * q, y0 + 16 * q], [s * 38 * q, y0 - 8 * q]])); line.push(D([[0, y0], [s * 14 * q, y0 - 70 * q]], false)); }
+      }
+    }
+    hemY = Math.min(hemY, -len);
+    notes.push(`丈 ${(len / 10).toFixed(1)} cm（ウエストから）`, wOnly ? "腰エプロン（ベルトと腰ひも）" : tie ? "首ひもと腰ひも（後ろで結ぶ）" : "肩ひもは後ろで交差（結ぶひもなし）");
+  }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
@@ -2166,6 +2246,23 @@ function finishedSizes(id, geo, v) {
       row("衿ぐりの一周", (fit.neck_front || 0) + (fit.neck_back || 0), null, "前 + 後ろの衿ぐり");
       row("頭を通す開き", fit.head_opening, null, (fit.back_slit != null ? "衿ぐりの一周 + 後ろあき × 2。" : "衿ぐりの一周。") + "頭まわり + 2 cm（" + ((fit.head_need || 0) / 10).toFixed(1) + " cm）以上");
       if (fit.back_slit != null) row("後ろあき", fit.back_slit, null, "後ろ中心の衿ぐりからあき止まりまで");
+    }
+  } else if (id === "apron") {
+    // エプロン（仮の決め E-15）: 本体の幅・丈・着丈（胸当ての上から裾）・胸当ての幅・ひもの長さ・頭を通す輪・後ろの開き・ポケット
+    const a = by("ApronBody"), fit = (state.draft && state.draft.fit) || {};
+    if (a) {
+      const yy = ys(a), top = Math.max(...yy), low = Math.min(...yy);
+      row("本体の幅", chord(a, low + 1), null, "脇から脇まで（平らに置いた幅）");
+      row("丈", -low, null, "ウエストから裾まで");
+      if (fit.apron_kind !== "waist") { row("着丈", top - low, null, "胸当ての上の辺から裾まで"); row("胸当ての幅", chord(a, top - 1), null, "上の辺"); }
+      const note = `仕上がり幅 ${cm1(fit.strap_width || 0)} cm。縫い代は別`;
+      if (fit.strap_length != null) row("肩ひもの長さ", fit.strap_length, null, `2 本。${note}。着て合わせる余分 3 cm を含む`);
+      if (fit.neck_length != null) row("首ひもの長さ", fit.neck_length, null, `1 本。${note}`);
+      if (fit.belt_length != null) row("ベルトの長さ", fit.belt_length, null, `1 枚。${note}`);
+      if (fit.tie_length != null) row("腰ひもの長さ", fit.tie_length, null, `2 本。${note}`);
+      if (fit.head_opening != null) row("頭を通す輪", fit.head_opening, null, "頭まわり + 2 cm（" + cm1(fit.head_need || 0) + " cm）以上");
+      if (fit.back_open != null) row(fit.back_open >= 0 ? "後ろの開き" : "後ろの重なり", Math.abs(fit.back_open), null, "ウエスト + 服の分 10 cm と本体の幅の差");
+      if (fit.apron_pocket) { row("ポケットの幅", fit.apron_pocket[0], null, "中心に 1 枚"); row("ポケットの深さ", fit.apron_pocket[1], null, "口の折り返し 3 cm は別"); }
     }
   } else if (id === "flare") {
     // 扇の外側の弧（線 0）。バイアスの落ちで短くなった分も入る
@@ -3239,6 +3336,9 @@ function sewSteps(parts, garment, vals) {
   // 子どもの号のフレンチスリーブのトップス（仮の決め F-13）
   if (garment === "french" && figHeight(garment))
     st.push("子ども服の安全: 後ろあきのボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に当て布を）。ループは糸か細い共布で小さく作り、結ぶひも・リボン・垂れ下がる端は付けない（首まわりのひもは引っかかるおそれがあります。JIS L 4129 の考え方）。");
+  // 子どもの号のエプロン（仮の決め E-12）
+  if (garment === "apron" && figHeight(garment))
+    st.push("子ども服の安全: 肩ひもは両端をしっかり縫い付け（四角に縫って、中に × のステッチ）、首にかけるひも・結ぶひも・リボン・垂れ下がる端は付けない（首まわりのひも・外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）。着たまま遊具で遊ばせない。");
   // 子どもの号のサロペットスカート（仮の決め R-15）
   if (garment === "salopette" && figHeight(garment))
     st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。肩ひもの先はボタンから 2 cm までにし、垂れ下がる端やひも・コード・リボンは付けない（JIS L 4129 の考え方）。後ろのゴムはきつくしすぎない。");
@@ -3450,6 +3550,29 @@ function sewStepsOf(parts, garment, vals) {
     st.push("前後の脇を、袖口から裾まで続けて縫う（ウエストの合印を合わせる）。縫い代を始末し、袖口の所は後ろへ倒して 1 cm ほど返し縫いで押さえる。");
     st.push("裾を三つ折り（折り代の半分ずつ）にして縫う。" + (v("french_front_drop") > 0 ? "前の裾は中心が少し下がっている（前下がり）ので、カーブに沿って折る。" : ""));
     st.push(slit ? "着方: 後ろあきのボタンを外して、頭からかぶって着る。" : "着方: あきはないので、頭からかぶって着る。頭が通りにくいときは、衿ぐりを広くするか、後ろあきを付ける。");
+    return st;
+  }
+  if (garment === "apron") {
+    // エプロン（仮の決め E-16）
+    const afit = (state.draft && state.draft.fit) || {}, kind = afit.apron_kind || "cross", seam = cm1(v("seam_allowance") || 10), hem = v("hem_allowance") || 30;
+    const fold = `折り代 ${cm1(hem)} cm を三つ折り（1 cm 折ってから残りを折る）`;
+    // 端はどれも三つ折りで包むので、縫い代の端の始末はポケットだけ
+    if (st.length && /^縫い代の端をロックミシン/.test(st[st.length - 1])) st.pop();
+    st.push("本体の端はどれも三つ折りで包むので、ロックミシンは要らない（ポケットのまわりの縫い代だけ、ほつれやすい生地は始末する）。水通しをして、地の目を整えてから裁つ。");
+    if (has("ApronPocket")) st.push("ポケットを作る: 口を折り返し（3 cm）で三つ折りにして縫い、まわりの縫い代を裏へ折る。本体の表の印（口の両端の L 字と、底の中心の印）に合わせて縫い付ける（口の両端は返し縫いか三角に縫ってしっかり留める）。" + (afit.apron_pocket && afit.apron_pocket[0] >= 240 ? "幅が広いので、中心に縦のステッチを 1 本入れて 2 つに仕切る。" : ""));
+    st.push((kind === "cross" ? "肩ひも 2 本" : kind === "tie" ? "首ひも 1 本と腰ひも 2 本" : "腰ひも 2 本") + "を作る: 中表に二つ折りにして長い辺を縫い、表に返してアイロンで整える（縫い代を内へ折って四つ折りにし、端にステッチをかけてもよい）。" + (kind === "cross" ? "" : "腰ひもは、先になる端も縫い代を内へ折り込んで縫う。"));
+    if (kind !== "waist") st.push(`左右の袖ぐりのカーブを始末する: 縫い代 ${seam} cm を半分ずつの三つ折りにして縫う。カーブで折りにくいときは、バイアステープ（両折り 12.7 mm 幅）で裏へ返して始末する。`);
+    st.push(`左右の脇を三つ折り（縫い代の幅 ${seam} cm で 2 回折る）にして縫う。`);
+    if (kind === "cross") st.push(`胸当ての上の辺を${fold}にする。肩ひもの端を、上の辺の両端（合印の外側）で折り目の下に挟み、折り代を縫う。肩ひもを上へ起こして、上の辺の際でもう一度縫って押さえる。`);
+    if (kind === "tie") st.push(`胸当ての上の辺を${fold}にする。首ひもの両端を、上の辺の両端（合印の外側）で折り目の下に挟み（ねじれないように）、折り代を縫う。首ひもを上へ起こして、上の辺の際でもう一度縫って押さえる。`);
+    st.push(`裾を${fold}にして縫う。`);
+    if (kind === "cross") st.push("肩ひもを後ろで交差させ（着る人の左の肩のひもを右の脇へ、右の肩のひもを左の脇へ）、端を 1 cm 折り込んで、本体の脇の上の角（ウエストの高さ）の裏に仮に留める。着てみて長さを確かめ（余分 3 cm は切るか折り込む）、四角に縫って中に × のステッチをかけて、しっかり縫い付ける。");
+    if (kind === "tie") st.push("腰ひもの端を 1 cm 折り込み、本体の脇の上の角（ウエストの高さ）の裏に重ねて、四角に縫って中に × のステッチをかける（左右）。");
+    if (kind === "waist") {
+      st.push("ベルトを付ける: ベルトと本体の上の辺を中表に合わせて縫い、縫い代をベルトの側へ倒す。ベルトの反対の辺と両端の縫い代を裏へ折り、二つ折りにする。");
+      st.push("ベルトの両端に腰ひもの端を 1 cm 差し込み、ベルトのまわりを表からぐるりとステッチで押さえる（両端は返し縫いでひもをしっかり留める）。");
+    }
+    st.push(kind === "cross" ? "着方: 結ぶ所はないので、交差した肩ひもの間に頭を通し、左右の腕を肩ひもの外へ出してかぶる。" : kind === "tie" ? "着方: 首ひもの輪に頭を通し、腰ひもを後ろで結ぶ（長いひもは前へ回して結んでもよい）。" : "着方: ベルトをウエストに当て、腰ひもを後ろで結ぶ（長いひもは前へ回して結んでもよい）。");
     return st;
   }
   if (garment === "camisole") {
