@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 31] = [
+const ALL: [&str; 32] = [
+    "babyvest",
     "tulip",
     "stai",
     "bloomers",
@@ -54,7 +55,7 @@ const ALL: [&str; 31] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 31);
+    assert_eq!(g.len(), 32);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -92,6 +93,8 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "bloomers",
             // チューリップハット（TH-12）: 頭まわりの表 6 + 子ども 6（バケットハットと同じ表）
             "tulip",
+            // ベビーベスト（BV-12）: ベビー 6 + 子ども 6（婦人の号の行はない）
+            "babyvest",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -13069,10 +13072,16 @@ fn size_rows_sit_inside_the_ranges() {
             } else {
                 (WAIST_RANGE, HIP_RANGE)
             };
+            // ベビーベスト（BV-01）も、ベビーの胸囲まで入る自分の範囲を持つ
+            let br = if id == "babyvest" {
+                pattern_core::babyvest::BUST_RANGE
+            } else {
+                BUST_RANGE
+            };
             let checks = [
                 ("waist", wr.0, wr.1),
                 ("hip", hr.0, hr.1),
-                ("bust", BUST_RANGE.0, BUST_RANGE.1),
+                ("bust", br.0, br.1),
                 ("belt_width", BELT_WIDTH_RANGE.0, BELT_WIDTH_RANGE.1),
                 ("bust_ease", f64::MIN, BUST_EASE_MAX),
                 ("sleeve_length", f64::MIN, SLEEVE_LENGTH_MAX),
@@ -20569,7 +20578,11 @@ fn hat_meta_lists_its_fields_and_head_size_rows() {
     for x in m["garments"].as_array().unwrap() {
         assert_eq!(
             x.get("default_size").is_some(),
-            x["id"] == "hat" || x["id"] == "bloomers" || x["id"] == "stai" || x["id"] == "tulip",
+            x["id"] == "hat"
+                || x["id"] == "bloomers"
+                || x["id"] == "stai"
+                || x["id"] == "tulip"
+                || x["id"] == "babyvest",
             "{}",
             x["id"]
         );
@@ -21805,5 +21818,377 @@ fn tulip_refuses_bad_values_and_ignores_other_fields() {
             json!({"tulip_ease": 0.0, "tulip_crown": 230.0, "tulip_brim": 100.0, "tulip_slope": 80.0})
         ),
         draft_ok("hat")
+    );
+}
+
+fn babyvest_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "babyvest")
+        .unwrap()
+        .clone()
+}
+
+/// ベビーベストの欄と号（仮の決め BV-01・BV-12・BV-13）: 採寸 3 + 形 6。チェックの欄はなく、ボタン・スナップ・ひも・面ファスナーを使う欄もない
+/// （ベビー・子どもの号で切る欄はない）。号は ベビー 6（既定 80）+ 子ども 6。胸囲・背丈は表の列で、
+/// ベビーの表の列を使うほかのアイテム（かぼちゃパンツ・スタイ）の行は変えていない。
+#[test]
+fn babyvest_meta_lists_its_fields_and_baby_size_rows() {
+    let g = babyvest_meta();
+    assert_eq!(g["ja"], "ベビーベスト（袖なし・前あき。ベビー・子ども）");
+    assert_eq!(g["default_size"], "80");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "bust",
+            "back_length",
+            "seam_allowance",
+            "bvest_ease",
+            "bvest_below",
+            "bvest_shoulder",
+            "bvest_armhole",
+            "bvest_flare",
+            "bvest_round"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        assert_eq!(x["unit"], "mm", "{x}");
+        assert_eq!(
+            x["group"],
+            if n.starts_with("bvest_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        // ひも・ゴム・コード・リボン・ボタン・スナップ・面ファスナー・金具・フードの欄はない
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            ![
+                "ひも",
+                "ゴム",
+                "コード",
+                "リボン",
+                "ボタン",
+                "スナップ",
+                "面ファスナー",
+                "金具",
+                "フード"
+            ]
+            .iter()
+            .any(|w| ja.contains(w)),
+            "{ja}"
+        );
+    }
+    let d: Vec<f64> = f.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(
+        d,
+        [480.0, 210.0, 10.0, 120.0, 95.0, 230.0, 130.0, 10.0, 30.0]
+    );
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "bbbbbbkkkkkk");
+    assert_eq!(rows[3]["label"], "ベビー 80");
+    assert_eq!(rows[7]["label"], "子ども 110");
+    let mut last = (0.0, 0.0);
+    for r in rows {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "back_length",
+                "bust",
+                "bvest_armhole",
+                "bvest_below",
+                "bvest_ease",
+                "bvest_shoulder"
+            ],
+            "{r}"
+        );
+        let (bust, bl) = (
+            v["bust"].as_f64().unwrap(),
+            v["back_length"].as_f64().unwrap(),
+        );
+        assert_eq!(v["bvest_ease"], (0.25 * bust / 5.0).round() * 5.0);
+        assert_eq!(v["bvest_below"], (0.45 * bl / 5.0).round() * 5.0);
+        assert_eq!(
+            v["bvest_shoulder"],
+            ((bust / 3.0 + 70.0) / 5.0).round() * 5.0
+        );
+        assert_eq!(
+            v["bvest_armhole"],
+            ((bust / 4.0 + 10.0) / 5.0).round() * 5.0
+        );
+        // 胸囲・背丈は、号が上がると大きくなる（ベビー 95 から子ども 100 へも続く。BV-12 の見直し）
+        assert!(bust > last.0 && bl > last.1, "{r}");
+        // 背丈 ÷ 身長 は 0.22〜0.30（ベビー 50 の 0.30 から、子ども 140 の 0.23 へ、なだらかに下がる）
+        let h: f64 = r["name"].as_str().unwrap().parse::<f64>().unwrap() * 10.0;
+        assert!((0.22..=0.30).contains(&(bl / h)), "{r}");
+        last = (bust, bl);
+    }
+    // 既定の行（80）は、欄の既定と同じ値
+    for (k, x) in rows[3]["values"].as_object().unwrap() {
+        let fd = f.iter().find(|y| y["name"] == k.as_str()).unwrap();
+        assert_eq!(&fd["default"], x, "{k}");
+    }
+    // ベビーの表の値（胸囲・背丈の列）: 見直して、変えなかった（BV-12）
+    let got: Vec<(f64, f64)> = rows[..6]
+        .iter()
+        .map(|r| {
+            (
+                r["values"]["bust"].as_f64().unwrap(),
+                r["values"]["back_length"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (340.0, 150.0),
+            (420.0, 170.0),
+            (450.0, 190.0),
+            (480.0, 210.0),
+            (500.0, 230.0),
+            (510.0, 240.0)
+        ]
+    );
+    // かぼちゃパンツ・スタイの行（同じ表のほかの列）は、今までどおり
+    let m = call_json(json!({"op": "meta"}));
+    let of = |id: &str| {
+        m["garments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let bl = of("bloomers");
+    assert_eq!(bl["sizes"][3]["values"]["waist"], 450.0);
+    assert_eq!(bl["sizes"][3]["values"]["hip"], 470.0);
+    assert_eq!(bl["sizes"][3]["values"]["crotch_depth"], 155.0);
+    assert_eq!(bl["sizes"][0]["values"]["hip"], 340.0);
+    let st = of("stai");
+    assert_eq!(st["sizes"][3]["values"]["neck"], 250.0);
+    assert_eq!(st["sizes"][0]["values"]["neck"], 220.0);
+    assert_eq!(st["sizes"].as_array().unwrap().len(), 6);
+    // 大人のベスト（W-01〜）とは別のアイテム・別の欄
+    let vest = of("vest");
+    assert!(
+        vest["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| !x["name"].as_str().unwrap().starts_with("bvest_"))
+    );
+    assert!(names.iter().all(|n| !n.starts_with("vest_")));
+}
+
+/// ベビーベストの形（仮の決め BV-03〜BV-08）: どの行でも注意なしに作れ、身幅 × 2 = 胸囲 + ゆとり、
+/// 肩・脇は前後で同じ長さ。完成形「丈の長いベビーベスト」の値でも作れる。衿ぐりは、表の首回りより大きい。
+#[test]
+fn babyvest_pieces_match_in_every_size() {
+    let g = babyvest_meta();
+    let necks = [
+        220.0, 230.0, 240.0, 250.0, 260.0, 265.0, 270.0, 280.0, 290.0, 300.0, 310.0, 320.0,
+    ];
+    for (row, neck) in g["sizes"].as_array().unwrap().iter().zip(necks) {
+        let bl = row["values"]["back_length"].as_f64().unwrap();
+        for extra in [
+            json!({}),
+            json!({"bvest_below": (0.6 * bl / 5.0).round() * 5.0, "bvest_flare": 20.0}),
+            json!({"bvest_round": 0.0, "bvest_flare": 0.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("babyvest", v.clone());
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let ps = d["pieces"].as_array().unwrap();
+            let names: Vec<&str> = ps.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            assert_eq!(names, ["BabyVestBack", "BabyVestFront"]);
+            let fit = &d["fit"];
+            let get = |k: &str| fit[k].as_f64().unwrap();
+            let (bust, ease) = (
+                v["bust"].as_f64().unwrap(),
+                v["bvest_ease"].as_f64().unwrap(),
+            );
+            assert_eq!(get("bvest_chest"), bust + ease);
+            assert_eq!(get("bvest_width"), (bust + ease) / 2.0);
+            assert_eq!(
+                get("bvest_length"),
+                v["back_length"].as_f64().unwrap() + v["bvest_below"].as_f64().unwrap()
+            );
+            assert!(get("bvest_neck_round") > neck + 70.0, "{row}");
+            let r = render_of(&d);
+            let parts = r["parts"].as_array().unwrap();
+            let len = |p: usize, i: usize| parts[p]["curves"][i]["len"].as_f64().unwrap();
+            let round = v["bvest_round"].as_f64().unwrap() > 0.0;
+            assert_eq!(parts[0]["curves"].as_array().unwrap().len(), 8);
+            assert_eq!(
+                parts[1]["curves"].as_array().unwrap().len(),
+                if round { 7 } else { 6 }
+            );
+            // 画面が測る長さで: 肩・脇は前後で同じ、袖ぐり・衿ぐりは式の値
+            assert!((len(0, 3) - len(1, 3)).abs() < 1e-6, "{row}");
+            assert!((len(0, 1) - len(1, 1)).abs() < 1e-6, "{row}");
+            assert!((len(0, 3) - get("bvest_shoulder_seam")).abs() < 1e-6);
+            assert!((len(0, 1) - get("bvest_side")).abs() < 1e-6);
+            assert!((len(0, 2) + len(1, 2) - get("bvest_armhole_round")).abs() < 0.5);
+            assert!((len(0, 4) + 2.0 * len(1, 4) - get("bvest_neck_round")).abs() < 0.5);
+            // 枚数: 後ろは 表 1 + 裏 1（反転しない）、前は 表 2 + 裏 2（左右対称に）。接着芯はない
+            assert_eq!(parts[0]["cutn"][0], 2, "{}", parts[0]["cutn"]);
+            assert_eq!(parts[0]["cutn"][1], false);
+            assert_eq!(parts[1]["cutn"][0], 4, "{}", parts[1]["cutn"]);
+            assert_eq!(parts[1]["cutn"][1], true);
+            assert!(parts[0]["fusn"].is_null() && parts[1]["fusn"].is_null());
+        }
+    }
+}
+
+/// ベビーベストの用尺（仮の決め BV-14）: 表と裏を同じ生地で裁つ 6 枚で、
+/// どの行も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。接着芯の用尺はない。
+#[test]
+fn babyvest_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("babyvest"));
+    let m = marker(&r["parts"], 1100.0, false);
+    assert_eq!(m["placed"].as_array().unwrap().len(), 6);
+    let g = babyvest_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let bl = row["values"]["back_length"].as_f64().unwrap();
+        for extra in [
+            json!({}),
+            json!({"bvest_below": (0.6 * bl / 5.0).round() * 5.0, "bvest_flare": 20.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let r = render_of(&draft_with("babyvest", v));
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                let m = marker(&r["parts"], width, folded);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    (0.3..=1.6).contains(&meters),
+                    "{} {extra} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let dxf = x["dxf"].as_str().unwrap();
+            assert!(dxf.contains("BABY VEST BACK") && dxf.contains("BABY VEST FRONT"));
+            assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 12);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "BV"}));
+            assert!(p["pages"].as_u64().unwrap() >= 1, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// ベビーベストの決まり（仮の決め BV-01・BV-09・BV-10）: 範囲の外は断る。ほかのアイテムの欄
+/// （大人のベストの欄・留め具の欄も）は読まない。既定を送っても同じ。大人のベストの製図は、ベビーベストの欄を読まない。
+#[test]
+fn babyvest_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"bust": 250.0}), "bust"),
+        (json!({"bust": 900.0}), "bust"),
+        (json!({"back_length": 100.0}), "back_length"),
+        (json!({"bvest_ease": 300.0}), "bvest_ease"),
+        (json!({"bvest_below": 300.0}), "bvest_below"),
+        (json!({"bvest_shoulder": 160.0}), "bvest_shoulder"),
+        (json!({"bvest_shoulder": 290.0}), "bvest_shoulder"),
+        (json!({"bvest_armhole": 300.0}), "bvest_armhole"),
+        (
+            json!({"bvest_armhole": 210.0, "bvest_below": 20.0}),
+            "bvest_armhole",
+        ),
+        (json!({"bvest_flare": 40.0}), "bvest_flare"),
+        (json!({"bvest_round": 70.0}), "bvest_round"),
+        (json!({"seam_allowance": 20.0}), "seam_allowance"),
+        (json!({"bust": "x"}), "bust"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "babyvest", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "babyvest", "values": {"bust": 900.0}}));
+    assert!(
+        r["reason"].as_str().unwrap().contains("胸囲は 30〜80 cm"),
+        "{r}"
+    );
+    let r = call_json(
+        json!({"op": "draft", "garment": "babyvest", "values": {"bvest_shoulder": 290.0}}),
+    );
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("肩幅を 28.0 cm 以下にするか、ゆとりを大きくしてください"),
+        "{r}"
+    );
+    // 小さいゆとり・浅い袖ぐり・長い丈は注意
+    let d = draft_with("babyvest", json!({"bvest_ease": 60.0}));
+    assert_eq!(d["warnings"][0]["field"], "bvest_ease");
+    assert!(
+        d["warnings"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("6.0 cm は小さく"),
+        "{d}"
+    );
+    let d = draft_with("babyvest", json!({"bvest_armhole": 110.0}));
+    assert_eq!(d["warnings"][0]["field"], "bvest_armhole");
+    let d = draft_with("babyvest", json!({"bvest_below": 150.0}));
+    assert_eq!(d["warnings"][0]["field"], "bvest_below");
+    let base = draft_ok("babyvest");
+    assert_eq!(base["warnings"].as_array().unwrap().len(), 0);
+    // ほかのアイテムの欄（留め具・ひも・フード・大人のベストの欄）を送っても、製図は変わらない
+    assert_eq!(
+        draft_with(
+            "babyvest",
+            json!({"waist": 900.0, "hip": 700.0, "neck": 400.0, "head": 600.0, "shoulder_width": 500.0,
+                "length": 300.0, "neck_width": 100.0, "hood": 1.0, "hood_cord": 1.0, "waist_cord": 1.0,
+                "apron_tie": 1.0, "wrap_tie": 1.0, "sash": 1.0, "hem_allowance": 50.0, "lining": 1.0,
+                "buttons": 5.0, "front_extension": 20.0, "vest_belt": 1.0, "vest_point": 60.0,
+                "bust_ease": 0.0, "below_waist": 400.0, "stai_ease": 0.0, "bloomers_ease": 0.0})
+        ),
+        base
+    );
+    let g = babyvest_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("babyvest", all), base);
+    assert_eq!(base["fit"]["bvest_chest"], 600.0);
+    assert_eq!(base["fit"]["bvest_length"], 305.0);
+    assert_eq!(base["seam"], 10.0);
+    // 大人のベストは、ベビーベストの欄を読まない
+    let vest = draft_ok("vest");
+    assert_eq!(
+        draft_with(
+            "vest",
+            json!({"bvest_ease": 250.0, "bvest_below": 20.0, "bvest_shoulder": 150.0,
+                "bvest_armhole": 80.0, "bvest_flare": 30.0, "bvest_round": 0.0})
+        ),
+        vest
     );
 }

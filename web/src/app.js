@@ -411,6 +411,11 @@ function redraft() {
     const f = d.fit;
     fi.push(`かぶり口（頭まわりの線）は ${cm1(f.head_line)} cm（頭まわり + ゆとり）。型紙はパネル 1 つで、頭まわりの線での幅は ${cm1(f.tulip_panel)} cm（かぶり口 ÷ ${f.tulip_panels}）、てっぺんから裾のまん中まで ${cm1(f.tulip_length)} cm（クラウンの深さ ${cm1(f.tulip_crown)} cm + つばの幅 ${cm1(f.tulip_brim)} cm）、はぎ目の長さは ${cm1(f.tulip_seam)} cm です。裾の一周は ${cm1(f.tulip_hem)} cm（かぶったときの先から先まで およそ ${cm1(f.tulip_span)} cm、つばはかぶり口から およそ ${cm1(f.tulip_drop)} cm 下がります）。クラウンは、てっぺんから ${cm1(f.tulip_dome)} cm が丸み（${f.tulip_straight > 0 ? `半球を ${f.tulip_panels} つに割った形。その下 ${cm1(f.tulip_straight)} cm は、はぎ目がまっすぐ` : "かぶり口の 4 分の 1 より浅いので、半球を縮めた形"}）で、てっぺんに集まる角は ${f.tulip_panels} 枚で ${f.tulip_tip_total.toFixed(0)}° です（360° より小さい分だけ、てっぺんが少しとがります）。表と裏を同じ型紙で裁ちます（表 ${f.tulip_panels} 枚・裏 ${f.tulip_panels} 枚。裏を別の生地にするときは ${f.tulip_panels} 枚ずつ）。接着芯は使いません。あごひも・ゴム・ボタン・金具は使いません。`);
   }
+  // ベビーベスト（仮の決め BV-15）: 仕上がりの胸囲・着丈・肩・袖ぐり・衿ぐりと、裁つ枚数。留め具がないこと
+  if (state.garment === "babyvest" && d.fit.bvest_chest != null) {
+    const f = d.fit;
+    fi.push(`織物用です。仕上がりの胸囲は ${cm1(f.bvest_chest)} cm（胸囲 + ゆとり。服の上から着る分）、身幅は ${cm1(f.bvest_width)} cm、着丈は ${cm1(f.bvest_length)} cm（背丈 + ウエストから裾まで。後ろの衿ぐりの中心から）、肩幅は ${cm1(f.bvest_shoulder)} cm（肩の縫い目 ${cm1(f.bvest_shoulder_seam)} cm）、脇の長さは ${cm1(f.bvest_side)} cm です。袖ぐりの一周は ${cm1(f.bvest_armhole_round)} cm、衿ぐりの一周は ${cm1(f.bvest_neck_round)} cm（前中心で突き合わせたとき。衿ぐりの幅 ${cm1(f.bvest_neck_width)} cm は胸囲から決まります）で、前の衿ぐりは後ろより ${cm1(f.bvest_front_drop)} cm 下がります。パーツは 後ろ身頃（左右つないだ形）と 前身頃の 2 つで、表と裏を同じ型紙で裁ちます（後ろ 2 枚・前 4 枚。裏を別の生地にするときは半分ずつ）。前は中心で突き合わせて、留めずに羽織ります。ボタン・スナップ・ひも・リボン・面ファスナー・フードは使いません。接着芯は使いません。`);
+  }
   // かぼちゃパンツ（仮の決め BL-15）: 仕上がりのヒップ・脇の丈・ゴムの長さの目安
   if (state.garment === "bloomers" && d.fit.bloomers_side != null) {
     const f = d.fit;
@@ -917,6 +922,10 @@ const STYLE_PRESETS = [
   // チューリップハット（仮の決め TH-17）: ふつうの 6 枚はぎと、つばを広く少し開いた形。どちらもあごひもなし
   ["チューリップハット", "tulip", {}, "6 枚はぎ・クラウンとつばが続いたパネル・下向きのつば（幅 6 cm・傾き 60°）・裏つき（表と裏を同じ型紙で）・あごひもなし"],
   ["つば広のチューリップハット", "tulip", { tulip_brim: 75, tulip_slope: 50 }, "6 枚はぎ・つばを広く（幅 7.5 cm）、少し開いて（傾き 50°）・裏つき・あごひもなし"],
+  // ベビーベスト（仮の決め BV-17）: ふつうの丈と、おしりにかかる長い丈。どちらも留め具なし
+  // （号の表はベビーと子どもだけなので、値はいつも KID_STYLE の差し替えで決まる。ここの値は、ベビー 80 の行の値）
+  ["ベビーベスト", "babyvest", {}, "織物・袖なし・前あき（留めずに羽織る）・裏つき（表と裏を同じ型紙で）・前の裾の角は丸い・ボタンやスナップ、ひもなし"],
+  ["丈の長いベビーベスト", "babyvest", { bvest_below: 125, bvest_flare: 20 }, "織物・袖なし・前あき（留めずに羽織る）・おしりにかかる丈（ウエストから 背丈 × 0.6）・裾を広げた形（片側 2 cm）・裏つき・ボタンやスナップ、ひもなし"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -1007,6 +1016,10 @@ const KID_STYLE = {
   // 子どものチューリップハット（仮の決め TH-13・TH-17）: クラウンの深さ・つばの幅は号の値。つば広は つばの幅 = 号の値 + 1.5 cm、傾き 50°
   "チューリップハット": [{}, "6 枚はぎ・下向きのつば・裏つき（クラウンの深さ・つばの幅は号の値。あごひも・あごゴムは付けません）"],
   "つば広のチューリップハット": [{ tulip_brim: (r) => r.tulip_brim + 15, tulip_slope: 50 }, "6 枚はぎ・つばを広く（号の値 + 1.5 cm）、少し開いて（傾き 50°）・裏つき（あごひも・あごゴムは付けません。前が見えるか、かぶって確かめます）"],
+  // ベビー・子どものベビーベスト（仮の決め BV-13・BV-17）: ゆとり・丈・肩幅・袖ぐりの深さは号の値。
+  // 丈の長いベビーベストは ウエストから裾まで = 背丈 × 0.6（5 mm 単位）、裾の広がり 2 cm
+  "ベビーベスト": [{}, "織物・袖なし・前あき（留めずに羽織る）・裏つき（ゆとり・丈・肩幅・袖ぐりは号の値。ボタン・スナップ・ひも・リボンは付けません）"],
+  "丈の長いベビーベスト": [{ bvest_below: (r) => Math.round(0.6 * r.back_length / 5) * 5, bvest_flare: 20 }, "織物・袖なし・前あき（留めずに羽織る）・おしりにかかる丈（ウエストから 背丈 × 0.6）・裾を広げた形（片側 2 cm）・裏つき（ボタン・スナップ・ひも・リボンは付けません）"],
   // 子どものサロペットスカート（仮の決め R-11）: 丈・胸当て・肩ひもの幅は号の値
   "サロペットスカート": [{}, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト・肩ひもは後ろで交差（ずり落ちにくい）・胸当てのポケット・脇ポケット（丈・胸当ては号の値。ボタンはしっかり付ける）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
@@ -1028,7 +1041,7 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french|smock)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger|leggings)$/], ["帽子", /^(hat|tulip)$/], ["ベビー", /^(bloomers|stai)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french|smock)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger|leggings)$/], ["帽子", /^(hat|tulip)$/], ["ベビー", /^(bloomers|stai|babyvest)$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 // 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
 // 紳士の号で当てるときの差し替え（仮の決め G-24）: [差し替え, 紳士用のひとこと]。関数は号の値から計算（KID_STYLE と同じ形）。
@@ -1039,7 +1052,7 @@ const MEN_STYLE = {
   "パジャマの上着": [{ open_collar_first: 90, below_waist: null, buttons: null, cuff_width: null }, "開衿（オープンカラー）・長袖（カフスなし）・箱型・ヨークなし・胸ポケット・腰が隠れる丈・まっすぐな裾・ボタン 7 個（1 個目は衿ぐりから 9 cm 下）"],
   "スウェットパンツ": [{ hem_width: (r) => r.hem_width + 80 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・まっすぐな脚（裾の一周は号に合わせて 40〜48 cm）・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
 };
-const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width", "head", "inseam", "leggings_fit", "hat_ease", "stai_ease", "tulip_ease"]);
+const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width", "head", "inseam", "leggings_fit", "hat_ease", "stai_ease", "tulip_ease", "bvest_ease"]);
 function stylePreset(i) {
   const [name, id, given, note] = STYLE_PRESETS[i];
   const g = state.meta.garments.find((x) => x.id === id);
@@ -1465,6 +1478,14 @@ function checks() {
     if (bf.waist_elastic > 0) out.push(["ウエストの縮める分量", 2 * L(blm, 2) / bf.waist_elastic, null, "上の辺の一周 ÷ ゴムの長さの目安", "ratio"]);
     if (bf.bloomers_leg_elastic > 0) out.push(["裾の縮める分量", L(blm, 5) / bf.bloomers_leg_elastic, null, "裾の一周 ÷ 裾のゴムの長さの目安（片脚）", "ratio"]);
   }
+  // ベビーベスト（仮の決め BV-15）: 後ろの線は 裾 0・脇 1・袖ぐり 2・肩 3・衿ぐり 4（左は 肩 5・袖ぐり 6・脇 7）、
+  // 前の線は 裾 0・脇 1・袖ぐり 2・肩 3・衿ぐり 4・前端 5（・角の丸み 6）
+  const bvb = by("BabyVestBack"), bvf = by("BabyVestFront");
+  if (bvb && bvf) {
+    const L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+    out.push(["肩の差", L(bvf, 3) - L(bvb, 3), 3, "前の肩 − 後ろの肩（縫い合わせる）"]);
+    out.push(["脇の差", L(bvf, 1) - L(bvb, 1), 3, "前の脇 − 後ろの脇（縫い合わせる）"]);
+  }
   // スタイ（仮の決め ST-15）: 線は 外まわり 0・右の帯の先 1・衿ぐり 2・左の帯の先 3
   const sti = by("Stai");
   if (sti) {
@@ -1641,7 +1662,8 @@ function silhouette(id, v, h, back, noPocket) {
   const headH = kid ? h / (5.5 + 2 * kk - 1.5 * kb) : 210 * sc, armL = kid ? 0.35 * h : 560 * sc;
   const fw = (c) => (c * 1.15) / Math.PI / 2; // 周りの寸法 → 正面の半分の幅
   // スタイ（仮の決め ST-16）は体の寸法の欄が首回りだけなので、人台はベビーの体つき（胸・おなか・おしりがほぼ同じ太さ）で描く
-  const babyBody = id === "stai" && kid;
+  // ベビーベスト（仮の決め BV-16）も、体の寸法の欄が 胸囲・背丈だけなので、同じ体つきで描く（ウエスト・ヒップは身長から）
+  const babyBody = (id === "stai" || id === "babyvest") && kid;
   const bust = n("bust", babyBody ? 0.6 * h : 830 * sc), waist = n("waist", babyBody ? 0.56 * h : 640 * sc), hip = n("hip", babyBody ? 0.59 * h : 910 * sc);
   const neck = n("neck", 370 * sc), sw = n("shoulder_width", 380 * sc), hd = n("hip_depth", 200 * sc);
   const NY = bl + 10 * sc, SY = bl - 45 * sc, AY = bl - bust / 6 - 70 * sc;
@@ -2348,6 +2370,23 @@ function silhouette(id, v, h, back, noPocket) {
     for (const sg of [1, -1]) line.push(D([[0, top], [sg * 0.22 * xw, yh + 0.72 * hh], [sg * 0.4 * xw, yh + 0.3 * hh], [sg * 0.45 * xw, yh], [sg * 0.45 * tip[0], tip[1]]], false));
     notes.push(`かぶり口 ${(ln / 10).toFixed(1)} cm`, `クラウンの深さ ${(cr / 10).toFixed(1)} cm`, `つばの幅 ${(bw / 10).toFixed(1)} cm・傾き ${n("tulip_slope", 60).toFixed(0)}°`, "6 枚はぎ・裏つき・あごひもなし");
   }
+  else if (id === "babyvest") {
+    // ベビーベスト（仮の決め BV-16）: 肩の線に沿って衿ぐりの点と肩先を置き、胸の線の脇から裾へ少し広がる。
+    // 袖ぐりは、肩先から内へえぐって描く（正面の幅では、身幅と肩幅がほぼ同じになるため）。前は、中心で突き合わせた前端（線）と、丸い裾の角。目安の形
+    const len = n("bvest_below", 95), be = bust + n("bvest_ease", 120), ya = bl - n("bvest_armhole", 130);
+    const xb = fw(be), xh = xb + 0.8 * n("bvest_flare", 10);
+    const x0 = nw - 8, dxs = sw / 2 - x0, dys = SY - NY;
+    const gx = Math.min(sw / 2 - 15, x0 + 8), gy = NY + dys * (gx - x0) / dxs;
+    const ex = sw / 2 + 4, ey = SY + dys * 4 / dxs;
+    const nh = 0.05 * bust + 35, yc = B ? bl : Math.min(gy - 8, bl - (nh + 15 - nh / 3)), dn = gy - yc;
+    const rr = B ? 0 : Math.min(n("bvest_round", 30), xh - 10, yc + len - 10);
+    const half = [[0, yc], [0.5 * gx, yc + 0.134 * dn], [0.866 * gx, yc + 0.5 * dn], [gx, gy], [ex, ey], [ex - 9, ya + 0.45 * (ey - ya)], [ex - 9 + 0.4 * (xb - ex + 9), ya + 0.1 * (ey - ya)], [xb, ya], [xh, -len]];
+    if (rr > 0) half.push([rr, -len], [0.29 * rr, -len + 0.29 * rr], [0, -len + rr]);
+    garm.push(D(mir(half)));
+    if (!B) line.push(D([[0, yc], [0, -len + rr]], false));
+    hemY = Math.min(hemY, -len);
+    notes.push(`仕上がりの胸囲 ${(be / 10).toFixed(1)} cm`, `着丈 ${((bl + len) / 10).toFixed(1)} cm`, "袖なし・前あき（留めずに羽織る）", "裏つき・ボタンやひもなし");
+  }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
@@ -2533,6 +2572,22 @@ function finishedSizes(id, geo, v) {
       row("股ぐり（前 + 後ろ）", L(bl, 3) + L(bl, 1), null, "前のウエストから股を通って後ろのウエストまで");
       row("裾の一周（片脚）", L(bl, 5), null, "ゴムで縮める前");
       row("裾のゴム（片脚）", fit.bloomers_leg_elastic, null, "目安（ヒップ × 0.55 + 1.5 cm）。重ねる分は別。太ももに巻いて、きつくない長さに");
+    }
+  } else if (id === "babyvest") {
+    // ベビーベスト（仮の決め BV-15）: 胸囲は体の胸囲と並べる（ゆとり）。ほかは仕上がりだけ
+    const bk = by("BabyVestBack"), fr = by("BabyVestFront"), fit = (state.draft && state.draft.fit) || {};
+    if (bk && fr) {
+      const L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+      // 胸の線（袖ぐりの下の端）のすぐ下で測る: 後ろ + 前 2 枚
+      const y = (fit.bvest_length || 0) - (v.bvest_armhole || 0) - 0.1;
+      row("胸囲", chord(bk, y) + 2 * chord(fr, y), v.bust, "胸の線で（後ろ + 前 2 枚。前中心で突き合わせたとき）");
+      row("着丈", vchord(bk, (xmin(bk) + xmax(bk)) / 2), null, "後ろ中心で、衿ぐりから裾まで");
+      row("肩幅", fit.bvest_shoulder, null, "左右の肩先の間");
+      row("肩の縫い目", L(bk, 3), null, "衿ぐりから肩先まで");
+      row("袖ぐりの一周", L(bk, 2) + L(fr, 2), null, "後ろ + 前");
+      row("衿ぐりの一周", L(bk, 4) + 2 * L(fr, 4), null, "後ろ + 前 2 枚（前中心で突き合わせたとき）");
+      row("脇の長さ", L(bk, 1), null, "袖ぐりの下から裾まで");
+      row("裾の一周", L(bk, 0) + 2 * (L(fr, 0) + L(fr, 6)), null, "後ろ + 前 2 枚（角の丸みを含む）");
     }
   } else if (id === "stai") {
     // スタイ（仮の決め ST-15）: 衿ぐりは首回りと並べる（ゆとり）。ほかは仕上がりだけ
@@ -2780,7 +2835,8 @@ function finishedSizes(id, geo, v) {
   // かぼちゃパンツ（仮の決め BL-03）: ヒップのゆとりは ヒップ × 0.25 から 40 cm まで
   // スタイ（仮の決め ST-03）: 首回りのゆとりは 3〜6 cm
   // チューリップハット（仮の決め TH-03）: かぶり口のゆとりは、バケットハットと同じ 0.5〜4 cm
-  const band = id === "tulip" ? [5, 40] : id === "stai" ? [30, 60] : id === "bloomers" ? [Math.ceil(0.25 * (v.hip || 0) / 5) * 5, 400] : id === "hat" ? [5, 40] : id === "smock" ? [100, 320] : id === "french" ? [60, 240] : id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
+  // ベビーベスト（仮の決め BV-03）: 胸囲のゆとりは 胸囲 × 0.15 から 25 cm まで
+  const band = id === "babyvest" ? [Math.ceil(0.15 * (v.bust || 0) / 5) * 5, 250] : id === "tulip" ? [5, 40] : id === "stai" ? [30, 60] : id === "bloomers" ? [Math.ceil(0.25 * (v.hip || 0) / 5) * 5, 400] : id === "hat" ? [5, 40] : id === "smock" ? [100, 320] : id === "french" ? [60, 240] : id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
   for (const r of out) if (r.ease != null) { const e = Math.round(r.ease / 5) * 5; r.fit = e < band[0] ? "tight" : e > band[1] ? "loose" : "normal"; }
   return out;
 }
@@ -3685,6 +3741,9 @@ function sewSteps(parts, garment, vals) {
   // スタイ（仮の決め ST-13）: 号の表はベビーだけ。自分の寸法でも、開いたファイルでも、いつも出す
   if (garment === "stai")
     st.push("ベビー服の安全: 寝かせるとき・車や抱っこひもで眠ったとき・目を離すときは、スタイを必ず外す（首に回る物は、引っかかると首が締まるおそれがあります。面ファスナーは、強く引くとはがれることが多い留め具ですが、必ず外れるとは限りません）。ひも・リボン・コードで結ぶ形にはしない。ボタン・スナップ・ビーズ・ワッペンなど、取れて口に入るものは付けない（家で打つスナップは、打ち方が悪いと取れることがあるので、この型紙では使いません）。面ファスナーは、四辺を縫ってから対角にも縫い、洗うたびに、はがれかけ・糸のほつれがないか確かめる（取れかけていたら使わない）。かたい面が首に当たらない向きに付け、角は丸く切る。留めたとき、首との間に大人の指が 2 本入るゆるさにする。ぬれたままにせず、こまめに替える。まち針・糸くずが残っていないか、使う前に確かめる。生地は、洗ってある綿のやわらかい織物（ダブルガーゼなど。裏はタオル地・ガーゼ）を。");
+  // ベビーベスト（仮の決め BV-13）: 号の表はベビーと子どもだけ。自分の寸法でも、開いたファイルでも、いつも出す（身長が分からないときはベビーの文）
+  if (garment === "babyvest")
+    st.push(!(figHeight(garment) >= 1000) ? "ベビー服の安全: この型紙には、ボタン・スナップ・ひも・リボン・面ファスナー・フードを入れていません。前は留めずに羽織る形です（首や胸もとのひも・リボンは、からまって首が締まるおそれがあります。ボタンと、家で打つスナップは、取れると口に入る大きさの部品になります）。留め具や飾り（ボタン・スナップ・ビーズ・ワッペン・ポンポン・ループ）を、あとから付けない。寝かせるとき・車や抱っこひもで眠ったときは脱がせる（はだけた前身頃が顔にかかる・熱がこもるおそれがあります）。前がはだけて気になるときも、ひもやボタンで留めず、ゆとりの小さい号にするか、かぶって着る服にする。縫い代は表と裏の間に全部かくれるが、まち針・しつけ糸・糸くずが残っていないか、返す前と着せる前に確かめる。端のステッチがほつれていないか、洗うたびに確かめる。生地は、洗ってある綿のやわらかい織物（ダブルガーゼ・ブロード・ネルなど）を。" : "子ども服の安全: この型紙には、ボタン・スナップ・ひも・リボン・フードを入れていません。前は留めずに羽織る形です。前を結ぶひも・リボン・コード、フードは付けない（遊具などに引っかかるおそれがあります。JIS L 4129 の考え方）。ビーズ・ポンポンなど、取れて口に入る飾りは付けない。まち針・糸くずが残っていないか、着せる前に確かめる。");
   // 子どもの号の帽子（仮の決め Z-13）
   if (garment === "hat" && figHeight(garment))
     st.push("子ども用の安全: この型紙には、あごひも・あごゴム・サイズを絞るひも・飾りのリボンやコードを入れていません（首に掛かるひもは、遊具などに引っかかると首が締まるおそれがあります）。園や学校の決まりであごゴムを付けるときは、強く引くと外れる作り（片方をスナップで留める・市販の安全パーツを使う）にし、長く垂らさない。ボタン・ビーズなど、取れて口に入る飾りは付けない。つばで前が見えにくくならないか、かぶって歩いて確かめる。");
@@ -3972,6 +4031,20 @@ function sewStepsOf(parts, garment, vals) {
     st.push(`ブリムを表のクラウン（トップ + サイド）に付ける: 表のサイドの下の辺と、ブリムの内側の辺を中表に合わせ（表のブリムが表のサイドと向き合う。はぎ目どうし・まん中の合印どうしを合わせる）、縫い代の中で一周仮止めする（かぶり口の一周 ${cm1(hfit.head_line || 0)} cm）。`);
     st.push("裏のクラウンを付ける: 裏のクラウンを、表のクラウンとブリムの上から中表にかぶせ（ブリムをはさむ）、はぎ目と合印を合わせて、かぶり口を一周縫う。裏の返し口から表に返し、返し口をまつってふさぐ。裏を中へ入れて形を整え、かぶり口の際（サイドの側）にステッチをかけて、裏を落ち着かせる。");
     st.push("かぶって確かめる: きついときは「頭まわりのゆとり」を、浅いときは「サイドの高さ」を大きくして作り直す。あごひも・ゴム・ボタン・金具は使わない。");
+    return st;
+  }
+  if (garment === "babyvest") {
+    // ベビーベスト（仮の決め BV-16）。縫い代は表と裏の間に全部かくれるので、端の始末はしない
+    const bfit = (state.draft && state.draft.fit) || {};
+    if (st.length && /^縫い代の端をロックミシン/.test(st[st.length - 1])) st.pop();
+    st.push("生地は、表が薄手〜中肉の織物（ダブルガーゼ・ブロード・シーチング・リネン・ネル・薄手のコーデュロイなど）、裏は肌ざわりのよい薄手の綿（ダブルガーゼ・ブロードなど。表と同じ生地でもよい）。厚い生地・キルティングは、肩の中を通して返しにくいので向かない。水通しをして、地の目を整えてから裁つ。表: 後ろ身頃 1 枚・前身頃 2 枚（左右対称に）、裏: 同じ型紙で 後ろ身頃 1 枚・前身頃 2 枚（裁断の一覧の枚数は、表と裏を合わせた数）。接着芯は使わない。");
+    st.push(`肩を縫う（表・裏それぞれ）: 前身頃 2 枚を後ろ身頃に中表に合わせて、左右の肩を縫い（肩の縫い目 ${cm1(bfit.bvest_shoulder_seam || 0)} cm）、縫い代を割る。`);
+    st.push("表と裏を合わせて、脇のほかを全部縫う: 表と裏を中表に重ね、肩の縫い目と後ろ中心の合印（衿ぐり・裾）を合わせる。(1) 片方の前の裾の脇から、裾 → 角の丸み → 前端 → 衿ぐり → 反対の前端 → 角の丸み → 裾の脇まで、ひと続きに縫う。(2) 後ろの裾を、脇から脇まで縫う。(3) 左右の袖ぐりを、脇から肩を通って脇まで縫う。どの線も、脇の出来上がり線の角で縫い止め、脇の縫い代は縫わない（脇は、あとで縫う）。");
+    st.push("縫い代を 5 mm に切りそろえ、衿ぐり・袖ぐり・裾の角の丸みに 1 cm おきに浅い切り込みを入れる（縫い目を切らない）。前端と衿ぐりの角は、縫い代を斜めに切り落とす。");
+    st.push("表に返す: 後ろ身頃の脇から、表と裏の間に手を入れ、肩の中を通して、前身頃を片方ずつ後ろへ引き出す。目打ちなどで角と丸みを整え（とがった物で突き破らない）、裏が表から見えないように、アイロンで押さえる。");
+    st.push(`脇を縫う（左右とも）: 前と後ろの、表どうしを中表に合わせ（裏はよけておく）、袖ぐりの縫い目どうし・裾の縫い目どうしを合わせて、表の脇を縫う（脇 ${cm1(bfit.bvest_side || 0)} cm）。そのまま続けて、裏の脇を、上と下から 2 cm ずつ縫う。縫い代を割り、裏の脇の残りは、縫い代を折り込んで、細かくまつってふさぐ。`);
+    st.push("端から 3〜5 mm の所に、前端・衿ぐり・裾をぐるりと 1 周、左右の袖ぐりを 1 周ずつ、ステッチをかける（表と裏がずれず、洗っても形が保てる）。");
+    st.push("着せて確かめる: 服の上から着せて、きついときは「胸囲のゆとり」を、腕を通しにくいときは「袖ぐりの深さ」を大きくして作り直す。ボタン・スナップ・ひも・リボンなどの留め具は付けない。");
     return st;
   }
   if (garment === "tulip") {

@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 31] = [
+const GARMENTS: [(&str, &str); 32] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -74,6 +74,7 @@ const GARMENTS: [(&str, &str); 31] = [
     ("bloomers", "かぼちゃパンツ・ブルマ（ベビー・子ども）"),
     ("stai", "スタイ・よだれかけ（ベビー）"),
     ("tulip", "帽子（6 枚はぎのチューリップハット）"),
+    ("babyvest", "ベビーベスト（袖なし・前あき。ベビー・子ども）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -5192,6 +5193,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
+        // ベビーベスト（仮の決め BV-01）: 採寸の欄は 胸囲・背丈・縫い代。形の欄は ゆとり・丈・肩幅・袖ぐりの深さ・裾の広がり・角の丸み
+        "babyvest" => {
+            let m = pattern_core::babyvest::BabyVestMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
         // ジョガーパンツ（仮の決め G-01）: パンツの採寸の欄（ウエストのゆとりと裾の折り代はなし）と、リブ・ウエストの欄
         "jogger" => {
@@ -6439,6 +6446,10 @@ fn size_rows(id: &str) -> Vec<Value> {
     if id == "tulip" {
         return tulip_rows();
     }
+    // ベビーベスト（仮の決め BV-12）: ベビーの表（b）と子どもの表だけ
+    if id == "babyvest" {
+        return babyvest_rows();
+    }
     let mut rows: Vec<Value> = WEB_SIZES
         .iter()
         .map(|&(n, w, h, b, sw)| {
@@ -6589,7 +6600,8 @@ fn tulip_rows() -> Vec<Value> {
 
 /// ベビーの表（身長 cm の名前。胸囲, ウエスト, ヒップ, 背丈, 首回り, 頭まわり, 股上; mm）。独自の仮の値（仮の決め BL-12）。
 /// おむつの分は入れない体の寸法（おむつの分は、アイテムの側でゆとりとして足す）。子どもの表（100〜）の手前につながる。
-/// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）と 首回り（スタイ。仮の決め ST-12）。ほかの列は、ロンパースなどのために置いてある。
+/// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）、首回り（スタイ。仮の決め ST-12）、胸囲・背丈（ベビーベスト。仮の決め BV-12）。
+/// 頭まわりの列は、まだ使っていない。
 const BABY_SIZES: [(&str, [f64; 7]); 6] = [
     ("50", [340.0, 330.0, 340.0, 150.0, 220.0, 340.0, 115.0]),
     ("60", [420.0, 400.0, 410.0, 170.0, 230.0, 410.0, 130.0]),
@@ -6647,13 +6659,42 @@ fn stai_rows() -> Vec<Value> {
         .collect()
 }
 
-/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12・ST-12・TH-12）。
+/// ベビーベストで最初に選ぶ行（仮の決め BV-12）。欄の既定はこの行の値。
+const BABYVEST_DEFAULT_SIZE: &str = "80";
+
+/// ベビーベストの号の行（仮の決め BV-12・BV-13）: ベビー 50〜95（`table` は b）と、子ども 100〜150。
+/// 胸囲・背丈は表の列、ゆとり・肩幅・袖ぐりの深さは胸囲から、ウエストから裾までは背丈から。
+fn babyvest_rows() -> Vec<Value> {
+    use pattern_core::babyvest;
+    let row = |name: &str, baby: bool, bust: f64, back_length: f64| {
+        json!({"name": name, "table": if baby { "b" } else { "k" },
+            "label": format!("{} {name}", if baby { "ベビー" } else { "子ども" }), "values": {
+            "bust": bust,
+            "back_length": back_length,
+            "bvest_ease": babyvest::ease_for(bust),
+            "bvest_below": babyvest::below_for(back_length),
+            "bvest_shoulder": babyvest::shoulder_for(bust),
+            "bvest_armhole": babyvest::armhole_for(bust),
+        }})
+    };
+    let mut rows: Vec<Value> = BABY_SIZES
+        .iter()
+        .map(|(n, v)| row(n, true, v[0], v[3]))
+        .collect();
+    for (n, v) in KIDS_SIZES.iter() {
+        rows.push(row(n, false, v[0], v[4]));
+    }
+    rows
+}
+
+/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12・ST-12・TH-12・BV-12）。
 fn default_size(id: &str) -> Option<&'static str> {
     match id {
         "hat" => Some(HAT_DEFAULT_SIZE),
         "bloomers" => Some(BLOOMERS_DEFAULT_SIZE),
         "stai" => Some(STAI_DEFAULT_SIZE),
         "tulip" => Some(HAT_DEFAULT_SIZE),
+        "babyvest" => Some(BABYVEST_DEFAULT_SIZE),
         _ => None,
     }
 }
@@ -9301,6 +9342,32 @@ fn draft(v: &Value) -> Res {
                 fitv[k] = json!(x);
             }
             (ps, tulip::warnings_tulip(&m))
+        }
+        // ベビーベスト（仮の決め BV-01〜BV-20）
+        "babyvest" => {
+            use pattern_core::babyvest;
+            let mut m = babyvest::BabyVestMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = babyvest::babyvest_pieces(&m)?;
+            for (k, x) in [
+                ("bvest_chest", info.chest),
+                ("bvest_width", info.width),
+                ("bvest_length", info.length),
+                ("bvest_shoulder_seam", info.shoulder_seam),
+                ("bvest_shoulder", info.shoulder),
+                ("bvest_side", info.side),
+                ("bvest_back_armhole", info.back_armhole),
+                ("bvest_front_armhole", info.front_armhole),
+                ("bvest_armhole_round", info.armhole_round),
+                ("bvest_neck_width", info.neck_width),
+                ("bvest_neck_round", info.neck_round),
+                ("bvest_front_drop", info.front_drop),
+                ("bvest_front_edge", info.front_edge),
+                ("bvest_hem", info.hem_round),
+            ] {
+                fitv[k] = json!(x);
+            }
+            (ps, babyvest::warnings_babyvest(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
