@@ -43,6 +43,7 @@ pub mod skirt;
 pub mod sleeve;
 pub mod slit;
 pub mod smock;
+pub mod stai;
 pub mod sweat;
 pub mod tee;
 pub mod tuck;
