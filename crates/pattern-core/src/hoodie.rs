@@ -1,4 +1,4 @@
-//! パーカー（ニットのフードつきプルオーバー・前あきファスナー、仮の決め H-01〜H-16）。
+//! パーカー（ニットのフードつきプルオーバー・前あきファスナー、仮の決め H-01〜H-20）。
 //!
 //! 新しい製図式は作らず、T シャツ・カットソー（tee.rs）の身頃・袖・フードを使う。違うのは:
 //! - 裾と袖口は折り代ではなくリブ（二つ折りの帯）。丈と袖丈の欄はリブを含む仕上がりなので、身頃と袖はリブの幅だけ短く作る
@@ -714,23 +714,46 @@ pub fn hoodie_pieces(
         pieces.push(kangaroo_piece(&hf, zip, left, y0));
         low = y0;
     }
+    // 裾のリブは脇ではぐ（H-20）: 1 本の帯は、地の目が幅の向きなので二つ折りの 150 cm 幅に入らない。
+    // かぶりは前・後ろ同じ形を 2 枚、前あきは後ろ 1 枚・前 2 枚（それぞれ付ける線 × 比を mm に丸める）
     let hem_around = 4.0 * hf.hem.0;
-    let hem_rib_length = (hem_around * o.hem_ratio).round();
+    let hem_half = (2.0 * hf.hem.0 * o.hem_ratio).round();
     let rw = 2.0 * o.hem_rib;
-    let y0 = low - 2.0 * seam - 40.0 - rw;
-    pieces.push(tee::rib_piece(
-        "HemRib",
-        "HEM RIB",
-        if zip {
-            "裾のリブ（1 枚、二つ折り。両端が前中心）"
-        } else {
-            "裾のリブ（1 枚、二つ折りの輪）"
-        },
-        hem_rib_length,
-        rw,
-        (left, y0),
-        &[0.25, 0.5, 0.75],
-    ));
+    let gap = 2.0 * seam + 40.0;
+    let y0 = low - gap - rw;
+    let hem_rib_length = if zip {
+        let hem_front = (hf.hem.0 * o.hem_ratio).round();
+        pieces.push(tee::rib_piece(
+            "HemRibBack",
+            "HEM RIB BACK",
+            "裾のリブ・後ろ（1 枚、両端が脇）",
+            hem_half,
+            rw,
+            (left, y0),
+            &[0.5],
+        ));
+        pieces.push(tee::rib_piece(
+            "HemRibFront",
+            "HEM RIB FRONT",
+            "裾のリブ・前（2 枚）",
+            hem_front,
+            rw,
+            (left + hem_half + gap, y0),
+            &[],
+        ));
+        hem_half + 2.0 * hem_front
+    } else {
+        pieces.push(tee::rib_piece(
+            "HemRib",
+            "HEM RIB",
+            "裾のリブ（2 枚、前と後ろ。両端が脇）",
+            hem_half,
+            rw,
+            (left, y0),
+            &[0.5],
+        ));
+        2.0 * hem_half
+    };
     low = y0;
     let cuff_rib_length = (m.cuff_width * o.cuff_ratio).round();
     let cw = 2.0 * o.cuff_rib;

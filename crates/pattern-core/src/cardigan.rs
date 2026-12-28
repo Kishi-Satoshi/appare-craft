@@ -1,9 +1,10 @@
-//! カーディガン（ニットの前あき・ボタン留め、仮の決め D-01〜D-18）。
+//! カーディガン（ニットの前あき・ボタン留め、仮の決め D-01〜D-20）。
 //!
 //! 新しい製図式は作らず、T シャツ・カットソー（tee.rs）の身頃・袖を使う。違うのは:
 //! - 前身頃を前中心で左右に分ける。前端は前中心から前立ての幅の半分だけ控える（前立てのまん中が前中心になり、左右の前立てが重なる）
 //! - 前立ては二つ折りのリブの帯。V ネックは裾のリブの下から前端・V の線・後ろの衿ぐりを通って後ろ中心まで続く帯を、
-//!   後ろ中心ではぐ左右 2 枚。丸首は衿ぐりのリブ（1 枚）を先に付け、前立て（2 枚）は裾からリブの上までまっすぐ
+//!   V あき止まりと後ろ中心ではぐ（前立て 2 枚 + 衿ぐりの帯 2 枚。D-19）。丸首は衿ぐりのリブ（1 枚）を先に付け、
+//!   前立て（2 枚）は裾からリブの上までまっすぐ
 //! - 裾と袖口は折り代ではなくリブ（二つ折りの帯）。裾のリブは脇ではぐ後ろ 1 枚・前 2 枚。丈と袖丈の欄はリブを含む仕上がりなので、身頃と袖はリブの幅だけ短く作る
 //! - ボタン穴・ボタン付け位置の印は前立ての帯に付ける（左右同じ帯。どちらにボタン穴を作るかは作り方メモ）
 //! - ポケット（パッチ、左右）は選べる
@@ -49,6 +50,8 @@ pub const BUTTONS: f64 = 5.0;
 pub const BUTTONS_RANGE: (f64, f64) = (2.0, 10.0);
 /// 1 個目のボタン: V あき止まりから下へ（mm、仮の決め D-10）。
 pub const BUTTON_BELOW_V: f64 = 10.0;
+/// いちばん上のボタン穴の端と、V あき止まりのはぎ目の間の下限（mm、仮の決め D-20）。
+pub const HOLE_BELOW_SEAM: f64 = 1.0;
 /// ボタンの間隔の下限（mm、仮の決め D-10）。
 pub const BUTTON_PITCH_MIN: f64 = 40.0;
 /// ボタンの間隔がこれより広いと注意を出す（mm、仮の決め D-10）。
@@ -273,11 +276,14 @@ fn pocket_box(h: &tee::Half, e: &FrontEdge) -> Option<(f64, f64, P)> {
 
 /// ボタンの位置（前立ての帯の裾の端からの長さ）。`edge` は身頃の前端の長さ。
 /// いちばん下は裾のリブのまん中、いちばん上は V あき止まりの 1 cm 下（丸首は衿ぐりのリブのまん中）、その間を等分する。
+/// V ネックの前立ては V あき止まりではぐ（D-19）ので、太い前立て（ボタン穴が長い）では、穴の上の端がはぎ目の
+/// 1 mm 下までになるように、いちばん上のボタンを下げる（D-20。前立て 3 cm までは 1 cm 下のまま、5 cm で 1.25 cm 下）。
 fn button_positions(o: &CardiganOptions, edge: f64) -> Vec<f64> {
     let n = o.band_buttons.round().max(2.0) as usize;
     let low = o.hem_rib / 2.0;
     let top = if o.v_neck >= 0.5 {
-        o.hem_rib + edge * BAND_FRONT_RATIO - BUTTON_BELOW_V
+        let hole = button_diameter(o.band_width) + HOLE_EXTRA;
+        o.hem_rib + edge * BAND_FRONT_RATIO - BUTTON_BELOW_V.max(hole / 2.0 + HOLE_BELOW_SEAM)
     } else {
         o.hem_rib + edge * BAND_FRONT_RATIO + o.band_width / 2.0
     };
@@ -526,8 +532,10 @@ pub struct CardiganInfo {
     pub neckline: f64,
     /// 身頃の前端の長さ（裾のリブの縫い目から V あき止まり・丸首の衿ぐりまで）。
     pub front_edge: f64,
-    /// 前立ての帯 1 枚の長さ。
+    /// 前立ての帯 1 枚の長さ（V ネックは裾のリブの下から V あき止まりまで、丸首は衿ぐりのリブの上まで）。
     pub band_length: f64,
+    /// V ネックの衿ぐりの帯 1 枚の長さ（V あき止まりから後ろ中心まで。丸首は 0。D-19）。
+    pub neck_band_length: f64,
     /// 丸首の衿ぐりのリブの長さ（V ネックは 0）。
     pub neck_rib_length: f64,
     /// 身頃の裾（左の前端から右の前端まで。リブを付ける線）。
@@ -702,7 +710,7 @@ fn band_piece(
     p
 }
 
-/// カーディガンの型紙: 前身頃（左右に分けた半分）、後ろ身頃、袖、（ポケット）、前立て、（丸首は衿ぐりのリブ）、
+/// カーディガンの型紙: 前身頃（左右に分けた半分）、後ろ身頃、袖、（ポケット）、前立て、（V ネックは衿ぐりの帯、丸首は衿ぐりのリブ）、
 /// 裾のリブ（後ろ・前）、袖口のリブ。
 pub fn cardigan_pieces(
     m: &TeeMeasurements,
@@ -746,27 +754,41 @@ pub fn cardigan_pieces(
     let buttons = button_positions(o, edge);
     let dia = button_diameter(w);
     let front_len = o.hem_rib + edge * BAND_FRONT_RATIO;
-    let (band_length, neck_rib_length);
+    let (band_length, neck_band_length, neck_rib_length);
     let y0 = low - gap - 2.0 * w;
     if e.v {
-        // 裾 → V あき止まり → 肩 → 後ろ中心
-        let shoulder = front_len + e.neck_len * BAND_SLOPE_RATIO;
-        band_length = (shoulder + nb * o.band_ratio).round();
+        // 裾 → V あき止まり（前立て）、V あき止まり → 肩 → 後ろ中心（衿ぐりの帯）。V あき止まりと後ろ中心ではぐ（D-19）:
+        // 後ろ中心まで続く 1 枚は紳士の号で、肩ではいでも紳士 XL・XXL で、二つ折りの 150 cm 幅に入らない
+        band_length = front_len.round();
         neck_rib_length = 0.0;
         pieces.push(band_piece(
-            "前立て（2 枚、二つ折り。左の端が裾、右の端が後ろ中心）",
+            "前立て（2 枚、二つ折り。左の端が裾、右の端が V あき止まり）",
             band_length,
             w,
-            &[o.hem_rib, front_len, shoulder],
+            &[o.hem_rib],
             &buttons,
             dia + HOLE_EXTRA,
             left,
             y0,
         ));
         low = y0;
+        let shoulder = e.neck_len * BAND_SLOPE_RATIO;
+        neck_band_length = (shoulder + nb * o.band_ratio).round();
+        let y0 = low - gap - 2.0 * w;
+        pieces.push(tee::rib_piece(
+            "CardiganNeckBand",
+            "NECK BAND",
+            "衿ぐりの帯（2 枚、二つ折り。左の端が V あき止まり、右の端が後ろ中心）",
+            neck_band_length,
+            2.0 * w,
+            (left, y0),
+            &[shoulder / neck_band_length],
+        ));
+        low = y0;
     } else {
         // 裾 → 衿ぐり → 衿ぐりのリブの上
         band_length = (front_len + w).round();
+        neck_band_length = 0.0;
         pieces.push(band_piece(
             "前立て（2 枚、二つ折り。左の端が裾、右の端が衿ぐりのリブの上）",
             band_length,
@@ -838,6 +860,7 @@ pub fn cardigan_pieces(
             neckline: 2.0 * (e.neck_len + nb),
             front_edge: edge,
             band_length,
+            neck_band_length,
             neck_rib_length,
             hem_around,
             hem_rib_length,

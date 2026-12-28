@@ -7782,7 +7782,7 @@ fn draft(v: &Value) -> Res {
             fitv["rib_length"] = json!(info.rib_length);
             (ps, warnings_tee(&m))
         }
-        // パーカー（仮の決め H-01〜H-16）: T シャツの身頃・袖・フードに、裾と袖口のリブ・前のポケット・前あきのファスナーを足す
+        // パーカー（仮の決め H-01〜H-20）: T シャツの身頃・袖・フードに、裾と袖口のリブ・前のポケット・前あきのファスナーを足す
         "hoodie" => {
             use pattern_core::hoodie;
             let mut m = hoodie::default_measurements();
@@ -7815,7 +7815,7 @@ fn draft(v: &Value) -> Res {
             }
             (ps, hoodie::warnings_hoodie(&m, &o))
         }
-        // カーディガン（仮の決め D-01〜D-18）: T シャツの身頃・袖に、前あき（前立てのリブ・ボタン）・裾と袖口のリブ・ポケットを足す
+        // カーディガン（仮の決め D-01〜D-20）: T シャツの身頃・袖に、前あき（前立てのリブ・ボタン）・裾と袖口のリブ・ポケットを足す
         "cardigan" => {
             use pattern_core::cardigan;
             let mut m = cardigan::default_measurements();
@@ -7844,6 +7844,9 @@ fn draft(v: &Value) -> Res {
             fitv["neckline"] = json!(info.neckline);
             fitv["front_edge"] = json!(info.front_edge);
             fitv["band_length"] = json!(info.band_length);
+            if info.neck_band_length > 0.0 {
+                fitv["neck_band_length"] = json!(info.neck_band_length);
+            }
             if info.neck_rib_length > 0.0 {
                 fitv["neck_rib_length"] = json!(info.neck_rib_length);
             }
