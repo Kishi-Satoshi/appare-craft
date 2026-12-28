@@ -1,4 +1,4 @@
-//! キャミソール・スリップドレス（肩ひもの織物の服。あきなしで、かぶって着る。仮の決め U-01〜U-20）。
+//! キャミソール・スリップドレス（肩ひもの織物の服。あきなしで、かぶって着る。仮の決め U-01〜U-26）。
 //!
 //! 独自の式の数値の製図。身頃原型（肩線つき）は使わない:
 //! - 前身頃・後ろ身頃: 左右つないだ 1 枚ずつ（中心が x = 0）。脇は、脇の上端（胸の線）から裾までまっすぐな 1 本の線で、
@@ -8,6 +8,8 @@
 //!   ダーツを縫うと前後の脇が同じ長さになる
 //! - 上端は見返し（前・後ろ 1 枚ずつ、U-08）で始末し、肩ひも（2 本、U-09）を見返しとの間に挟む
 //! - 「バイアス裁ち」: 身頃と見返しの地の目線を 45° にする（U-10）
+//! - 「上端をバイアステープで始末」: 見返しを作らず、テープの長さを出す（U-21・U-22）
+//! - 「長さを変える金具」: 肩ひもを、金具に通す分とリングのループの分だけ長くする（U-23〜U-25）
 //!
 //! 座標は mm、ウエストが y = 0、上が +y。前身頃は中心が x = 0、後ろ身頃はその右、見返しと肩ひもは下に置く。
 
@@ -63,6 +65,20 @@ pub const STRAP_WIDTH_RANGE: (f64, f64) = (6.0, 40.0);
 /// 肩ひもの長さの式で、前の肩から胸までを長く見る分と、着て合わせるための余分（mm、U-09）。
 pub const STRAP_FRONT_EXTRA: f64 = 20.0;
 pub const STRAP_ADJUST: f64 = 30.0;
+/// バイアステープの始末（U-21）: テープの仕上がりの幅 + 胸ダーツとの間（mm。見返しの `FACING + FACING_CLEAR` の代わり）。
+pub const TAPE_CLEAR: f64 = 15.0;
+/// バイアステープの長さに足す分（1 本ごと。両端の折り込み 1 cm ずつ + 余分 1 cm。mm、U-22）。
+pub const TAPE_EXTRA: f64 = 30.0;
+/// 長さを変える金具（U-23）: 基準の長さから長くできる量 = 8 の字カンとリングの間で二重になる長さ（mm）。
+pub const ADJUST_RANGE: f64 = 60.0;
+/// リングを付けるループの仕上がりの長さ（前の上端からリングまで、mm。U-23）。
+pub const RING_LOOP: f64 = 15.0;
+/// 8 の字カンの中央の棒に巻いて縫い留める折り返し（mm、U-23）。
+pub const SLIDER_FOLD: f64 = 20.0;
+/// 金具を使える肩ひもの幅の上限（mm、U-24）。
+pub const ADJUSTER_STRAP_MAX: f64 = 25.0;
+/// 金具の内側の幅（mm、U-24）。肩ひもの幅以上でいちばん小さいものを選ぶ。
+pub const ADJUSTER_SIZES: [f64; 8] = [6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 20.0, 25.0];
 /// 肩ひもの外の端から脇の上端までの下限（mm、U-05）。
 pub const STRAP_SIDE_MIN: f64 = 30.0;
 /// かぶって着られる胸囲のゆとりの下限: たて地、バイアス裁ち（mm、U-04）。上限。
@@ -113,6 +129,10 @@ pub struct CamisoleMeasurements {
     pub strap_width: f64,
     /// バイアス裁ち（0/1）。
     pub bias: f64,
+    /// 上端をバイアステープで始末する（0/1。見返しを作らない）。
+    pub binding: f64,
+    /// 肩ひもに長さを変える金具（8 の字カンとリング）を付ける（0/1）。
+    pub adjuster: f64,
 }
 
 impl Default for CamisoleMeasurements {
@@ -132,6 +152,8 @@ impl Default for CamisoleMeasurements {
             flare: 0.0,
             strap_width: STRAP_WIDTH,
             bias: 0.0,
+            binding: 0.0,
+            adjuster: 0.0,
         }
     }
 }
@@ -151,7 +173,7 @@ impl CamisoleMeasurements {
         ]
     }
     /// 形の欄。
-    pub fn style_fields(&self) -> [(&'static str, f64, &'static str); 6] {
+    pub fn style_fields(&self) -> [(&'static str, f64, &'static str); 8] {
         [
             (
                 "cami_rise",
@@ -171,9 +193,19 @@ impl CamisoleMeasurements {
                 self.bias,
                 "バイアス裁ち（地の目を 45° に。体に沿い、ゆとりを小さくできる）",
             ),
+            (
+                "cami_binding",
+                self.binding,
+                "上端をバイアステープで始末（見返しを作らない）",
+            ),
+            (
+                "cami_adjuster",
+                self.adjuster,
+                "肩ひもに長さを変える金具（8 の字カンとリング）",
+            ),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 14] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 16] {
         [
             ("bust", &mut self.bust),
             ("hip", &mut self.hip),
@@ -189,6 +221,8 @@ impl CamisoleMeasurements {
             ("cami_flare", &mut self.flare),
             ("cami_strap", &mut self.strap_width),
             ("bias_cut", &mut self.bias),
+            ("cami_binding", &mut self.binding),
+            ("cami_adjuster", &mut self.adjuster),
         ]
     }
 }
@@ -205,6 +239,23 @@ pub fn rise_for(back_length: f64) -> f64 {
 /// バイアス裁ちか。
 pub fn is_bias(m: &CamisoleMeasurements) -> bool {
     m.bias >= 0.5
+}
+
+/// 上端をバイアステープで始末するか（見返しを作らない）。
+pub fn is_binding(m: &CamisoleMeasurements) -> bool {
+    m.binding >= 0.5
+}
+
+/// 肩ひもに長さを変える金具を付けるか。
+pub fn is_adjuster(m: &CamisoleMeasurements) -> bool {
+    m.adjuster >= 0.5
+}
+
+/// 金具（8 の字カン・リング）の内側の幅（mm、U-24）: 肩ひもの幅以上でいちばん小さいもの。
+pub fn adjuster_size(strap_width: f64) -> Option<f64> {
+    ADJUSTER_SIZES
+        .into_iter()
+        .find(|&s| s >= strap_width - 1e-9)
 }
 
 /// 製図の骨組み（前後で同じもの）。
@@ -326,7 +377,10 @@ pub fn validate_camisole(m: &CamisoleMeasurements) -> Result<(), Fail> {
         if !v.is_finite() {
             return Err(fail(name, format!("{ja}が数値ではありません")));
         }
-        let zero_ok = matches!(name, "cami_dip" | "cami_dart" | "cami_flare" | "bias_cut");
+        let zero_ok = matches!(
+            name,
+            "cami_dip" | "cami_dart" | "cami_flare" | "bias_cut" | "cami_binding" | "cami_adjuster"
+        );
         if v < 0.0 || (v == 0.0 && !zero_ok) {
             return Err(fail(name, format!("{ja}は 0 より大きくしてください")));
         }
@@ -356,6 +410,18 @@ pub fn validate_camisole(m: &CamisoleMeasurements) -> Result<(), Fail> {
     )?;
     if !(0.0..=1.0).contains(&m.bias) {
         return Err(fail("bias_cut", "バイアス裁ちは 0 か 1 にしてください"));
+    }
+    if !(0.0..=1.0).contains(&m.binding) {
+        return Err(fail(
+            "cami_binding",
+            "上端をバイアステープで始末は 0 か 1 にしてください",
+        ));
+    }
+    if !(0.0..=1.0).contains(&m.adjuster) {
+        return Err(fail(
+            "cami_adjuster",
+            "長さを変える金具は 0 か 1 にしてください",
+        ));
     }
     let ease_min = if is_bias(m) { EASE_MIN_BIAS } else { EASE_MIN };
     if m.bust_ease < ease_min {
@@ -410,6 +476,15 @@ pub fn validate_camisole(m: &CamisoleMeasurements) -> Result<(), Fail> {
         ));
     }
     range("cami_strap", m.strap_width, "肩ひもの幅", STRAP_WIDTH_RANGE)?;
+    if is_adjuster(m) && m.strap_width > ADJUSTER_STRAP_MAX {
+        return Err(fail(
+            "cami_strap",
+            format!(
+                "長さを変える金具を付けるときは、肩ひもの幅を {} cm 以下にしてください（金具の幅に合わせます）",
+                Expr::mm(ADJUSTER_STRAP_MAX / 10.0).text
+            ),
+        ));
+    }
     range("cami_flare", m.flare, "裾の広がり", (0.0, FLARE_MAX))?;
     let f = frame(m);
     if f.st > SIDE_SLOPE_MAX {
@@ -430,7 +505,14 @@ pub fn validate_camisole(m: &CamisoleMeasurements) -> Result<(), Fail> {
     if m.dart != 0.0 {
         range("cami_dart", m.dart, "胸ダーツの幅", DART_RANGE)?;
         let a = BP_DROP * m.back_length * f.k;
-        if a < FACING + FACING_CLEAR {
+        if is_binding(m) {
+            if a < TAPE_CLEAR {
+                return Err(fail(
+                    "cami_dart",
+                    "背丈が短く、胸ダーツが上端のバイアステープにかかります（胸ダーツの幅を 0 にしてください）",
+                ));
+            }
+        } else if a < FACING + FACING_CLEAR {
             return Err(fail(
                 "cami_dart",
                 "背丈が短く、胸ダーツが上端の見返しにかかります（胸ダーツの幅を 0 にしてください）",
@@ -507,6 +589,15 @@ pub struct CamisoleInfo {
     pub front_length: f64,
     /// 胸ダーツの幅（なしは 0）。
     pub dart: f64,
+    /// バイアステープの長さ（始末しないときは 0。U-22）: 前の衿ぐり（左右の肩ひもの間）と、残り（袖ぐりから後ろの上端をひと回り）。
+    /// どちらも両端の折り込みと余分 `TAPE_EXTRA` を足して cm 単位に切り上げた長さ。
+    pub tape_neck: f64,
+    pub tape_round: f64,
+    /// 長さを変える金具（付けないときは 0。U-23・U-24）: 金具の内側の幅、着たときの基準の長さ（前の上端から後ろの上端まで）、
+    /// 縫って返した帯から切り取るループの長さ（1 本ぶん）。
+    pub adjuster_size: f64,
+    pub strap_run: f64,
+    pub strap_loop: f64,
 }
 
 fn pt(p: P) -> Pt {
@@ -662,16 +753,34 @@ fn grain(center: P, half_len: f64, bias: bool) -> Path {
     }
 }
 
-/// 肩ひもの長さ（縫い代を除く 1 本、5 mm 単位に切り上げ。U-09）。
-pub fn strap_length(m: &CamisoleMeasurements) -> f64 {
+/// 肩ひもが通る長さ（前の付け位置から肩を越えて後ろの付け位置まで。余分は含まない。U-09）。
+pub fn strap_run(m: &CamisoleMeasurements) -> f64 {
     let yb = BUST_UP * m.back_length;
     let top = SHOULDER_UP * m.back_length;
     let front = top + STRAP_FRONT_EXTRA - (yb + m.rise);
     let back = top - (yb + BACK_RISE);
-    ((front + back + STRAP_ADJUST) / 5.0).ceil() * 5.0
+    front + back
 }
 
-/// キャミソールの型紙: 前身頃、後ろ身頃、前見返し、後ろ見返し、肩ひもの順。
+/// リングを付けるループ 1 本ぶんの長さ（mm、U-23）: 二つ折りで仕上がり `RING_LOOP`、両端は上端の縫い代に挟む。
+pub fn strap_loop(m: &CamisoleMeasurements) -> f64 {
+    2.0 * (RING_LOOP + m.seam_allowance)
+}
+
+/// 肩ひもの長さ（縫い代を除く 1 本、5 mm 単位に切り上げ。U-09）。
+/// 長さを変える金具を付けるとき（U-23）は、リングのループの分を引き、二重になる分と 8 の字カンの折り返しを足した肩ひもに、
+/// 切り取るループの分を足した 1 本の帯（帯の両端の縫い代のうち片方は、ループに使う）。
+pub fn strap_length(m: &CamisoleMeasurements) -> f64 {
+    let len = if is_adjuster(m) {
+        strap_run(m) - RING_LOOP + ADJUST_RANGE + SLIDER_FOLD + strap_loop(m) - m.seam_allowance
+    } else {
+        strap_run(m) + STRAP_ADJUST
+    };
+    (len / 5.0).ceil() * 5.0
+}
+
+/// キャミソールの型紙: 前身頃、後ろ身頃、前見返し、後ろ見返し、肩ひもの順
+/// （上端をバイアステープで始末するときは、見返しがなく 前身頃、後ろ身頃、肩ひも）。
 pub fn camisole_pieces(m: &CamisoleMeasurements) -> Result<(Vec<Piece>, CamisoleInfo), Fail> {
     validate_camisole(m)?;
     let f = frame(m);
@@ -762,11 +871,17 @@ pub fn camisole_pieces(m: &CamisoleMeasurements) -> Result<(Vec<Piece>, Camisole
     shift(&mut bf, back_dx, row_top - b_top);
     let f_low = row_top - (f_top - hf.facing.1);
     let b_low = row_top - (b_top - hb.facing.1);
+    let binding = is_binding(m);
 
     // 肩ひも: 二つ折りの帯（中表に縫って返す）を 2 本
     let sl = strap_length(m);
     let sw = m.strap_width;
-    let y1 = f_low.min(b_low) - seam - ROW_GAP - seam;
+    // バイアステープの始末は見返しの段がないので、肩ひもを身頃のすぐ下の段に置く
+    let y1 = if binding {
+        row_top
+    } else {
+        f_low.min(b_low) - seam - ROW_GAP - seam
+    };
     let y0 = y1 - 2.0 * sw;
     let x0 = -sl / 2.0;
     let rect = [(x0, y0), (x0 + sl, y0), (x0 + sl, y1), (x0, y1)];
@@ -794,10 +909,18 @@ pub fn camisole_pieces(m: &CamisoleMeasurements) -> Result<(Vec<Piece>, Camisole
         labels: vec![label(
             (0.0, y0 + sw),
             "SHOULDER STRAP",
-            &format!(
-                "肩ひも（2 本、二つ折り。仕上がり幅 {} cm）",
-                Expr::mm(sw / 10.0).text
-            ),
+            &if is_adjuster(m) {
+                format!(
+                    "肩ひも（2 本、二つ折り。仕上がり幅 {} cm。縫って返してから {} cm を切り取り、リングのループにする）",
+                    Expr::mm(sw / 10.0).text,
+                    Expr::mm(strap_loop(m) / 10.0).text
+                )
+            } else {
+                format!(
+                    "肩ひも（2 本、二つ折り。仕上がり幅 {} cm）",
+                    Expr::mm(sw / 10.0).text
+                )
+            },
             4.0,
         )],
         outside: (x0 - 100.0, y0 - 100.0),
@@ -811,7 +934,7 @@ pub fn camisole_pieces(m: &CamisoleMeasurements) -> Result<(Vec<Piece>, Camisole
     } else {
         0.0
     };
-    let info = CamisoleInfo {
+    let mut info = CamisoleInfo {
         side_front: side(&hf) - m.dart,
         side_back: side(&hb),
         top_front: top_length(&hf),
@@ -825,7 +948,29 @@ pub fn camisole_pieces(m: &CamisoleMeasurements) -> Result<(Vec<Piece>, Camisole
         strap_width: sw,
         front_length: hf.strap_out.1 - hf.hem_center.1,
         dart: m.dart,
+        tape_neck: 0.0,
+        tape_round: 0.0,
+        adjuster_size: 0.0,
+        strap_run: 0.0,
+        strap_loop: 0.0,
     };
+    if binding {
+        // 前の衿ぐり = 上端の線のうち、左右の肩ひもの内の端の間（3 本め）
+        let neck = top_paths(&hf, Role::Stitch)
+            .get(2)
+            .map_or(0.0, |p| geom::length(&geom::sample(p, geom::PER)));
+        let cm_up = |v: f64| ((v + TAPE_EXTRA) / 10.0).ceil() * 10.0;
+        info.tape_neck = cm_up(neck);
+        info.tape_round = cm_up(info.top_front + info.top_back - neck);
+    }
+    if is_adjuster(m) {
+        info.adjuster_size = adjuster_size(sw).unwrap_or(0.0);
+        info.strap_run = strap_run(m);
+        info.strap_loop = strap_loop(m);
+    }
+    if binding {
+        return Ok((vec![front, back, strap], info));
+    }
     Ok((vec![front, back, ff, bf, strap], info))
 }
 

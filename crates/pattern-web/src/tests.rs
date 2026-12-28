@@ -17506,7 +17506,7 @@ fn camisole_meta() -> Value {
         .clone()
 }
 
-/// キャミソールの欄と号（仮の決め U-01・U-12）: 採寸 8 + 形 6。婦人 6 + 子ども 6。子どもは胸ダーツなし・肩ひも 1.5 cm。
+/// キャミソールの欄と号（仮の決め U-01・U-12）: 採寸 8 + 形 8。婦人 6 + 子ども 6。子どもは胸ダーツなし・肩ひも 1.5 cm。
 #[test]
 fn camisole_meta_lists_its_fields_and_rows() {
     let g = camisole_meta();
@@ -17529,13 +17529,20 @@ fn camisole_meta_lists_its_fields_and_rows() {
             "cami_dart",
             "cami_flare",
             "cami_strap",
-            "bias_cut"
+            "bias_cut",
+            "cami_binding",
+            "cami_adjuster"
         ]
     );
     let of = |n: &str| f.iter().find(|x| x["name"] == n).unwrap().clone();
     assert_eq!(of("bias_cut")["unit"], "flag");
     // 使えない欄は画面が既定を送るので、選ぶ形（バイアス裁ち）の既定は オフ
     assert_eq!(of("bias_cut")["default"], 0.0);
+    // 子どもの号では金具の欄を使えなくするので（U-25）、既定は オフ
+    for n in ["cami_binding", "cami_adjuster"] {
+        assert_eq!(of(n)["unit"], "flag");
+        assert_eq!(of(n)["default"], 0.0);
+    }
     assert_eq!(of("cami_dart")["default"], 20.0);
     assert_eq!(of("cami_rise")["default"], 85.0);
     assert_eq!(of("below_waist")["default"], 200.0);
@@ -17559,6 +17566,7 @@ fn camisole_meta_lists_its_fields_and_rows() {
         );
         // 子どもの号に、ひも・リボンの欄はない（肩ひもは両端を縫い付ける）
         assert!(v.get("bias_cut").is_none());
+        assert!(v.get("cami_adjuster").is_none() && v.get("cami_binding").is_none());
     }
 }
 
@@ -17774,6 +17782,132 @@ fn camisole_refuses_unwearable_values_and_ignores_other_fields() {
             "CamiStrap"
         ]
     );
+}
+
+/// キャミソールの新しい欄（仮の決め U-21〜U-25）: 0 は欄を送らないのと同じ出力。選ぶと合わせの値が増え、
+/// どの号でも描画・DXF・用尺・PDF まで通る。バイアステープの始末は見返しがなくなり、金具は肩ひもが長くなる。
+#[test]
+fn camisole_binding_and_adjuster_fields() {
+    let base = draft_ok("camisole");
+    let zero = draft_with(
+        "camisole",
+        json!({"cami_binding": 0.0, "cami_adjuster": 0.0}),
+    );
+    assert_eq!(base.to_string(), zero.to_string());
+    for k in [
+        "tape_neck",
+        "tape_round",
+        "adjuster_size",
+        "strap_run",
+        "strap_loop",
+        "strap_adjust",
+    ] {
+        assert!(base["fit"].get(k).is_none(), "{k}");
+    }
+    let names = |d: &Value| -> Vec<String> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let b = draft_with("camisole", json!({"cami_binding": 1.0}));
+    assert_eq!(names(&b), ["CamiFront", "CamiBack", "CamiStrap"]);
+    assert_eq!(b["fit"]["tape_neck"], 210.0);
+    assert_eq!(b["fit"]["tape_round"], 820.0);
+    assert!(b["fit"].get("adjuster_size").is_none());
+    // 身頃は見返しのときと同じ
+    assert_eq!(b["pieces"][0], base["pieces"][0]);
+    assert_eq!(b["pieces"][1], base["pieces"][1]);
+    assert_eq!(b["fit"]["strap_length"], base["fit"]["strap_length"]);
+    let a = draft_with("camisole", json!({"cami_adjuster": 1.0}));
+    assert_eq!(names(&a).len(), 5);
+    assert_eq!(
+        a["pieces"].as_array().unwrap()[..4],
+        base["pieces"].as_array().unwrap()[..4]
+    );
+    assert_eq!(a["fit"]["strap_length"], 430.0);
+    assert_eq!(a["fit"]["adjuster_size"], 10.0);
+    assert_eq!(a["fit"]["strap_loop"], 50.0);
+    assert_eq!(a["fit"]["strap_adjust"], 60.0);
+    assert!(a["fit"].get("tape_neck").is_none());
+    // 2.5 cm を超える肩ひもには金具を付けない。0 か 1 だけ
+    for (v, field) in [
+        (
+            json!({"cami_adjuster": 1.0, "cami_strap": 30.0}),
+            "cami_strap",
+        ),
+        (json!({"cami_adjuster": 2.0}), "cami_adjuster"),
+        (json!({"cami_binding": 2.0}), "cami_binding"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "camisole", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    // 見返しでは作れない「背丈が短い + 胸ダーツ」は、バイアステープの始末なら作れる
+    let short =
+        json!({"back_length": 250.0, "cami_rise": 55.0, "cami_dip": 20.0, "cami_binding": 1.0});
+    assert_eq!(draft_with("camisole", short)["fit"]["bust_dart"], 20.0);
+    // どの号 × 欄の組み合わせでも、描画・DXF・用尺・PDF まで通る
+    let g = camisole_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        for (bind, adj) in [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            for extra in [
+                json!({}),
+                json!({"bias_cut": 1.0, "cami_dart": 0.0, "below_waist": 600.0, "cami_flare": 60.0}),
+            ] {
+                let mut extra = extra;
+                extra["cami_binding"] = json!(bind);
+                extra["cami_adjuster"] = json!(adj);
+                let v = coat_row_values(&g, row, &extra);
+                let d = draft_with("camisole", v.clone());
+                let what = format!("{} {bind} {adj}", row["name"]);
+                assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{what} {d}");
+                let fit = &d["fit"];
+                assert_eq!(fit.get("tape_neck").is_some(), bind > 0.5, "{what}");
+                assert_eq!(fit.get("adjuster_size").is_some(), adj > 0.5, "{what}");
+                let r = render_of(&d);
+                let parts = r["parts"].as_array().unwrap();
+                assert_eq!(parts.len(), if bind > 0.5 { 3 } else { 5 }, "{what}");
+                let strap = parts.iter().find(|p| p["name"] == "CamiStrap").unwrap();
+                assert_eq!(strap["cutn"][0], 2);
+                // 前後の脇は同じ長さのまま
+                let (sf, sb) = (
+                    fit["side_front"].as_f64().unwrap(),
+                    fit["side_back"].as_f64().unwrap(),
+                );
+                assert!((sf - sb).abs() < 1e-6, "{what}");
+                let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+                assert_eq!(x["ok"], true, "{what}");
+                let width = if extra["bias_cut"] == 1.0 {
+                    1500.0
+                } else {
+                    1100.0
+                };
+                let m = call_json(
+                    json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+                    "one_way": false, "folded": false}),
+                );
+                assert_eq!(m["ok"], true, "{what} {m}");
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(meters > 0.2 && meters <= 3.5, "{what} {meters}");
+                let p = call_json(json!({"op": "pdf", "parts": r["parts"], "counts": true}));
+                assert_eq!(p["ok"], true, "{what}");
+            }
+        }
+    }
+    // 見返しがない分、用尺は増えない
+    let mk = |d: &Value| {
+        let r = render_of(d);
+        call_json(
+            json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+            "one_way": false, "folded": false}),
+        )["meters"]
+            .as_f64()
+            .unwrap()
+    };
+    assert!(mk(&b) <= mk(&base), "{} {}", mk(&b), mk(&base));
 }
 
 /// 巻きスカートの新しい欄（仮の決め A-17〜A-20）: 0 は欄を送らないのと同じ出力。値を入れると合わせの値が増え、
