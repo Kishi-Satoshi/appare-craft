@@ -851,6 +851,7 @@ fn sleeve_raglan(
     ahf: f64,
     ahb: f64,
     under_y: f64,
+    fit: bool,
 ) -> Result<RaglanSleeve, Fail> {
     let capp = geom::spline_points(cap, geom::PER);
     let top_i = 3 * geom::PER;
@@ -862,8 +863,65 @@ fn sleeve_raglan(
     let (cbp, cfp) = (bl[bl.len() - 1], fl[fl.len() - 1]);
     let ab = rgb.rag[0];
     let af = rgf.rag[0];
-    let tb = rigid(hb.sp, ab, top, cbp, false);
-    let tf = rigid(hf.sp, af, top, cfp, true);
+    // トレーナー（仮の決め Q-07、`fit`）: 袖下からラグラン線の端までが身頃の脇から A までと同じ長さになるように、
+    // 肩の部分を A へ向かう線に沿って `e` だけずらす（−15〜25 mm の中で二分法。合う量が無ければずらさない）。
+    // 袖下の側の線は、袖山の下の部分を袖下の点のまわりに回して伸び縮みさせ、端を A に合わせた形
+    let slide = |h: &Half, a: P, aim: P, mirror: bool, e: f64| {
+        let (x, y) = (aim.0 - top.0, aim.1 - top.1);
+        let n = x.hypot(y).max(1e-9);
+        let d = (e * x / n, e * y / n);
+        rigid(
+            h.sp,
+            a,
+            (top.0 + d.0, top.1 + d.1),
+            (aim.0 + d.0, aim.1 + d.1),
+            mirror,
+        )
+    };
+    let low_to = |low: &[P], a2: P| -> Vec<P> {
+        let (o, c) = (low[0], low[low.len() - 1]);
+        let (ux, uy) = (c.0 - o.0, c.1 - o.1);
+        let (vx, vy) = (a2.0 - o.0, a2.1 - o.1);
+        let l2 = (ux * ux + uy * uy).max(1e-9);
+        // 複素数の割り算 (v / u): 回転と拡大
+        let (re, im) = ((vx * ux + vy * uy) / l2, (vy * ux - vx * uy) / l2);
+        let mut v: Vec<P> = resample(low, 3)
+            .iter()
+            .map(|p| {
+                let (x, y) = (p.0 - o.0, p.1 - o.1);
+                (o.0 + re * x - im * y, o.1 + im * x + re * y)
+            })
+            .collect();
+        *v.last_mut().unwrap() = a2;
+        v
+    };
+    let fit_slide = |low: &[P], h: &Half, a: P, aim: P, mirror: bool, target: f64| -> f64 {
+        let miss = |e: f64| spline_len(&low_to(low, slide(h, a, aim, mirror, e)(a))) - target;
+        let (mut lo, mut hi) = (-15.0, 25.0);
+        let flo = miss(lo);
+        if flo * miss(hi) > 0.0 {
+            return 0.0;
+        }
+        for _ in 0..50 {
+            let mid = 0.5 * (lo + hi);
+            if miss(mid) * flo > 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let (eb, ef) = if fit {
+        (
+            fit_slide(&bl, hb, ab, cbp, false, spline_len(&rgb.arm_low)),
+            fit_slide(&fl, hf, af, cfp, true, spline_len(&rgf.arm_low)),
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let tb = slide(hb, ab, cbp, false, eb);
+    let tf = slide(hf, af, cfp, true, ef);
     let ab2 = tb(ab);
     let af2 = tf(af);
     if ab2.1 < under_y + 5.0 || af2.1 < under_y + 5.0 {
@@ -882,10 +940,15 @@ fn sleeve_raglan(
             "肩のダーツが開かず、前と後ろの肩が重なります（肩幅かゆとりを見直してください）",
         ));
     }
-    let mut lb = resample(&bl, 3);
-    *lb.last_mut().unwrap() = ab2;
-    let mut lf = resample(&fl, 3);
-    *lf.last_mut().unwrap() = af2;
+    let (lb, lf) = if fit {
+        (low_to(&bl, ab2), low_to(&fl, af2))
+    } else {
+        let mut lb = resample(&bl, 3);
+        *lb.last_mut().unwrap() = ab2;
+        let mut lf = resample(&fl, 3);
+        *lf.last_mut().unwrap() = af2;
+        (lb, lf)
+    };
     let mapv = |f: &dyn Fn(P) -> P, v: &[P]| -> Vec<P> { v.iter().map(|&p| f(p)).collect() };
     let rag_b = mapv(&tb, &rgb.rag);
     let rag_f = mapv(&tf, &rgf.rag);
@@ -1017,6 +1080,12 @@ pub fn tee_pieces(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
 
 /// `tee_pieces` の、欄の範囲の検査をしない形（呼ぶ側が検査する。パーカー hoodie.rs はゆとりなどの範囲が違う）。
 pub(crate) fn tee_build(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fail> {
+    tee_build_fit(m, false)
+}
+
+/// `tee_build` に、ラグラン袖の袖下の側の線を身頃と同じ長さに合わせる選択 `fit` を足した形（トレーナー sweat.rs が使う。
+/// `false` なら `tee_build` と同じ出力）。
+pub(crate) fn tee_build_fit(m: &TeeMeasurements, fit: bool) -> Result<(Vec<Piece>, TeeInfo), Fail> {
     let hf = half(m, true);
     let hb = half(m, false);
     let (ahf, nf) = half_lengths(&hf);
@@ -1146,7 +1215,7 @@ pub(crate) fn tee_build(m: &TeeMeasurements) -> Result<(Vec<Piece>, TeeInfo), Fa
     let mut upper: Vec<(bool, Vec<P>)> = Vec::new();
     let mut rag_notches: Vec<(Vec<P>, bool)> = Vec::new();
     if raglan {
-        let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, l - ch)?;
+        let sl = sleeve_raglan(&hf, &hb, &rgf, &rgb, &cap, ahf, ahb, l - ch, fit)?;
         upper.extend(sl.paths);
         rag_notches = sl.notches;
     } else {

@@ -146,6 +146,8 @@ const UNUSED = [
   // 落とした肩（仮の決め T-17）: 袖なし・ラグラン袖では使わない（欄は読むだけにして、製図には 0 を送る）
   ["tank", (v) => v >= 0.5, ["shoulder_drop"], "袖なしでは肩を落としません（袖ぐりをリブで包むので、肩先は肩の上に置きます）"],
   ["raglan", (v, all) => v >= 0.5 && !(all.tank >= 0.5), ["shoulder_drop"], "ラグラン袖には肩先がないので、肩を落とす量は使いません"],
+  // トレーナー（仮の決め Q-06）: ラグラン袖では肩を落とす量は使わない（欄は読むだけにして、製図には 0 を送る）
+  ["sweat_raglan", (v) => v >= 0.5, ["shoulder_drop"], "ラグラン袖には肩先がないので、肩を落とす量は使いません（ラグラン袖を切ると使えます）"],
   ["dress_sleeveless", (v) => v >= 0.5, ["sleeve_length", "cuff_width", "cap_ease", "sleeve_hem_allowance", "sleeve_flare", "cuff_height", "sleeve_elastic", "puff_sleeve", "puff_amount"], "袖なしなので袖は作りません"],
   ["dress_sleeveless", (v) => v < 0.5, ["facing_combined"], "袖つきなので袖ぐりの見返しはありません（一枚見返しは袖なしのときだけ）"],
   ["dress_sleeveless", (v) => v < 0.5, ["armhole_raise", "shoulder_narrow"], "袖つきなので脇の高さと肩幅は原型のままです（袖山と合わせるため）"],
@@ -319,6 +321,8 @@ function redraft() {
   if (state.garment === "hoodie" && d.fit.hood_base != null) fi.push(`フードの付け線は衿ぐり（${cm1(d.fit.neckline)} cm）に合わせました。裾のリブは合わせて ${cm1(d.fit.hem_rib_length)} cm（${d.fit.zip_length ? "脇ではぐ後ろ 1 枚・前 2 枚" : "脇ではぐ前・後ろの 2 枚"}。身頃の裾 ${cm1(d.fit.hem_around)} cm に伸ばして付ける）、袖口のリブは ${cm1(d.fit.cuff_rib_length)} cm です。` + (d.fit.zip_length ? `オープンファスナーは ${cm1(d.fit.zip_length)} cm（長いものは上で切って止める）。` : "") + (d.fit.cord_length ? `フードのひもは ${cm1(d.fit.cord_length)} cm くらい。` : ""));
   // カーディガン（仮の決め D-05・D-07・D-08・D-10・D-11・D-19）: 前立て・リブ・ボタン
   if (state.garment === "cardigan" && d.fit.band_length != null) fi.push((d.fit.neck_rib_length ? `前立ては 1 枚 ${cm1(d.fit.band_length)} cm（裾のリブの下から衿ぐりのリブの上まで。伸ばさずに付ける）、衿ぐりのリブは ${cm1(d.fit.neck_rib_length)} cm（衿ぐり ${cm1(d.fit.neckline)} cm に伸ばして付ける）。` : `前立ては 1 枚 ${cm1(d.fit.band_length)} cm（裾のリブの下から V あき止まりまで。伸ばさずに付ける）、衿ぐりの帯は 1 枚 ${cm1(d.fit.neck_band_length)} cm（V あき止まりと後ろ中心ではぐ 2 枚。V の線は少し、後ろの衿ぐりは伸ばして付ける）。`) + `裾のリブは合わせて ${cm1(d.fit.hem_rib_length)} cm（脇ではぐ後ろ 1 枚・前 2 枚。身頃の裾 ${cm1(d.fit.hem_around)} cm に伸ばして付ける）、袖口のリブは ${cm1(d.fit.cuff_rib_length)} cm です。ボタンは ${d.fit.band_buttons} 個（${cm1(d.fit.button_pitch)} cm おき。直径 ${cm1(d.fit.button_diameter)} cm くらい）。`);
+  // トレーナー（仮の決め Q-04・Q-05・Q-07・Q-08）: ラグラン線・裄丈・リブの長さ
+  if (state.garment === "sweat" && d.fit.neck_rib_length != null) fi.push((d.fit.raglan_front != null ? `ラグラン線（脇・袖下から衿ぐりまで）は前 ${cm1(d.fit.raglan_front)} cm・後ろ ${cm1(d.fit.raglan_back)} cm で、身頃と袖で同じ長さに合わせました。` : "") + `裄丈（後ろ中心から肩先を通って袖口まで）は ${cm1(d.fit.yuki)} cm。衿ぐりのリブは ${cm1(d.fit.neck_rib_length)} cm（衿ぐり ${cm1(d.fit.neckline)} cm に伸ばして付ける）、裾のリブは合わせて ${cm1(d.fit.hem_rib_length)} cm（脇ではぐ前・後ろの 2 枚。身頃の裾 ${cm1(d.fit.hem_around)} cm に伸ばして付ける）、袖口のリブは ${cm1(d.fit.cuff_rib_length)} cm です。`);
   // ジョガーパンツ（仮の決め G-05・G-07・G-08）: ウエストベルト・ゴム・裾のリブ・ひもの長さ
   if (state.garment === "jogger" && d.fit.waist_opening != null) fi.push(`ウエストの開きは ${cm1(d.fit.waist_opening)} cm、ウエストベルトは前 ${cm1(d.fit.waistband_front)} cm・後ろ ${cm1(d.fit.waistband_back)} cm（脇ではぐ 2 枚）` + (d.fit.waistband_length < 0.9 * d.fit.waist_opening ? "（リブ。伸ばして付ける）" : "") + `、ゴムは ${cm1(d.fit.elastic_length)} cm（重ね 2 cm 別）です。` + (d.fit.ankle_rib_length != null ? `裾のリブは片脚 ${cm1(d.fit.ankle_rib_length)} cm（伸ばして裾に付ける）。` : "裾は 3 cm 折り返して縫う（リブなし）。") + (d.fit.cord_length ? `ウエストのひもは ${cm1(d.fit.cord_length)} cm くらい。` : ""));
   // サロペットスカート（仮の決め R-03・R-07・R-08）: ウエストの開き・ゴム・肩ひもの長さ・ボタン
@@ -572,6 +576,8 @@ const SHAPE_TOGGLES = [
   ["two_piece_sleeve", ["Sleeve", "SleeveLining", "UpperSleeve", "UnderSleeve", "UpperSleeveLining", "UnderSleeveLining"], "袖"],
   ["tank", ["TeeSleeve", "FrontTee", "BackTee"], "袖と身頃"],
   ["shoulder_drop", ["TeeSleeve", "FrontTee", "FrontHoodie", "FrontCardigan", "BackTee"], "袖と身頃"],
+  // トレーナー（仮の決め Q-06）: ラグラン袖とふつうの袖で、袖と身頃の線が変わる
+  ["sweat_raglan", ["TeeSleeve", "FrontTee", "BackTee"], "袖と身頃"],
   // カーディガン（仮の決め D-09・D-12）: V ネックと丸首で、前身頃の衿ぐりと前立ての長さが変わる
   ["v_neck", ["FrontCardigan", "CardiganBand", "CardiganNeckBand", "CardiganNeckRib"], "前身頃の衿ぐりと前立て"],
   // パーカー（仮の決め H-07・H-08）: 前あきは前身頃・ポケットが左右に分かれ、まちを入れるとフードの脇が小さくなる
@@ -732,6 +738,9 @@ const STYLE_PRESETS = [
   // カーディガン（仮の決め D-18）: V ネックにポケット、丸首はボタン 7 個
   ["カーディガン", "cardigan", { v_neck: 1, band_buttons: 5, cardigan_pocket: 1 }, "ニット・前あき（前立てのリブにボタン 5 個）・V ネック・パッチポケット（左右）・裾と袖口はリブ"],
   ["丸首のカーディガン", "cardigan", { v_neck: 0, band_buttons: 7 }, "ニット・前あき（前立てのリブにボタン 7 個）・丸首（衿ぐりのリブ）・裾と袖口はリブ（ポケットなし）"],
+  // トレーナー（仮の決め Q-13）: ラグラン袖と、肩に縫い目のあるふつうの袖
+  ["ラグラントレーナー", "sweat", { sweat_raglan: 1 }, "ニット・ラグラン袖（1 枚袖に肩のダーツ）・丸首（衿ぐりのリブ）・裾と袖口はリブ・かぶって着る"],
+  ["トレーナー", "sweat", { sweat_raglan: 0 }, "ニット・ふつうの袖（肩に縫い目）・丸首（衿ぐりのリブ）・裾と袖口はリブ・かぶって着る"],
   // ジョガーパンツ（仮の決め G-01〜G-13）: 完成形の「ジョガーパンツ」は、アイテム「ジョガーパンツ（ニット）」に脇ポケットを付けた形。ひもは付けない
   ["ジョガーパンツ", "jogger", { seam_pocket: 1 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・膝から裾へ細くなる脚・裾はリブ・脇ポケット（ウエストのひもなし）"],
   // スウェットパンツ・スウェットのショートパンツ（仮の決め G-18〜G-22）: 裾のリブなし（裾は折り返し）。裾の一周 40 cm のまっすぐな脚か、丈 45 cm・裾の一周 60 cm
@@ -775,6 +784,9 @@ const KID_STYLE = {
   "ジップパーカー": [{ hood_gusset: 60 }, "前あきのファスナー・フードは 3 枚はぎ（まち 6 cm）・裾と袖口はリブ（フードのひもは付けません）"],
   // 子どものビッグシルエット（仮の決め H-19）: ゆとり 20 cm、肩は 2 cm 落とす。袖ぐりを下げる量は 0 にする（落とした分だけ袖ぐりの底が下がる。100 の号は底がウエストに近い）
   "ビッグシルエットのパーカー": [{ bust_ease: 200, shoulder_drop: 20, armhole_drop: 0 }, "フードつき・前のポケット・裾と袖口はリブ・身幅が広く（バストのゆとり 20 cm）肩を 2 cm 落とした形（フードのひもは付けません）"],
+  // 子どものトレーナー（仮の決め Q-10）: 丈・袖・リブは号の値
+  "ラグラントレーナー": [{}, "ラグラン袖・丸首・裾と袖口はリブ（丈・袖・リブの幅は号の値。首まわりにひもは付けません）"],
+  "トレーナー": [{}, "ふつうの袖・丸首・裾と袖口はリブ（丈・袖・リブの幅は号の値。首まわりにひもは付けません）"],
   // 子どものカーディガン（仮の決め D-16）: 丈・袖・リブ・前立ての幅・V あき止まりは号の値
   "カーディガン": [{}, "前あき（ボタン 5 個）・V ネック・パッチポケット（左右）・裾と袖口はリブ（丈・袖・V の深さは号の値。ボタンはしっかり付ける）"],
   "丸首のカーディガン": [{}, "前あき（ボタン 7 個）・丸首・裾と袖口はリブ（丈・袖は号の値。ボタンはしっかり付ける）"],
@@ -799,7 +811,7 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette)$/], ["パンツ", /^(pants|jogger)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette)$/], ["パンツ", /^(pants|jogger)$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 // 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
 // 紳士の号で当てるときの差し替え（仮の決め G-24）: [差し替え, 紳士用のひとこと]。関数は号の値から計算（KID_STYLE と同じ形）。
@@ -1363,7 +1375,7 @@ function silhouette(id, v, h, back, noPocket) {
   body.push(`M${-hrx} ${(-hc[1]).toFixed(1)}a${hrx} ${hry} 0 1 0 ${2 * hrx} 0a${hrx} ${hry} 0 1 0 ${-2 * hrx} 0Z`);
   const armDir = [Math.sin(0.21), -Math.cos(0.21)];
   for (const s of [1, -1]) body.push(D([[s * sw / 2, SY], [s * (sw / 2 + armDir[0] * armL), SY + armDir[1] * armL], [s * (sw / 2 + armDir[0] * armL - 60 * sc), SY + armDir[1] * armL], [s * fw(bust) * 0.95, AY]], false));
-  const top = ["jacket", "coat", "vest", "bodice", "bodice_sleeve", "bodice_sleeve_collar", "bodice_sleeve_flat", "bodice_sleeve_shirt", "dress", "tee", "hoodie", "cardigan"].includes(id);
+  const top = ["jacket", "coat", "vest", "bodice", "bodice_sleeve", "bodice_sleeve_collar", "bodice_sleeve_flat", "bodice_sleeve_shirt", "dress", "tee", "hoodie", "cardigan", "sweat"].includes(id);
   const skirtLike = ["tight", "aline", "flare", "gather", "pleat"].includes(id);
   let hemY = 0;
   const wx0 = fw(waist + n("waist_ease", 10));
@@ -1383,7 +1395,8 @@ function silhouette(id, v, h, back, noPocket) {
   if (top) {
     // パーカー（仮の決め H-01）は T シャツの作りに、フード・裾と袖口のリブ・前あきのファスナーを描く
     // カーディガン（仮の決め D-17）は T シャツの作りに、前立て・ボタン・裾と袖口のリブ・ポケットを描く
-    const hoodie = id === "hoodie", cardigan = id === "cardigan", tee = id === "tee" || hoodie || cardigan;
+    // トレーナー（仮の決め Q-12）は T シャツの作りに、ラグラン線・裾と袖口のリブを描く
+    const hoodie = id === "hoodie", cardigan = id === "cardigan", sweat = id === "sweat", tee = id === "tee" || hoodie || cardigan || sweat;
     const ease = n("bust_ease", 100), chest = fw(bust + ease);
     const nwG = nw + n("neck_wide", 0) + n("neck_widen", 0);
     let cd = neck / 5 + 20 + n("neck_drop", 0);
@@ -1517,7 +1530,9 @@ function silhouette(id, v, h, back, noPocket) {
         inn = [out[0] - o[0] * cw, out[1] - o[1] * cw];
         if (inn[0] >= chest + 5 || a > 1.2) break;
       }
-      const raglan = tee && n("raglan", 0) >= 0.5;
+      const raglan = sweat ? on("sweat_raglan") : tee && n("raglan", 0) >= 0.5;
+      // トレーナーのラグラン線（首の横の少し内から袖ぐりの底へ。前姿・後ろ姿とも）
+      if (sweat && raglan) for (const s of [1, -1]) line.push(D([[s * (nwG - 8), NY - 12], [s * (chest + 5), AY]], false));
       const start = raglan ? [nwG + 10, NY - 5] : [sx, SY];
       const pts2 = [start, ...(n("puff_sleeve", 0) >= 0.5 ? [[sx + n("puff_amount", 30) * 0.6, SY - 20]] : []), out, inn, [chest + 5, AY]];
       for (const s of [1, -1]) garm.push(D(pts2.map(([x, y]) => [s * x, y])));
@@ -1528,7 +1543,7 @@ function silhouette(id, v, h, back, noPocket) {
         for (const s of [1, -1]) line.push(D([[s * q[0], q[1]], [s * (chest + 5), AY]], false));
         notes.push(`落とした肩 ${+(sd / 10).toFixed(1)} cm`);
       }
-      if (hoodie || cardigan) for (const s of [1, -1]) { const t = Math.min(0.5, n("cuff_rib", 60) / L); line.push(D([[s * (out[0] - d[0] * L * t), out[1] - d[1] * L * t], [s * (inn[0] - d[0] * L * t), inn[1] - d[1] * L * t]], false)); }
+      if (hoodie || cardigan || sweat) for (const s of [1, -1]) { const t = Math.min(0.5, n("cuff_rib", 60) / L); line.push(D([[s * (out[0] - d[0] * L * t), out[1] - d[1] * L * t], [s * (inn[0] - d[0] * L * t), inn[1] - d[1] * L * t]], false)); }
       if (n("cuff_height", 0) > 0) for (const s of [1, -1]) { const t = n("cuff_height", 0) / L; line.push(D([[s * (out[0] - d[0] * L * t), out[1] - d[1] * L * t], [s * (inn[0] - d[0] * L * t), inn[1] - d[1] * L * t]], false)); }
       // 袖口のゴム（カフス・袖口のフレアがあるときは使えない欄なので既定値に戻っている）
       if (on("sleeve_elastic") && !(n("cuff_height", 0) > 0)) for (const s of [1, -1]) line.push(wave(s * (out[0] - d[0] * 20), out[1] - d[1] * 20, s * (inn[0] - d[0] * 20), inn[1] - d[1] * 20));
@@ -1572,6 +1587,12 @@ function silhouette(id, v, h, back, noPocket) {
       if (on("front_zip")) { if (!B) line.push(D([[0, NY - cd], [0, hemY]], false)); notes.push("前あきのファスナー"); }
       if (on("kangaroo")) notes.push("前のポケット");
       if (on("hood_cord") && !h) notes.push("フードのひも");
+    }
+    if (sweat) {
+      // 裾のリブの線
+      const hr = Math.min(n("hem_rib", 60), -hemY * 0.5), xr = fw(hip + n("hip_ease", 80));
+      line.push(D([[-xr, hemY + hr], [xr, hemY + hr]], false));
+      notes.push(on("sweat_raglan") ? "ラグラン袖" : "ふつうの袖", "丸首（衿ぐりのリブ）", "裾と袖口はリブ");
     }
     if (cardigan) {
       // 裾のリブの線、前立て（前中心をまん中に幅の帯）、ボタン（裾のリブのまん中から前端の上の 1 cm 下までを等分。丸首の衿ぐりのリブは描かない）、ポケット
@@ -1898,7 +1919,8 @@ function finishedSizes(id, geo, v) {
       const sl = v.side_pocket ? b.curves[1] : f.curves[1];
       if (sl) row("脇丈", sl.len + rib, null, (v.side_pocket ? "後ろの脇線" : "前の脇線") + (plain ? "" : "（裾のリブを含む）"));
     }
-  } else if (id === "hoodie" || id === "cardigan") {
+  } else if (id === "hoodie" || id === "cardigan" || id === "sweat") {
+    // トレーナー（仮の決め Q-12）: パーカーと同じ表に、衿ぐりのリブと、ラグラン袖の裄丈を足す
     // パーカー（仮の決め H-16）: 前あきは前身頃が左右 2 枚。着丈と袖丈はリブを含む
     // カーディガン（仮の決め D-17）: 前身頃は左右 2 枚で、前中心から前立ての幅の半分ずつ控えてある。ボタンを掛けた 1 周には前立ての幅 1 本分を足す
     const fb = by("FrontTee") || by("FrontHoodie") || by("FrontCardigan"), bb = by("BackTee"), sl = by("TeeSleeve"), hr = by("HemRib"), cr = by("CuffRib");
@@ -1923,7 +1945,27 @@ function finishedSizes(id, geo, v) {
       if (nr) row("衿ぐりのリブ", xmax(nr) - xmin(nr), null, "リブの長さ（前端から前端まで。伸ばして衿ぐりに付ける）");
       if (fb.name === "FrontHoodie") row("前あきのファスナー", vchord(fb, xmin(fb) + 0.3) + (v.hem_rib || 0), null, "裾のリブの下から衿ぐりまで（オープンファスナー）");
     }
-    if (sl) {
+    const nkr = id === "sweat" && by("NeckRib");
+    if (nkr) row("衿ぐりのリブ", xmax(nkr) - xmin(nkr), null, "リブの長さ（一周、伸ばして衿ぐりに付ける）");
+    if (sl && id === "sweat" && v.sweat_raglan >= 0.5 && stp(sl).length >= 10) {
+      // ラグラン袖（仕上がり線の並び: 後ろの袖下・袖ぐりの下・ラグラン線・衿ぐり・肩のダーツ 2 本・衿ぐり・ラグラン線・袖ぐりの下・前の袖下・袖口）
+      const ps = stp(sl), last = (q) => q.pts[q.pts.length - 1], apex = last(ps[4]), snp = ps[4].pts[0], nn = ps[3].pts[0], aa = ps[2].pts[0];
+      const low = Math.min(...ps.flatMap((q) => q.pts.map((a) => a[1])));
+      row("袖幅", chord(sl, Math.min(last(ps[0])[1], ps[9].pts[0][1]) - 2), null, "袖下の端の高さ");
+      row("袖丈", apex[1] - low + (v.cuff_rib || 0), null, "肩先（肩のダーツの先）から（袖口のリブを含む）");
+      // 裄丈: 後ろ身頃のラグラン線と袖の後ろのラグラン線の向きの差から、袖へ移した衿ぐりの幅（横の成分）を戻す
+      if (bb) {
+        const bs = stp(bb), cx = (xmin(bb) + xmax(bb)) / 2;
+        const sym = bs.filter((q) => Math.abs(q.pts[0][0] + last(q)[0] - 2 * cx) < 0.5 && Math.abs(q.pts[0][1] - last(q)[1]) < 0.5).sort((a, b) => b.pts[0][1] - a.pts[0][1])[0];
+        const rg = sym && bs[bs.indexOf(sym) + 1];
+        if (rg) {
+          const n0 = rg.pts[0], a0 = last(rg), phi = Math.atan2(nn[1] - aa[1], nn[0] - aa[0]) - Math.atan2(n0[1] - a0[1], n0[0] - a0[0]);
+          const wx = Math.cos(phi) * (snp[0] - nn[0]) + Math.sin(phi) * (snp[1] - nn[1]);
+          row("裄丈", n0[0] - cx + wx + Math.hypot(apex[0] - snp[0], apex[1] - snp[1]) + apex[1] - low + (v.cuff_rib || 0), null, "後ろ中心から肩先を通って袖口まで（袖口のリブを含む）");
+        }
+      }
+      if (cr) row("袖口のリブ", xmax(cr) - xmin(cr), null, "リブの長さ（一周、伸ばして袖口に付ける）");
+    } else if (sl) {
       const ps = stp(sl), cap = ps.reduce((m, q) => (Math.max(...q.pts.map((a) => a[1])) > Math.max(...m.pts.map((a) => a[1])) ? q : m), ps[0]);
       const y = Math.min(cap.pts[0][1], cap.pts[cap.pts.length - 1][1]) - 2;
       row("袖幅", chord(sl, y), null, "袖山の下");
@@ -1995,7 +2037,7 @@ function finishedSizes(id, geo, v) {
     }
   }
   // ゆとりの目安（V-07）: 表に出す 0.5 cm 単位の値で分ける（mm）。織物の身頃・スカート・パンツと編み物の T シャツで別
-  const band = id === "tight" || id === "aline" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
+  const band = id === "tight" || id === "aline" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
   for (const r of out) if (r.ease != null) { const e = Math.round(r.ease / 5) * 5; r.fit = e < band[0] ? "tight" : e > band[1] ? "loose" : "normal"; }
   return out;
 }
@@ -2231,7 +2273,7 @@ function markPane() {
       const across = (q) => { const g = (q.grain || []).filter((x) => x.length >= 2).map((x) => [x[0], x[x.length - 1]]).sort((x, y) => Math.hypot(y[1][0] - y[0][0], y[1][1] - y[0][1]) - Math.hypot(x[1][0] - x[0][0], x[1][1] - x[0][1]))[0]; if (!g || !(q.cut || []).length) return 0; const [a, b] = g, l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(l > 0)) return 0; const pr = q.cut.map((c) => (c[0] * (b[1] - a[1]) - c[1] * (b[0] - a[0])) / l); return Math.max(...pr) - Math.min(...pr); };
       const len = hit ? Math.max(0, ...(state.geo ? state.geo.parts : []).filter((q) => bareJa(q.ja || "") === hit[1]).map(across)) : 0;
       if (len > 0) t += `（${hit[1]}は、生地幅の向きに ${cm1(len)} cm あります。縫い代込み）`;
-      const knit = state.garment === "hoodie" || state.garment === "cardigan";
+      const knit = state.garment === "hoodie" || state.garment === "cardigan" || state.garment === "sweat";
       t += $("folded").checked ? "。二つ折りをやめるか、生地幅を広くしてください。" : knit ? "。生地幅を広くするか、丈・身幅を小さくしてください。" : "。生地幅を広くするか、フレアスカートなら広がりの角度を小さくしてください。";
     }
     el.innerHTML = `<p class="warn">${esc(t)}</p>`; return;
@@ -2877,6 +2919,9 @@ function sewSteps(parts, garment, vals) {
   // 子どもの号のサロペットスカート（仮の決め R-15）
   if (garment === "salopette" && figHeight(garment))
     st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。肩ひもの先はボタンから 2 cm までにし、垂れ下がる端やひも・コード・リボンは付けない（JIS L 4129 の考え方）。後ろのゴムはきつくしすぎない。");
+  // 子どもの号のトレーナー（仮の決め Q-10）
+  if (garment === "sweat" && figHeight(garment))
+    st.push("子ども服の安全: 首まわりや裾に、ひもやコードは付けない（遊具などに引っかかるおそれがあります。JIS L 4129 の考え方）。衿ぐりのリブは、頭が楽に通るか仮に合わせてから縫う。");
   if (garment === "hoodie" && figHeight(garment))
     st.push("子ども服の安全: フードや首まわりにひもは付けない（遊具などに引っかかるおそれがあります。JIS L 4129 の考え方）。" + (parts.some((p) => p.name === "FrontHoodie") ? "ファスナーの引き手に長い飾りやひもを付けない。" : ""));
   if ((jacketLike(garment) || garment === "vest") && figHeight(garment))
@@ -2972,6 +3017,23 @@ function sewStepsOf(parts, garment, vals) {
     }
     st.push("前立ての縫い代を身頃側に倒し、表からステッチで押さえる（後ろの衿ぐりは伸び止めテープで包んでもよい）。");
     st.push("ボタン穴の印（前立てのまん中に縦の穴）の裏に、伸びない接着芯を細く貼ってからボタン穴を作る（" + (lap === "m" ? "紳士は着る人の左の前立て。左が上に重なる" : lap === "k" ? "女の子は着る人の右、男の子は左の前立てが目安。どちらでもよい" : "婦人は着る人の右の前立て。右が上に重なる") + "）。もう片方の前立ての同じ印にボタンを付ける。");
+    return st;
+  }
+  if (garment === "sweat") {
+    // トレーナー（仮の決め Q-14）。ニットなので T シャツ・パーカーと同じ縫い方
+    st.splice(st.length - 1, 1, "ニット用の針（ボールポイント）と糸を使い、縫い合わせはロックミシン（4 本糸）か伸縮縫い（細かいジグザグ）にする。");
+    if (on("sweat_raglan")) {
+      st.push("袖の肩のダーツを縫う（衿ぐりの端から袖山の頂点 = 肩先へ。左右の袖とも）。縫い代は後ろへ倒す。");
+      st.push("前身頃と袖の前（袖の右の側）、後ろ身頃と袖の後ろを、ラグラン線で中表に縫い合わせる（合印は前 1 本・後ろ 2 本。脇・袖下の端から衿ぐりまで、身頃と袖は同じ長さなので伸ばさない）。縫い代は袖側に倒し、表からステッチで押さえてもよい。");
+      st.push("衿ぐりのリブを中表に輪にして縫い、外表に二つ折りにする。衿ぐりを前中心・後ろ中心で四つに折って印を付け、リブの輪の縫い目を後ろ中心に、四つ割りの印を前中心と左右の印に合わせ、リブを伸ばしながら衿ぐりに縫い付ける。縫い代は身頃側に倒す。");
+    } else {
+      st.push("前と後ろの肩を縫う（伸びないように肩に伸び止めテープを入れるとよい）。");
+      st.push("衿ぐりのリブを中表に輪にして縫い、外表に二つ折りにする。輪の縫い目を後ろ中心に、四つ割りの印を前中心と両肩の近くに合わせ、リブを伸ばしながら衿ぐりに縫い付ける。縫い代は身頃側に倒す。");
+      st.push("袖山の合印（前 1 本・後ろ 2 本、頂点は肩）を袖ぐりに合わせて袖を付ける（いせは入れない）。");
+    }
+    st.push("脇と袖下を続けて縫う。");
+    st.push("袖口のリブを中表に輪にして縫い、外表に二つ折りにする。輪の縫い目を袖下に、中央の印を袖の中心に合わせ、リブを伸ばしながら袖口に縫い付ける。縫い代は袖側に倒す。");
+    st.push("裾のリブ 2 枚（前・後ろ）を中表に重ねて両端を縫い、輪にして縫い代を割り、外表に二つ折りにする。はぎ目を両脇に、まん中の印を前中心と後ろ中心に合わせ、リブを伸ばしながら身頃の裾に縫い付ける。縫い代は身頃側に倒す。");
     return st;
   }
   if (garment === "hoodie") {

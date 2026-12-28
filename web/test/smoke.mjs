@@ -2144,6 +2144,64 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
+  // トレーナー（Q-01〜Q-14）: ニットのラグラン袖。衿ぐり・裾・袖口のリブ。ラグラン線の長さは身頃と袖で同じ。切るとふつうの袖
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  await tp.selectOption("#garment", "sweat"); await tp.waitForTimeout(600);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "sweat"), v = __cad.toSend(c.values.sweat || {}), h = __cad.figHeight("sweat");
+    const s = __cad.silhouette("sweat", v, h), sb = __cad.silhouette("sweat", v, h, true), fin = __cad.finishedSizes("sweat", c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n"), fit = c.draft.fit;
+    const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.readOnly || e.disabled); };
+    return { names: g.fields.map((x) => x.name), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), sleeve: (c.geo.parts.find((q) => q.name === "TeeSleeve") || {}).ja, notes: s.notes.join(), notesB: sb.notes.join(), lines: [s.line.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "裾回り", "裾のリブ", "着丈", "衿ぐりのリブ", "袖幅", "袖丈", "裄丈", "袖口のリブ"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo), perr: document.getElementById("perr").textContent.trim(), fitinfo: document.getElementById("fitinfo").textContent, rag: fit.raglan_front == null ? null : [fit.raglan_front - fit.raglan_sleeve_front, fit.raglan_back - fit.raglan_sleeve_back, fit.raglan_front, fit.raglan_back], yuki: fit.yuki, dOff: off("shoulder_drop"), why: (document.getElementById("un-shoulder_drop") || {}).textContent || "", chk: __cad.checks(c.geo, "sweat").map((x) => x[0]).join() };
+  });
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(600); };
+  const num = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "input"); await tp.waitForTimeout(600); };
+  const r = await look();
+  check(r.ja === "トレーナー（ニット・ラグラン袖）" && r.names.join() === "bust,hip,back_length,shoulder_width,neck,bust_ease,hip_ease,seam_allowance,below_waist,sweat_raglan,neck_drop,neck_widen,armhole_drop,shoulder_drop,sleeve_length,cuff_width,rib_width,rib_ratio,hem_rib,hem_ratio,cuff_rib,cuff_ratio" && r.rows === "wwwwwwmmmmmkkkkkk" && [r.v.bust_ease, r.v.below_waist, r.v.sleeve_length, r.v.sweat_raglan, r.v.rib_width, r.v.rib_ratio, r.v.hem_rib, r.v.cuff_rib].join() === "140,240,580,1,25,0.8,60,60", "トレーナーの欄と既定（ラグラン袖・ゆとり 14 cm・リブ 6 cm）、号は婦人・紳士・子ども", JSON.stringify(r.v));
+  check(r.parts === "FrontTee:1:,BackTee:1:,TeeSleeve:2:,NeckRib:1:,HemRib:2:,CuffRib:2:" && r.sleeve.startsWith("ラグラン袖") && r.perr === "" && r.chk === "", "トレーナーのパーツ（前後の身頃 1・ラグラン袖 2・衿ぐりのリブ 1・裾のリブ 2・袖口のリブ 2、芯なし）", r.parts + " " + r.sleeve + " " + r.perr);
+  check(r.rag && Math.abs(r.rag[0]) < 0.05 && Math.abs(r.rag[1]) < 0.05 && r.rag[2] > 200 && r.rag[3] > r.rag[2] && /ラグラン線（脇・袖下から衿ぐりまで）は前 26\.7 cm・後ろ 29\.6 cm で、身頃と袖で同じ長さに合わせました。裄丈（後ろ中心から肩先を通って袖口まで）は 77\.6 cm。衿ぐりのリブは 40\.2 cm（衿ぐり 50\.2 cm/.test(r.fitinfo) && /裾のリブは合わせて 83\.6 cm（脇ではぐ前・後ろの 2 枚。身頃の裾 98\.4 cm に伸ばして付ける）、袖口のリブは 19\.2 cm/.test(r.fitinfo), "ラグラン線の長さは身頃と袖で同じ（前・後ろとも差 0.05 mm 未満）。合わせの文に裄丈とリブ", JSON.stringify(r.rag) + " " + r.fitinfo);
+  check(r.fin === "バスト,裾回り,裾のリブ,着丈,衿ぐりのリブ,袖幅,袖丈,裄丈,袖口のリブ" && r.f.join() === "970,983,836,620,402,422,580,775,192" && r.ease === "バスト:140:normal" && Math.abs(r.f[7] - r.yuki) < 2, "トレーナーの仕上がり寸法（バスト = 胸囲 + 14 cm、着丈と袖丈はリブを含む、裄丈は製図の値と合う）", r.fin + " " + r.f + " " + r.ease + " " + r.yuki);
+  check(/^着丈（首の横から）63\.0 cm,胸まわりのゆとり 14\.0 cm,袖丈 58\.0 cm,ラグラン袖,丸首（衿ぐりのリブ）,裾と袖口はリブ$/.test(r.notes) && /^後ろ姿,.*ラグラン袖/.test(r.notesB) && r.lines.join() === "5,5", "トレーナーのイメージ図（ラグラン線 2 本・袖口のリブ 2 本・裾のリブ、前後とも）", r.notes + " / " + r.lines);
+  check(["ニット用の針", "袖の肩のダーツを縫う", "ラグラン線で中表に縫い合わせる", "身頃と袖は同じ長さなので伸ばさない", "衿ぐりのリブを中表に輪にして", "裾のリブ 2 枚（前・後ろ）"].every((k) => r.spec.includes(k)) && !/フード|ファスナー|ボタン|子ども服の安全|ポケット|前と後ろの肩を縫う/.test(r.spec) && !r.bad, "トレーナーの作り方メモ（ラグラン袖・婦人）", r.spec.slice(-300));
+  check(r.dOff && /ラグラン袖には肩先がない/.test(r.why), "ラグラン袖では「肩を落とす量」は使わない欄", JSON.stringify([r.dOff, r.why]));
+  // 用尺: 110 cm 幅と、二つ折りの 150 cm 幅（M-08 で身頃を輪で裁てる）
+  const mark = async (fw, fold) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", fw); if (fold) await tp.check("#folded"); else await tp.uncheck("#folded"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await tp.waitForFunction(() => !!__cad.state.marker, null, { timeout: 8000 }).catch(() => {}); const st = await tp.evaluate(() => { const m = __cad.state.marker; return m ? { err: m.error || "", meters: m.meters, auto: (m.auto_fold || []).join() } : null; }); await tp.click("[data-tab=pat]"); return st; };
+  const m110 = await mark("110", false), m150f = await mark("150", true);
+  await tp.click("[data-tab=mark]"); await tp.uncheck("#folded"); await tp.click("[data-tab=pat]");
+  check(m110 && !m110.err && m110.meters > 0.8 && m110.meters < 2.2 && m150f && !m150f.err && m150f.meters > 0.8 && m150f.meters < 2.2, "トレーナーの用尺（110 cm 幅と、二つ折りの 150 cm 幅）", JSON.stringify([m110, m150f]));
+  // ふつうの袖
+  await flag("sweat_raglan", 0);
+  const z = await look();
+  check(z.parts === r.parts && z.sleeve.startsWith("袖（") && z.rag === null && z.perr === "" && z.fin === "バスト,裾回り,裾のリブ,着丈,衿ぐりのリブ,袖幅,袖丈,袖口のリブ" && z.f[6] === 580 && !z.dOff && /ふつうの袖,丸首/.test(z.notes) && z.lines.join() === "3,3", "ラグラン袖を切るとふつうの袖（肩に縫い目。裄丈の行はなく、肩を落とす量が使える）", z.parts + " " + z.sleeve + " " + z.fin + " " + z.lines);
+  check(["前と後ろの肩を縫う", "袖山の合印（前 1 本・後ろ 2 本、頂点は肩）"].every((k) => z.spec.includes(k)) && !/ラグラン|ダーツ/.test(z.spec) && !z.bad && !/ラグラン線/.test(z.fitinfo) && /裄丈/.test(z.fitinfo), "ふつうの袖の作り方メモと合わせの文", z.spec.slice(0, 300));
+  await num("shoulder_drop", 3);
+  const zd = await look();
+  check(zd.perr === "" && zd.v.shoulder_drop === 30 && /落とした肩 3 cm/.test(zd.notes), "ふつうの袖では肩を 3 cm 落とせる", zd.perr + " " + zd.notes);
+  await num("shoulder_drop", 0); await flag("sweat_raglan", 1);
+  // 号: 紳士と子ども
+  const sized = {};
+  for (const size of ["15", "L", "XXL", "100", "150"]) { await tp.selectOption("#size", size); await tp.waitForTimeout(600); sized[size] = await look(); }
+  check(Object.values(sized).every((q) => q.perr === "" && !q.bad && q.chk === "" && q.rag && Math.abs(q.rag[0]) < 0.05 && Math.abs(q.rag[1]) < 0.05 && Math.abs(q.f[7] - q.yuki) < 2), "婦人 15・紳士・子どもの号でもラグラン線が合い、注意なしで作れる", JSON.stringify(Object.entries(sized).map(([k, q]) => [k, q.perr, q.rag])));
+  check(sized.L.f[0] === 1100 && sized.L.ease === "バスト:160:normal" && sized.L.v.below_waist === 250 && sized.L.v.sleeve_length === 630 && !sized.L.spec.includes("子ども服の安全"), "紳士の号（ゆとり 16 cm・丈 25 cm・袖丈 63 cm）", JSON.stringify([sized.L.f, sized.L.ease, sized.L.v.sleeve_length]));
+  check([sized["100"].v.hem_rib, sized["100"].v.cuff_rib, sized["100"].v.rib_width, sized["100"].v.neck_widen, sized["100"].v.neck_drop, sized["100"].v.sleeve_length].join() === "40,40,20,0,30,330" && sized["100"].f[0] === 620 && sized["150"].v.sleeve_length === 495 && ["100", "150"].every((k) => sized[k].spec.includes("子ども服の安全: 首まわりや裾に、ひもやコードは付けない")), "子どもの号（リブ 4 cm・衿ぐりのリブ 2 cm、作り方メモに安全のひとこと）", JSON.stringify(sized["100"].v));
+  // 完成形
+  const ps = await tp.evaluate(() => ["ラグラントレーナー", "トレーナー"].map((n) => { const i = __cad.STYLE_PRESETS.findIndex((x) => x[0] === n); return [i, i >= 0 && __cad.STYLE_PRESETS[i][1]]; }));
+  check(ps.map((x) => x[1]).join() === "sweat,sweat" && ps.every((x) => x[0] >= 0), "完成形「ラグラントレーナー」「トレーナー」はアイテム「トレーナー（ニット・ラグラン袖）」", JSON.stringify(ps));
+  for (const size of ["9", "XXL", "100", "150"]) for (const k of [0, 1]) {
+    await tp.selectOption("#size", size); await tp.waitForTimeout(400);
+    await tp.click(`[data-style="${ps[k][0]}"]`); await tp.waitForTimeout(700);
+    const q = await look();
+    check(q.perr === "" && !q.bad && q.v.sweat_raglan === (k === 0 ? 1 : 0) && (q.rag !== null) === (k === 0) && q.sleeve.startsWith(k === 0 ? "ラグラン袖" : "袖（"), `完成形「${k === 0 ? "ラグラントレーナー" : "トレーナー"}」（${size}）: 注意なしで作れる`, q.perr + " " + q.parts);
+  }
+  // 範囲の外はエラーの文（cm）
+  await num("hem_rib", 12);
+  check(/裾のリブの幅は 3〜10 cm/.test(await tp.textContent("#perr")), "裾のリブの幅の範囲の文", await tp.textContent("#perr"));
+  check(terrs.length === 0, "トレーナー: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   const { spawnSync } = await import("node:child_process");
   const { readdirSync, existsSync } = await import("node:fs");
   const tool = new URL("../tools/review_sheet.py", import.meta.url).pathname, dir = mkdtempSync(join(tmpdir(), "rs-"));
