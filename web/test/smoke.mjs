@@ -1631,6 +1631,63 @@ await p.click("#helpclose"); await p.waitForTimeout(200);
   await tp.close();
 }
 {
+  // サロペットスカート（R-01〜R-16）: ギャザースカートに胸当て・肩ひも。後ろゴム（あきなし）か、後ろ当て + 左脇あき。交差・ポケットを選べる
+  // （製図は欄の change・input の中で同期に終わるので、待ちは短くてよい。全体の時間を延ばさない）
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForSelector("rect[data-h]");
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  await tp.selectOption("#garment", "salopette"); await tp.waitForTimeout(150);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "salopette"), v = __cad.toSend(c.values.salopette || {}), h = __cad.figHeight("salopette");
+    const s = __cad.silhouette("salopette", v, h), sb = __cad.silhouette("salopette", v, h, true), fin = __cad.finishedSizes("salopette", c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    return { names: g.fields.map((x) => x.name), rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["裾回り", "ウエストの開き", "ウエスト", "胸当ての幅（上）", "胸当ての幅（下）", "胸当ての高さ", "後ろ当ての高さ", "肩ひもの長さ", "肩ひもの幅"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, holes: c.geo.parts.filter((q) => (q.labels || []).some((l) => l.en === "BUTTONHOLE" || l.en === "BUTTON")).map((q) => q.name).join(), chk: __cad.checks(c.geo, "salopette").map((x) => `${x[0]}=${(+x[1]).toFixed(2)}`).join() };
+  });
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await tp.waitForTimeout(150); };
+  const r = await look();
+  check(r.names.join() === "waist,length,back_length,waist_ease,gather,seam_allowance,hem_allowance,belt_width,bib_width,bib_height,strap_width,strap_cross,bib_pocket,back_bib,seam_pocket" && r.rows === "wwwwwwkkkkkk" && [r.v.gather, r.v.length, r.v.back_length, r.v.bib_width, r.v.bib_height, r.v.strap_width, r.v.strap_cross, r.v.bib_pocket, r.v.back_bib, r.v.seam_pocket].join() === "2,600,380,230,230,30,1,0,0,0" && r.perr === "", "サロペットスカートの欄と既定（婦人と子どもの号、ギャザー 2 倍・交差）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
+  check(r.parts === "FrontTier1:1:,BackTier1:1:,SalopetteFrontBelt:2:1,SalopetteBackBelt:1:,Bib:2:,Strap:2:" && r.holes === "Bib,Strap", "サロペットスカートのパーツ（前のベルト・胸当て・肩ひもは 2 枚、芯は前のベルトの 1 枚、ボタンとボタン穴の印）", r.parts + " " + r.holes);
+  check(r.notes === "丈 60.0 cm,裾まわり 130 cm,胸当て,肩ひも（後ろで交差・ボタン 2 個）" && r.notesB === "後ろ姿,丈 60.0 cm,裾まわり 130 cm,後ろはゴムのウエスト,肩ひも（後ろで交差・ボタン 2 個）" && r.shapes.join() === "4,3,3,1", "サロペットスカートのイメージ図（胸当て・肩ひも、後ろは交差とゴム）", r.notes + " / " + r.notesB + " / " + r.shapes);
+  check(r.fin === "裾回り,ウエストの開き,胸当ての幅（上）,胸当ての幅（下）,胸当ての高さ,肩ひもの長さ,肩ひもの幅" && r.f.join() === "1300,975,NaN,230,270,230,NaN,666,30" && r.ease === "", "サロペットスカートの仕上がり寸法", JSON.stringify([r.fin, r.f, r.ease]));
+  check(/ウエストの開きは 97\.5 cm（前のベルト 32\.5 cm \+ 後ろのベルト 65\.0 cm。あきなしで、はいて着る）、後ろのゴムは 28\.8 cm/.test(r.fit) && /肩ひもは 66\.6 cm（内側のボタンで合い、外側のボタンで 3 cm 長くなる）、ボタンは直径 1\.8 cm くらいを 4 個/.test(r.fit), "サロペットスカートの合わせ込みの文", r.fit);
+  check(["肩ひもを作る", "上の両角にボタン穴（縦）を作る", "前のベルトの表と裏の間に、上の辺の印に合わせて胸当ての下の辺を挟み", "後ろのベルトにゴムを通し", "後ろで交差させ", "肩ひもの先のボタンの印 2 か所にボタンを付ける"].every((k) => r.spec.includes(k)) && !/ポケット|後ろ当て|ファスナー|左脇|子ども服の安全/.test(r.spec) && !r.bad, "サロペットスカートの縫う順番（後ろゴム・交差）");
+  check(r.chk === "ウエストのギャザー分量=2.00", "サロペットスカートの縫い合わせのチェック", r.chk);
+  // まっすぐの肩ひも + 胸当てのポケット + 脇ポケット
+  await flag("strap_cross", 0); await flag("bib_pocket", 1); await flag("seam_pocket", 1);
+  const z = await look();
+  check(z.parts === "FrontTier1:1:,BackTier1:1:,SalopetteFrontBelt:2:1,SalopetteBackBelt:1:,Bib:2:,BibPocket:1:,Strap:2:,SeamPocketBag:4:" && z.perr === "" && z.f[7] === 621, "まっすぐの肩ひも（62.1 cm）・胸当てのポケット・脇ポケット（袋布 4 枚）", z.parts + " " + z.perr + " " + z.f);
+  check(/胸当てのポケット/.test(z.notes) && /肩ひも（まっすぐ・ボタン 2 個）/.test(z.notesB) && /脇ポケット/.test(z.notes) && z.shapes.join() === "4,4,3,1" && ["胸当てのポケットの口を折り返し", "脇ポケットの袋布"].every((k) => z.spec.includes(k)) && !z.spec.includes("後ろで交差") && !z.bad, "イメージ図と縫う順番（まっすぐ・ポケット）", z.notes + " / " + z.shapes);
+  // 後ろ当て: 一周のベルト（左脇あき）・後ろ当て、肩ひもは後ろ当ての高さだけ短い。脇ポケットは右脇だけ
+  await flag("back_bib", 1);
+  const y = await look();
+  check(y.parts === "FrontTier1:1:,BackTier1:1:,SalopetteBelt:2:1,Bib:2:,BibPocket:1:,BackBib:2:,Strap:2:,SeamPocketBagOne:2:" && y.perr === "" && y.f[7] === 621 - 115 && y.f[2] === 650 && y.f[6] === 115 && y.ease === "", "後ろ当て（一周のベルト・後ろ当て 2 枚、肩ひもは 11.5 cm 短い、右脇だけの袋布）", y.parts + " " + y.perr + " " + y.f + " " + y.ease);
+  check(/ウエストベルトは 65\.0 cm（持ち出し 3 cm 別、左脇あき）/.test(y.fit) && !/ゴム/.test(y.fit) && /後ろ当て・左脇あき（ボタン）/.test(y.notesB) && y.shapes[2] === 4 && ["後ろ当ても表と裏を中表に合わせ", "左脇はあき止まり", "ベルトの持ち出し（後ろの左の端）にボタン"].every((k) => y.spec.includes(k)) && !/ゴム/.test(y.spec) && !y.bad, "後ろ当ての合わせ込みの文・イメージ図・縫う順番（ゴムなし）", y.fit + " / " + y.notesB);
+  await flag("back_bib", 0); await flag("strap_cross", 1); await flag("bib_pocket", 0); await flag("seam_pocket", 0);
+  // 子どもの号: 丈・背丈・胸当て・肩ひもの幅は号の値。作り方メモに安全のひとこと
+  await tp.selectOption("#size", "100"); await tp.waitForTimeout(150);
+  const k = await look();
+  check([k.v.waist, k.v.length, k.v.back_length, k.v.bib_width, k.v.bib_height, k.v.strap_width].join() === "480,300,250,145,150,25" && k.perr === "" && k.f.join() === "980,735,NaN,145,185,150,NaN,463,25" && /ボタンは直径 1\.5 cm/.test(k.fit), "子どもの号の値（100: 丈 30 cm・胸当て 14.5 × 15 cm・肩ひも 2.5 cm 幅）", JSON.stringify([k.v, k.f, k.perr]));
+  check(k.spec.includes("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける") && k.spec.includes("垂れ下がる端やひも・コード・リボンは付けない") && !k.bad, "子どもの号の作り方メモ（安全のひとこと）");
+  // 完成形「サロペットスカート」: 胸当てのポケット + 脇ポケット。号の値（胸当ての幅など）は残る
+  const pi = await tp.evaluate(() => __cad.STYLE_PRESETS.findIndex((x) => x[0] === "サロペットスカート"));
+  check(pi >= 0 && await tp.evaluate(() => [...document.querySelectorAll("#styles .btn")].filter((e) => e.textContent === "サロペットスカート").length === 1), "完成形「サロペットスカート」のボタン", pi);
+  for (const [size, bw, len] of [["5", 215, 600], ["9", 230, 600], ["15", 260, 600], ["100", 145, 300], ["150", 205, 455]]) {
+    await tp.selectOption("#size", size); await tp.waitForTimeout(150);
+    await tp.click(`[data-style="${pi}"]`); await tp.waitForTimeout(150);
+    const q = await look();
+    check(q.perr === "" && q.parts === "FrontTier1:1:,BackTier1:1:,SalopetteFrontBelt:2:1,SalopetteBackBelt:1:,Bib:2:,BibPocket:1:,Strap:2:,SeamPocketBag:4:" && q.v.bib_pocket === 1 && q.v.seam_pocket === 1 && q.v.back_bib === 0 && q.v.strap_cross === 1 && q.v.bib_width === bw && q.v.length === len && !q.bad, `完成形「サロペットスカート」（${size}）: ポケットつき・後ろゴム・交差、胸当ての幅と丈は号の値`, JSON.stringify([q.perr, q.parts, q.v]));
+  }
+  // 範囲の外はエラーの文（cm）。ギャザー分量が少ないと「はきにくい」の注意
+  await tp.selectOption("#size", "9"); await tp.waitForTimeout(150);
+  await tp.fill("#f-bib_height", "30"); await tp.dispatchEvent("#f-bib_height", "input"); await tp.waitForTimeout(150);
+  check(/背丈の 3\/4（28\.5 cm）まで/.test(await tp.textContent("#perr")), "胸当ての高さの範囲の文", await tp.textContent("#perr"));
+  await tp.fill("#f-bib_height", "23"); await tp.dispatchEvent("#f-bib_height", "input"); await tp.waitForTimeout(150);
+  await tp.fill("#f-gather", "1.5"); await tp.dispatchEvent("#f-gather", "input"); await tp.waitForTimeout(150);
+  check(/はきにくいかもしれません/.test(await tp.textContent("#perr")), "ギャザー分量が少ないと、はきにくいの注意", await tp.textContent("#perr"));
+  check(terrs.length === 0, "サロペットスカート: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   // ジョガーパンツ（G-01〜G-17）: ニットのゴムのウエスト・裾のリブ・細くなる脚。リブのベルト・ひも（大人だけ）・脇ポケット（縫い目か斜めの口）・後ろポケットを選べる
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
