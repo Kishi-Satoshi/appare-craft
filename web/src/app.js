@@ -323,6 +323,8 @@ function redraft() {
   if (state.garment === "cardigan" && d.fit.band_length != null) fi.push((d.fit.neck_rib_length ? `前立ては 1 枚 ${cm1(d.fit.band_length)} cm（裾のリブの下から衿ぐりのリブの上まで。伸ばさずに付ける）、衿ぐりのリブは ${cm1(d.fit.neck_rib_length)} cm（衿ぐり ${cm1(d.fit.neckline)} cm に伸ばして付ける）。` : `前立ては 1 枚 ${cm1(d.fit.band_length)} cm（裾のリブの下から V あき止まりまで。伸ばさずに付ける）、衿ぐりの帯は 1 枚 ${cm1(d.fit.neck_band_length)} cm（V あき止まりと後ろ中心ではぐ 2 枚。V の線は少し、後ろの衿ぐりは伸ばして付ける）。`) + `裾のリブは合わせて ${cm1(d.fit.hem_rib_length)} cm（脇ではぐ後ろ 1 枚・前 2 枚。身頃の裾 ${cm1(d.fit.hem_around)} cm に伸ばして付ける）、袖口のリブは ${cm1(d.fit.cuff_rib_length)} cm です。ボタンは ${d.fit.band_buttons} 個（${cm1(d.fit.button_pitch)} cm おき。直径 ${cm1(d.fit.button_diameter)} cm くらい）。`);
   // トレーナー（仮の決め Q-04・Q-05・Q-07・Q-08）: ラグラン線・裄丈・リブの長さ
   if (state.garment === "sweat" && d.fit.neck_rib_length != null) fi.push((d.fit.raglan_front != null ? `ラグラン線（脇・袖下から衿ぐりまで）は前 ${cm1(d.fit.raglan_front)} cm・後ろ ${cm1(d.fit.raglan_back)} cm で、身頃と袖で同じ長さに合わせました。` : "") + `裄丈（後ろ中心から肩先を通って袖口まで）は ${cm1(d.fit.yuki)} cm。衿ぐりのリブは ${cm1(d.fit.neck_rib_length)} cm（衿ぐり ${cm1(d.fit.neckline)} cm に伸ばして付ける）、裾のリブは合わせて ${cm1(d.fit.hem_rib_length)} cm（脇ではぐ前・後ろの 2 枚。身頃の裾 ${cm1(d.fit.hem_around)} cm に伸ばして付ける）、袖口のリブは ${cm1(d.fit.cuff_rib_length)} cm です。`);
+  // T シャツのラグラン袖（仮の決め T-19）: ラグラン線の長さ
+  if (state.garment === "tee" && d.fit.raglan_front != null) fi.push(`ラグラン線（脇・袖下から衿ぐりまで）は前 ${cm1(d.fit.raglan_front)} cm・後ろ ${cm1(d.fit.raglan_back)} cm で、身頃と袖で同じ長さに合わせました。`);
   // ジョガーパンツ（仮の決め G-05・G-07・G-08）: ウエストベルト・ゴム・裾のリブ・ひもの長さ
   if (state.garment === "jogger" && d.fit.waist_opening != null) fi.push(`ウエストの開きは ${cm1(d.fit.waist_opening)} cm、ウエストベルトは前 ${cm1(d.fit.waistband_front)} cm・後ろ ${cm1(d.fit.waistband_back)} cm（脇ではぐ 2 枚）` + (d.fit.waistband_length < 0.9 * d.fit.waist_opening ? "（リブ。伸ばして付ける）" : "") + `、ゴムは ${cm1(d.fit.elastic_length)} cm（重ね 2 cm 別）です。` + (d.fit.ankle_rib_length != null ? `裾のリブは片脚 ${cm1(d.fit.ankle_rib_length)} cm（伸ばして裾に付ける）。` : "裾は 3 cm 折り返して縫う（リブなし）。") + (d.fit.cord_length ? `ウエストのひもは ${cm1(d.fit.cord_length)} cm くらい。` : ""));
   // サロペットスカート（仮の決め R-03・R-07・R-08）: ウエストの開き・ゴム・肩ひもの長さ・ボタン
@@ -2959,7 +2961,7 @@ function sewStepsOf(parts, garment, vals) {
     if (has("KangarooPocket")) st.push("前のポケットの斜めの口は裏に伸び止めテープを貼り、縫い代を 1 回折ってステッチ（ニットはほつれないので三つ折りにしなくてよい）。ほかの辺の縫い代を裏へ折り、前身頃の印に合わせて置き、口を残して上と両脇の縦の辺と下を縫い付ける。口の両端は返し縫いでしっかり留める。");
     if (raglan) {
       st.push("袖の肩のダーツを縫う（首の横から袖山の頂点へ）。");
-      st.push("身頃と袖をラグラン線で縫い合わせる（合印は前 1 本・後ろ 2 本、袖の右が前）。");
+      st.push("身頃と袖をラグラン線で縫い合わせる（合印は前 1 本・後ろ 2 本、袖の右が前。脇・袖下の端から衿ぐりまで、身頃と袖は同じ長さなので伸ばさない）。");
     } else st.push("前と後ろの肩を縫う（伸びないように肩に伸び止めテープを入れるとよい）。");
     if (hood) {
       st.push("フード 2 枚を中表に重ね、後ろの丸みを縫う。");

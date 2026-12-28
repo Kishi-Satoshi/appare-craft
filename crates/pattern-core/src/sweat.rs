@@ -9,7 +9,7 @@
 //! 座標は tee.rs と同じ（mm、ウエストが y = 0、上が +y、身頃は中心が x = 0）。
 
 use crate::geom;
-use crate::model::{Path, Piece, Role};
+use crate::model::{Piece, Role};
 use crate::tee::{self, TeeInfo, TeeMeasurements};
 
 type Fail = (String, String);
@@ -32,8 +32,6 @@ pub const RIB_RANGE: (f64, f64) = (30.0, 100.0);
 pub const NECK_RIB: f64 = 25.0;
 /// 衿ぐりのリブの長さ ÷ 衿ぐりの一周の既定（仮の決め Q-05）。
 pub const NECK_RATIO: f64 = 0.8;
-/// ラグラン線の長さ（袖下から衿ぐりまで）の、身頃と袖の差の上限（mm。これを超えたら作らない。仮の決め Q-07）。
-pub const RAGLAN_TOLERANCE: f64 = 1.0;
 
 /// トレーナーだけの設定（mm、ratio は比、flag は 0/1）。
 #[derive(Debug, Clone, PartialEq)]
@@ -322,32 +320,6 @@ fn bbox(pieces: &[Piece]) -> (f64, f64, f64, f64) {
         })
 }
 
-/// パーツの仕上がり線（描いた順）。
-fn stitches(p: &Piece) -> Vec<&Path> {
-    p.paths.iter().filter(|q| q.role == Role::Stitch).collect()
-}
-
-fn len_of(p: &Path) -> f64 {
-    geom::length(&geom::sample(p, geom::PER))
-}
-
-/// ラグランの身頃の、脇から衿ぐりまでの縫い線の長さ（袖ぐりの下の部分 + ラグラン線）。
-/// 仕上がり線の並び（tee.rs `body_outline_raglan`）: …、衿ぐり、ラグラン線、袖ぐりの下、脇（腰があれば 2 本）、裾。
-fn body_raglan_len(p: &Piece, has_hip: bool) -> f64 {
-    let s = stitches(p);
-    let tail = if has_hip { 3 } else { 2 };
-    let n = s.len();
-    len_of(s[n - tail - 1]) + len_of(s[n - tail - 2])
-}
-
-/// ラグラン袖の、袖下から衿ぐりまでの縫い線の長さ（後ろ、前）。
-/// 仕上がり線の並び（tee.rs `tee_build`・`sleeve_raglan`）: 後ろの袖下、後ろの下の部分、後ろのラグラン線、衿ぐり、
-/// 肩のダーツ 2 本、衿ぐり、前のラグラン線、前の下の部分、前の袖下、袖口。
-fn sleeve_raglan_len(p: &Piece) -> (f64, f64) {
-    let s = stitches(p);
-    (len_of(s[1]) + len_of(s[2]), len_of(s[8]) + len_of(s[7]))
-}
-
 /// トレーナーの型紙: 前身頃、後ろ身頃、袖、衿ぐりのリブ、裾のリブ（前・後ろ）、袖口のリブ。
 pub fn sweat_pieces(
     m: &TeeMeasurements,
@@ -355,7 +327,7 @@ pub fn sweat_pieces(
 ) -> Result<(Vec<Piece>, SweatInfo), Fail> {
     validate_sweat(m, o)?;
     let b = body_measurements(m, o);
-    let (mut pieces, info) = tee::tee_build_fit(&b, true).map_err(|(f, r)| {
+    let (mut pieces, info) = tee::tee_build(&b).map_err(|(f, r)| {
         // tee.rs の欄の名前をトレーナーの欄の名前に直す
         if f == "raglan" {
             ("sweat_raglan".to_string(), r)
@@ -366,26 +338,12 @@ pub fn sweat_pieces(
     let seam = m.seam_allowance;
     let hf = tee::half(&b, true);
     let hb = tee::half(&b, false);
-    let raglan = b.raglan >= 0.5;
 
-    let (mut rf, mut rsf, mut rb, mut rsb) = (0.0, 0.0, 0.0, 0.0);
-    if raglan {
-        rf = body_raglan_len(&pieces[0], hf.hip.is_some());
-        rb = body_raglan_len(&pieces[1], hb.hip.is_some());
-        (rsb, rsf) = sleeve_raglan_len(&pieces[2]);
-        if (rf - rsf).abs() > RAGLAN_TOLERANCE || (rb - rsb).abs() > RAGLAN_TOLERANCE {
-            return Err(fail(
-                "sweat_raglan",
-                format!(
-                    "ラグラン線の長さが身頃と袖で合いません（前 {:.1}・{:.1} cm、後ろ {:.1}・{:.1} cm）。袖ぐりを下げる量かゆとりを見直してください",
-                    rf / 10.0,
-                    rsf / 10.0,
-                    rb / 10.0,
-                    rsb / 10.0
-                ),
-            ));
-        }
-    }
+    // ラグラン線の長さ（合わないときは tee_build_fit が断っている。仮の決め T-19・Q-07）
+    let rs = tee::raglan_seams(&b, &pieces);
+    let (rf, rsf, rb, rsb) = rs.map_or((0.0, 0.0, 0.0, 0.0), |r| {
+        (r.front, r.sleeve_front, r.back, r.sleeve_back)
+    });
 
     // 裾と袖口のリブは、すべてのパーツの下へ順に置く。裾のリブは脇ではぐ前・後ろ同じ形の 2 枚（パーカー H-20 と同じ）
     let left = -hf.hem.0.max(hf.armpit.0);
