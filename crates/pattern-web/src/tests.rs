@@ -17174,6 +17174,8 @@ fn wrap_meta_lists_its_fields_and_rows() {
             "side_curve_adj",
             "waist_curve_adj",
             "flare",
+            "wrap_lap",
+            "wrap_round",
             "wrap_tie",
             "seam_pocket"
         ]
@@ -17189,6 +17191,11 @@ fn wrap_meta_lists_its_fields_and_rows() {
     };
     assert_eq!(f("wrap_tie")["unit"], "flag");
     assert_eq!(f("wrap_tie")["default"], 0.0);
+    for n in ["wrap_lap", "wrap_round"] {
+        assert_eq!(f(n)["unit"], "mm");
+        assert_eq!(f(n)["default"], 0.0);
+        assert_eq!(f(n)["group"], "style");
+    }
     assert_eq!(f("seam_pocket")["unit"], "flag");
     assert_eq!(f("flare")["default"], 40.0);
     let rows = g["sizes"].as_array().unwrap();
@@ -17766,5 +17773,120 @@ fn camisole_refuses_unwearable_values_and_ignores_other_fields() {
             "CamiBackFacing",
             "CamiStrap"
         ]
+    );
+}
+
+/// 巻きスカートの新しい欄（仮の決め A-17〜A-20）: 0 は欄を送らないのと同じ出力。値を入れると合わせの値が増え、
+/// 描画・DXF・用尺まで通る。
+#[test]
+fn wrap_lap_and_round_fields() {
+    let base = draft_ok("wrap");
+    let zero = draft_with("wrap", json!({"wrap_lap": 0.0, "wrap_round": 0.0}));
+    assert_eq!(base.to_string(), zero.to_string());
+    for k in [
+        "wrap_ext_darts",
+        "wrap_round_arc",
+        "wrap_round_hem",
+        "wrap_round_tape",
+    ] {
+        assert!(base["fit"].get(k).is_none(), "{k}");
+    }
+    let g = call_json(json!({"op": "meta"}))["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "wrap")
+        .unwrap()
+        .clone();
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        for extra in [
+            json!({"wrap_lap": 120.0}),
+            json!({"wrap_lap": 280.0, "wrap_tie": 1.0}),
+            json!({"wrap_round": 50.0, "seam_pocket": 1.0}),
+            json!({"wrap_lap": 250.0, "wrap_round": 60.0, "wrap_tie": 1.0}),
+        ] {
+            let mut v = row["values"].clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let d = draft_with("wrap", v);
+            let fit = |k: &str| d["fit"][k].as_f64().unwrap();
+            let name = format!("{} {extra}", row["name"]);
+            if let Some(l) = extra["wrap_lap"].as_f64() {
+                assert!((2.0 * fit("wrap_reach") - l).abs() < 1e-9, "{name}");
+                assert!(d["fit"]["wrap_ext_darts"].as_u64().unwrap() <= 2, "{name}");
+            }
+            assert!(
+                (fit("band_length")
+                    - (2.0 * (fit("waist_seam_front") + fit("waist_seam_ext"))
+                        + fit("waist_seam_back")))
+                .abs()
+                    < 1e-6,
+                "{name}"
+            );
+            let round = extra.get("wrap_round").is_some();
+            assert_eq!(d["fit"].get("wrap_round_arc").is_some(), round, "{name}");
+            let r = render_of(&d);
+            let front = r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "WrapFront")
+                .unwrap();
+            assert_eq!(
+                front["curves"].as_array().unwrap().len(),
+                if round { 6 } else { 5 },
+                "{name}"
+            );
+            // 裁ち切り線は自分と交わらず、出来上がり線より大きい
+            let pts = |k: &str| -> Vec<(f64, f64)> {
+                front[k]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+                    .collect()
+            };
+            let (cut, st) = (pts("cut"), pts("stitch"));
+            assert!(!geom::self_intersects(&cut), "{name}");
+            assert!(
+                geom::signed_area(&cut).abs() > geom::signed_area(&st).abs(),
+                "{name}"
+            );
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+            assert_eq!(x["ok"], true, "{name}");
+            let mk = call_json(
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1500.0, "one_way": false}),
+            );
+            assert_eq!(mk["ok"], true, "{name}: {mk}");
+            let has_tie = d["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "WrapTieLong");
+            assert_eq!(has_tie, !kid && extra.get("wrap_tie").is_some(), "{name}");
+        }
+    }
+    // 範囲の外はエラー（欄の名前つき）。狭い重なりは注意
+    for (v, field) in [
+        (json!({"wrap_lap": 50.0}), "wrap_lap"),
+        (json!({"wrap_lap": 600.0}), "wrap_lap"),
+        (json!({"wrap_lap": -10.0}), "wrap_lap"),
+        (json!({"wrap_round": 20.0}), "wrap_round"),
+        (json!({"wrap_round": 200.0}), "wrap_round"),
+        (json!({"wrap_lap": 100.0, "wrap_round": 45.0}), "wrap_round"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "wrap", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}");
+        assert!(r["reason"].as_str().unwrap().contains("cm"), "{r}");
+    }
+    let w = draft_with("wrap", json!({"wrap_lap": 120.0}));
+    assert_eq!(w["warnings"][0]["field"], "wrap_lap");
+    assert!(
+        draft_with("wrap", json!({"wrap_lap": 200.0}))["warnings"]
+            .as_array()
+            .is_none_or(|a| a.is_empty())
     );
 }

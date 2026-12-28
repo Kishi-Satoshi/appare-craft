@@ -4836,7 +4836,7 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 ));
             }
         }
-        // 巻きスカート（仮の決め A-01）: A ラインの採寸の欄に、裾の広がりと留め方の欄
+        // 巻きスカート（仮の決め A-01・A-17・A-19）: A ラインの採寸の欄に、裾の広がり・前の重なり・前端の裾の丸み・留め方の欄
         "wrap" => {
             f.extend(fields_json(&skirt.fields(), "body"));
             f.extend(fields_json(
@@ -8228,7 +8228,7 @@ fn draft(v: &Value) -> Res {
             }
             (ps, salopette::warnings_salopette(&m, &o))
         }
-        // 巻きスカート（仮の決め A-01〜A-16）: A ラインの前・後ろを作り替え、ベルトとひも（かボタンの印）を足す
+        // 巻きスカート（仮の決め A-01〜A-21）: A ラインの前・後ろを作り替え、ベルトとひも（かボタンの印）を足す
         "wrap" => {
             use pattern_core::wrap;
             let mut m = SkirtMeasurements::default();
@@ -8248,6 +8248,16 @@ fn draft(v: &Value) -> Res {
                 fitv["tie_width"] = json!(info.tie_width);
             } else {
                 fitv["button_diameter"] = json!(info.button_diameter);
+            }
+            // 新しい欄（A-17〜A-20）の値は、欄を使ったときだけ足す（既定の出力は今までと同じ）
+            if o.lap > 0.0 {
+                fitv["wrap_ext_darts"] = json!(info.ext_darts);
+            }
+            if o.round > 0.0 {
+                fitv["wrap_round_arc"] = json!(info.round_arc);
+                fitv["wrap_round_hem"] = json!(info.round_hem);
+                fitv["wrap_round_tape"] =
+                    json!(((info.round_arc + wrap::ROUND_TAPE_EXTRA) / 10.0).ceil() * 10.0);
             }
             (ps, wrap::warnings_wrap(&m, &o))
         }

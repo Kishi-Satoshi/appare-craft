@@ -1,4 +1,4 @@
-//! 巻きスカート（ラップスカート、織物。仮の決め A-01〜A-16）。
+//! 巻きスカート（ラップスカート、織物。仮の決め A-01〜A-21）。
 //!
 //! 新しい製図式は作らず、A ラインスカート（skirt.rs・aline.rs）の半身の前・後ろを数値で作り替える:
 //! - 後ろスカート: 半身を後ろ中心で左右に開いた 1 枚（後ろ中心の縫い目とファスナーはない。A-02）
@@ -7,6 +7,7 @@
 //!   中心の側のダーツ）で、前端は前中心と平行なまっすぐな線（三つ折りの折り代つき、A-04）
 //! - ウエストベルト: 下前の前端から上前の前端までの 1 本（長さ = パーツのウエストの縫い目の合計、A-05）
 //! - 留め方: ボタン 2 個（既定。子どもはいつもボタン、A-07・A-08）か、ひも 2 本（大人だけの選択、A-06）
+//! - 欄「前の重なり」（0 で今までどおり前の幅の半分、A-17・A-18）と「前端の裾の丸み」（0 で角、A-19・A-20）
 //!
 //! 座標は skirt.rs と同じ（mm、裾が y = 0、上が +y）。前スカートは前中心が x = 0、脇が +x、前端が −x。
 
@@ -58,6 +59,21 @@ pub const CHILD_HIP_SURE: f64 = 780.0;
 pub const SEAM_POCKET: (f64, f64) = (30.0, 180.0);
 /// 前スカートと後ろスカートの間（出来上がり線どうし、mm）。
 pub const GAP: f64 = 100.0;
+/// 欄「前の重なり」（上前と下前が重なる幅 = 前中心から前端まで × 2）の下限（mm、仮の決め A-17）。
+/// 上限は前のウエストの幅 × 2（前端が反対の脇に届くまで）。0 は「前の幅の半分」（`REACH_RATIO`）。
+pub const LAP_MIN: f64 = 100.0;
+/// 前の重なりがこれより狭いと、開きやすいという注意を出す（mm、A-17）。
+pub const LAP_NARROW: f64 = 150.0;
+/// 欄「前端の裾の丸み」（半径）の下限（mm、仮の決め A-19。これより小さいとバイアステープで始末しにくい）。
+pub const ROUND_MIN: f64 = 30.0;
+/// 丸みの終わり（裾の側）と前中心の間に空ける長さ（mm、A-19）。
+pub const ROUND_CF_CLEAR: f64 = 10.0;
+/// 丸みの半径 ÷ 前端の長さ の上限（A-19）。
+pub const ROUND_EDGE_RATIO: f64 = 0.5;
+/// 丸みを始末するバイアステープの長さ = 丸みの長さ + これ（mm、1 枚分。仮の決め A-20）。
+pub const ROUND_TAPE_EXTRA: f64 = 60.0;
+/// 丸みの曲線を分ける数（通過点は約 5° おき）。
+const ROUND_STEPS: usize = 18;
 
 /// 巻きスカートだけの設定（mm、flag は 0/1）。
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +84,10 @@ pub struct WrapOptions {
     pub tie: f64,
     /// 脇ポケット（縫い目、0/1）。
     pub seam_pocket: f64,
+    /// 前の重なり（上前と下前が重なる幅、mm。0 で前の幅の半分 = 今までどおり。仮の決め A-17）。
+    pub lap: f64,
+    /// 前端の裾の丸み（半径、mm。0 で角。仮の決め A-19）。
+    pub round: f64,
 }
 
 impl Default for WrapOptions {
@@ -76,15 +96,23 @@ impl Default for WrapOptions {
             flare: ALineOptions::default().flare,
             tie: 0.0,
             seam_pocket: 0.0,
+            lap: 0.0,
+            round: 0.0,
         }
     }
 }
 
 impl WrapOptions {
     /// 形の欄: 名前、値、日本語名（脇ポケットの欄はほかのスカートと同じ場所に出す）。
-    pub fn fields(&self) -> [(&'static str, f64, &'static str); 2] {
+    pub fn fields(&self) -> [(&'static str, f64, &'static str); 4] {
         [
             ("flare", self.flare, "裾の広がり"),
+            (
+                "wrap_lap",
+                self.lap,
+                "前の重なり（上前と下前が重なる幅。0 で前の幅の半分）",
+            ),
+            ("wrap_round", self.round, "前端の裾の丸み（半径。0 で角）"),
             (
                 "wrap_tie",
                 self.tie,
@@ -92,9 +120,11 @@ impl WrapOptions {
             ),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 3] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut f64); 5] {
         [
             ("flare", &mut self.flare),
+            ("wrap_lap", &mut self.lap),
+            ("wrap_round", &mut self.round),
             ("wrap_tie", &mut self.tie),
             ("seam_pocket", &mut self.seam_pocket),
         ]
@@ -140,6 +170,25 @@ pub fn validate_wrap(m: &SkirtMeasurements, o: &WrapOptions) -> Result<(), Fail>
             return Err(fail(f, format!("{ja}は 0 か 1 にしてください")));
         }
     }
+    // 上限は製図してから決まる（前の重なりは前のウエストの幅、丸みは前端の位置と長さ）ので `wrap_pieces` で確かめる
+    if !o.lap.is_finite() || o.lap < 0.0 || (o.lap > 0.0 && o.lap < LAP_MIN) {
+        return Err(fail(
+            "wrap_lap",
+            format!(
+                "前の重なりは {:.0} cm 以上にしてください（0 にすると前の幅の半分）",
+                LAP_MIN / 10.0
+            ),
+        ));
+    }
+    if !o.round.is_finite() || o.round < 0.0 || (o.round > 0.0 && o.round < ROUND_MIN) {
+        return Err(fail(
+            "wrap_round",
+            format!(
+                "前端の裾の丸みは {:.0} cm 以上にしてください（0 にすると角）",
+                ROUND_MIN / 10.0
+            ),
+        ));
+    }
     Ok(())
 }
 
@@ -150,6 +199,15 @@ pub fn warnings_wrap(m: &SkirtMeasurements, o: &WrapOptions) -> Vec<Fail> {
         w.push(fail(
             "wrap_tie",
             "子どもの大きさなので、ひもは付けずにボタンで留める形にしました（外に出たひもの端は引っかかるおそれがあります。JIS L 4129 の考え方）",
+        ));
+    }
+    if o.lap > 0.0 && o.lap < LAP_NARROW {
+        w.push(fail(
+            "wrap_lap",
+            format!(
+                "前の重なりが {:.0} cm より狭いと、歩いたり座ったりしたときに前が開きやすくなります",
+                LAP_NARROW / 10.0
+            ),
         ));
     }
     w
@@ -178,6 +236,11 @@ pub struct WrapInfo {
     pub hole_length: f64,
     /// 脇の縫い目の長さ（前・後ろで同じ）。
     pub side_seam: f64,
+    /// 伸ばした分（前中心 → 前端）に入れたダーツの本数（欄「前の重なり」が 0 なら 1）。
+    pub ext_darts: usize,
+    /// 前端の裾の丸み: 曲線の長さと、丸みで短くなった裾の線の長さ（丸みなしは 0）。
+    pub round_arc: f64,
+    pub round_hem: f64,
 }
 
 fn pt(p: P) -> Pt {
@@ -364,6 +427,153 @@ fn reach_of(waist: &[P], darts: &[Vec<P>]) -> Result<f64, Fail> {
     Ok(reach)
 }
 
+/// 前の重なりの決め方: 前中心から前端までと、伸ばした分に入れるダーツの本数（中心の側から）。
+struct Lap {
+    reach: f64,
+    ext_darts: usize,
+}
+
+/// 欄「前の重なり」が 0 なら今までどおり（`reach_of`、ダーツ 1 本）。値があれば 前中心から前端まで = 値 ÷ 2 で、
+/// 伸ばした分のダーツは、口と三つ折りの間が空くものだけを入れる（前端がダーツの位置やその手前に来るときは、
+/// そのダーツと脇の側のダーツは入れない = 伸ばした分は平らなまま。仮の決め A-17・A-18）。
+fn lap_of(o: &WrapOptions, waist: &[P], darts: &[Vec<P>]) -> Result<Lap, Fail> {
+    if o.lap <= 0.0 {
+        return Ok(Lap {
+            reach: reach_of(waist, darts)?,
+            ext_darts: 1,
+        });
+    }
+    let max = (2.0 * waist[0].0).floor();
+    if o.lap < LAP_MIN || o.lap > max {
+        return Err(fail(
+            "wrap_lap",
+            format!(
+                "前の重なりは {:.0}〜{:.1} cm（前のウエストの幅の 2 倍 = 前端が反対の脇に届くまで）にしてください（0 にすると前の幅の半分）",
+                LAP_MIN / 10.0,
+                max / 10.0
+            ),
+        ));
+    }
+    let reach = o.lap / 2.0;
+    let ext_darts = [&darts[1], &darts[0]]
+        .iter()
+        .take_while(|d| reach >= d[1].0 + mouth(d) / 2.0 + EDGE_FOLD + DART_CLEAR)
+        .count();
+    Ok(Lap { reach, ext_darts })
+}
+
+/// 折れ線の上の、点 `q` にいちばん近い点: (距離, 点, 始点からの長さ)。
+fn nearest(line: &[P], q: P) -> (f64, P, f64) {
+    let mut best = (f64::MAX, line[0], 0.0);
+    let mut acc = 0.0;
+    for w in line.windows(2) {
+        let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 1e-18 {
+            (((q.0 - w[0].0) * dx + (q.1 - w[0].1) * dy) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let p = (w[0].0 + dx * t, w[0].1 + dy * t);
+        let d = (q.0 - p.0).hypot(q.1 - p.1);
+        if d < best.0 {
+            best = (d, p, acc + l2.sqrt() * t);
+        }
+        acc += l2.sqrt();
+    }
+    best
+}
+
+/// 前端の裾の丸み: 前端の線（x = −reach の縦の線）と裾の線の両方に接する半径 `r` の円弧。
+struct Round {
+    /// 丸みの始まり（前端の線の上）と終わり（裾の線の上）。
+    top: P,
+    end: P,
+    /// 曲線の通過点（始まり → 終わり）。
+    arc: Vec<P>,
+    arc_len: f64,
+    /// 丸みで短くなった裾の線の長さ（角 → 終わり）。
+    hem_cut: f64,
+}
+
+/// `hem` は丸みなしの裾の線（前端の角 → 脇）の点列。半径は `ROUND_MIN` から、前中心の 1 cm 手前・前端の長さの半分まで（A-19）。
+fn round_of(r: f64, reach: f64, e_top: P, hem: &[P]) -> Result<Round, Fail> {
+    let corner = hem[0];
+    let max = (reach - ROUND_CF_CLEAR)
+        .min(ROUND_EDGE_RATIO * (e_top.1 - corner.1))
+        .floor();
+    if r < ROUND_MIN || r > max {
+        return Err(fail(
+            "wrap_round",
+            format!(
+                "前端の裾の丸みは {:.0}〜{:.1} cm にしてください（丸みは前中心の {:.0} cm 手前まで、前端の長さの半分まで。0 にすると角）",
+                ROUND_MIN / 10.0,
+                max.max(ROUND_MIN) / 10.0,
+                ROUND_CF_CLEAR / 10.0
+            ),
+        ));
+    }
+    // 円の中心は前端から r 内。裾の線までの距離が r になる高さを二分法で探す
+    let cx = -reach + r;
+    let (mut lo, mut hi) = (corner.1 - r, corner.1 + 3.0 * r);
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        let (d, p, _) = nearest(hem, (cx, mid));
+        if d < r || p.1 > mid {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let cy = 0.5 * (lo + hi);
+    let (_, end, hem_cut) = nearest(hem, (cx, cy));
+    let top = (-reach, cy);
+    let pi = std::f64::consts::PI;
+    let mut a1 = (end.1 - cy).atan2(end.0 - cx);
+    if a1 < pi {
+        a1 += 2.0 * pi;
+    }
+    let sweep = a1 - pi;
+    if !(0.25 * pi..=0.75 * pi).contains(&sweep) || top.1 >= e_top.1 {
+        return Err(fail("wrap_round", "前端の裾の丸みを作れません"));
+    }
+    // 通過点は 18 等分（約 5° おき。数を号で変えない）。両端のすぐ内（1°）にも置いて、曲線の端の向きを
+    // 前端の線・裾の線にそろえる（スプラインは端で曲がりが 0 になるので、端の区間が長いと向きがずれる）
+    let n = ROUND_STEPS;
+    let lead = 1f64.to_radians();
+    let mut at: Vec<f64> = (0..=n).map(|i| sweep * i as f64 / n as f64).collect();
+    at.insert(1, lead);
+    at.insert(n + 1, sweep - lead);
+    let n = at.len() - 1;
+    let mut arc: Vec<P> = at
+        .iter()
+        .map(|t| (cx + r * (pi + t).cos(), cy + r * (pi + t).sin()))
+        .collect();
+    arc[0] = top;
+    arc[n] = end;
+    Ok(Round {
+        top,
+        end,
+        arc,
+        arc_len: r * sweep,
+        hem_cut,
+    })
+}
+
+/// 同じ点が続かない折れ線にする。
+fn dedup(v: &[P]) -> Vec<P> {
+    let mut out: Vec<P> = Vec::new();
+    for &p in v {
+        if out
+            .last()
+            .is_none_or(|l| (l.0 - p.0).hypot(l.1 - p.1) > 1e-6)
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
 /// 巻きスカートの型紙: 前スカート（2 枚）、後ろスカート、ウエストベルト、（ひも 2 本）の順。
 pub fn wrap_pieces(m: &SkirtMeasurements, o: &WrapOptions) -> Result<(Vec<Piece>, WrapInfo), Fail> {
     validate_wrap(m, o)?;
@@ -388,51 +598,127 @@ pub fn wrap_pieces(m: &SkirtMeasurements, o: &WrapOptions) -> Result<(Vec<Piece>
     if fd.len() != 2 || fd.iter().any(|d| d.len() != 3) {
         return Err(fail("", "前スカートのダーツがありません"));
     }
-    let reach = reach_of(&fs.waist, &fd)?;
-    // 前中心で写した全体の線の上で、前端（x = −reach）の点を取る
+    let lap = lap_of(o, &fs.waist, &fd)?;
+    let (reach, auto) = (lap.reach, o.lap <= 0.0);
+    // 前中心で写した全体の線の上で、x の点を取る（前端は x = −reach）
     let rev = |v: &[P]| v.iter().rev().copied().collect::<Vec<P>>();
-    let on = |center_to_side: &[P]| {
+    let on_x = |center_to_side: &[P], x: f64| {
         at_x(
             &geom::spline_points(&full_line(center_to_side), geom::PER),
-            -reach,
+            x,
         )
         .ok_or_else(|| fail("", "前端の点を決められません"))
     };
+    let on = |center_to_side: &[P]| on_x(center_to_side, -reach);
     let waist_cs = rev(&fs.waist);
     let (e_top, e_hem, e_hem_b) = (on(&waist_cs)?, on(&fs.hem)?, on(&fb.hem)?);
-    let center_dart: Vec<P> = fd[1].iter().rev().map(|&p| mx(p)).collect();
-    // ウエスト: 脇 → 1/3 → 2/3 → 前中心 → 写した 2/3 → 前端
+    // 伸ばした分のダーツ（前の半身のダーツを前中心で写す。中心の側から）
+    let ext: Vec<Vec<P>> = [&fd[1], &fd[0]]
+        .iter()
+        .take(lap.ext_darts)
+        .map(|d| d.iter().rev().map(|&p| mx(p)).collect())
+        .collect();
+    // ウエスト: 脇 → 1/3 → 2/3 → 前中心 → 写した 2/3 → 前端。欄「前の重なり」に値があるときは、写した線の上の
+    // 2 点（前中心から前端までの 1/3・2/3）を通す。通過点の数を号で変えない（グレーディングで形をそろえる）
     let mut waist = fs.waist.clone();
-    waist.push(mx(fs.waist[2]));
+    if auto {
+        waist.push(mx(fs.waist[2]));
+    } else {
+        waist.push(on_x(&waist_cs, -reach / 3.0)?);
+        waist.push(on_x(&waist_cs, -reach * 2.0 / 3.0)?);
+    }
     waist.push(e_top);
-    let hem = |h: &Half, e: P| {
+    // 裾: 始まりの点（前端の角か、丸みの終わり）→（値があるときは、写した線の上の中間の点）→ 前中心 → 脇
+    let hem = |h: &Half, e: P| -> Result<Vec<P>, Fail> {
         let mut v = vec![e];
+        if !auto {
+            v.push(on_x(&h.hem, e.0 / 2.0)?);
+        }
         v.extend(h.hem.iter().copied());
-        v
+        Ok(v)
     };
     let xe = -reach - (EDGE_ALLOWANCE - seam).max(0.0);
-    let mut front = Piece {
-        name: "WrapFront".into(),
-        paths: vec![
-            spline(Role::Stitch, &hem(&fs, e_hem)),
-            poly(Role::Stitch, &fs.side, false),
-            spline(Role::Stitch, &fs.curve),
-            spline(Role::Stitch, &waist),
-            poly(Role::Stitch, &[e_top, e_hem], false),
-            spline(Role::AllowanceBase, &hem(&fb, e_hem_b)),
-            poly(Role::AllowanceBase, &fb.side, false),
-            spline(Role::AllowanceBase, &fb.curve),
-            spline(Role::AllowanceBase, &waist),
-            poly(
+    // 前端の裾の丸み（A-19・A-20）: 丸みの所の縫い代は縫い代の幅（バイアステープで始末）。前端と裾の折り代は、
+    // 丸みの始まり・終わりの手前で 45° に細くする
+    let round = if o.round > 0.0 {
+        let line = geom::spline_points(&hem(&fs, e_hem)?, geom::PER);
+        Some(round_of(o.round, reach, e_top, &line)?)
+    } else {
+        None
+    };
+    let (stitch_tail, base_tail, hem_s, hem_b) = match &round {
+        None => (
+            vec![poly(Role::Stitch, &[e_top, e_hem], false)],
+            vec![poly(
                 Role::AllowanceBase,
                 &[e_top, (xe, e_top.1), (xe, e_hem_b.1), e_hem_b],
                 false,
-            ),
-        ],
+            )],
+            hem(&fs, e_hem)?,
+            hem(&fb, e_hem_b)?,
+        ),
+        Some(r) => {
+            // 細くする斜めの線は、丸みの始まり・終わりから縫い代の幅だけ手前で終える（丸みの曲線とじかに
+            // つなぐと、ずらした線の角が曲線の細かい辺にかかって、裁ち切り線にひげが出る）
+            let dx = -reach - xe;
+            let edge = dedup(&[
+                e_top,
+                (xe, e_top.1),
+                (xe, r.top.1 + seam + dx),
+                (-reach, r.top.1 + seam),
+                r.top,
+            ]);
+            let mut base = vec![
+                poly(Role::AllowanceBase, &edge, false),
+                spline(Role::AllowanceBase, &r.arc),
+            ];
+            let hem_s = hem(&fs, r.end)?;
+            let drop = r.end.1 - on_x(&fb.hem, r.end.0)?.1;
+            let hem_b = if drop > 0.5 {
+                let line = geom::spline_points(&hem_s, geom::PER);
+                let flat = at_x(&line, r.end.0 + seam)
+                    .ok_or_else(|| fail("wrap_round", "前端の裾の丸みを作れません"))?;
+                // 裾の折り代の線は、細くなった先から脇まで。前中心の通過点の代わりに、元の線の上の中間の点を通す
+                // （細くなった先が前中心に近くても、通過点の数が変わらない）
+                let pb = on_x(&fb.hem, flat.0 + drop)?;
+                base.push(poly(Role::AllowanceBase, &[r.end, flat, pb], false));
+                let via = on_x(&fb.hem, (pb.0 + fb.hem[1].0) / 2.0)?;
+                vec![pb, via, fb.hem[1], fb.hem[2]]
+            } else {
+                hem_s.clone()
+            };
+            (
+                vec![
+                    poly(Role::Stitch, &[e_top, r.top], false),
+                    spline(Role::Stitch, &r.arc),
+                ],
+                base,
+                hem_s,
+                hem_b,
+            )
+        }
+    };
+    let mut paths = vec![
+        spline(Role::Stitch, &hem_s),
+        poly(Role::Stitch, &fs.side, false),
+        spline(Role::Stitch, &fs.curve),
+        spline(Role::Stitch, &waist),
+    ];
+    paths.extend(stitch_tail);
+    paths.extend([
+        spline(Role::AllowanceBase, &hem_b),
+        poly(Role::AllowanceBase, &fb.side, false),
+        spline(Role::AllowanceBase, &fb.curve),
+        spline(Role::AllowanceBase, &waist),
+    ]);
+    paths.extend(base_tail);
+    let mut front = Piece {
+        name: "WrapFront".into(),
+        paths,
         labels: Vec::new(),
         outside: (xe - 100.0, -100.0),
     };
-    for d in [&fd[0], &fd[1], &center_dart] {
+    for d in [&fd[0], &fd[1]].into_iter().chain(&ext) {
         front.paths.push(poly(Role::Dart, d, false));
     }
     front.paths.extend(
@@ -460,6 +746,24 @@ pub fn wrap_pieces(m: &SkirtMeasurements, o: &WrapOptions) -> Result<(Vec<Piece>
     front
         .labels
         .push(label((0.0, cf_top.1 - 20.0), "CENTER FRONT", "前中心", 4.0));
+    if let Some(r) = &round {
+        // 丸みの始まりと終わりの合印（折り代はここから細くなり、間はバイアステープで始末する）
+        front
+            .paths
+            .push(notch((r.top.0 + 0.1, r.top.1), (r.top.0 + 5.1, r.top.1)));
+        front
+            .paths
+            .push(notch((r.end.0, r.end.1 + 0.1), (r.end.0, r.end.1 + 5.1)));
+        front.labels.push(label(
+            (r.end.0 + 5.0, r.end.1 + 15.0),
+            "ROUND HEM (BIAS TAPE)",
+            &format!(
+                "丸み {:.1} cm（縫い代で裁ち、バイアステープで始末）",
+                o.round / 10.0
+            ),
+            4.0,
+        ));
+    }
     let fline = side_line(&fs);
     let side_seam = geom::length(&fline);
     let pocket = o.seam_pocket >= 0.5;
@@ -479,7 +783,7 @@ pub fn wrap_pieces(m: &SkirtMeasurements, o: &WrapOptions) -> Result<(Vec<Piece>
     let ws = geom::spline_points(&waist, geom::PER);
     let k = 3 * geom::PER;
     let front_seam = geom::length(&ws[..=k]) - mouth(&fd[0]) - mouth(&fd[1]);
-    let ext_seam = geom::length(&ws[k..]) - mouth(&fd[1]);
+    let ext_seam = geom::length(&ws[k..]) - ext.iter().map(|d| mouth(d)).sum::<f64>();
 
     // ---- 後ろスカート（後ろ中心で開いた 1 枚）----
     let (bs, bb) = (
@@ -611,8 +915,10 @@ pub fn wrap_pieces(m: &SkirtMeasurements, o: &WrapOptions) -> Result<(Vec<Piece>
             &hole_ja,
             4.0,
         ));
+        // 重なりを狭くすると、表のボタンが下前の端のボタン穴に近づく。文字が重なるときは、ボタン穴の文字を下の段に
+        let low = !auto && x_btn_o < x_hole_i + 105.0;
         belt.labels.push(label(
-            (x_hole_i + 45.0, y0 + 1.3 * bw),
+            (x_hole_i + 45.0, y0 + if low { 0.25 } else { 1.3 } * bw),
             "BUTTONHOLE",
             &hole_ja,
             4.0,
@@ -681,6 +987,9 @@ pub fn wrap_pieces(m: &SkirtMeasurements, o: &WrapOptions) -> Result<(Vec<Piece>
             button_diameter: dia,
             hole_length: hole,
             side_seam,
+            ext_darts: lap.ext_darts,
+            round_arc: round.as_ref().map_or(0.0, |r| r.arc_len),
+            round_hem: round.as_ref().map_or(0.0, |r| r.hem_cut),
         },
     ))
 }
