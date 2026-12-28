@@ -18,6 +18,7 @@ pub mod fly;
 pub mod french;
 pub mod gather;
 pub mod geom;
+pub mod hat;
 pub mod hoodie;
 pub mod jogger;
 pub mod lapel;

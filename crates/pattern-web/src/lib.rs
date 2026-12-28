@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 27] = [
+const GARMENTS: [(&str, &str); 28] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -70,6 +70,7 @@ const GARMENTS: [(&str, &str); 27] = [
     ("apron", "エプロン"),
     ("smock", "スモック（ラグラン袖・衿ぐりゴム）"),
     ("leggings", "レギンス・スパッツ（ニット）"),
+    ("hat", "帽子（バケットハット）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -4149,7 +4150,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
     list.iter()
         .map(|(n, v, ja)| {
             let unit = match *n {
-                "sweep" | "peplum_sweep" => "deg",
+                "sweep" | "peplum_sweep" | "hat_slope" => "deg",
                 "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" | "hem_ratio"
                 | "cuff_ratio" | "leg_ratio" | "band_ratio" | "leggings_fit" => "ratio",
                 "tiers" => "count",
@@ -5161,6 +5162,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         // レギンス・スパッツ（仮の決め Y-01）: 採寸の欄と、丈・仕上がりの割合・裾・ゴムの欄
         "leggings" => {
             let m = pattern_core::leggings::LeggingsMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
+        // 帽子（仮の決め Z-01）: 採寸の欄は頭まわりと縫い代だけ。形の欄は ゆとり・サイドの高さ・トップ・つば
+        "hat" => {
+            let m = pattern_core::hat::HatMeasurements::default();
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
@@ -6395,6 +6402,10 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
 
 /// 号数の表: アイテムごとに、号と、その号で決まる項目の値。`table` は w（婦人）・m（紳士）・k（子ども）。
 fn size_rows(id: &str) -> Vec<Value> {
+    // 帽子（仮の決め Z-12）: 婦人の号では頭まわりが変わらないので、号の表を使わず、頭まわりの表（h）と子どもの表だけ
+    if id == "hat" {
+        return hat_rows();
+    }
     let mut rows: Vec<Value> = WEB_SIZES
         .iter()
         .map(|&(n, w, h, b, sw)| {
@@ -6479,10 +6490,52 @@ fn size_rows(id: &str) -> Vec<Value> {
     rows
 }
 
+/// 帽子の頭まわりの表（mm、仮の決め Z-12）: 52〜62 cm の 2 cm きざみ。既定は 56 cm。
+const HAT_HEADS: [f64; 6] = [520.0, 540.0, 560.0, 580.0, 600.0, 620.0];
+const HAT_DEFAULT_SIZE: &str = "56";
+
+/// 帽子の号の行（仮の決め Z-12・Z-13）: 頭まわりの表（`table` は h。名前は頭まわりの cm）と、子ども 100〜150
+/// （頭まわりは身長から = フレンチスリーブ F-12 と同じ式）。どの行も、サイドの高さとつばの幅は頭まわりから。
+fn hat_rows() -> Vec<Value> {
+    use pattern_core::hat;
+    let row = |name: String, table: &str, label: String, head: f64| {
+        json!({"name": name, "table": table, "label": label, "values": {
+            "head": head,
+            "hat_height": hat::height_for(head),
+            "hat_brim": hat::brim_for(head),
+        }})
+    };
+    let mut rows: Vec<Value> = HAT_HEADS
+        .iter()
+        .map(|&h| {
+            let cm = format!("{}", h / 10.0);
+            row(cm.clone(), "h", format!("頭まわり {cm} cm"), h)
+        })
+        .collect();
+    for (n, _) in KIDS_SIZES.iter() {
+        let height: f64 = n.parse().unwrap_or(100.0);
+        rows.push(row(
+            n.to_string(),
+            "k",
+            format!("子ども {n}"),
+            pattern_core::french::kid_head(height),
+        ));
+    }
+    rows
+}
+
 fn meta() -> Value {
     let garments: Vec<Value> = GARMENTS
         .iter()
-        .map(|(id, ja)| json!({"id": id, "ja": ja, "fields": garment_fields(id), "sizes": size_rows(id)}))
+        .map(|(id, ja)| {
+            let mut g =
+                json!({"id": id, "ja": ja, "fields": garment_fields(id), "sizes": size_rows(id)});
+            // 号の表に「9」のないアイテム（帽子、Z-12）だけ、最初に選ぶ行の名前を付ける
+            if *id == "hat" {
+                g["default_size"] = json!(HAT_DEFAULT_SIZE);
+            }
+            g
+        })
         .collect();
     json!({"garments": garments})
 }
@@ -9010,6 +9063,31 @@ fn draft(v: &Value) -> Res {
                 fitv["leggings_knee"] = json!(info.knee);
             }
             (ps, leggings::warnings_leggings(&m))
+        }
+        // 帽子（仮の決め Z-01〜Z-20）
+        "hat" => {
+            use pattern_core::hat;
+            let mut m = hat::HatMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = hat::hat_pieces(&m)?;
+            for (k, x) in [
+                ("head_line", info.head_line),
+                ("hat_top_round", info.top_round),
+                ("hat_top_len", info.top_len),
+                ("hat_top_wid", info.top_wid),
+                ("hat_top_edge", info.top_edge),
+                ("hat_side_top", info.side_top),
+                ("hat_side_bottom", info.side_bottom),
+                ("hat_brim_inner", info.brim_inner),
+                ("hat_brim_outer", info.brim_outer),
+                ("hat_depth", info.depth),
+                ("hat_span", info.span),
+                ("hat_height", m.height),
+                ("hat_brim", m.brim),
+            ] {
+                fitv[k] = json!(x);
+            }
+            (ps, hat::warnings_hat(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

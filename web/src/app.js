@@ -401,6 +401,11 @@ function redraft() {
     const f = d.fit;
     fi.push(`よく伸びるニット用です。仕上がりのヒップは ${cm1(f.hip_round)} cm（体より小さく作り、生地が伸びて体に沿います）、裾の一周は ${cm1(f.leggings_hem)} cm。パーツは 1 つで、左右対称に 2 枚裁ちます（脇に縫い目はありません。股ぐりの合印が 1 つの側が前、2 つの側が後ろ）。ウエストは上の辺 ${cm1(f.waist_edge)} cm を ${cm1(f.leggings_casing)} cm 折り返してゴムをくるみます（ゴムの長さの目安は ${cm1(f.waist_elastic)} cm = ウエスト × 0.9、重ねる分は別。ひもは使いません）。股下の縫い目は ${cm1(f.inseam)} cm（前側と後ろ側で同じ）、股ぐりは前 ${cm1(f.crotch_front)} cm・後ろ ${cm1(f.crotch_back)} cm です。はくときに、ウエストは ${f.pull_waist.toFixed(2)} 倍に伸び、${f.pull_hem > 1 ? `裾はかかとを通すのに ${f.pull_hem.toFixed(2)} 倍に伸びます` : "裾は伸ばさなくても足が通ります"}（目安。1.7 倍より伸びる生地を使います）。`);
   }
+  // 帽子（仮の決め Z-15）: かぶり口・トップ・サイド・ブリムの大きさと、裁つ枚数
+  if (state.garment === "hat" && d.fit.head_line != null) {
+    const f = d.fit;
+    fi.push(`かぶり口（頭まわりの線）は ${cm1(f.head_line)} cm（頭まわり + ゆとり）。トップは縦 ${cm1(f.hat_top_len)} × 横 ${cm1(f.hat_top_wid)} cm のだ円（一周 ${cm1(f.hat_top_round)} cm）、サイドは高さ ${cm1(f.hat_height)} cm の帯（前後 2 枚）、ブリム（つば）は幅 ${cm1(f.hat_brim)} cm（前後 2 枚。外側の一周 ${cm1(f.hat_brim_outer)} cm、かぶったときの先から先まで およそ ${cm1(f.hat_span)} cm）。かぶりの深さの目安は ${cm1(f.hat_depth)} cm です。表と裏を同じ型紙で裁ちます（トップ 2 枚・サイド 4 枚・ブリム 4 枚。裏を別の生地にするときは半分ずつ）。接着芯は表のブリム 2 枚に貼ります。あごひも・ゴム・ボタン・金具は使いません。`);
+  }
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
   d.pieces = ap.pieces;
@@ -442,9 +447,11 @@ function rebuild(live) {
 
 // ---- グレーディング ----
 // 号ごとの値 = 今の値 + (サイズ表のその号 − 基準の号)。基準は選んでいる号、「自分の寸法」なら表で最も近い号。
+// 最初に選ぶ行（仮の決め Z-12）: 号の表に「9」のないアイテム（帽子）は、メタの default_size
+const defSize = (g) => (g && g.default_size) || "9";
 function baseSize(g = G()) {
   const cur = state.values[g.id] || {};
-  const s = state.size[g.id] || "9";
+  const s = state.size[g.id] || defSize(g);
   const row = g.sizes.find((r) => r.name === s) || (s === "custom" && sizeRow(g.id));
   if (row) return row;
   // 自分の寸法: 表の行とどれも持つ項目（今の値があるもの）だけで比べて、最も近い行
@@ -879,6 +886,9 @@ const STYLE_PRESETS = [
   // レギンス・スパッツ（仮の決め Y-17）: 足首までのレギンスと、スカートの下にはく 3 分丈のスパッツ。どちらもひもなし
   ["レギンス", "leggings", {}, "よく伸びるニット・体に沿う脚・足首までの丈（10 分丈）・ゴムのウエスト（ひもなし）・脇の縫い目なし（パーツ 1 つを 2 枚）"],
   ["3 分丈のスパッツ", "leggings", { leggings_length: 460 }, "よく伸びるニット・体に沿う脚・ひざ上の丈（股下 20 cm。スカートの下にはける）・ゴムのウエスト（ひもなし）・脇の縫い目なし"],
+  // 帽子（仮の決め Z-17）: ふつうのバケットハットと、つばを広く水平に近くした日よけ帽子。どちらもあごひもなし
+  ["バケットハット", "hat", {}, "下向きのつば（幅 6 cm）・トップ + サイド + ブリム・裏つき（表と裏を同じ型紙で）・あごひもなし"],
+  ["つばの広い日よけ帽子", "hat", { hat_brim: 90, hat_slope: 35 }, "つばを広く（幅 9 cm）、水平に近く（傾き 35°）・トップ + サイド + ブリム・裏つき・あごひもなし"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -955,6 +965,9 @@ const KID_STYLE = {
   // 子どものレギンス（仮の決め Y-12・Y-17）: 股上・股下・丈は号の値。3 分丈は 丈 = 股上 + 股下 × 0.3（5 mm 単位）
   "レギンス": [{}, "よく伸びるニット・体に沿う脚・足首までの丈・ゴムのウエスト（股上・股下・丈は号の値。ウエストや裾にひもは付けません）"],
   "3 分丈のスパッツ": [{ leggings_length: (r) => Math.round((r.crotch_depth + 0.3 * r.inseam) / 5) * 5 }, "よく伸びるニット・体に沿う脚・ひざ上の丈（股下は号の股下 × 0.3。スカートの下にはける）・ゴムのウエスト（ウエストや裾にひもは付けません）"],
+  // 子どもの帽子（仮の決め Z-13・Z-17）: サイドの高さ・つばの幅は号の値。日よけ帽子は つばの幅 = 号の値 + 2 cm、傾き 40°
+  "バケットハット": [{}, "下向きのつば・裏つき（サイドの高さ・つばの幅は号の値。あごひも・あごゴムは付けません）"],
+  "つばの広い日よけ帽子": [{ hat_brim: (r) => r.hat_brim + 20, hat_slope: 40 }, "つばを広く（号の値 + 2 cm）、水平に近く（傾き 40°）・裏つき（あごひも・あごゴムは付けません。前が見えるか、かぶって確かめます）"],
   // 子どものサロペットスカート（仮の決め R-11）: 丈・胸当て・肩ひもの幅は号の値
   "サロペットスカート": [{}, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト・肩ひもは後ろで交差（ずり落ちにくい）・胸当てのポケット・脇ポケット（丈・胸当ては号の値。ボタンはしっかり付ける）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
@@ -976,7 +989,7 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french|smock)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger|leggings)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french|smock)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger|leggings)$/], ["帽子", /^hat$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 // 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
 // 紳士の号で当てるときの差し替え（仮の決め G-24）: [差し替え, 紳士用のひとこと]。関数は号の値から計算（KID_STYLE と同じ形）。
@@ -987,7 +1000,7 @@ const MEN_STYLE = {
   "パジャマの上着": [{ open_collar_first: 90, below_waist: null, buttons: null, cuff_width: null }, "開衿（オープンカラー）・長袖（カフスなし）・箱型・ヨークなし・胸ポケット・腰が隠れる丈・まっすぐな裾・ボタン 7 個（1 個目は衿ぐりから 9 cm 下）"],
   "スウェットパンツ": [{ hem_width: (r) => r.hem_width + 80 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・まっすぐな脚（裾の一周は号に合わせて 40〜48 cm）・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
 };
-const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width", "head", "inseam", "leggings_fit"]);
+const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width", "head", "inseam", "leggings_fit", "hat_ease"]);
 function stylePreset(i) {
   const [name, id, given, note] = STYLE_PRESETS[i];
   const g = state.meta.garments.find((x) => x.id === id);
@@ -1151,11 +1164,11 @@ function showHow(name) {
 // ---- パネル ----
 function patternPane() {
   const g = G();
-  const TABLES = [["w", "婦人"], ["m", "紳士"], ["k", "子ども（身長 cm）"]];
+  const TABLES = [["w", "婦人"], ["m", "紳士"], ["h", "頭まわり（cm）"], ["k", "子ども（身長 cm）"]];
   const opt = (s) => `<option value="${esc(s.name)}">${esc(s.label)}</option>`;
   const used = TABLES.filter(([t]) => g.sizes.some((s) => s.table === t));
   $("size").innerHTML = (used.length > 1 ? used.map(([t, ja]) => `<optgroup label="${ja}">${g.sizes.filter((s) => s.table === t).map(opt).join("")}</optgroup>`).join("") : g.sizes.map(opt).join("")) + `<option value="custom">自分の寸法</option>`;
-  $("size").value = state.size[g.id] || "9";
+  $("size").value = state.size[g.id] || defSize(g);
   sizeHint();
   const vals = state.values[g.id] || {};
   $("stylenow").textContent = state.style ? `完成形: ${state.style}（ここから寸法や形を直せます）` : "";
@@ -1404,6 +1417,13 @@ function checks() {
     const L = (q, i) => ((q.curves || [])[i] || {}).len || 0, lf = (state.draft && state.draft.fit) || {};
     out.push(["股下の前後の差", L(lgl, 4) - L(lgl, 0), 3, "前側の股下 − 後ろ側の股下（1 枚の中で縫い合わせる）"]);
     if (lf.waist_elastic > 0) out.push(["ウエストの縮める分量", 2 * L(lgl, 2) / lf.waist_elastic, null, "上の辺の一周 ÷ ゴムの長さの目安", "ratio"]);
+  }
+  // 帽子（仮の決め Z-15）: トップの線は 前の半分 0・後ろの半分 1、サイド・ブリムは 外側（下）の辺 0・右の端 1・内側（上）の辺 2・左の端 3
+  const htt = by("HatTop"), hts = by("HatSide"), htb = by("HatBrim");
+  if (htt && hts && htb) {
+    const L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+    out.push(["トップとサイドの差", L(htt, 0) + L(htt, 1) - 2 * L(hts, 2), 3, "トップの一周 − サイドの上の辺（2 枚分）"]);
+    out.push(["サイドとブリムの差", 2 * L(hts, 0) - 2 * L(htb, 2), 3, "サイドの下の辺（2 枚分）− ブリムの内側の辺（2 枚分）"]);
   }
   // エプロン（仮の決め E-15）: 本体の線は 脇 0・袖ぐり 1・上の辺 2・袖ぐり 3・脇 4・裾 5（腰エプロンは 脇 0・上の辺 1・脇 2・裾 3）
   const apb = by("ApronBody");
@@ -2198,6 +2218,19 @@ function silhouette(id, v, h, back, noPocket) {
     line.push(D([[0, -ew], [0, crotch - 20 * sc]], false));
     notes.push(`丈 ${(n("leggings_length", 900) / 10).toFixed(1)} cm（ウエストから）`, "よく伸びるニット・体に沿う脚", "ゴムのウエスト（ひもなし）", "脇の縫い目なし");
   }
+  else if (id === "hat") {
+    // 帽子（仮の決め Z-16）: 人台の頭にかぶせる。かぶり口は頭のてっぺんから「サイドの高さ」下、つばは傾きの向きへ
+    const hh = Math.min(n("hat_height", 85), 1.5 * hry), top = hc[1] + hry + 4, yh = top - hh;
+    const k = Math.min(1, Math.abs(yh - hc[1]) / hry), xw = hrx * Math.sqrt(1 - k * k) + 4;
+    const ln = n("head", 560) + n("hat_ease", 15), tw = xw * Math.max(0.7, (ln - n("hat_taper", 60)) / ln);
+    const bw = n("hat_brim", 60), al = n("hat_slope", 50) * Math.PI / 180;
+    const tip = [xw + bw * Math.cos(al), yh - bw * Math.sin(al)];
+    garm.push(D(mir([[tw, top], [xw, yh], tip])));
+    line.push(D([[-xw, yh], [xw, yh]], false));
+    // つばのステッチ（幅のまん中）
+    line.push(D([[-(xw + tip[0]) / 2, (yh + tip[1]) / 2], [(xw + tip[0]) / 2, (yh + tip[1]) / 2]], false));
+    notes.push(`かぶり口 ${(ln / 10).toFixed(1)} cm`, `サイドの高さ ${(n("hat_height", 85) / 10).toFixed(1)} cm`, `つばの幅 ${(bw / 10).toFixed(1)} cm・傾き ${n("hat_slope", 50).toFixed(0)}°`, "裏つき・あごひもなし");
+  }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
@@ -2207,9 +2240,10 @@ function silhouette(id, v, h, back, noPocket) {
 // 自分の寸法に近い号（仮の決め S-16）: 今の表（元の号の表、なければ婦人）で、体の主な寸法の差の和がいちばん小さい行
 const HINT_KEYS = ["bust", "waist", "hip", "shoulder_width"];
 function nearestSize(g, cur) {
-  const t = (sizeRow(g.id) || {}).table || "w", rows = g.sizes.filter((r) => r.table === t);
+  // 帽子（仮の決め Z-12）は頭まわりの表で、頭まわりだけを比べる
+  const t = (sizeRow(g.id) || {}).table || (g.default_size ? (g.sizes[0] || {}).table : "w"), rows = g.sizes.filter((r) => r.table === t);
   if (!rows.length) return null;
-  const keys = HINT_KEYS.filter((k) => rows.every((r) => Number.isFinite(r.values[k])) && Number.isFinite(cur[k]));
+  const keys = (g.id === "hat" ? ["head"] : HINT_KEYS).filter((k) => rows.every((r) => Number.isFinite(r.values[k])) && Number.isFinite(cur[k]));
   if (!keys.length) return null;
   let best = rows[0], bd = Infinity;
   for (const r of rows) { const d = keys.reduce((a, k) => a + Math.abs(cur[k] - r.values[k]), 0); if (d < bd) { bd = d; best = r; } }
@@ -2367,6 +2401,21 @@ function finishedSizes(id, geo, v) {
       row("股ぐり（後ろ）", fit.crotch_back, null, "後ろ中心のウエストから股まで");
       row("ウエストの上の辺", 2 * L(lg, 2), null, "左右 2 枚を縫い合わせた一周（伸ばす前。ゴムで縮める）");
       row("ウエストのゴム", fit.waist_elastic, null, "目安（ウエスト × 0.9）。重ねる分は別。おなかに当てて、きつくない長さに");
+    }
+  } else if (id === "hat") {
+    // 帽子（仮の決め Z-15）: かぶり口は頭まわりと並べる（ゆとり）。ほかは仕上がりだけ
+    const tp = by("HatTop"), sd = by("HatSide"), br = by("HatBrim"), fit = (state.draft && state.draft.fit) || {};
+    if (tp && sd && br) {
+      const L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+      row("かぶり口（頭まわりの線）", 2 * L(sd, 0), v.head, "サイドの下の辺の一周（2 枚分）");
+      row("トップの一周", L(tp, 0) + L(tp, 1), null, "サイドの上の辺と縫い合わせる");
+      row("トップの縦", fit.hat_top_len, null, "前から後ろまで");
+      row("トップの横", fit.hat_top_wid, null, "左から右まで（縦 × 0.88）");
+      row("サイドの高さ", L(sd, 1), null, "頭まわりの線からトップまで（布に沿って）");
+      row("つばの幅", L(br, 1), null, "頭まわりの線からつばの先まで");
+      row("つばの外側の一周", 2 * L(br, 0), null, "ブリムの外側の辺（2 枚分）");
+      row("かぶりの深さ", fit.hat_depth, null, "目安（サイドの高さ + トップの横の半分）");
+      row("つばの先から先まで", fit.hat_span, null, "目安（かぶったときの横幅）");
     }
   } else if (id === "apron") {
     // エプロン（仮の決め E-15）: 本体の幅・丈・着丈（胸当ての上から裾）・胸当ての幅・ひもの長さ・頭を通す輪・後ろの開き・ポケット
@@ -2569,7 +2618,8 @@ function finishedSizes(id, geo, v) {
   }
   // ゆとりの目安（V-07）: 表に出す 0.5 cm 単位の値で分ける（mm）。織物の身頃・スカート・パンツと編み物の T シャツで別
   // キャミソールのバイアス裁ち（仮の決め U-04・U-16）は、ゆとり 3 cm から（生地が伸びて体に沿う）
-  const band = id === "smock" ? [100, 320] : id === "french" ? [60, 240] : id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
+  // 帽子（仮の決め Z-03）: かぶり口のゆとりは 0.5〜4 cm
+  const band = id === "hat" ? [5, 40] : id === "smock" ? [100, 320] : id === "french" ? [60, 240] : id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
   for (const r of out) if (r.ease != null) { const e = Math.round(r.ease / 5) * 5; r.fit = e < band[0] ? "tight" : e > band[1] ? "loose" : "normal"; }
   return out;
 }
@@ -3264,7 +3314,7 @@ $("garment").addEventListener("change", () => {
   state.garment = $("garment").value; state.style = null; state.sel = null; state.measure = []; state.marker = null;
   patternPane(); redraft(); fit(); markPane();
 });
-$("size").addEventListener("change", () => { const prev = state.size[state.garment] || "9"; state.size[state.garment] = $("size").value; applySize($("size").value, prev); if ($("f-dartless")) shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト"); if ($("f-shirt_yoke")) shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃"); if ($("f-front_yoke")) shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩"); if ($("f-shirttail")) shapeToggled("shirttail", ["FrontBodice", "BackBodice"], "裾"); if ($("f-front_placket")) shapeToggled("front_placket", PLACKET_PIECES, "前あき"); redraft(); });
+$("size").addEventListener("change", () => { const prev = state.size[state.garment] || defSize(G()); state.size[state.garment] = $("size").value; applySize($("size").value, prev); if ($("f-dartless")) shapeToggled("dartless", DARTLESS_PIECES, "身頃のウエスト"); if ($("f-shirt_yoke")) shapeToggled("shirt_yoke", ["BackBodice", "ShirtYoke"], "後ろ身頃"); if ($("f-front_yoke")) shapeToggled("front_yoke", FRONT_YOKE_PIECES, "前の肩"); if ($("f-shirttail")) shapeToggled("shirttail", ["FrontBodice", "BackBodice"], "裾"); if ($("f-front_placket")) shapeToggled("front_placket", PLACKET_PIECES, "前あき"); redraft(); });
 $("fields").addEventListener("click", (e) => {
   const sm = e.target.closest("summary");
   if (sm) { const d = sm.parentElement; state.open = { ...state.open, [d.dataset.grp]: !d.open }; return; }
@@ -3273,8 +3323,9 @@ $("fields").addEventListener("click", (e) => {
   const lb = e.target.closest("[data-lpreset]"); if (lb) skirtPreset(lb.dataset.lpreset);
 });
 $("fields").addEventListener("input", (e) => {
-  if (["waist", "hip", "bust"].includes(e.target.dataset.f)) {
-    const was = state.size[state.garment] || "9";
+  // 帽子（仮の決め Z-12）は、頭まわりを直すと自分の寸法になる（号の表が頭まわりの表なので）
+  if (["waist", "hip", "bust"].includes(e.target.dataset.f) || (state.garment === "hat" && e.target.dataset.f === "head")) {
+    const was = state.size[state.garment] || defSize(G());
     if (was !== "custom") state.sizeFrom = { ...(state.sizeFrom || {}), [state.garment]: was };
     $("size").value = "custom"; state.size[state.garment] = "custom";
   }
@@ -3466,6 +3517,9 @@ function sewSteps(parts, garment, vals) {
   // 子どもの号のレギンス（仮の決め Y-13）
   if (garment === "leggings" && figHeight(garment))
     st.push("子ども服の安全: ウエストや裾に、外へ出るひも・コード・リボンは付けない（遊具などに引っかかるおそれがあります。JIS L 4129 の考え方）。ウエストのゴムはきつくしすぎず（おなかに当てて、指が 2 本入るゆるさ）、端は重ねてしっかり縫う。");
+  // 子どもの号の帽子（仮の決め Z-13）
+  if (garment === "hat" && figHeight(garment))
+    st.push("子ども用の安全: この型紙には、あごひも・あごゴム・サイズを絞るひも・飾りのリボンやコードを入れていません（首に掛かるひもは、遊具などに引っかかると首が締まるおそれがあります）。園や学校の決まりであごゴムを付けるときは、強く引くと外れる作り（片方をスナップで留める・市販の安全パーツを使う）にし、長く垂らさない。ボタン・ビーズなど、取れて口に入る飾りは付けない。つばで前が見えにくくならないか、かぶって歩いて確かめる。");
   // 子どもの号のサロペットスカート（仮の決め R-15）
   if (garment === "salopette" && figHeight(garment))
     st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。肩ひもの先はボタンから 2 cm までにし、垂れ下がる端やひも・コード・リボンは付けない（JIS L 4129 の考え方）。後ろのゴムはきつくしすぎない。");
@@ -3707,6 +3761,19 @@ function sewStepsOf(parts, garment, vals) {
     st.push(`ウエストにゴムを付ける: ${cm1(vals.leggings_elastic || 25)} cm 幅のゴムを ${cm1(lfit.waist_elastic || 0)} cm + 重ねる分 2 cm に切り、端を重ねて縫って輪にする（おなかに当てて、きつくない長さに合わせる）。ゴムと上の辺をそれぞれ 4 等分して印を付け（上の辺は前中心・後ろ中心・左右の脇の合印）、ゴムを上の辺の裏に、端をそろえて重ね、伸ばしながらジグザグで縫い付ける。折り代 ${cm1(lfit.leggings_casing || 0)} cm を裏へ折ってゴムをくるみ、折った端を伸ばしながらジグザグかツインニードルで押さえる。ひもを通す形にはしない。`);
     st.push(`裾を折り代 ${cm1(v("hem_allowance") || 20)} cm で 1 回折り、ツインニードルかカバーステッチ（なければ伸縮縫い）で押さえる（ニットはほつれないので三つ折りにしなくてよい）。`);
     st.push("着方: あき・ひも・ボタンはないので、足を入れて引き上げてはく。きつすぎるときは、「仕上がり ÷ 体の寸法」を大きくして作り直す。");
+    return st;
+  }
+  if (garment === "hat") {
+    // 帽子（仮の決め Z-16）。縫い代は表と裏の間に全部かくれるので、端の始末はしない
+    const hfit = (state.draft && state.draft.fit) || {};
+    if (st.length && /^縫い代の端をロックミシン/.test(st[st.length - 1])) st.pop();
+    st.push("生地は、表が中肉の織物（ツイル・デニム・帆布の 11 号・コーデュロイ・厚手のリネンなど）、裏は薄手の織物（シーチング・ブロードなど。表と同じ生地でもよい）。水通しをして、地の目を整えてから裁つ。表: トップ 1 枚・サイド 2 枚・ブリム 2 枚、裏: 同じ型紙で トップ 1 枚・サイド 2 枚・ブリム 2 枚（裁断の一覧の枚数は、表と裏を合わせた数）。接着芯は表のブリム 2 枚に貼る（つばを張らせたいときは、裏のブリムにも貼る）。");
+    st.push("サイドを輪にする（表・裏それぞれ）: サイド 2 枚を中表に合わせて、左右の端を縫い、縫い代を割る。短い辺が上（トップの側）、長い辺が下（かぶり口の側）。");
+    st.push(`トップを付ける（表・裏それぞれ）: トップの合印 4 つ（前・後ろ・左・右）を、サイドの上の辺のまん中の合印 2 つとはぎ目 2 つに合わせて、中表にまち針で細かく留め、サイドを上にして一周縫う（一周 ${cm1(hfit.hat_top_round || 0)} cm。サイドの縫い代に 1 cm おきに浅い切り込みを入れると合わせやすい）。縫い代をサイドの側へ倒し、表だけ、縫い目の際にステッチをかける。裏は、一周のうち後ろの 10 cm ほどを縫い残して、返し口にしておく。`);
+    st.push("ブリムを作る: 表のブリム 2 枚・裏のブリム 2 枚を、それぞれ中表に合わせて左右の端を縫い、輪にして縫い代を割る。表と裏のブリムを中表に重ねて、外側の辺（長い辺）を一周縫う。縫い代を 5 mm に切りそろえ、表に返してアイロンで整える。外側の端から 5 mm の所と、そこから内へ 7〜10 mm おきに、ぐるりと 4〜6 本ステッチをかける（つばが張り、形が保てる）。内側の辺は 2 枚を重ねて、縫い代の中で仮止めする。");
+    st.push(`ブリムを表のクラウン（トップ + サイド）に付ける: 表のサイドの下の辺と、ブリムの内側の辺を中表に合わせ（表のブリムが表のサイドと向き合う。はぎ目どうし・まん中の合印どうしを合わせる）、縫い代の中で一周仮止めする（かぶり口の一周 ${cm1(hfit.head_line || 0)} cm）。`);
+    st.push("裏のクラウンを付ける: 裏のクラウンを、表のクラウンとブリムの上から中表にかぶせ（ブリムをはさむ）、はぎ目と合印を合わせて、かぶり口を一周縫う。裏の返し口から表に返し、返し口をまつってふさぐ。裏を中へ入れて形を整え、かぶり口の際（サイドの側）にステッチをかけて、裏を落ち着かせる。");
+    st.push("かぶって確かめる: きついときは「頭まわりのゆとり」を、浅いときは「サイドの高さ」を大きくして作り直す。あごひも・ゴム・ボタン・金具は使わない。");
     return st;
   }
   if (garment === "apron") {

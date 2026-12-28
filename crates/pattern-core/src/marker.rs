@@ -92,6 +92,9 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "SmockSleeve" | "SmockPocket" => (2, false),
         // レギンス（Y-02）: 脚のパーツは左右対称に 2 枚
         "LeggingsLeg" => (2, true),
+        // 帽子（Z-02）: 表と裏を同じ型紙で裁つ。トップは 表 1 + 裏 1、サイド・ブリムは前後の 2 枚ずつで 表 2 + 裏 2
+        "HatTop" => (2, false),
+        "HatSide" | "HatBrim" => (4, false),
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
         // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
         // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚
@@ -228,6 +231,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "ChestFlap" | "ChestWelt" => Some((1, false)),
         // ベストの腰の箱ポケットの口布（W-09）は左右 2 枚の全体に貼る
         "VestWelt" => Some((2, true)),
+        // 帽子のブリム（Z-14）: 表のブリムの 2 枚に、全体に貼る
+        "HatBrim" => Some((2, false)),
         // テーラードカラーの衿は表衿・裏衿の両方に貼る（仮の決め J-36）。表衿は輪の半身なので、芯は半身を左右 2 枚（J-41）
         "TailoredCollar" | "TailoredUnderCollar" => Some((2, true)),
         _ => None,
