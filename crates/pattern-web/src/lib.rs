@@ -3281,6 +3281,7 @@ fn dress_front_opening(
     buttons: f64,
     front_half: f64,
     skirt_length: f64,
+    stand: Option<f64>,
 ) -> Result<(FrontOpening, usize, usize), (String, String)> {
     use pattern_core::bodice::BUTTONS_RANGE;
     let n = if buttons.is_finite() {
@@ -3314,11 +3315,18 @@ fn dress_front_opening(
         .find(|q| q.role == Role::Stitch)
         .map(|q| geom::control_points(q)[0].1)
         .ok_or_else(|| fail("", "前身頃の線が足りません"))?;
-    let first = ys.iter().copied().fold(f64::MIN, f64::max);
+    let mut first = ys.iter().copied().fold(f64::MIN, f64::max);
     if ys.is_empty() || ext >= front_half {
         return Err(fail("buttons", "前身頃のボタンの印が見つかりません"));
     }
-    let pitch = dress::button_pitch(first, waist, n);
+    let mut pitch = dress::button_pitch(first, waist, n);
+    if let Some(h) = stand {
+        // シャツカラー（仮の決め B-43）: いちばん上のボタンは台衿（高さのまん中）にある。そこから身頃・スカートまで
+        // 同じ間隔にする（身頃は仮に衿ぐりから `SHIRT_FIRST_BUTTON` 下で作ってあるので、衿ぐりの高さへ戻して測る）
+        let top = first + SHIRT_FIRST_BUTTON + 0.5 * h;
+        pitch = dress::button_pitch(top, waist, n + 1);
+        first = top - pitch;
+    }
     if pitch < dress::BUTTON_PITCH_MIN {
         return Err(fail(
             "buttons",
@@ -3907,9 +3915,79 @@ fn elastic_belt(b: &mut Piece, waist: f64) {
     });
 }
 
+/// シャツカラーのとき、身頃の 1 個目のボタンを衿ぐりの前中心から下げる長さ（mm）。いちばん上のボタンは台衿にある。
+const SHIRT_FIRST_BUTTON: f64 = 60.0;
+
 /// 前あきの持ち出しの既定（mm）。シャツカラーは台衿の前端が持ち出しを越えるので要る。
 /// 前あきのワンピース（仮の決め B-38）: 身頃のボタンの数の既定。
 const DRESS_BUTTONS: f64 = 4.0;
+
+/// 身頃に付ける衿の種類（スタンドカラー・フラットカラー・シャツカラー）。アイテムで決まるものと、
+/// ワンピースの欄で選ぶもの（仮の決め B-42）。
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum NeckCollar {
+    Stand,
+    Flat,
+    Shirt,
+}
+
+/// ワンピースの衿（仮の決め B-42・B-46）: 欄「シャツカラー」「フラットカラーの衿幅」「スタンドカラーの高さ」のうち
+/// 入っている 1 つ。どれも入っていなければ `None`（衿なし = 今までどおり）。衿は丸首の衿ぐりと前あきにだけ付ける。
+fn dress_collar_kind(
+    values: &Value,
+    m: &BodiceMeasurements,
+    ext: f64,
+) -> Result<Option<NeckCollar>, (String, String)> {
+    let (mut shirt, mut flat, mut stand) = (0.0, 0.0, 0.0);
+    read_into(
+        values,
+        [
+            ("shirt_collar", &mut shirt),
+            ("flat_collar_width", &mut flat),
+            ("collar_height", &mut stand),
+        ],
+    );
+    let on: Vec<(NeckCollar, &str)> = [
+        (shirt >= 0.5, NeckCollar::Shirt, "shirt_collar"),
+        (flat != 0.0, NeckCollar::Flat, "flat_collar_width"),
+        (stand != 0.0, NeckCollar::Stand, "collar_height"),
+    ]
+    .into_iter()
+    .filter(|c| c.0)
+    .map(|c| (c.1, c.2))
+    .collect();
+    let Some(&(kind, field)) = on.first() else {
+        return Ok(None);
+    };
+    if on.len() > 1 {
+        return Err(fail(
+            on[1].1,
+            "衿は 1 つだけ選んでください（シャツカラー・フラットカラーの衿幅・スタンドカラーの高さのうち、使わないものを 0 にしてください）",
+        ));
+    }
+    if ext.is_nan() || ext <= 0.0 {
+        return Err(fail(
+            field,
+            "ワンピースの衿は前あきのときに付けられます（「前あきの持ち出し」を入れてください。後ろファスナーのときは衿なしです）",
+        ));
+    }
+    for (name, v, ja) in [
+        ("neck_v", m.neck_v, "V ネック"),
+        ("neck_wide", m.neck_wide, "衿ぐりを広げる量"),
+        ("neck_v_back", m.neck_v_back, "後ろの V"),
+        ("neck_square", m.neck_square, "スクエアネック"),
+    ] {
+        if v != 0.0 {
+            return Err(fail(
+                name,
+                format!(
+                    "衿は丸首の衿ぐりに付けます（{ja}と衿は同時に使えません。どちらかを 0 にしてください）"
+                ),
+            ));
+        }
+    }
+    Ok(Some(kind))
+}
 
 fn ext_default(id: &str) -> f64 {
     if id == "bodice_sleeve_shirt" {
@@ -3956,7 +4034,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
                 | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan" | "wrap_tie"
-                | "cardigan_raglan" | "bias_cut" | "cami_binding" | "cami_adjuster" => "flag",
+                | "cardigan_raglan" | "bias_cut" | "cami_binding" | "cami_adjuster"
+                | "shirt_collar" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4222,7 +4301,7 @@ fn tidy_layout(id: &str, pieces: &mut [Piece], seam: f64) {
             }
         }
     }
-    if id == "bodice_sleeve_collar"
+    if (id == "bodice_sleeve_collar" || id == "dress")
         && let Some(i) = pieces.iter().position(|p| p.name == "Collar")
         && let Some(c) = cut_bbox(&pieces[i], seam)
     {
@@ -5282,6 +5361,37 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                     ],
                     "opening",
                 ));
+                // ワンピースの衿（仮の決め B-42〜B-46）: 前あきのときだけ。どれも入れなければ衿なし（今までどおり）
+                let c = ShirtCollarOptions::default();
+                f.extend(fields_json(
+                    &[
+                        (
+                            "shirt_collar",
+                            0.0,
+                            "シャツカラー（台衿つき）にする（前あきのとき）",
+                        ),
+                        ("stand_height", c.stand_height, "台衿の高さ"),
+                        ("shirt_collar_width", c.collar_width, "上衿の幅"),
+                        ("point_length", c.point_length, "衿先の長さ"),
+                        ("collar_drop", c.collar_drop, "上衿の反り"),
+                        (
+                            "flat_collar_width",
+                            0.0,
+                            "フラットカラー（丸衿）の衿幅（0 でなし、前あきのとき）",
+                        ),
+                        (
+                            "collar_height",
+                            0.0,
+                            "スタンドカラーの高さ（0 でなし、前あきのとき）",
+                        ),
+                        (
+                            "collar_rise",
+                            CollarOptions::default().collar_rise,
+                            "スタンドカラーの前の反り上がり",
+                        ),
+                    ],
+                    "collar",
+                ));
             }
             if id == "dress" {
                 let s = DressSkirt::default();
@@ -5977,6 +6087,12 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("sash_tail", 300.0);
             put("sleeve_length", (0.75 * v[4]).round());
             put("cuff_width", (0.36 * v[0]).round());
+            // 衿を付けるときの大きさ（仮の決め B-45）: 子どものシャツ・ブラウスと同じ小さめの値。
+            // 衿を選ぶ欄（シャツカラー・衿幅・高さ）は 0 のままなので、既定は衿なし
+            put("stand_height", 25.0);
+            put("shirt_collar_width", 35.0);
+            put("point_length", 50.0);
+            put("collar_rise", 10.0);
         }
         _ => {
             put("bust", v[0]);
@@ -7086,7 +7202,24 @@ fn draft(v: &Value) -> Res {
                     "ベストには前あきの持ち出しが要ります（1〜3 cm を入れてください）",
                 ));
             }
-            let shirt = id == "bodice_sleeve_shirt";
+            // 衿: アイテムで決まる。ワンピースは欄で選ぶ（仮の決め B-42。選ばなければ衿なし）
+            let neck_collar = match id {
+                "bodice_sleeve_collar" => Some(NeckCollar::Stand),
+                "bodice_sleeve_flat" => Some(NeckCollar::Flat),
+                "bodice_sleeve_shirt" => Some(NeckCollar::Shirt),
+                "dress" => dress_collar_kind(values, &m, ext)?,
+                _ => None,
+            };
+            if id == "dress"
+                && let Some(c) = neck_collar
+            {
+                fitv["dress_collar"] = json!(match c {
+                    NeckCollar::Stand => "stand",
+                    NeckCollar::Flat => "flat",
+                    NeckCollar::Shirt => "shirt",
+                });
+            }
+            let shirt = neck_collar == Some(NeckCollar::Shirt);
             if shirt && ext < 10.0 {
                 return Err(fail(
                     "front_extension",
@@ -7094,7 +7227,7 @@ fn draft(v: &Value) -> Res {
                 ));
             }
             // シャツは一番上のボタンが台衿にあるので、身頃の 1 個目は衿ぐりから 6 cm 下げる
-            let mut first = if shirt { 60.0 } else { 0.0 };
+            let mut first = if shirt { SHIRT_FIRST_BUTTON } else { 0.0 };
             // テーラードカラー（J-32〜）: 折り返り止まりは胸の線の高さ、1 個目のボタンはその 1.5 cm 下。
             // ボタンの型（J-43、1〜3 個）では、ボタンをウエストのまわりに並べ、折り返り止まりは 1 個目の 1.5 cm 上
             let (mut tailored, mut style, mut lapel_w) = (0.0, 0.0, lapel::LAPEL_WIDTH);
@@ -7166,8 +7299,9 @@ fn draft(v: &Value) -> Res {
                 )?
             } else if style_n > 0 || vest || (id == "dress" && ext > 0.0) {
                 // ボタンの印はあとで置き換えるので、「ボタンの数」は使わない（仮に 2 個で作る）。
-                // 前あきのワンピース（B-38）は、スカートを足す所で数と間隔を確かめて置き換える
-                bodice_block_opening(&m, raise, narrow, ext, 2, 0.0)?
+                // 前あきのワンピース（B-38）は、スカートを足す所で数と間隔を確かめて置き換える。
+                // シャツカラー（B-43）では 1 個目を台衿のボタンの下（衿ぐりから 6 cm）に下げる。ほかは `first` = 0
+                bodice_block_opening(&m, raise, narrow, ext, 2, first)?
             } else {
                 bodice_block_opening(&m, raise, narrow, ext, buttons, first)?
             };
@@ -7499,7 +7633,7 @@ fn draft(v: &Value) -> Res {
                     fitv["puff"] = json!(true);
                 }
             }
-            if id == "bodice_sleeve_collar" {
+            if neck_collar == Some(NeckCollar::Stand) {
                 let mut o = CollarOptions::default();
                 read_into(values, o.fields_mut());
                 let neck = 2.0 * (spline_len(&front, 3)? + spline_len(&back, 3)?);
@@ -7533,7 +7667,7 @@ fn draft(v: &Value) -> Res {
                 }
                 pieces.push(collar_piece(&m, &o, k)?);
             }
-            if id == "bodice_sleeve_flat" {
+            if neck_collar == Some(NeckCollar::Flat) {
                 let mut cw = FLAT_WIDTH;
                 read_into(values, [("flat_collar_width", &mut cw)]);
                 // 全パーツの右に、付け線の後ろ中心の高さを身頃の後ろ中心にそろえて置く
@@ -7561,6 +7695,10 @@ fn draft(v: &Value) -> Res {
                         ("button_down", &mut o.button_down),
                     ],
                 );
+                if id == "dress" {
+                    // ワンピースにボタンダウンの欄はない（仮の決め B-46）
+                    o.button_down = 0.0;
+                }
                 let bn = geom::stitch_spline_lengths(&back, 3);
                 let fnk = geom::stitch_spline_lengths(&front, 3);
                 if bn.len() != 1 || fnk.len() != 1 {
@@ -8438,7 +8576,13 @@ fn draft(v: &Value) -> Res {
                 }
                 let mut nb = DRESS_BUTTONS;
                 read_into(values, [("buttons", &mut nb)]);
-                let op = dress_front_opening(&mut pieces, ext, nb, fh, s.length)?;
+                // シャツカラー（B-43）: 台衿のボタンから同じ間隔にするので、台衿の高さを渡す
+                let stand = (fitv["dress_collar"] == "shirt").then(|| {
+                    let mut h = ShirtCollarOptions::default().stand_height;
+                    read_into(values, [("stand_height", &mut h)]);
+                    h
+                });
+                let op = dress_front_opening(&mut pieces, ext, nb, fh, s.length, stand)?;
                 fitv["dress_button_pitch"] = json!(op.0.pitch);
                 fitv["dress_buttons"] = json!([op.1, op.2]);
                 fitv["dress_ext"] = json!(ext);

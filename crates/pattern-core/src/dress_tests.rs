@@ -145,3 +145,22 @@ fn open_skirt_counts() {
     assert_eq!(cut_counts("DressFrontSkirt"), (1, false));
     assert_eq!(cut_counts("DressBackSkirt"), (2, true));
 }
+
+/// シャツカラーの前あき（仮の決め B-43）: いちばん上のボタンは台衿にあるので、台衿のボタンを 1 個目として
+/// 身頃のボタンの数 + 1 で間隔を出す。台衿から身頃・スカートまで同じ間隔で、ウエストの縫い目は 2 個のまん中のまま。
+#[test]
+fn pitch_from_the_stand_button_keeps_the_waist_seam_midway() {
+    // 台衿のボタン（衿ぐりの前中心 320 の 15 上）、ウエスト 0、身頃のボタン 4 個
+    let (top, waist, n) = (335.0, 0.0, 4);
+    let p = button_pitch(top, waist, n + 1);
+    assert!((p - 335.0 / 4.5).abs() < 1e-9);
+    // 身頃の 1 個目は台衿のボタンの p 下で、衿ぐりより下
+    let ys: Vec<f64> = (1..=n).map(|k| top - p * k as f64).collect();
+    assert!(ys[0] < 320.0 - 15.0);
+    // 身頃の最後は縫い目の p/2 上、スカートの 1 個目は p/2 下
+    assert!((ys[n - 1] - waist - 0.5 * p).abs() < 1e-9);
+    let drops = skirt_button_drops(p, 600.0);
+    assert!((drops[0] - 0.5 * p).abs() < 1e-9);
+    // 衿なしの前あき（1 個目が衿ぐりの 1.5 cm 下）より間隔が狭い（ボタンが 1 個多いので）
+    assert!(p < button_pitch(305.0, waist, n));
+}

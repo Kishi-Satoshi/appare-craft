@@ -18233,3 +18233,295 @@ fn dress_front_opening_fields() {
     let text = dx["dxf"].as_str().unwrap();
     assert!(text.contains("CUT 2 (1 PAIR) / FUSE 2"), "no fused pair");
 }
+
+/// ワンピースの衿（仮の決め B-42〜B-46）: 前あきのワンピースに、シャツカラー（台衿つき）・フラットカラー・スタンドカラーの
+/// どれか 1 つ。選ばなければ今までと同じ。衿は身頃原型の衿つきのアイテムと同じ作り。全部の号で描画・DXF・用尺・PDF まで。
+#[test]
+fn dress_collar_fields() {
+    let piece = |d: &Value, n: &str| -> Option<Value> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .cloned()
+    };
+    let names = |d: &Value| -> Vec<String> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // ボタンの印（前中心の外 2 mm から内へ 12 mm の横線）の高さ（上から）
+    let buttons = |p: &Value| -> Vec<f64> {
+        p["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|q| q["role"] == "Notch" && q["pts"].as_array().unwrap().len() == 2)
+            .filter(|q| {
+                let (a, b) = (&q["pts"][0], &q["pts"][1]);
+                (a[0].as_f64().unwrap() + 2.0).abs() < 1e-6
+                    && (b[0].as_f64().unwrap() - 10.0).abs() < 1e-6
+                    && a[1] == b[1]
+            })
+            .map(|q| q["pts"][0][1].as_f64().unwrap())
+            .collect()
+    };
+    let width = |p: &Value| -> f64 {
+        let b = bbox(
+            &p["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|q| q["role"] == "Stitch")
+                .flat_map(|q| pts(&q["pts"]))
+                .collect::<Vec<_>>(),
+        );
+        b[2] - b[0]
+    };
+    // 衿を選ばなければ、衿の大きさの欄を変えても今までと同じ（後ろファスナーでも前あきでも）
+    for open in [json!({}), json!({"front_extension": 15.0})] {
+        let base = draft_with("dress", open.clone());
+        let mut v = open.clone();
+        for (k, x) in [
+            ("shirt_collar", 0.0),
+            ("flat_collar_width", 0.0),
+            ("collar_height", 0.0),
+            ("stand_height", 35.0),
+            ("shirt_collar_width", 50.0),
+            ("point_length", 80.0),
+            ("collar_drop", 30.0),
+            ("collar_rise", 10.0),
+        ] {
+            v[k] = json!(x);
+        }
+        assert_eq!(base.to_string(), draft_with("dress", v).to_string());
+        assert!(base["fit"].get("dress_collar").is_none());
+    }
+    let open = draft_with("dress", json!({"front_extension": 15.0}));
+    // ---- シャツカラー（B-42・B-43）
+    let d = draft_with(
+        "dress",
+        json!({"front_extension": 15.0, "shirt_collar": 1.0}),
+    );
+    assert_eq!(d["fit"]["dress_collar"], "shirt");
+    assert_eq!(
+        names(&d),
+        [
+            "FrontBodice",
+            "BackBodice",
+            "Sleeve",
+            "CollarStand",
+            "ShirtCollar",
+            "FrontFacingLong",
+            "DressFrontSkirtHalf",
+            "DressBackSkirt",
+            "DressSkirtFacing"
+        ]
+    );
+    // 台衿と上衿は、同じ寸法の「身頃原型＋袖＋シャツカラー」のものと同じ大きさ（同じ作り）
+    let g = call_json(json!({"op": "meta"}))["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "dress")
+        .unwrap()
+        .clone();
+    let mut sv = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        sv[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    sv["front_extension"] = json!(15.0);
+    sv["buttons"] = json!(5.0);
+    let s = draft_with("bodice_sleeve_shirt", sv);
+    for n in ["CollarStand", "ShirtCollar"] {
+        let (a, b) = (width(&piece(&d, n).unwrap()), width(&piece(&s, n).unwrap()));
+        assert!((a - b).abs() < 1e-6, "{n}: {a} {b}");
+    }
+    // いちばん上のボタンは台衿（高さ 3 cm のまん中）。そこから身頃・スカートまで同じ間隔で、ウエストの縫い目は 2 個のまん中
+    assert_eq!(d["fit"]["dress_buttons"], json!([4, 6]));
+    let pitch = d["fit"]["dress_button_pitch"].as_f64().unwrap();
+    let fb = piece(&d, "FrontBodice").unwrap();
+    let by = buttons(&fb);
+    assert_eq!(by.len(), 4);
+    let waist = fb["paths"][0]["pts"][0][1].as_f64().unwrap();
+    // 衿ぐりの前中心の高さ: 衿なしの前あきの 1 個目は衿ぐりから 1.5 cm 下
+    let neck = buttons(&piece(&open, "FrontBodice").unwrap())
+        .iter()
+        .copied()
+        .fold(f64::MIN, f64::max)
+        + 15.0;
+    assert!((neck + 15.0 - by[0] - pitch).abs() < 1e-6, "{neck} {by:?}");
+    for w in by.windows(2) {
+        assert!((w[0] - w[1] - pitch).abs() < 1e-6, "{by:?}");
+    }
+    assert!((by[3] - waist - 0.5 * pitch).abs() < 1e-6);
+    assert!((pitch - (neck + 15.0 - waist) / 4.5).abs() < 1e-6);
+    // 台衿を高くすると、その半分だけボタンの始まりが上がる
+    let d4 = draft_with(
+        "dress",
+        json!({"front_extension": 15.0, "shirt_collar": 1.0, "stand_height": 40.0, "shirt_collar_width": 55.0}),
+    );
+    let p4 = d4["fit"]["dress_button_pitch"].as_f64().unwrap();
+    assert!((p4 - (neck + 20.0 - waist) / 4.5).abs() < 1e-6);
+    // ---- フラットカラー（B-44）: 衿は「身頃原型＋袖＋フラットカラー」と同じ。ボタンは衿なしの前あきと同じ
+    let f = draft_with(
+        "dress",
+        json!({"front_extension": 15.0, "flat_collar_width": 60.0}),
+    );
+    assert_eq!(f["fit"]["dress_collar"], "flat");
+    assert!(piece(&f, "FlatCollar").is_some() && piece(&f, "BackFacing").is_some());
+    assert_eq!(f["fit"]["dress_buttons"], open["fit"]["dress_buttons"]);
+    assert_eq!(
+        piece(&f, "FrontBodice").unwrap().to_string(),
+        piece(&open, "FrontBodice").unwrap().to_string()
+    );
+    // ---- スタンドカラー（B-44）: 付け線の長さを衿ぐりに合わせる（差 1 mm 以内）
+    let st = draft_with(
+        "dress",
+        json!({"front_extension": 15.0, "collar_height": 35.0}),
+    );
+    assert_eq!(st["fit"]["dress_collar"], "stand");
+    assert!(piece(&st, "Collar").is_some());
+    assert!(st["fit"]["collar_residual"].as_f64().unwrap().abs() < 1.0);
+    assert_eq!(
+        piece(&st, "FrontBodice").unwrap().to_string(),
+        piece(&open, "FrontBodice").unwrap().to_string()
+    );
+    // ---- 一緒に使えない欄（B-46）
+    for (v, field) in [
+        (json!({"shirt_collar": 1.0}), "shirt_collar"),
+        (json!({"flat_collar_width": 60.0}), "flat_collar_width"),
+        (json!({"collar_height": 35.0}), "collar_height"),
+        (
+            json!({"front_extension": 15.0, "shirt_collar": 1.0, "flat_collar_width": 60.0}),
+            "flat_collar_width",
+        ),
+        (
+            json!({"front_extension": 15.0, "flat_collar_width": 60.0, "collar_height": 35.0}),
+            "collar_height",
+        ),
+        (
+            json!({"front_extension": 15.0, "shirt_collar": 1.0, "neck_v": 30.0}),
+            "neck_v",
+        ),
+        (
+            json!({"front_extension": 15.0, "flat_collar_width": 60.0, "neck_wide": 20.0}),
+            "neck_wide",
+        ),
+        (
+            json!({"front_extension": 15.0, "collar_height": 35.0, "neck_v_back": 30.0}),
+            "neck_v_back",
+        ),
+        (
+            json!({"front_extension": 15.0, "shirt_collar": 1.0, "lining": 1.0}),
+            "lining",
+        ),
+        (
+            json!({"front_extension": 15.0, "shirt_collar": 1.0, "bow_tie": 500.0}),
+            "bow_tie",
+        ),
+        (
+            json!({"front_extension": 15.0, "shirt_collar": 1.0, "stand_height": 50.0}),
+            "stand_height",
+        ),
+        (
+            json!({"front_extension": 15.0, "flat_collar_width": 30.0}),
+            "flat_collar_width",
+        ),
+        (
+            json!({"front_extension": 15.0, "collar_height": 10.0}),
+            "collar_height",
+        ),
+        (
+            json!({"front_extension": 15.0, "shirt_collar": 1.0, "buttons": 8.0}),
+            "buttons",
+        ),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "dress", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    // ---- 全部の号 × 衿: 注意なし・パーツが重ならない・描画から用尺まで
+    let rows = g["sizes"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 12);
+    for row in &rows {
+        let kid = row["table"] == "k";
+        let len = row["values"]["skirt_length"].as_f64().unwrap_or(600.0);
+        let fl = (0.25 * len).round();
+        for extra in [
+            json!({"shirt_collar": 1.0}),
+            json!({"shirt_collar": 1.0, "buttons": 3.0, "dress_sleeveless": 1.0, "skirt_flare": fl, "seam_pocket": 1.0}),
+            json!({"shirt_collar": 1.0, "front_extension": 20.0, "sash": 1.0, "chest_pocket": 1.0}),
+            json!({"flat_collar_width": if kid { 50.0 } else { 60.0 }, "puff_sleeve": 1.0}),
+            json!({"collar_height": if kid { 25.0 } else { 35.0 }, "facing_width": 0.0}),
+        ] {
+            let mut v = row["values"].clone();
+            v["front_extension"] = json!(15.0);
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let what = format!("{} {extra}", row["label"]);
+            let d = draft_with("dress", v);
+            assert!(
+                d["warnings"].as_array().unwrap().is_empty(),
+                "{what}: {}",
+                d["warnings"]
+            );
+            assert!(
+                d["fit"]["dress_button_pitch"].as_f64().unwrap() >= 40.0,
+                "{what}"
+            );
+            let fb = piece(&d, "FrontBodice").unwrap();
+            assert_eq!(
+                buttons(&fb).len() as u64,
+                d["fit"]["dress_buttons"][0].as_u64().unwrap(),
+                "{what}"
+            );
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{what}: {r}");
+            let parts = r["parts"].as_array().unwrap();
+            let bb: Vec<[f64; 4]> = parts.iter().map(|p| bbox(&pts(&p["cut"]))).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                            || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0,
+                        "{what}: {} と {} が重なる",
+                        parts[i]["name"],
+                        parts[j]["name"]
+                    );
+                }
+            }
+            // 衿のパーツは 2 枚（表衿・裏衿）で、接着芯つき
+            for p in parts {
+                if matches!(
+                    p["name"].as_str().unwrap(),
+                    "CollarStand" | "ShirtCollar" | "FlatCollar" | "Collar"
+                ) {
+                    assert_eq!(p["cutn"][0], 2, "{what} {}", p["name"]);
+                    assert!(
+                        p["fusn"][0].as_u64().unwrap_or(0) >= 1,
+                        "{what} {}",
+                        p["name"]
+                    );
+                }
+            }
+            for q in [
+                json!({"op": "dxf", "parts": r["parts"], "counts": true}),
+                json!({"op": "pdf", "parts": r["parts"], "counts": true}),
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0, "one_way": false}),
+                json!({"op": "marker", "parts": r["parts"], "fabric_width": 900.0, "fusible": true}),
+            ] {
+                let o = call_json(q.clone());
+                assert_eq!(o["ok"], true, "{what} {}: {o}", q["op"]);
+            }
+        }
+    }
+}
