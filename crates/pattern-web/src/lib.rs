@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 19] = [
+const GARMENTS: [(&str, &str); 20] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -62,6 +62,7 @@ const GARMENTS: [(&str, &str); 19] = [
     ("hoodie", "パーカー"),
     ("jogger", "ジョガーパンツ（ニット）"),
     ("cardigan", "カーディガン（ニット）"),
+    ("salopette", "サロペットスカート"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -3884,7 +3885,8 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "kangaroo" | "two_piece_sleeve" | "tailored_collar" | "lapel_peaked"
                 | "chest_welt" | "double_breasted" | "hip_flap" | "vest_welt"
                 | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
-                | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" => "flag",
+                | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
+                | "bib_pocket" | "back_bib" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4454,7 +4456,17 @@ fn garment_fields(id: &str) -> Vec<Value> {
             "pocket",
         ));
     }
-    if ["tight", "aline", "gather", "dress", "flare", "pleat"].contains(&id) {
+    if [
+        "tight",
+        "aline",
+        "gather",
+        "dress",
+        "flare",
+        "pleat",
+        "salopette",
+    ]
+    .contains(&id)
+    {
         f.extend(fields_json(
             &[("seam_pocket", 0.0, "脇ポケット（縫い目、口 15 cm）")],
             "pocket",
@@ -4844,6 +4856,16 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             ));
         }
         "gather" => f.extend(fields_json(&GatherMeasurements::default().fields(), "body")),
+        // サロペットスカート（仮の決め R-01）: ギャザースカートの採寸の欄（段の 2 つはなし）に背丈を足し、胸当て・肩ひもの欄
+        "salopette" => {
+            use pattern_core::salopette;
+            let o = salopette::SalopetteOptions::default();
+            f.extend(fields_json(
+                &salopette::body_fields(&salopette::default_measurements(), &o),
+                "body",
+            ));
+            f.extend(fields_json(&o.fields(), "style"));
+        }
         "pleat" => f.extend(fields_json(&PleatMeasurements::default().fields(), "body")),
         "tee" => {
             let m = TeeMeasurements::default();
@@ -5702,6 +5724,17 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
                 put("pleat_depth", 20.0);
             }
         }
+        // 子どものサロペットスカート（仮の決め R-11）: スカート丈はギャザースカートと同じ（パンツ丈の半分、30 cm 以上）、
+        // 胸当ては胸囲と背丈から、肩ひもは細く
+        "salopette" => {
+            use pattern_core::salopette;
+            put("waist", v[1]);
+            put("length", (0.5 * v[8]).round().max(300.0));
+            put("back_length", v[4]);
+            put("bib_width", salopette::bib_width_for(v[0]));
+            put("bib_height", salopette::bib_height_for(v[4]));
+            put("strap_width", salopette::KID_STRAP_WIDTH);
+        }
         // 子どもの A ラインスカート（仮の決め S-14）: 丈はパンツ丈の半分（最小 35 cm、小さい号はひざ下になる）、
         // 裾の広がりは大人の 40 mm より控えめの 30 mm
         "aline" => {
@@ -5756,6 +5789,11 @@ fn size_rows(id: &str) -> Vec<Value> {
         .map(|&(n, w, h, b, sw)| {
             let values = match id {
                 "flare" | "gather" => json!({"waist": w}),
+                // サロペットスカート（仮の決め R-05）: 胸当ての幅は胸囲から
+                "salopette" => json!({
+                    "waist": w,
+                    "bib_width": pattern_core::salopette::bib_width_for(b),
+                }),
                 "tight" | "aline" | "pants" | "pleat" | "jogger" => json!({"waist": w, "hip": h}),
                 "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
                 "tee" | "hoodie" | "cardigan" => {
@@ -5798,6 +5836,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             | "bodice_sleeve"
             | "bodice_sleeve_flat"
             | "bodice_sleeve_collar"
+            | "salopette"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
@@ -7948,6 +7987,47 @@ fn draft(v: &Value) -> Res {
             }
             (ps, w)
         }
+        // サロペットスカート（仮の決め R-01〜R-16）: ギャザースカートの前・後ろに、ベルト・胸当て・肩ひもを足す
+        "salopette" => {
+            use pattern_core::salopette;
+            let mut m = salopette::default_measurements();
+            // 段の欄はない（送られても読まない）
+            read_into(
+                values,
+                m.fields_mut()
+                    .into_iter()
+                    .filter(|(k, _)| !salopette::unused_field(k)),
+            );
+            let mut o = salopette::SalopetteOptions::default();
+            read_into(values, o.fields_mut());
+            let (mut ps, info) = salopette::salopette_pieces(&m, &o)?;
+            fitv["strap_length"] = json!(info.strap_length);
+            fitv["button_diameter"] = json!(info.button_diameter);
+            fitv["front_belt"] = json!(info.front_belt);
+            if info.opening > 0.0 {
+                fitv["waist_opening"] = json!(info.opening);
+                fitv["back_belt"] = json!(info.back_belt);
+                fitv["elastic_length"] = json!(info.elastic_length);
+            }
+            // 脇ポケット（縫い目）: ギャザースカートと同じ。後ろゴムは両脇、左脇あきは右脇だけ
+            let mut sp = 0.0;
+            read_into(values, [("seam_pocket", &mut sp)]);
+            if sp >= 0.5 {
+                if m.length < SEAM_POCKET.1 + 40.0 {
+                    return Err(fail(
+                        "seam_pocket",
+                        "スカートが短いので脇ポケットを付けられません（22 cm 以上必要です）",
+                    ));
+                }
+                let both = !salopette::has_back_bib(&o);
+                for (name, left, right) in [("FrontTier1", true, both), ("BackTier1", both, true)] {
+                    if let Some(p) = ps.iter_mut().find(|p| p.name == name) {
+                        rect_pocket_marks(p, left, right);
+                    }
+                }
+            }
+            (ps, salopette::warnings_salopette(&m, &o))
+        }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };
     let seam = values
@@ -8118,7 +8198,15 @@ fn draft(v: &Value) -> Res {
             }
         }
         if [
-            "tight", "aline", "gather", "dress", "pants", "flare", "pleat", "jogger",
+            "tight",
+            "aline",
+            "gather",
+            "dress",
+            "pants",
+            "flare",
+            "pleat",
+            "jogger",
+            "salopette",
         ]
         .contains(&id)
         {
@@ -8132,7 +8220,15 @@ fn draft(v: &Value) -> Res {
                     .map(|q| q.1)
                     .fold(0.0, f64::min);
                 let mut bag = seam_pocket_bag(seam, low - 2.0 * seam - 150.0 - 20.0);
-                if id == "flare" || id == "pleat" || (id == "gather" && !elastic_on(values)) {
+                let back_bib = values
+                    .get("back_bib")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|x| x >= 0.5);
+                if id == "flare"
+                    || id == "pleat"
+                    || (id == "gather" && !elastic_on(values))
+                    || (id == "salopette" && back_bib)
+                {
                     // フレア・プリーツ・ゴムなしのギャザーは右脇だけなので 1 組（2 枚）
                     bag.name = "SeamPocketBagOne".into();
                     for l in &mut bag.labels {

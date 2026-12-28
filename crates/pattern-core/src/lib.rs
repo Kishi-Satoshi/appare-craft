@@ -27,6 +27,7 @@ pub mod pdf;
 pub mod peplum;
 pub mod pleat;
 pub mod pocket;
+pub mod salopette;
 pub mod shirtcollar;
 pub mod shirtyoke;
 pub mod sidepocket;

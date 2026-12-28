@@ -78,6 +78,10 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         // 裾のリブは脇ではぐ後ろ HemRibBack 1 枚・前 HemRibFront 2 枚（衿ぐりのリブ CardiganNeckRib は 1 枚）
         "FrontCardigan" => (2, true),
         "CardiganBand" | "CardiganNeckBand" | "CardiganPocket" | "HemRibFront" => (2, false),
+        // サロペットスカート（R-05・R-06・R-10）: 胸当て・後ろ当ては表と裏の 2 枚、肩ひもは同じ形を 2 本
+        // 平らなベルト（前 SalopetteFrontBelt・左脇あきの一周 SalopetteBelt）も表と裏の 2 枚
+        // （後ろのゴム通しのベルト SalopetteBackBelt と胸当てのポケット BibPocket は 1 枚）
+        "Bib" | "BackBib" | "Strap" | "SalopetteFrontBelt" | "SalopetteBelt" => (2, false),
         // ジョガーパンツ（G-05）: 裾のリブは同じ向きに 2 枚（ウエストベルトは前 JoggerWaistFront・後ろ JoggerWaistBack が 1 枚ずつ、G-14）
         "AnkleRib" => (2, false),
         // ベストの腰の箱ポケット（W-09）: 口布は左右 2 枚、袋布は左右 × 2 枚
@@ -145,6 +149,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "FrontFacingRight" | "FrontPlacket" => Some((1, false)),
         "Waistband" | "Collar" | "FlatCollar" | "ShirtCollar" | "CollarStand" | "FlyFacing"
         | "FlyShield" => Some((1, false)),
+        // サロペットスカートの平らなベルト（R-03・R-10）は表の 1 枚に貼る。後ろのゴム通しのベルトには貼らない
+        "SalopetteFrontBelt" | "SalopetteBelt" => Some((1, false)),
         "Cuff" | "PocketFlap" | "HipFlap" => Some((2, false)),
         "PlacketOver" => Some((2, true)),
         // 胸の箱ポケットの口布は 1 枚の全体に貼る（仮の決め J-53）

@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 19] = [
+const ALL: [&str; 20] = [
+    "salopette",
     "cardigan",
     "jogger",
     "hoodie",
@@ -42,7 +43,7 @@ const ALL: [&str; 19] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 19);
+    assert_eq!(g.len(), 20);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -66,6 +67,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "bodice_sleeve",
             "bodice_sleeve_flat",
             "bodice_sleeve_collar",
+            "salopette",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -15929,5 +15931,321 @@ fn cardigan_rejects_values_it_cannot_draft() {
         assert_eq!(r["ok"], false, "{v}");
         assert_eq!(r["field"], field, "{v}: {r}");
         assert!(r["reason"].as_str().unwrap().contains(word), "{v}: {r}");
+    }
+}
+
+fn salopette_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "salopette")
+        .unwrap()
+        .clone()
+}
+
+/// 欄（R-01）: ギャザースカートの採寸（段の 2 つはなし）に背丈、胸当て・肩ひも・後ろ当て・脇ポケット。
+#[test]
+fn salopette_meta_lists_its_fields_and_rows() {
+    let g = salopette_meta();
+    assert_eq!(g["ja"], "サロペットスカート");
+    let names: Vec<&str> = g["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "waist",
+            "length",
+            "back_length",
+            "waist_ease",
+            "gather",
+            "seam_allowance",
+            "hem_allowance",
+            "belt_width",
+            "bib_width",
+            "bib_height",
+            "strap_width",
+            "strap_cross",
+            "bib_pocket",
+            "back_bib",
+            "seam_pocket",
+        ]
+    );
+    let f = |n: &str| {
+        g["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    for (n, d, unit, group) in [
+        ("waist", 640.0, "mm", "body"),
+        ("length", 600.0, "mm", "body"),
+        ("back_length", 380.0, "mm", "body"),
+        ("gather", 2.0, "ratio", "body"),
+        ("belt_width", 30.0, "mm", "body"),
+        ("bib_width", 230.0, "mm", "style"),
+        ("bib_height", 230.0, "mm", "style"),
+        ("strap_width", 30.0, "mm", "style"),
+        ("strap_cross", 1.0, "flag", "style"),
+        ("bib_pocket", 0.0, "flag", "style"),
+        ("back_bib", 0.0, "flag", "style"),
+        ("seam_pocket", 0.0, "flag", "pocket"),
+    ] {
+        assert_eq!(f(n)["default"], json!(d), "{n}");
+        assert_eq!(f(n)["unit"], unit, "{n}");
+        assert_eq!(f(n)["group"], group, "{n}");
+    }
+    // 号の表（R-05・R-11）: 婦人 6・子ども 6（紳士はなし）
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwkkkkkk");
+    let row = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap()["values"].clone();
+    assert_eq!(row("5"), json!({"waist": 580.0, "bib_width": 215.0}));
+    assert_eq!(row("9"), json!({"waist": 640.0, "bib_width": 230.0}));
+    assert_eq!(row("15"), json!({"waist": 730.0, "bib_width": 260.0}));
+    assert_eq!(
+        row("100"),
+        json!({"waist": 480.0, "length": 300.0, "back_length": 250.0, "bib_width": 145.0,
+            "bib_height": 150.0, "strap_width": 25.0})
+    );
+    assert_eq!(
+        row("150"),
+        json!({"waist": 590.0, "length": 455.0, "back_length": 350.0, "bib_width": 205.0,
+            "bib_height": 210.0, "strap_width": 25.0})
+    );
+    // 既定は婦人 9 号の行と同じ
+    assert_eq!(
+        draft_ok("salopette")["pieces"],
+        call_json(json!({"op": "draft", "garment": "salopette",
+            "values": coat_row_values(&g, &rows[2], &json!({}))}))["pieces"]
+    );
+}
+
+/// どの号でも、既定・まっすぐの肩ひも・ポケット・後ろ当て で注意なしに作れ、パーツが重ならず、線が交わらず、用尺が出る。
+/// 後ろゴムの開きはヒップ + 4 cm 以上（はける。R-03）。
+#[test]
+fn salopette_drafts_every_size_without_warnings_or_overlaps() {
+    let g = salopette_meta();
+    let hip = |n: &str| -> f64 {
+        WEB_SIZES
+            .iter()
+            .find(|r| r.0 == n)
+            .map(|r| r.2)
+            .or_else(|| KIDS_SIZES.iter().find(|r| r.0 == n).map(|r| r.1[2]))
+            .unwrap()
+    };
+    let bust = |n: &str| -> f64 {
+        WEB_SIZES
+            .iter()
+            .find(|r| r.0 == n)
+            .map(|r| r.3)
+            .or_else(|| KIDS_SIZES.iter().find(|r| r.0 == n).map(|r| r.1[0]))
+            .unwrap()
+    };
+    for row in g["sizes"].as_array().unwrap() {
+        let name = row["name"].as_str().unwrap();
+        for extra in [
+            json!({}),
+            json!({"strap_cross": 0.0}),
+            json!({"bib_pocket": 1.0, "seam_pocket": 1.0}),
+            json!({"back_bib": 1.0}),
+            json!({"back_bib": 1.0, "bib_pocket": 1.0, "seam_pocket": 1.0, "strap_cross": 0.0}),
+            json!({"gather": 2.5, "belt_width": 40.0, "strap_width": 40.0, "hem_allowance": 50.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = call_json(json!({"op": "draft", "garment": "salopette", "values": v}));
+            assert_eq!(d["ok"], true, "{name} {extra}: {d}");
+            assert_eq!(
+                d["warnings"].as_array().unwrap().len(),
+                0,
+                "{name} {extra}: {}",
+                d["warnings"]
+            );
+            let on = |k: &str| v[k].as_f64().unwrap() >= 0.5;
+            let num = |k: &str| v[k].as_f64().unwrap();
+            let fit = |k: &str| d["fit"][k].as_f64().unwrap();
+            let waist = num("waist") + num("waist_ease");
+            if on("back_bib") {
+                assert!(d["fit"]["waist_opening"].is_null());
+                assert_eq!(fit("front_belt"), waist);
+            } else {
+                assert_eq!(fit("front_belt"), waist / 2.0);
+                assert_eq!(fit("back_belt"), waist * num("gather") / 2.0);
+                assert_eq!(fit("waist_opening"), fit("front_belt") + fit("back_belt"));
+                assert_eq!(fit("elastic_length"), (0.45 * num("waist")).round());
+                // はける: 開きはヒップ + 4 cm 以上、胸囲よりも大きい
+                assert!(
+                    fit("waist_opening") >= hip(name) + 40.0,
+                    "{name}: 開き {} ヒップ {}",
+                    fit("waist_opening"),
+                    hip(name)
+                );
+                assert!(fit("waist_opening") >= bust(name) + 40.0);
+            }
+            // 胸当ては胸囲の 26〜30%、背丈の 3/4 まで。肩ひもは 背丈 × 1.2 より長い
+            let (bw, bh, bl) = (num("bib_width"), num("bib_height"), num("back_length"));
+            assert!(bw >= 0.26 * bust(name) && bw <= 0.3 * bust(name), "{name}");
+            assert!(bh <= 0.75 * bl);
+            assert!(fit("strap_length") > 1.2 * bl && fit("strap_length") < 2.4 * bl);
+            assert_eq!(
+                fit("button_diameter"),
+                (0.6 * num("strap_width")).round().clamp(13.0, 20.0)
+            );
+            let r = call_json(
+                json!({"op": "render", "seam": d["seam"], "pieces": d["pieces"], "counts": true}),
+            );
+            assert_eq!(r["ok"], true, "{r}");
+            let parts = r["parts"].as_array().unwrap();
+            let names: Vec<&str> = parts.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            let mut want = vec!["FrontTier1", "BackTier1"];
+            if on("back_bib") {
+                want.push("SalopetteBelt");
+            } else {
+                want.extend(["SalopetteFrontBelt", "SalopetteBackBelt"]);
+            }
+            want.push("Bib");
+            if on("bib_pocket") {
+                want.push("BibPocket");
+            }
+            if on("back_bib") {
+                want.push("BackBib");
+            }
+            want.push("Strap");
+            if on("seam_pocket") {
+                // 後ろゴムは両脇（4 枚）、左脇あきは右脇だけ（2 枚）
+                want.push(if on("back_bib") {
+                    "SeamPocketBagOne"
+                } else {
+                    "SeamPocketBag"
+                });
+            }
+            assert_eq!(names, want, "{name} {extra}");
+            for p in parts {
+                let (n, mirror) = (
+                    p["cutn"][0].as_u64().unwrap(),
+                    p["cutn"][1].as_bool().unwrap(),
+                );
+                let pn = p["name"].as_str().unwrap();
+                let w = match pn {
+                    "Bib" | "BackBib" | "Strap" | "SalopetteFrontBelt" | "SalopetteBelt" => {
+                        (2, false)
+                    }
+                    "SeamPocketBag" => (4, true),
+                    "SeamPocketBagOne" => (2, true),
+                    _ => (1, false),
+                };
+                assert_eq!((n, mirror), w, "{name} {pn}");
+                // 芯は平らなベルトの表の 1 枚だけ（ゴム通しのベルトには貼らない）
+                let fused = pn == "SalopetteFrontBelt" || pn == "SalopetteBelt";
+                assert_eq!(!p["fusn"].is_null(), fused, "{pn}");
+                if fused {
+                    assert_eq!(p["fusn"], json!([1, false]));
+                }
+                for role in ["stitch", "cut"] {
+                    let c = pts(&p[role]);
+                    assert!(
+                        !pattern_core::geom::self_intersects(&c),
+                        "{name} {extra}: {pn} の {role} が交わる"
+                    );
+                }
+            }
+            let bb: Vec<[f64; 4]> = parts.iter().map(|p| bbox(&pts(&p["cut"]))).collect();
+            for i in 0..bb.len() {
+                for j in i + 1..bb.len() {
+                    let (a, b) = (bb[i], bb[j]);
+                    assert!(
+                        a[2].min(b[2]) - a[0].max(b[0]) <= 0.0
+                            || a[3].min(b[3]) - a[1].max(b[1]) <= 0.0,
+                        "{name} {extra}: {} と {} が重なる",
+                        names[i],
+                        names[j]
+                    );
+                }
+            }
+            // 用尺: 110 cm 幅・150 cm 幅（一方向）に入る。二つ折りの 150 cm 幅は、スカートの幅（ウエスト × ギャザー分量 ÷ 2）が
+            // 74 cm までの号（既定のギャザー分量では婦人 13 号まで）
+            for (width, one_way, folded) in [
+                (1100.0, false, false),
+                (1500.0, true, false),
+                (1500.0, false, true),
+            ] {
+                let m = call_json(
+                    json!({"op": "marker", "parts": r["parts"], "fabric_width": width,
+                        "one_way": one_way, "folded": folded}),
+                );
+                let fits =
+                    !folded || waist * num("gather") / 2.0 + 2.0 * num("seam_allowance") <= 740.0;
+                assert_eq!(m["ok"], fits, "{name} {extra} {width} {folded}: {m}");
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"], "counts": true}));
+            assert_eq!(x["ok"], true, "{x}");
+        }
+    }
+}
+
+/// 段の欄・ギャザースカートのほかの欄は読まない。範囲の外は欄の名前つきで断る（cm の文）。
+#[test]
+fn salopette_ignores_other_fields_and_rejects_bad_values() {
+    let base = draft_ok("salopette");
+    let same = draft_with(
+        "salopette",
+        json!({"tiers": 3.0, "tier_gather": 2.0, "elastic_waist": 1.0, "lining": 1.0,
+            "belt_loops": 1.0, "pocket_width": 120.0}),
+    );
+    assert_eq!(base["pieces"], same["pieces"]);
+    assert_eq!(base["fit"]["strap_length"], 666.0);
+    assert_eq!(base["fit"]["waist_opening"], 975.0);
+    for (v, field, text) in [
+        (json!({"bib_height": 300.0}), "bib_height", "28.5 cm"),
+        (json!({"bib_width": 400.0}), "bib_width", "10〜35 cm"),
+        (json!({"bib_width": 300.0}), "bib_width", "26.5 cm 以下"),
+        (json!({"strap_width": 10.0}), "strap_width", "2〜5 cm"),
+        (json!({"back_length": 100.0}), "back_length", "20〜52 cm"),
+        (json!({"gather": 4.0}), "gather", "1.2〜3 倍"),
+        (
+            json!({"length": 150.0, "seam_pocket": 1.0}),
+            "length",
+            "20〜120 cm",
+        ),
+        (
+            json!({"length": 210.0, "seam_pocket": 1.0}),
+            "seam_pocket",
+            "22 cm 以上",
+        ),
+        (json!({"bib_width": "x"}), "bib_width", "数値ではありません"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "salopette", "values": v}));
+        assert_eq!(r["ok"], false, "{v}: {r}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+        assert!(r["reason"].as_str().unwrap().contains(text), "{v}: {r}");
+    }
+    // ギャザー分量が少ないと、後ろゴムでは「はきにくい」の注意。後ろ当て（左脇あき）では出ない
+    let d = draft_with("salopette", json!({"gather": 1.5}));
+    let w = d["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["field"], "gather");
+    assert!(w[0]["reason"].as_str().unwrap().contains("はきにくい"));
+    let d = draft_with("salopette", json!({"gather": 1.5, "back_bib": 1.0}));
+    assert_eq!(d["warnings"].as_array().unwrap().len(), 0);
+}
+
+/// 脇ポケットの口の合印: 後ろゴムは前後の両脇（4 + 4）、左脇あきは右脇だけ（2 + 2）。
+#[test]
+fn salopette_seam_pocket_marks_follow_the_opening() {
+    let base = draft_ok("salopette");
+    let both = draft_with("salopette", json!({"seam_pocket": 1.0}));
+    let one = draft_with("salopette", json!({"seam_pocket": 1.0, "back_bib": 1.0}));
+    let bb = draft_with("salopette", json!({"back_bib": 1.0}));
+    for name in ["FrontTier1", "BackTier1"] {
+        assert_eq!(marks(&both, name), marks(&base, name) + 4, "{name}");
+        assert_eq!(marks(&one, name), marks(&bb, name) + 2, "{name}");
     }
 }

@@ -308,6 +308,8 @@ function redraft() {
   if (state.garment === "cardigan" && d.fit.band_length != null) fi.push((d.fit.neck_rib_length ? `前立ては 1 枚 ${cm1(d.fit.band_length)} cm（裾のリブの下から衿ぐりのリブの上まで。伸ばさずに付ける）、衿ぐりのリブは ${cm1(d.fit.neck_rib_length)} cm（衿ぐり ${cm1(d.fit.neckline)} cm に伸ばして付ける）。` : `前立ては 1 枚 ${cm1(d.fit.band_length)} cm（裾のリブの下から V あき止まりまで。伸ばさずに付ける）、衿ぐりの帯は 1 枚 ${cm1(d.fit.neck_band_length)} cm（V あき止まりと後ろ中心ではぐ 2 枚。V の線は少し、後ろの衿ぐりは伸ばして付ける）。`) + `裾のリブは合わせて ${cm1(d.fit.hem_rib_length)} cm（脇ではぐ後ろ 1 枚・前 2 枚。身頃の裾 ${cm1(d.fit.hem_around)} cm に伸ばして付ける）、袖口のリブは ${cm1(d.fit.cuff_rib_length)} cm です。ボタンは ${d.fit.band_buttons} 個（${cm1(d.fit.button_pitch)} cm おき。直径 ${cm1(d.fit.button_diameter)} cm くらい）。`);
   // ジョガーパンツ（仮の決め G-05・G-07・G-08）: ウエストベルト・ゴム・裾のリブ・ひもの長さ
   if (state.garment === "jogger" && d.fit.waist_opening != null) fi.push(`ウエストの開きは ${cm1(d.fit.waist_opening)} cm、ウエストベルトは前 ${cm1(d.fit.waistband_front)} cm・後ろ ${cm1(d.fit.waistband_back)} cm（脇ではぐ 2 枚）` + (d.fit.waistband_length < 0.9 * d.fit.waist_opening ? "（リブ。伸ばして付ける）" : "") + `、ゴムは ${cm1(d.fit.elastic_length)} cm（重ね 2 cm 別）です。` + (d.fit.ankle_rib_length != null ? `裾のリブは片脚 ${cm1(d.fit.ankle_rib_length)} cm（伸ばして裾に付ける）。` : "裾は 3 cm 折り返して縫う（リブなし）。") + (d.fit.cord_length ? `ウエストのひもは ${cm1(d.fit.cord_length)} cm くらい。` : ""));
+  // サロペットスカート（仮の決め R-03・R-07・R-08）: ウエストの開き・ゴム・肩ひもの長さ・ボタン
+  if (state.garment === "salopette" && d.fit.strap_length != null) fi.push((d.fit.waist_opening != null ? `ウエストの開きは ${cm1(d.fit.waist_opening)} cm（前のベルト ${cm1(d.fit.front_belt)} cm + 後ろのベルト ${cm1(d.fit.back_belt)} cm。あきなしで、はいて着る）、後ろのゴムは ${cm1(d.fit.elastic_length)} cm（両端の縫い止め 1 cm ずつ別）です。` : `ウエストベルトは ${cm1(d.fit.front_belt)} cm（持ち出し 3 cm 別、左脇あき）です。`) + `肩ひもは ${cm1(d.fit.strap_length)} cm（内側のボタンで合い、外側のボタンで 3 cm 長くなる）、ボタンは直径 ${cm1(d.fit.button_diameter)} cm くらいを 4 個です。`);
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
   d.pieces = ap.pieces;
@@ -566,6 +568,9 @@ const SHAPE_TOGGLES = [
   ["waist_rib", ["JoggerWaistFront", "JoggerWaistBack"], "ウエストベルト"],
   // 裾のリブなし（仮の決め G-18・G-19）: 脚が裾の折り代つきの形（膝は 裾 + 4 cm）に変わり、裾のリブがなくなる
   ["no_rib", ["FrontPants", "BackPants", "AnkleRib"], "脚と裾"],
+  // サロペットスカート（仮の決め R-07・R-10）: 後ろ当てを付けるとベルトが一周の 1 種になり、肩ひもが短くなる。交差をやめても肩ひもが短くなる
+  ["back_bib", ["SalopetteFrontBelt", "SalopetteBackBelt", "SalopetteBelt", "BackBib", "Strap"], "ベルトと肩ひも"],
+  ["strap_cross", ["Strap"], "肩ひも"],
   ["dress_sleeveless", ["Sleeve", "Cuff", "FrontBodice", "BackBodice"], "袖と身頃"],
   ["puff_sleeve", ["Sleeve"], "袖"],
   ["puff_amount", ["Sleeve"], "袖"],
@@ -639,7 +644,7 @@ function sleevePreset(kind) {
 
 // ---- スカート丈の型（ウエストからの丈。9 号を目安にした固定値、号では変えない） ----
 const SKIRT_PRESETS = [["mini", "ミニ", 450], ["knee", "ひざ丈", 600], ["midi", "ミディ", 750], ["long", "ロング", 900]];
-const skirtLenField = (g) => (g.id === "dress" ? "skirt_length" : ["tight", "aline", "flare", "gather", "pleat"].includes(g.id) ? "length" : null);
+const skirtLenField = (g) => (g.id === "dress" ? "skirt_length" : ["tight", "aline", "flare", "gather", "pleat", "salopette"].includes(g.id) ? "length" : null);
 function skirtPreset(kind) {
   const g = G(), name = skirtLenField(g), f = name && g.fields.find((x) => x.name === name);
   const p = SKIRT_PRESETS.find((q) => q[0] === kind);
@@ -719,6 +724,8 @@ const STYLE_PRESETS = [
   // スウェットパンツ・スウェットのショートパンツ（仮の決め G-18〜G-22）: 裾のリブなし（裾は折り返し）。裾の一周 40 cm のまっすぐな脚か、丈 45 cm・裾の一周 60 cm
   ["スウェットパンツ", "jogger", { no_rib: 1, hem_width: 400, seam_pocket: 1 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・まっすぐな脚（裾の一周 40 cm）・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
   ["スウェットのショートパンツ", "jogger", { no_rib: 1, length: 450, hem_width: 600, seam_pocket: 1 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・股下 12〜18 cm・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
+  // サロペットスカート（仮の決め R-12）: 胸当てのポケットと脇ポケットを付けた形。後ろはゴム、肩ひもは後ろで交差
+  ["サロペットスカート", "salopette", { bib_pocket: 1, seam_pocket: 1 }, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト（あきなし）・肩ひもは後ろで交差してボタン 2 個で長さを変える・胸当てのポケット・脇ポケット"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -758,6 +765,8 @@ const KID_STYLE = {
   // 子どものカーディガン（仮の決め D-16）: 丈・袖・リブ・前立ての幅・V あき止まりは号の値
   "カーディガン": [{}, "前あき（ボタン 5 個）・V ネック・パッチポケット（左右）・裾と袖口はリブ（丈・袖・V の深さは号の値。ボタンはしっかり付ける）"],
   "丸首のカーディガン": [{}, "前あき（ボタン 7 個）・丸首・裾と袖口はリブ（丈・袖は号の値。ボタンはしっかり付ける）"],
+  // 子どものサロペットスカート（仮の決め R-11）: 丈・胸当て・肩ひもの幅は号の値
+  "サロペットスカート": [{}, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト・肩ひもは後ろで交差（ずり落ちにくい）・胸当てのポケット・脇ポケット（丈・胸当ては号の値。ボタンはしっかり付ける）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
   "ボウタイブラウス": [{ sleeve_length: (r, n) => Math.round(3.3 * n), sleeve_elastic: 0, bow_tie: 0, below_waist: null }, "後ろあき・長袖（子どもの号では首のひもになるボウタイと、袖が細いので袖口ゴムは付けません）"],
   "パフ袖ブラウス": [{ sleeve_length: null }, "フラットカラー・前あき・袖口ゴムのパフスリーブ（袖丈は号の値）"],
@@ -777,9 +786,10 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat)$/], ["パンツ", /^(pants|jogger)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette)$/], ["パンツ", /^(pants|jogger)$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
-const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth"]);
+// 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
+const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width"]);
 function stylePreset(i) {
   const [name, id, given, note] = STYLE_PRESETS[i];
   const g = state.meta.garments.find((x) => x.id === id);
@@ -1163,7 +1173,8 @@ function checks() {
   const edge = (p, si) => p && p.curves[0] && p.curves[0].segs.length === 4 ? p.curves[0].segs[si].len : null;
   for (let k = 1; by(`FrontTier${k}`); k++) {
     const top = edge(by(`FrontTier${k}`), 2) + edge(by(`BackTier${k}`), 2);
-    const recv = k === 1 ? ((state.values.gather || {}).waist + (state.values.gather || {}).waist_ease) : edge(by(`FrontTier${k - 1}`), 0) + edge(by(`BackTier${k - 1}`), 0);
+    const gv = state.values[state.garment === "salopette" ? "salopette" : "gather"] || {};
+    const recv = k === 1 ? (gv.waist + gv.waist_ease) : edge(by(`FrontTier${k - 1}`), 0) + edge(by(`BackTier${k - 1}`), 0);
     if (top && recv) out.push([k === 1 ? "ウエストのギャザー分量" : `${k} 段目のギャザー分量`, top / recv, null, k === 1 ? "1 段目の上辺 ÷（ウエスト＋ゆとり）" : `${k} 段目の上辺 ÷ ${k - 1} 段目の下辺`, "ratio"]);
   }
   // ワンピース: スカートの上辺 ÷ 身頃のウエストの縫い目
@@ -1693,6 +1704,34 @@ function silhouette(id, v, h, back, noPocket) {
     if (plain) notes.push(`丈 ${(len / 10).toFixed(1)} cm`, `裾まわり（片脚）${(n("hem_width", 300) / 10).toFixed(0)} cm`);
     else notes.push(`丈 ${(len / 10).toFixed(1)} cm（リブを含む）`, `裾のリブ（片脚）${(n("hem_width", 300) * n("leg_ratio", 0.8) / 10).toFixed(0)} cm`);
   }
+  else if (id === "salopette") {
+    // サロペットスカート（仮の決め R-13）: ギャザースカートに、胸当て・肩ひも（後ろは交差かまっすぐ）・後ろ当てを描く。
+    // 胸当ての幅は、型紙の幅を正面の幅の割合（PK）に縮めて描く
+    const len = n("length", 600), W = waist + n("waist_ease", 10);
+    skirt(len, W * n("gather", 2), null, 1);
+    const edge = skirt.edge, bw = n("belt_width", 30), bb = on("back_bib"), cross = on("strap_cross");
+    if (B && !bb) line.push(wave(-wx0, -bw, wx0, -bw));
+    else line.push(D([[-xAt(edge, -bw), -bw], [xAt(edge, -bw), -bw]], false));
+    const bh = Math.min(n("bib_height", 230), SY - 40 * sc), xt = Math.min(n("bib_width", 230) * PK / 2, wx0 - 6), xb = Math.min(xt + 20 * PK, wx0 - 2);
+    const sw2 = n("strap_width", 30) * 0.9, off = Math.max(sw2 / 2, xt - sw2 / 2 - 5 * PK);
+    // 肩の上の点: 首の横と肩先の間
+    const sx = (nw - 8 + sw / 2) / 2, sy = (NY + SY) / 2;
+    const strap = (x0, y0, x1, y1) => D([[x0 - sw2 / 2, y0], [x0 + sw2 / 2, y0], [x1 + sw2 / 2, y1], [x1 - sw2 / 2, y1]]);
+    if (!B) {
+      for (const s of [1, -1]) garm.push(strap(s * off, bh - 30 * sc, s * sx, sy));
+      garm.push(D(mir([[xb, 0], [xt, bh]])));
+      for (const s of [1, -1]) line.push(D([[s * off - 4, bh - 18 * sc], [s * off, bh - 14 * sc], [s * off + 4, bh - 18 * sc], [s * off, bh - 22 * sc]]));
+      if (on("bib_pocket")) { const pw = 0.55 * 2 * xt, pd = 0.45 * bh; line.push(pocketD(-pw / 2, 0.15 * bh + pd, pw, pd)); notes.push("胸当てのポケット"); }
+      notes.push("胸当て");
+    } else {
+      const bbh = bb ? 0.5 * bh : 0;
+      for (const s of [1, -1]) garm.push(strap(s * (cross ? -off : off), bbh, s * sx, sy));
+      if (bb) garm.push(D(mir([[xb, 0], [xt, bbh]])));
+      notes.push(bb ? "後ろ当て・左脇あき（ボタン）" : "後ろはゴムのウエスト");
+    }
+    notes.push(cross ? "肩ひも（後ろで交差・ボタン 2 個）" : "肩ひも（まっすぐ・ボタン 2 個）");
+    if (on("seam_pocket")) notes.push("脇ポケット");
+  }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
@@ -1795,6 +1834,16 @@ function finishedSizes(id, geo, v) {
     let k = 1; while (by(`FrontTier${k + 1}`)) k++;
     const f = by(`FrontTier${k}`), b = by(`BackTier${k}`);
     if (f && b) row("裾回り", mult(f) * hemLen(f) + mult(b) * hemLen(b), null, "いちばん下の段の裾");
+  } else if (id === "salopette") {
+    // サロペットスカート（仮の決め R-14）: 裾回り、ウエスト（後ろゴムは開き）、胸当て、肩ひも
+    const f = by("FrontTier1"), b = by("BackTier1"), fbelt = by("SalopetteFrontBelt"), bbelt = by("SalopetteBackBelt"), belt = by("SalopetteBelt"), bib = by("Bib"), bk = by("BackBib"), sp = by("Strap");
+    const ymax = (p) => Math.max(...ys(p)), ymin = (p) => Math.min(...ys(p));
+    if (f && b) row("裾回り", hemLen(f) + hemLen(b), null, "スカートの裾");
+    if (fbelt && bbelt) row("ウエストの開き", xmax(fbelt) - xmin(fbelt) + xmax(bbelt) - xmin(bbelt), null, "前のベルト + 後ろのベルト（ゴムで縮める前。はくときに通る一周）");
+    if (belt) row("ウエスト", xmax(belt) - xmin(belt) - 30, null, "ベルトの長さ（持ち出し 3 cm を除く。ウエスト + ゆとり）");
+    if (bib) { row("胸当ての幅（上）", chord(bib, ymax(bib) - 0.5), null, "上の辺"); row("胸当ての幅（下）", chord(bib, ymin(bib) + 0.5), null, "ベルトに付ける辺"); row("胸当ての高さ", ymax(bib) - ymin(bib), null, "ベルトの上から"); }
+    if (bk) row("後ろ当ての高さ", ymax(bk) - ymin(bk), null, "ベルトの上から");
+    if (sp) { row("肩ひもの長さ", xmax(sp) - xmin(sp), null, "付け側の端から先まで（内側のボタンは先から 5 cm、外側は 2 cm）"); row("肩ひもの幅", (ymax(sp) - ymin(sp)) / 2, null, "二つ折りの仕上がり"); }
   } else if (id === "pants") {
     const f = by("FrontPants"), b = by("BackPants");
     if (f && b) {
@@ -2798,6 +2847,9 @@ function sewSteps(parts, garment, vals) {
   // 子どもの号のカーディガン（仮の決め D-16）
   if (garment === "cardigan" && figHeight(garment))
     st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。首まわりや裾に、ひもやコードは付けない（JIS L 4129 の考え方）。");
+  // 子どもの号のサロペットスカート（仮の決め R-15）
+  if (garment === "salopette" && figHeight(garment))
+    st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。肩ひもの先はボタンから 2 cm までにし、垂れ下がる端やひも・コード・リボンは付けない（JIS L 4129 の考え方）。後ろのゴムはきつくしすぎない。");
   if (garment === "hoodie" && figHeight(garment))
     st.push("子ども服の安全: フードや首まわりにひもは付けない（遊具などに引っかかるおそれがあります。JIS L 4129 の考え方）。" + (parts.some((p) => p.name === "FrontHoodie") ? "ファスナーの引き手に長い飾りやひもを付けない。" : ""));
   if ((jacketLike(garment) || garment === "vest") && figHeight(garment))
@@ -2914,6 +2966,31 @@ function sewStepsOf(parts, garment, vals) {
     st.push("縫い代を身頃側に倒し、表からステッチで押さえる（後ろは伸び止めテープで包んでもよい）。");
     if (zip) st.push("左右の前中心の縫い代に伸び止めテープを貼り、オープンファスナー（裾のリブの下から衿ぐりまでの長さ。長いものは上で切って止める）を中表に合わせて縫う。縫い代を身頃側に倒し、表からステッチで押さえる。");
     if (cord) st.push("ひもを片方の穴から通して反対の穴へ出し、両端を結ぶかコードエンドを付ける（抜けないように後ろ中心で 1 か所縫い止めるとよい）。");
+    return st;
+  }
+  if (garment === "salopette") {
+    // サロペットスカート（仮の決め R-16）
+    const bb = has("BackBib"), cross = on("strap_cross");
+    st.push("肩ひもを作る: 中表に二つ折りにして長い辺と先（ボタンの印の側）を縫い、表に返してまわりにステッチ。2 本作る。");
+    if (has("BibPocket")) st.push("胸当てのポケットの口を折り返し（3 cm）で折って縫い、まわりの縫い代を裏へ折り、表になる胸当ての印に縫い付ける（口の両端は返し縫いでしっかり留める）。");
+    st.push("表になる胸当ての裏の、ボタン穴の印のまわりに接着芯を貼る。胸当ての表と裏を中表に合わせ、両脇と上の辺を縫って表に返し、まわりにステッチ。上の両角にボタン穴（縦）を作る。");
+    if (bb) st.push("後ろ当ても表と裏を中表に合わせ、上の辺の両角（端から 0.5 cm 内）に肩ひもの付け側の端を挟んで、両脇と上の辺を縫い、表に返してステッチ" + (cross ? "（肩ひもは後ろで交差させるので、ねじれないように向きを確かめる）" : "") + "。");
+    if (seamPocket) st.push("脇ポケットの袋布を、前後の脇の合印の間に付ける。");
+    if (bb) st.push("右脇を縫う" + (seamPocket ? "（ポケット口は縫い残す）" : "") + "。左脇はあき止まり（ウエストから 12 cm くらい下）から下を縫い、あきの縫い代を折って始末する（前が上に重なる）。");
+    else st.push("両脇を縫う" + (seamPocket ? "（ポケット口は縫い残し、袋布のまわりを続けて縫う）" : "") + "。");
+    if (bb) {
+      st.push("スカートの上の辺にギャザーを寄せ、表のベルトの下の辺に、合印（W/8 ごと）を合わせて縫う。");
+      st.push("表のベルトと裏のベルトを中表に合わせ、上の辺の印に合わせて胸当て（前中心）と後ろ当て（後ろ中心）の下の辺を間に挟み、上の辺と両端を縫って表に返す。裏のベルトの下の辺を折ってウエストの縫い目にまつるか、表から落としミシンで留める。");
+      st.push("ベルトの持ち出し（後ろの左の端）にボタンを付け、前の左の端にボタン穴を作る（かぎホックやスナップでもよい）。");
+    } else {
+      st.push("前のベルト（表・裏）と後ろのベルトを両脇で縫い合わせる: 後ろのベルトを外表に二つ折りにして、その両端を、中表に合わせた前のベルトの表と裏の間に挟んで縫う。");
+      st.push("前のベルトの表と裏の間に、上の辺の印に合わせて胸当ての下の辺を挟み、上の辺を縫って表に返す。");
+      st.push("前スカートの上の辺にギャザーを寄せ、合印を合わせて前のベルトの下の辺に縫う。後ろスカートの上の辺は、二つ折りの後ろのベルトと同じ長さのまま縫い合わせる。");
+      st.push("後ろのベルトにゴムを通し、両端を脇の縫い目に 1 cm ずつ縫い止める。前のベルトの裏の下の辺を折って、ウエストの縫い目にまつるか落としミシンで留める。");
+      st.push("肩ひもの付け側の端を、後ろのベルトの上の辺の印" + (cross ? "（後ろで交差させ、右肩のひもを左の印へ、左肩のひもを右の印へ）" : "") + "に合わせ、ベルトの裏に重ねて、ゴムを伸ばしながら四角く縫い止める。");
+    }
+    st.push("裾を始末する（折り代の線で三つ折り）。");
+    st.push("肩ひもの先のボタンの印 2 か所にボタンを付ける（内側のボタンが基準の長さ、外側のボタンで 3 cm 長くなる）。着て長さを確かめ、合わなければボタンの位置を変える。");
     return st;
   }
   if (["tight", "aline", "flare", "gather", "pleat"].includes(garment)) {
