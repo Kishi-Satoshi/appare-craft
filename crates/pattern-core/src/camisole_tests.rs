@@ -407,3 +407,203 @@ fn strap_length_follows_back_length_and_rise() {
     assert!((b.2 - b.0 - info.strap_length).abs() < 1e-9);
     assert!((b.3 - b.1 - 2.0 * info.strap_width).abs() < 1e-9);
 }
+
+/// 新しい欄の既定（オフ）は、欄がなかったときと同じ型紙・同じ寸法（仮の決め U-21・U-23）。
+#[test]
+fn new_options_are_off_by_default() {
+    let d = CamisoleMeasurements::default();
+    assert_eq!((d.binding, d.adjuster), (0.0, 0.0));
+    assert!(!is_binding(&d) && !is_adjuster(&d));
+    let (_, info) = camisole_pieces(&d).unwrap();
+    assert_eq!(
+        (
+            info.tape_neck,
+            info.tape_round,
+            info.adjuster_size,
+            info.strap_run,
+            info.strap_loop
+        ),
+        (0.0, 0.0, 0.0, 0.0, 0.0)
+    );
+    let names: Vec<&str> = d.style_fields().iter().map(|f| f.0).collect();
+    assert_eq!(names[6..], ["cami_binding", "cami_adjuster"]);
+}
+
+/// バイアステープの始末（仮の決め U-21・U-22）: 見返しがなくなり、身頃は見返しのときと同じ形。
+/// テープは 前の衿ぐり と 残り の 2 本で、合わせた長さは上端の一周 + 余分。
+#[test]
+fn binding_drops_the_facings_and_reports_tape_lengths() {
+    for base in sizes() {
+        for m in variants(&base) {
+            let (plain, pi) = camisole_pieces(&m).unwrap();
+            let b = CamisoleMeasurements {
+                binding: 1.0,
+                ..m.clone()
+            };
+            let (ps, info) = camisole_pieces(&b).unwrap();
+            let names: Vec<_> = ps.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names, ["CamiFront", "CamiBack", "CamiStrap"]);
+            // 身頃は同じ（上端は縫い代の幅のまま）
+            assert_eq!(ps[0], plain[0]);
+            assert_eq!(ps[1], plain[1]);
+            // 肩ひもは同じ大きさで、身頃のすぐ下の段（身頃の裁ち切り線と重ならない）
+            let (sb, pb) = (bbox(&ps[2], Role::Stitch), bbox(&plain[4], Role::Stitch));
+            assert!((sb.2 - sb.0 - (pb.2 - pb.0)).abs() < 1e-9);
+            assert!(sb.3 > pb.3);
+            let low = bbox(&ps[0], Role::AllowanceBase)
+                .1
+                .min(bbox(&ps[1], Role::AllowanceBase).1);
+            assert!(
+                sb.3 + m.seam_allowance <= low - m.seam_allowance - 1.0,
+                "{sb:?} {low}"
+            );
+            // テープの長さ: cm 単位で、上端の一周 + 2 × 余分 以上、+ 2 cm 未満
+            let top = pi.top_front + pi.top_back;
+            let sum = info.tape_neck + info.tape_round;
+            assert!(sum >= top + 2.0 * TAPE_EXTRA - 1e-9 && sum < top + 2.0 * TAPE_EXTRA + 20.0);
+            assert_eq!(info.tape_neck % 10.0, 0.0);
+            assert_eq!(info.tape_round % 10.0, 0.0);
+            // 前の衿ぐりは、左右の肩ひもの内の端の間より長く、前の上端より短い
+            let chord = 2.0 * (STRAP_X_FRONT * m.bust - m.strap_width / 2.0);
+            assert!(info.tape_neck >= chord + TAPE_EXTRA && info.tape_neck < pi.top_front);
+            assert_eq!((info.top_front, info.top_back), (pi.top_front, pi.top_back));
+            assert_eq!(info.side_front, pi.side_front);
+        }
+    }
+    // 9 号: 前の衿ぐり 21 cm、残り 82 cm
+    let (_, info) = camisole_pieces(&CamisoleMeasurements {
+        binding: 1.0,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!((info.tape_neck, info.tape_round), (210.0, 820.0));
+}
+
+/// バイアステープの始末では、背丈が短くても胸ダーツを入れられる（見返しの下の端がないので。仮の決め U-21）。
+#[test]
+fn binding_lets_a_short_back_length_keep_its_dart() {
+    let m = CamisoleMeasurements {
+        back_length: 250.0,
+        rise: 55.0,
+        dip: 20.0,
+        ..Default::default()
+    };
+    assert_eq!(validate_camisole(&m).unwrap_err().0, "cami_dart");
+    let b = CamisoleMeasurements { binding: 1.0, ..m };
+    let (ps, _) = camisole_pieces(&b).unwrap();
+    assert_eq!(
+        ps[0].paths.iter().filter(|q| q.role == Role::Dart).count(),
+        2
+    );
+    for (field, bad) in [("cami_binding", 2.0), ("cami_binding", -1.0)] {
+        let m = CamisoleMeasurements {
+            binding: bad,
+            ..Default::default()
+        };
+        assert_eq!(validate_camisole(&m).unwrap_err().0, field);
+    }
+}
+
+/// 長さを変える金具（仮の決め U-23・U-24）: 肩ひもの帯は、基準の長さ − ループ 1.5 cm + 二重の分 6 cm + 折り返し 2 cm に、
+/// 切り取るループ（2 ×（1.5 cm + 縫い代））から帯の端の縫い代 1 つ分を引いた長さを足す。身頃と見返しは変わらない。
+#[test]
+fn adjuster_lengthens_the_strap_and_picks_a_ring_size() {
+    for base in sizes() {
+        for m in variants(&base) {
+            let (plain, pi) = camisole_pieces(&m).unwrap();
+            let a = CamisoleMeasurements {
+                adjuster: 1.0,
+                ..m.clone()
+            };
+            let (ps, info) = camisole_pieces(&a).unwrap();
+            assert_eq!(ps.len(), 5);
+            assert_eq!(ps[..4], plain[..4]);
+            let want = strap_run(&m) - RING_LOOP + ADJUST_RANGE + SLIDER_FOLD + strap_loop(&m)
+                - m.seam_allowance;
+            assert!(info.strap_length >= want && info.strap_length < want + 5.0);
+            assert_eq!(info.strap_length % 5.0, 0.0);
+            assert!(info.strap_length > pi.strap_length);
+            assert_eq!(info.strap_run, strap_run(&m));
+            assert_eq!(info.strap_loop, 2.0 * (RING_LOOP + m.seam_allowance));
+            assert!(info.adjuster_size >= m.strap_width && info.adjuster_size <= 25.0);
+            let b = bbox(&ps[4], Role::Stitch);
+            assert!((b.2 - b.0 - info.strap_length).abs() < 1e-9);
+            assert!(ps[4].labels[0].text_ja.contains("リングのループ"));
+            assert!(!plain[4].labels[0].text_ja.contains("リング"));
+        }
+    }
+    // 9 号: 帯 43 cm（基準 32.3 cm）、ループ 5 cm、金具 10 mm
+    let (_, info) = camisole_pieces(&CamisoleMeasurements {
+        adjuster: 1.0,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        (info.strap_length, info.strap_loop, info.adjuster_size),
+        (430.0, 50.0, 10.0)
+    );
+    assert!((info.strap_run - 322.8).abs() < 1e-9);
+    // 金具の幅: 肩ひもの幅以上でいちばん小さいもの。2.5 cm を超える肩ひもには付けない
+    for (w, s) in [
+        (6.0, 6.0),
+        (7.0, 8.0),
+        (10.0, 10.0),
+        (13.0, 15.0),
+        (25.0, 25.0),
+    ] {
+        assert_eq!(adjuster_size(w), Some(s));
+    }
+    assert_eq!(adjuster_size(26.0), None);
+    let wide = CamisoleMeasurements {
+        adjuster: 1.0,
+        strap_width: 30.0,
+        ..Default::default()
+    };
+    let e = validate_camisole(&wide).unwrap_err();
+    assert_eq!(e.0, "cami_strap");
+    assert!(e.1.contains("2.5 cm"), "{}", e.1);
+    assert!(
+        validate_camisole(&CamisoleMeasurements {
+            adjuster: 0.0,
+            ..wide.clone()
+        })
+        .is_ok()
+    );
+    let bad = CamisoleMeasurements {
+        adjuster: 3.0,
+        ..Default::default()
+    };
+    assert_eq!(validate_camisole(&bad).unwrap_err().0, "cami_adjuster");
+}
+
+/// 両方を選んだ形（完成形「アジャスターつきキャミソール」）: どの号でも作れて、輪郭は閉じている。
+#[test]
+fn binding_and_adjuster_together_in_every_size() {
+    for base in sizes() {
+        for m in variants(&base) {
+            let both = CamisoleMeasurements {
+                binding: 1.0,
+                adjuster: 1.0,
+                ..m
+            };
+            let (ps, info) = camisole_pieces(&both).unwrap();
+            assert_eq!(ps.len(), 3);
+            assert!(info.tape_round > info.tape_neck && info.adjuster_size > 0.0);
+            for p in &ps {
+                for role in [Role::Stitch, Role::AllowanceBase] {
+                    let c = geom::contour(p, role, geom::PER);
+                    assert!(c.len() > 3, "{}", p.name);
+                }
+            }
+            assert!(
+                warnings_camisole(&both).len()
+                    == warnings_camisole(&CamisoleMeasurements {
+                        binding: 0.0,
+                        adjuster: 0.0,
+                        ..both.clone()
+                    })
+                    .len()
+            );
+        }
+    }
+}

@@ -2291,7 +2291,7 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
-  // キャミソール・スリップドレス（U-01〜U-20）: 前後の身頃 1 枚ずつ・上端の見返し・肩ひも 2 本。あきなし（かぶって着る）。バイアス裁ちを選べる
+  // キャミソール・スリップドレス（U-01〜U-26）: 前後の身頃 1 枚ずつ・上端の見返し・肩ひも 2 本。あきなし（かぶって着る）。バイアス裁ちを選べる
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForSelector("rect[data-h]");
   const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
   await tp.selectOption("#garment", "camisole"); await settle(tp);
@@ -2301,13 +2301,13 @@ await p.click("#helpclose"); await settle(p);
     const s = __cad.silhouette("camisole", v, h), sb = __cad.silhouette("camisole", v, h, true), fin = __cad.finishedSizes("camisole", c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
     const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
     const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.disabled || e.readOnly); };
-    const grain = (n) => { const q = c.geo.parts.find((x) => x.name === n).grain[0], a = q[0], z = q[q.length - 1]; return Math.round(Math.atan2(z[1] - a[1], z[0] - a[0]) * 180 / Math.PI); };
+    const grain = (n) => { const pp = c.geo.parts.find((x) => x.name === n); if (!pp) return "-"; const q = pp.grain[0], a = q[0], z = q[q.length - 1]; return Math.round(Math.atan2(z[1] - a[1], z[0] - a[0]) * 180 / Math.PI); };
     return { names: g.fields.map((x) => x.name), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), darts: c.geo.parts.map((q) => (q.darts || []).length).join(""), grain: ["CamiFront", "CamiBack", "CamiFrontFacing", "CamiBackFacing", "CamiStrap"].map(grain).join(), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "ヒップ", "裾回り", "着丈", "脇丈", "肩ひもの長さ", "肩ひもの幅"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, chk: __cad.checks(c.geo, "camisole").map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(2)}`).join(), bOff: off("bias_cut") };
   });
   const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
   const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
   const r = await look();
-  check(r.ja === "キャミソール・スリップドレス" && r.names.join() === "bust,hip,back_length,below_waist,bust_ease,hip_ease,seam_allowance,hem_allowance,cami_rise,cami_dip,cami_dart,cami_flare,cami_strap,bias_cut" && r.rows === "wwwwwwkkkkkk" && [r.v.below_waist, r.v.bust_ease, r.v.cami_rise, r.v.cami_dip, r.v.cami_dart, r.v.cami_strap, r.v.bias_cut].join() === "200,80,85,30,20,10,0" && r.perr === "" && !r.bOff, "キャミソールの欄と既定（婦人と子どもの号、たて地）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
+  check(r.ja === "キャミソール・スリップドレス" && r.names.join() === "bust,hip,back_length,below_waist,bust_ease,hip_ease,seam_allowance,hem_allowance,cami_rise,cami_dip,cami_dart,cami_flare,cami_strap,bias_cut,cami_binding,cami_adjuster" && r.rows === "wwwwwwkkkkkk" && [r.v.below_waist, r.v.bust_ease, r.v.cami_rise, r.v.cami_dip, r.v.cami_dart, r.v.cami_strap, r.v.bias_cut].join() === "200,80,85,30,20,10,0" && r.perr === "" && !r.bOff, "キャミソールの欄と既定（婦人と子どもの号、たて地）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
   check(r.parts === "CamiFront:1:,CamiBack:1:,CamiFrontFacing:1:,CamiBackFacing:1:,CamiStrap:2:" && r.darts === "20000" && r.grain === "90,90,90,90,0" && r.chk === "前後の脇線の差=0.00,前の上端と見返しの差=0.00,後ろの上端と見返しの差=0.00,見返しの脇の差=0.00", "キャミソールのパーツ（身頃と見返し 1 枚ずつ・肩ひも 2 本、前に胸ダーツ 2 本、脇と上端が合う）", r.parts + " " + r.darts + " " + r.grain + " " + r.chk);
   check(r.notes === "胸ダーツ,丈 20.0 cm（ウエストから）,裾まわり 99 cm,肩ひも・あきなし" && r.notesB === "後ろ姿,丈 20.0 cm（ウエストから）,裾まわり 99 cm,肩ひも・あきなし" && r.shapes.join() === "3,2,3,0" && !r.bad, "キャミソールのイメージ図（肩ひも 2 本と身頃、前に胸ダーツ）", r.notes + " / " + r.notesB + " / " + r.shapes);
   check(r.fin === "バスト,ヒップ,裾回り,着丈,脇丈,肩ひもの長さ,肩ひもの幅" && r.f.join() === "910,990,994,456,364,355,10" && r.ease === "バスト:80:normal,ヒップ:80:normal", "キャミソールの仕上がり寸法（バスト + 8 cm、ヒップ + 8 cm、肩ひも 35.5 cm）", JSON.stringify([r.fin, r.f, r.ease]));
@@ -2336,6 +2336,48 @@ await p.click("#helpclose"); await settle(p);
   await tp.selectOption("#size", "9"); await settle(tp);
   const a = await look();
   check(a.v.cami_dart === 20 && a.v.cami_strap === 10 && a.darts === "20000" && a.perr === "", "キャミソール: 婦人の号に戻すと、胸ダーツと肩ひもの幅が戻る", JSON.stringify([a.v, a.darts, a.perr]));
+  // 上端のバイアステープの始末と、長さを変える金具（U-21〜U-26）: 既定はオフ。選ぶと見返しがなくなり、肩ひもが長くなる
+  const base = JSON.stringify([a.parts, a.f, a.fit, a.spec, a.notes, a.chk]);
+  const more = () => tp.evaluate(() => { const c = __cad.state, v = __cad.toSend(c.values.camisole || {}), fin = __cad.finishedSizes("camisole", c.geo, v), e = document.getElementById("f-cami_adjuster"); return { v, fit: c.draft.fit, fin: fin.map((r) => `${r.label}=${Math.round(r.finished)}`).join(), aOff: e.disabled || e.readOnly, aOn: e.checked, bOn: document.getElementById("f-cami_binding").checked, msg: document.getElementById("msg").textContent }; });
+  const a0 = await more();
+  check(a0.v.cami_binding === 0 && a0.v.cami_adjuster === 0 && !a0.aOff && a0.fit.tape_neck == null && a0.fit.adjuster_size == null, "キャミソール: バイアステープの始末と金具は既定でオフ（合わせの値も足さない）", JSON.stringify([a0.v, a0.fit]));
+  await flag("cami_binding", true);
+  const bt = await look(), bm = await more();
+  check(bt.perr === "" && bt.parts === "CamiFront:1:,CamiBack:1:,CamiStrap:2:" && bt.darts === "200" && bt.chk === "前後の脇線の差=0.00" && bm.fit.tape_neck === 210 && bm.fit.tape_round === 820 && bt.f.join() === a.f.join() && !bt.bad, "バイアステープの始末: 見返しがなくなり、身頃と肩ひもは同じ（テープ 21 cm + 82 cm）", JSON.stringify([bt.perr, bt.parts, bt.chk, bm.fit, bt.f]));
+  check(/上端はバイアステープで始末します（見返しなし）: 両折り 12\.7 mm 幅のテープを、前の衿ぐりに 21\.0 cm、袖ぐりから後ろの上端のひと回りに 82\.0 cm/.test(bt.fit) && /前の衿ぐり（左右の肩ひもの付け位置の間）をバイアステープ（両折り 12\.7 mm 幅、21\.0 cm）で始末する/.test(bt.spec) && /もう 1 本のバイアステープ（82\.0 cm）/.test(bt.spec) && /肩ひもは身頃とテープの間に挟む/.test(bt.spec) && !/見返し/.test(bt.spec.split("\n").slice(1).join("\n")) && /上端はバイアステープ/.test(bt.notes) && /上端はバイアステープ/.test(bt.notesB), "バイアステープの始末: 合わせの文・縫う順番（見返しの行がない）・イメージ図のひとこと", JSON.stringify([bt.fit, bt.spec, bt.notes]));
+  await flag("cami_adjuster", true);
+  const at = await look(), am = await more();
+  check(at.perr === "" && at.parts === "CamiFront:1:,CamiBack:1:,CamiStrap:2:" && am.fit.strap_length === 430 && am.fit.adjuster_size === 10 && am.fit.strap_loop === 50 && am.fit.strap_adjust === 60 && am.fin.endsWith(",肩ひもの長さ=323,肩ひもの帯=430,肩ひもの幅=10") && at.f.slice(0, 5).join() === a.f.slice(0, 5).join() && !at.bad, "長さを変える金具: 肩ひもの帯 43 cm（基準 32.3 cm + 金具の分 + ループ）、金具 10 mm", JSON.stringify([at.perr, at.parts, am.fit, am.fin]));
+  check(/肩ひもは 43\.0 cm（仕上がり幅 1\.0 cm、縫い代は別）を 2 本。縫って返してから 5\.0 cm ずつ切り取ってリングのループにします。金具は内側の幅 10 mm の 8 の字カンとリングを 2 個ずつ。着たときの基準の長さは 32\.3 cm で、6\.0 cm まで長くできます/.test(at.fit) && !/余分 3 cm を含む）を 2 本/.test(at.fit) && /端から 5\.0 cm を切り取り、リング（内側の幅 10 mm）/.test(at.spec) && /リングのループと肩ひもは身頃とテープの間に挟む/.test(at.spec) && /金具を通す: 肩ひもの先を 8 の字カンに通し/.test(at.spec) && !/後ろの側で余分を切る/.test(at.spec) && /長さを変える金具/.test(at.notes) && !/長さを変える金具/.test(at.notesB) && at.shapes.join() === "3,6,3,0", "長さを変える金具: 合わせの文・縫う順番（ループ・金具を通す。余分は切らない）・イメージ図（前の肩ひもに金具 4 つ）", JSON.stringify([at.fit, at.spec, at.notes, at.notesB, at.shapes]));
+  // 見返しのまま金具だけ: 見返しに挟む。肩ひもの幅 3 cm は金具が合わないので断る
+  await flag("cami_binding", false);
+  const af = await look();
+  check(af.perr === "" && af.parts === "CamiFront:1:,CamiBack:1:,CamiFrontFacing:1:,CamiBackFacing:1:,CamiStrap:2:" && /リングのループと肩ひもは間に挟む/.test(af.spec) && /身頃と見返しを中表に合わせ/.test(af.spec) && !/バイアステープ/.test(af.spec) && af.chk === a.chk, "長さを変える金具（見返しのまま）: 見返しとの間に挟む", JSON.stringify([af.perr, af.parts, af.spec]));
+  await setv("cami_strap", 3);
+  const ae = await look();
+  check(/長さを変える金具を付けるときは、肩ひもの幅を 2\.5 cm 以下に/.test(ae.perr), "長さを変える金具: 肩ひもの幅 3 cm は断る", ae.perr);
+  await setv("cami_strap", 1.3);
+  const aw = await more();
+  check(aw.fit.adjuster_size === 15 && aw.fit.strap_length === 430, "長さを変える金具: 肩ひも 1.3 cm には 15 mm の金具", JSON.stringify(aw.fit));
+  await setv("cami_strap", 1);
+  // 子どもの号: 金具の欄は使えず、チェックしたままでも製図には 0 を送る（肩ひもは両端を縫い付ける）
+  await tp.selectOption("#size", "120"); await settle(tp);
+  const kt = await look(), km = await more();
+  const why = await tp.evaluate(() => (document.getElementById("un-cami_adjuster") || {}).textContent || "");
+  check(km.aOff && km.v.cami_adjuster === 0 && km.fit.adjuster_size == null && km.fit.strap_length === 275 && kt.perr === "" && /子どもの号では、長さを変える金具は付けません/.test(why) && !/金具を通す|リングのループ/.test(kt.spec) && /後ろの側で余分を切る/.test(kt.spec) && !/長さを変える金具/.test(kt.notes), "子どもの号: 長さを変える金具の欄は使えない（製図には 0、肩ひもは 27.5 cm のまま）", JSON.stringify([km, why.slice(0, 120), kt.notes]));
+  await tp.selectOption("#size", "9"); await settle(tp);
+  await flag("cami_adjuster", false);
+  const back0 = await look();
+  check(JSON.stringify([back0.parts, back0.f, back0.fit, back0.spec, back0.notes, back0.chk]) === base, "キャミソール: 2 つの欄をオフに戻すと、元の出力と同じ", back0.fit);
+  // 完成形「アジャスターつきキャミソール」: 婦人は両方オン、子どもの号は金具だけオフ（バイアステープの始末は残す）
+  const pi = await tp.evaluate(() => __cad.STYLE_PRESETS.findIndex((s) => s[0] === "アジャスターつきキャミソール"));
+  await tp.click(`[data-style="${pi}"]`); await settle(tp);
+  const p1 = await more(), p1l = await look();
+  check(pi >= 0 && p1.v.cami_binding === 1 && p1.v.cami_adjuster === 1 && p1.v.below_waist === 200 && p1.v.cami_dart === 20 && p1l.perr === "" && /^アジャスターつきキャミソールにしました/.test(p1.msg) && p1.fit.adjuster_size === 10 && p1.fit.tape_round === 820, "完成形「アジャスターつきキャミソール」（バイアステープの始末 + 金具）", JSON.stringify([pi, p1.v, p1l.perr, p1.msg.slice(0, 40)]));
+  await tp.selectOption("#size", "130"); await settle(tp);
+  await tp.click(`[data-style="${pi}"]`); await settle(tp);
+  const p2 = await more(), p2l = await look();
+  check(p2.v.cami_binding === 1 && p2.v.cami_adjuster === 0 && !p2.aOn && p2l.perr === "" && p2l.parts === "CamiFront:1:,CamiBack:1:,CamiStrap:2:" && /子どもの号では長さを変える金具を付けません/.test(p2.msg) && /子どもの号に合わせて/.test(p2.msg) && p2.fit.adjuster_size == null && p2.fit.tape_neck > 0 && /子ども服の安全/.test(p2l.spec), "完成形「アジャスターつきキャミソール」の子どもの号（金具なし・バイアステープの始末）", JSON.stringify([p2.v, p2l.perr, p2.msg.slice(0, 120), p2.fit]));
   check(terrs.length === 0, "キャミソール: エラーなし", terrs.join(" / "));
   await tp.close();
 }

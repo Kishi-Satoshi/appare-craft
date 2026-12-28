@@ -3890,7 +3890,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
                 | "vest_back_lining" | "vest_belt" | "front_zip" | "hood_cord" | "waist_rib"
                 | "waist_cord" | "no_rib" | "v_neck" | "cardigan_pocket" | "strap_cross"
                 | "sweat_raglan" | "bib_pocket" | "back_bib" | "hoodie_raglan" | "wrap_tie"
-                | "cardigan_raglan" | "bias_cut" => "flag",
+                | "cardigan_raglan" | "bias_cut" | "cami_binding" | "cami_adjuster" => "flag",
                 _ => "mm",
             };
             json!({"name": n, "ja": ja, "default": v, "group": group, "unit": unit})
@@ -4844,7 +4844,8 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
                 "style",
             ));
         }
-        // キャミソール・スリップドレス（仮の決め U-01）: 採寸の欄と、上端・胸ダーツ・裾・肩ひも・バイアス裁ちの欄
+        // キャミソール・スリップドレス（仮の決め U-01）: 採寸の欄と、上端・胸ダーツ・裾・肩ひも・バイアス裁ちの欄。
+        // 上端のバイアステープの始末と、肩ひもの長さを変える金具（仮の決め U-21・U-23）は選ぶ形で、既定は オフ
         "camisole" => {
             let m = pattern_core::camisole::CamisoleMeasurements::default();
             f.extend(fields_json(&m.body_fields(), "body"));
@@ -8261,7 +8262,7 @@ fn draft(v: &Value) -> Res {
             }
             (ps, wrap::warnings_wrap(&m, &o))
         }
-        // キャミソール・スリップドレス（仮の決め U-01〜U-20）
+        // キャミソール・スリップドレス（仮の決め U-01〜U-26）
         "camisole" => {
             use pattern_core::camisole;
             let mut m = camisole::CamisoleMeasurements::default();
@@ -8278,6 +8279,17 @@ fn draft(v: &Value) -> Res {
             fitv["strap_width"] = json!(info.strap_width);
             fitv["front_length"] = json!(info.front_length);
             fitv["bust_dart"] = json!(info.dart);
+            // 選んだときだけ足す（オフのときの出力は、欄がなかったときと同じ）
+            if camisole::is_binding(&m) {
+                fitv["tape_neck"] = json!(info.tape_neck);
+                fitv["tape_round"] = json!(info.tape_round);
+            }
+            if camisole::is_adjuster(&m) {
+                fitv["adjuster_size"] = json!(info.adjuster_size);
+                fitv["strap_run"] = json!(info.strap_run);
+                fitv["strap_loop"] = json!(info.strap_loop);
+                fitv["strap_adjust"] = json!(camisole::ADJUST_RANGE);
+            }
             (ps, camisole::warnings_camisole(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
