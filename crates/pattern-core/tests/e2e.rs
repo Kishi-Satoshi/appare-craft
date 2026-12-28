@@ -3,7 +3,7 @@
 //! `SOLIDCRAFT_CLI=<solidcraft-cli の実行ファイル> cargo test -p pattern-core -- --ignored`
 //!
 //! pip の `solidcraft` は Python の入口で、試験が並列に呼ぶと止まったままになることがあった。
-//! 実行ファイル（例 `~/.cache/solidcraft/cli/0.65.0/solidcraft-cli`）を指定する。
+//! 実行ファイル（例 `~/.cache/solidcraft/cli/0.75.0/solidcraft-cli`）を指定する。
 
 use pattern_core::*;
 use serde_json::{Value, json};
