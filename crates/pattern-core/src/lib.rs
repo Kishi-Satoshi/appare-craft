@@ -1,6 +1,7 @@
 //! 採寸値から型紙を製図する、SolidCraft に依存しない純粋な Rust のライブラリ。
 
 pub mod aline;
+pub mod apron;
 pub mod belt;
 pub mod bodice;
 pub mod camisole;

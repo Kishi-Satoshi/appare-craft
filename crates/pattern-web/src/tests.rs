@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 24] = [
+const ALL: [&str; 25] = [
+    "apron",
     "french",
     "camisole",
     "wrap",
@@ -47,7 +48,7 @@ const ALL: [&str; 24] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 24);
+    assert_eq!(g.len(), 25);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -76,6 +77,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "wrap",
             "camisole",
             "french",
+            "apron",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -19538,4 +19540,358 @@ fn french_refuses_unwearable_values_and_ignores_other_fields() {
             "FrenchBackFacing"
         ]
     );
+}
+
+fn apron_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "apron")
+        .unwrap()
+        .clone()
+}
+
+/// エプロンの欄と号（仮の決め E-01・E-11・E-12）: 採寸 6 + 形 9。結ぶひもを使う 2 つの欄はチェックで、既定は 0
+/// （子どもの号で使えない欄は既定を送るので、既定が「結ぶひもなし」でなければならない）。婦人 6 + 子ども 6。
+#[test]
+fn apron_meta_lists_its_fields_and_rows() {
+    let g = apron_meta();
+    assert_eq!(g["ja"], "エプロン");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "waist",
+            "bust",
+            "back_length",
+            "head",
+            "seam_allowance",
+            "hem_allowance",
+            "apron_length",
+            "apron_width",
+            "apron_bib_width",
+            "apron_bib",
+            "apron_strap",
+            "apron_pocket",
+            "apron_tie",
+            "apron_tie_length",
+            "apron_waist"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        let flag = n == "apron_tie" || n == "apron_waist";
+        assert_eq!(x["unit"], if flag { "flag" } else { "mm" }, "{x}");
+        assert_eq!(
+            x["group"],
+            if n.starts_with("apron_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        if flag {
+            assert_eq!(x["default"], 0.0, "{x}");
+        }
+    }
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwkkkkkk");
+    for r in &rows[..6] {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["bust", "waist"], "{r}");
+    }
+    for r in &rows[6..] {
+        let v = &r["values"];
+        let h: f64 = r["name"].as_str().unwrap().parse().unwrap();
+        assert_eq!(
+            v["head"].as_f64().unwrap(),
+            pattern_core::french::kid_head(h)
+        );
+        assert_eq!(v["apron_length"].as_f64().unwrap(), 3.0 * h);
+        assert_eq!(v["apron_strap"], 25.0);
+        // 結ぶひもの欄は号の値に入れない（既定の 0 のまま）
+        assert!(v.get("apron_tie").is_none() && v.get("apron_waist").is_none());
+        assert!(v.get("apron_tie_length").is_none() && v.get("seam_allowance").is_none());
+    }
+    let k = &rows[6]["values"];
+    assert_eq!(
+        [
+            &k["waist"],
+            &k["bust"],
+            &k["back_length"],
+            &k["apron_width"],
+            &k["apron_bib_width"],
+            &k["apron_bib"],
+            &k["apron_pocket"]
+        ],
+        [480.0, 520.0, 250.0, 500.0, 160.0, 175.0, 200.0]
+    );
+}
+
+/// エプロンの 3 つの形（仮の決め E-05〜E-08）: どの号でも注意なしに作れ、既定は結ぶひものない交差する肩ひも。
+/// 子どもの号（号の値と既定だけ = 画面が送る値）には、首ひも・腰ひも・ベルトがない。
+#[test]
+fn apron_kinds_in_every_size() {
+    let g = apron_meta();
+    let names = |d: &Value| -> Vec<String> {
+        d["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        let v = coat_row_values(&g, row, &json!({}));
+        let d = draft_with("apron", v.clone());
+        assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+        assert_eq!(names(&d), ["ApronBody", "ApronPocket", "ApronStrap"]);
+        let fit = &d["fit"];
+        assert_eq!(fit["apron_kind"], "cross");
+        assert!(fit.get("neck_length").is_none() && fit.get("tie_length").is_none());
+        let get = |k: &str| fit[k].as_f64().unwrap();
+        assert!(get("head_opening") >= get("head_need") + 100.0, "{row}");
+        assert_eq!(get("head_need"), v["head"].as_f64().unwrap() + 20.0);
+        assert_eq!(
+            get("back_open"),
+            v["waist"].as_f64().unwrap() + 100.0 - v["apron_width"].as_f64().unwrap()
+        );
+        let r = render_of(&d);
+        let parts = r["parts"].as_array().unwrap();
+        let body = &parts[0];
+        let len = |i: usize| body["curves"][i]["len"].as_f64().unwrap();
+        assert_eq!(body["curves"].as_array().unwrap().len(), 6);
+        assert!((len(1) - len(3)).abs() < 1e-6 && (len(0) - len(4)).abs() < 1e-9);
+        assert!((len(1) - get("apron_armhole")).abs() < 1.0);
+        assert!((len(5) - v["apron_width"].as_f64().unwrap()).abs() < 1e-9);
+        // 肩ひもの帯の長さ = 合わせの値
+        let strap = &parts[2];
+        let xs: Vec<f64> = strap["stitch"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| q[0].as_f64().unwrap())
+            .collect();
+        let w = xs.iter().cloned().fold(f64::MIN, f64::max)
+            - xs.iter().cloned().fold(f64::MAX, f64::min);
+        assert!((w - get("strap_length")).abs() < 1e-6);
+        if kid {
+            continue;
+        }
+        // 婦人の号: 結ぶ形も作れる
+        let t = draft_with(
+            "apron",
+            coat_row_values(&g, row, &json!({"apron_tie": 1.0})),
+        );
+        assert_eq!(
+            names(&t),
+            ["ApronBody", "ApronPocket", "ApronNeckStrap", "ApronTie"]
+        );
+        assert_eq!(t["fit"]["apron_kind"], "tie");
+        assert_eq!(t["fit"]["tie_length"], 700.0);
+        assert!(
+            t["fit"]["head_opening"].as_f64().unwrap() >= t["fit"]["head_need"].as_f64().unwrap()
+        );
+        assert_eq!(t["pieces"][0], d["pieces"][0]);
+        let w = draft_with(
+            "apron",
+            coat_row_values(&g, row, &json!({"apron_waist": 1.0})),
+        );
+        assert_eq!(
+            names(&w),
+            ["ApronBody", "ApronPocket", "ApronBelt", "ApronTie"]
+        );
+        assert_eq!(w["fit"]["apron_kind"], "waist");
+        assert_eq!(w["fit"]["belt_length"], 800.0);
+        assert!(w["fit"].get("head_opening").is_none());
+        assert_eq!(w["warnings"].as_array().unwrap().len(), 0);
+    }
+}
+
+/// エプロンの枚数と用尺（仮の決め E-13、M-08）: 本体・ポケット・首ひも・ベルトは 1 枚、肩ひも・腰ひもは 2 本。接着芯はない。
+/// 二つ折りでは本体を輪に。どの号・どの形も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。
+#[test]
+fn apron_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let counts = |r: &Value| -> Vec<(String, u64)> {
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                assert!(p["fusn"].is_null(), "{}", p["name"]);
+                (
+                    p["name"].as_str().unwrap().to_string(),
+                    p["cutn"][0].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let own = |v: &[(&str, u64)]| -> Vec<(String, u64)> {
+        v.iter().map(|&(n, c)| (n.to_string(), c)).collect()
+    };
+    let r = render_of(&draft_ok("apron"));
+    assert_eq!(
+        counts(&r),
+        own(&[("ApronBody", 1), ("ApronPocket", 1), ("ApronStrap", 2)])
+    );
+    let t = render_of(&draft_with("apron", json!({"apron_tie": 1.0})));
+    assert_eq!(
+        counts(&t),
+        own(&[
+            ("ApronBody", 1),
+            ("ApronPocket", 1),
+            ("ApronNeckStrap", 1),
+            ("ApronTie", 2)
+        ])
+    );
+    let w = render_of(&draft_with("apron", json!({"apron_waist": 1.0})));
+    assert_eq!(
+        counts(&w),
+        own(&[
+            ("ApronBody", 1),
+            ("ApronPocket", 1),
+            ("ApronBelt", 1),
+            ("ApronTie", 2)
+        ])
+    );
+    // 9 号・既定: 110 cm 幅の広げた生地で 0.9 m。二つ折りは本体を輪に
+    let flat = marker(&r["parts"], 1100.0, false)["meters"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(flat, 0.9);
+    let fold = marker(&r["parts"], 1100.0, true);
+    let auto: Vec<&str> = fold["auto_fold"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(auto.contains(&"ApronBody"), "{auto:?}");
+    // 接着芯を貼るパーツはない
+    let fus = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+        "one_way": false, "folded": false, "fusible": true}),
+    );
+    assert!(
+        fus["ok"] == false || fus["placed"].as_array().is_some_and(|a| a.is_empty()),
+        "{fus}"
+    );
+    let g = apron_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        let extras = if kid {
+            vec![json!({}), json!({"apron_pocket": 0.0})]
+        } else {
+            vec![
+                json!({}),
+                json!({"apron_tie": 1.0, "apron_tie_length": 1000.0}),
+                json!({"apron_waist": 1.0, "apron_length": 450.0, "apron_width": 700.0}),
+                json!({"apron_pocket": 0.0, "apron_width": 1000.0, "apron_length": 800.0}),
+            ]
+        };
+        for extra in extras {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("apron", v);
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let r = render_of(&d);
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                let m = marker(&r["parts"], width, folded);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    meters > 0.3 && meters <= 2.6,
+                    "{} {extra} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let dxf = x["dxf"].as_str().unwrap();
+            assert!(dxf.contains("APRON BODY"));
+            assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 20);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "E"}));
+            assert!(p["pages"].as_u64().unwrap() >= 2, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// エプロンの決まり（仮の決め E-03・E-06・E-09）: 範囲の外は断る。ほかのアイテムの欄は読まない。既定を送っても同じ。
+#[test]
+fn apron_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"apron_width": 300.0}), "apron_width"),
+        (json!({"apron_bib": 360.0}), "apron_bib"),
+        (json!({"apron_bib_width": 90.0}), "apron_bib_width"),
+        (json!({"apron_strap": 60.0}), "apron_strap"),
+        (json!({"apron_pocket": 500.0}), "apron_pocket"),
+        (json!({"apron_length": 150.0}), "apron_length"),
+        (json!({"apron_length": 250.0}), "apron_pocket"),
+        (
+            json!({"apron_tie": 1.0, "apron_tie_length": 200.0}),
+            "apron_tie_length",
+        ),
+        (json!({"hem_allowance": 5.0}), "hem_allowance"),
+        (json!({"head": 700.0}), "head"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "apron", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "apron", "values": {"apron_width": 300.0}}));
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("本体の幅は 36 cm 以上"),
+        "{r}"
+    );
+    // 幅が狭いと「後ろが開く」注意（交差する肩ひもだけ）
+    let d = draft_with("apron", json!({"apron_width": 500.0, "apron_pocket": 0.0}));
+    assert_eq!(d["warnings"][0]["field"], "apron_width");
+    assert!(
+        d["warnings"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("後ろが 24 cm 開きます")
+    );
+    let base = draft_ok("apron");
+    assert_eq!(
+        draft_with(
+            "apron",
+            json!({"hip": 500.0, "neck": 300.0, "facing_width": 0.0, "length": 300.0,
+                "wrap_tie": 1.0, "strap_cross": 0.0, "bib_width": 100.0, "strap_width": 10.0,
+                "waist_cord": 1.0, "hood_cord": 1.0, "sash": 1.0, "seam_pocket": 1.0})
+        ),
+        base
+    );
+    let g = apron_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("apron", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["strap_length"], 550.0);
+    assert_eq!(base["fit"]["apron_pocket"], json!([300.0, 180.0, 100.0]));
+    assert_eq!(base["fit"]["apron_total"], 820.0);
 }
