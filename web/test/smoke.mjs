@@ -2251,6 +2251,55 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
+  // キャミソール・スリップドレス（U-01〜U-20）: 前後の身頃 1 枚ずつ・上端の見返し・肩ひも 2 本。あきなし（かぶって着る）。バイアス裁ちを選べる
+  const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForSelector("rect[data-h]");
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  await tp.selectOption("#garment", "camisole"); await settle(tp);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate(() => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === "camisole"), v = __cad.toSend(c.values.camisole || {}), h = __cad.figHeight("camisole");
+    const s = __cad.silhouette("camisole", v, h), sb = __cad.silhouette("camisole", v, h, true), fin = __cad.finishedSizes("camisole", c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    const off = (k) => { const e = document.getElementById("f-" + k); return !!e && (e.disabled || e.readOnly); };
+    const grain = (n) => { const q = c.geo.parts.find((x) => x.name === n).grain[0], a = q[0], z = q[q.length - 1]; return Math.round(Math.atan2(z[1] - a[1], z[0] - a[0]) * 180 / Math.PI); };
+    return { names: g.fields.map((x) => x.name), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), darts: c.geo.parts.map((q) => (q.darts || []).length).join(""), grain: ["CamiFront", "CamiBack", "CamiFrontFacing", "CamiBackFacing", "CamiStrap"].map(grain).join(), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "ヒップ", "裾回り", "着丈", "脇丈", "肩ひもの長さ", "肩ひもの幅"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, chk: __cad.checks(c.geo, "camisole").map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(2)}`).join(), bOff: off("bias_cut") };
+  });
+  const flag = async (id, on) => { if (on) await tp.check("#f-" + id); else await tp.uncheck("#f-" + id); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const r = await look();
+  check(r.ja === "キャミソール・スリップドレス" && r.names.join() === "bust,hip,back_length,below_waist,bust_ease,hip_ease,seam_allowance,hem_allowance,cami_rise,cami_dip,cami_dart,cami_flare,cami_strap,bias_cut" && r.rows === "wwwwwwkkkkkk" && [r.v.below_waist, r.v.bust_ease, r.v.cami_rise, r.v.cami_dip, r.v.cami_dart, r.v.cami_strap, r.v.bias_cut].join() === "200,80,85,30,20,10,0" && r.perr === "" && !r.bOff, "キャミソールの欄と既定（婦人と子どもの号、たて地）", JSON.stringify([r.names, r.rows, r.v, r.perr]));
+  check(r.parts === "CamiFront:1:,CamiBack:1:,CamiFrontFacing:1:,CamiBackFacing:1:,CamiStrap:2:" && r.darts === "20000" && r.grain === "90,90,90,90,0" && r.chk === "前後の脇線の差=0.00,前の上端と見返しの差=0.00,後ろの上端と見返しの差=0.00,見返しの脇の差=0.00", "キャミソールのパーツ（身頃と見返し 1 枚ずつ・肩ひも 2 本、前に胸ダーツ 2 本、脇と上端が合う）", r.parts + " " + r.darts + " " + r.grain + " " + r.chk);
+  check(r.notes === "胸ダーツ,丈 20.0 cm（ウエストから）,裾まわり 99 cm,肩ひも・あきなし" && r.notesB === "後ろ姿,丈 20.0 cm（ウエストから）,裾まわり 99 cm,肩ひも・あきなし" && r.shapes.join() === "3,2,3,0" && !r.bad, "キャミソールのイメージ図（肩ひも 2 本と身頃、前に胸ダーツ）", r.notes + " / " + r.notesB + " / " + r.shapes);
+  check(r.fin === "バスト,ヒップ,裾回り,着丈,脇丈,肩ひもの長さ,肩ひもの幅" && r.f.join() === "910,990,994,456,364,355,10" && r.ease === "バスト:80:normal,ヒップ:80:normal", "キャミソールの仕上がり寸法（バスト + 8 cm、ヒップ + 8 cm、肩ひも 35.5 cm）", JSON.stringify([r.fin, r.f, r.ease]));
+  check(/肩ひもは 35\.5 cm（仕上がり幅 1\.0 cm.*を 2 本。前後の脇は 36\.4 cm（前は胸ダーツ 2\.0 cm を縫ったあと）で同じ長さです。あきはなく、かぶって着ます（仕上がりのバスト 91\.0 cm）/.test(r.fit) && !/バイアス/.test(r.fit), "キャミソールの合わせの文（肩ひも・脇・かぶって着る）", r.fit);
+  check(/前身頃の胸ダーツを縫い/.test(r.spec) && /肩ひもを作る/.test(r.spec) && /身頃と見返しを中表に合わせ/.test(r.spec) && /裾を細い三つ折り/.test(r.spec) && /着方: あきはないので、頭からかぶって着る/.test(r.spec) && !/ファスナー|肩を縫う|バイアス|子ども服の安全/.test(r.spec), "キャミソールの縫う順番（ダーツ・肩ひも・見返し・裾。ファスナーなし）", r.spec);
+  // かぶれないゆとりは断る（バイアス裁ちなら 3 cm から）
+  await setv("bust_ease", 4);
+  const e1 = await look();
+  check(/かぶって着るので、バストのゆとりは 6 cm 以上/.test(e1.perr), "キャミソール: ゆとり 4 cm は断る（あきなし）", e1.perr);
+  await flag("bias_cut", true); await setv("cami_dart", 0); await setv("below_waist", 60); await setv("cami_flare", 3);
+  const r2 = await look();
+  check(r2.perr === "" && r2.grain === "45,45,45,45,0" && r2.darts === "00000" && /バイアス裁ち/.test(r2.notes) && !/胸ダーツ/.test(r2.notes) && r2.shapes.join() === "3,0,3,0" && !r2.bad, "スリップドレス: バイアス裁ち（地の目 45°、肩ひもはたて地）・ダーツなし・ゆとり 4 cm", JSON.stringify([r2.perr, r2.grain, r2.darts, r2.notes, r2.shapes]));
+  check(r2.f.join() === "870,1044,1248,856,757,355,10" && r2.ease === "バスト:40:normal,ヒップ:134:normal" && r2.chk === "前後の脇線の差=0.00,前の上端と見返しの差=0.00,後ろの上端と見返しの差=0.00,見返しの脇の差=0.00" && /バイアス裁ち: 生地を広げて 1 枚ずつ裁ち/.test(r2.fit) && /バイアス裁ち: 生地を広げて/.test(r2.spec) && /一晩つるしてバイアスの伸びを落ち着かせ/.test(r2.spec) && !/胸ダーツを縫い/.test(r2.spec), "スリップドレス: 仕上がり寸法・合わせの文・縫う順番（広げて裁つ・つるす）", JSON.stringify([r2.f, r2.chk, r2.fit]));
+  // 用尺: バイアス裁ちは広げた生地（110 cm 幅）。たて地に戻すと、二つ折りで身頃を輪にできる（M-08）
+  const mk = async (w, fold) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", String(w)); if (fold) await tp.check("#folded"); else await tp.uncheck("#folded"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker); return tp.evaluate(() => { const m = __cad.state.marker || {}; return { meters: m.meters, auto: (m.auto_fold || []).join(), err: m.error || "", txt: document.getElementById("mkres").textContent.slice(0, 200) }; }); };
+  const m1 = await mk(110, false);
+  await tp.click("[data-tab=pat]"); await flag("bias_cut", false); await setv("bust_ease", 8);
+  const m2 = await mk(150, true);
+  check(m1.meters === 1.7 && m1.auto === "" && !m1.err && m2.meters === 2 && /CamiFront/.test(m2.auto) && /CamiBack/.test(m2.auto) && !m2.err, "キャミソールの用尺（バイアス裁ちは広げた 110 cm 幅、たて地の二つ折りは身頃を輪に）", JSON.stringify([m1, m2]));
+  await tp.uncheck("#folded"); await tp.selectOption("#fw", "110"); await tp.click("[data-tab=pat]");
+  // 子どもの号: 胸ダーツなし・肩ひも 1.5 cm・丈と上端は号の値。作り方メモに安全のひとこと
+  await tp.selectOption("#size", "120"); await settle(tp);
+  const k = await look();
+  check([k.v.bust, k.v.hip, k.v.back_length, k.v.below_waist, k.v.cami_rise, k.v.cami_dip, k.v.cami_dart, k.v.cami_strap, k.v.bias_cut].join() === "600,650,280,170,60,20,0,15,0" && k.perr === "" && k.darts === "00000" && k.parts === "CamiFront:1:,CamiBack:1:,CamiFrontFacing:1:,CamiBackFacing:1:,CamiStrap:2:", "子どものキャミソール: 号の値（ダーツなし・肩ひも 1.5 cm）", JSON.stringify([k.v, k.perr, k.darts, k.parts]));
+  check(k.f.join() === "681,834,851,356,283,275,15" && k.chk === "前後の脇線の差=0.00,前の上端と見返しの差=0.00,後ろの上端と見返しの差=0.00,見返しの脇の差=0.00" && !k.bad && /子ども服の安全: 肩ひもは両端をしっかり縫い付け、結ぶひも・リボン/.test(k.spec) && !/胸ダーツを縫い/.test(k.spec), "子どものキャミソール: 仕上がり寸法・作り方メモ（結ぶひもなし）", JSON.stringify([k.f, k.chk, k.spec.slice(-200)]));
+  await tp.selectOption("#size", "9"); await settle(tp);
+  const a = await look();
+  check(a.v.cami_dart === 20 && a.v.cami_strap === 10 && a.darts === "20000" && a.perr === "", "キャミソール: 婦人の号に戻すと、胸ダーツと肩ひもの幅が戻る", JSON.stringify([a.v, a.darts, a.perr]));
+  check(terrs.length === 0, "キャミソール: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   // パーカー・カーディガンのラグラン袖（H-21〜H-24・D-21〜D-24）: 切（既定）は今までどおり。入れるとラグラン線が身頃と袖で合い、
   // フードの付け線・衿ぐりの帯は袖の上の衿ぐりも通る。表に裄丈、図にラグラン線、メモに肩のダーツとラグラン線、「肩を落とす量」は使わない欄
   const tp = await b.newPage(); await tp.goto(page_url); await tp.waitForTimeout(1500);
