@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 29] = [
+const GARMENTS: [(&str, &str); 30] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -72,6 +72,7 @@ const GARMENTS: [(&str, &str); 29] = [
     ("leggings", "レギンス・スパッツ（ニット）"),
     ("hat", "帽子（バケットハット）"),
     ("bloomers", "かぼちゃパンツ・ブルマ（ベビー・子ども）"),
+    ("stai", "スタイ・よだれかけ（ベビー）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -5178,6 +5179,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
+        // スタイ（仮の決め ST-01）: 採寸の欄は 首回り・縫い代。形の欄は ゆとり・丈・幅・帯の幅
+        "stai" => {
+            let m = pattern_core::stai::StaiMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
         // ジョガーパンツ（仮の決め G-01）: パンツの採寸の欄（ウエストのゆとりと裾の折り代はなし）と、リブ・ウエストの欄
         "jogger" => {
@@ -6417,6 +6424,10 @@ fn size_rows(id: &str) -> Vec<Value> {
     if id == "bloomers" {
         return bloomers_rows();
     }
+    // スタイ（仮の決め ST-12）: ベビーの表（b）だけ（婦人・紳士・子どもの号の行はない）
+    if id == "stai" {
+        return stai_rows();
+    }
     let mut rows: Vec<Value> = WEB_SIZES
         .iter()
         .map(|&(n, w, h, b, sw)| {
@@ -6537,7 +6548,7 @@ fn hat_rows() -> Vec<Value> {
 
 /// ベビーの表（身長 cm の名前。胸囲, ウエスト, ヒップ, 背丈, 首回り, 頭まわり, 股上; mm）。独自の仮の値（仮の決め BL-12）。
 /// おむつの分は入れない体の寸法（おむつの分は、アイテムの側でゆとりとして足す）。子どもの表（100〜）の手前につながる。
-/// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）だけ。ほかの列は、スタイ・ロンパースなどのために置いてある。
+/// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）と 首回り（スタイ。仮の決め ST-12）。ほかの列は、ロンパースなどのために置いてある。
 const BABY_SIZES: [(&str, [f64; 7]); 6] = [
     ("50", [340.0, 330.0, 340.0, 150.0, 220.0, 340.0, 115.0]),
     ("60", [420.0, 400.0, 410.0, 170.0, 230.0, 410.0, 130.0]),
@@ -6575,11 +6586,32 @@ fn bloomers_rows() -> Vec<Value> {
     rows
 }
 
-/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12）。
+/// スタイで最初に選ぶ行（仮の決め ST-12）。欄の既定はこの行の値。
+const STAI_DEFAULT_SIZE: &str = "80";
+
+/// スタイの号の行（仮の決め ST-12）: ベビー 50〜95（`table` は b）だけ。首回りはベビーの表の列、
+/// 幅は首回りから、丈は身長から。
+fn stai_rows() -> Vec<Value> {
+    use pattern_core::stai;
+    BABY_SIZES
+        .iter()
+        .map(|(n, v)| {
+            let height: f64 = n.parse().unwrap_or(80.0) * 10.0;
+            json!({"name": n, "table": "b", "label": format!("ベビー {n}"), "values": {
+                "neck": v[4],
+                "stai_length": stai::length_for(height),
+                "stai_width": stai::width_for(v[4]),
+            }})
+        })
+        .collect()
+}
+
+/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12・ST-12）。
 fn default_size(id: &str) -> Option<&'static str> {
     match id {
         "hat" => Some(HAT_DEFAULT_SIZE),
         "bloomers" => Some(BLOOMERS_DEFAULT_SIZE),
+        "stai" => Some(STAI_DEFAULT_SIZE),
         _ => None,
     }
 }
@@ -6590,7 +6622,7 @@ fn meta() -> Value {
         .map(|(id, ja)| {
             let mut g =
                 json!({"id": id, "ja": ja, "fields": garment_fields(id), "sizes": size_rows(id)});
-            // 号の表に「9」のないアイテム（帽子 Z-12・かぼちゃパンツ BL-12）だけ、最初に選ぶ行の名前を付ける
+            // 号の表に「9」のないアイテム（帽子 Z-12・かぼちゃパンツ BL-12・スタイ ST-12）だけ、最初に選ぶ行の名前を付ける
             if let Some(name) = default_size(id) {
                 g["default_size"] = json!(name);
             }
@@ -9173,6 +9205,32 @@ fn draft(v: &Value) -> Res {
                 fitv[k] = json!(x);
             }
             (ps, bloomers::warnings_bloomers(&m))
+        }
+        // スタイ・よだれかけ（仮の決め ST-01〜ST-20）
+        "stai" => {
+            use pattern_core::stai;
+            let mut m = stai::StaiMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = stai::stai_pieces(&m)?;
+            let (lo, hi) = stai::width_range(&m);
+            for (k, x) in [
+                ("stai_neck_round", info.neck_round),
+                ("stai_neck_edge", info.neck_edge),
+                ("stai_tab_extra", info.tab_extra),
+                ("stai_neck_dia", info.neck_dia),
+                ("stai_outer", info.outer_edge),
+                ("stai_wid", info.width),
+                ("stai_hgt", info.height),
+                ("stai_length", info.length),
+                ("stai_strap", info.strap),
+                ("stai_gap", info.gap),
+                ("stai_tape", info.tape),
+                ("stai_width_min", lo),
+                ("stai_width_max", hi),
+            ] {
+                fitv[k] = json!(x);
+            }
+            (ps, stai::warnings_stai(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

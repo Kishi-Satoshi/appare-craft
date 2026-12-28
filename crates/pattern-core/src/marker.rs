@@ -94,6 +94,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "LeggingsLeg" => (2, true),
         // かぼちゃパンツ（BL-02）: 脚のパーツは左右対称に 2 枚
         "BloomersLeg" => (2, true),
+        // スタイ（ST-02）: 左右が同じ形のパーツを、表 1 + 裏 1
+        "Stai" => (2, false),
         // 帽子（Z-02）: 表と裏を同じ型紙で裁つ。トップは 表 1 + 裏 1、サイド・ブリムは前後の 2 枚ずつで 表 2 + 裏 2
         "HatTop" => (2, false),
         "HatSide" | "HatBrim" => (4, false),

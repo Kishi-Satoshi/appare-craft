@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 29] = [
+const ALL: [&str; 30] = [
+    "stai",
     "bloomers",
     "hat",
     "leggings",
@@ -52,7 +53,7 @@ const ALL: [&str; 29] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 29);
+    assert_eq!(g.len(), 30);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -20565,7 +20566,7 @@ fn hat_meta_lists_its_fields_and_head_size_rows() {
     for x in m["garments"].as_array().unwrap() {
         assert_eq!(
             x.get("default_size").is_some(),
-            x["id"] == "hat" || x["id"] == "bloomers",
+            x["id"] == "hat" || x["id"] == "bloomers" || x["id"] == "stai",
             "{}",
             x["id"]
         );
@@ -21199,5 +21200,313 @@ fn bloomers_refuses_bad_values_and_ignores_other_fields() {
     assert_eq!(base["fit"]["waist_elastic"], 405.0);
     assert_eq!(base["fit"]["bloomers_leg_elastic"], 275.0);
     assert_eq!(base["fit"]["bloomers_side"], 245.0);
+    assert_eq!(base["seam"], 10.0);
+}
+
+fn stai_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "stai")
+        .unwrap()
+        .clone()
+}
+
+/// スタイの欄と号（仮の決め ST-01・ST-12・ST-13）: 採寸 2 + 形 4。チェックの欄はなく、ひも・ボタン・スナップ・金具を使う欄もない
+/// （号で切る欄はない）。号はベビー 6（表の名前は b）だけで、婦人・紳士・子どもの行はない。最初の行は 80 で、欄の既定と同じ値。
+/// 首回りは、ベビーの表の首回りの列（かぼちゃパンツと同じ表）。
+#[test]
+fn stai_meta_lists_its_fields_and_baby_rows() {
+    let g = stai_meta();
+    assert_eq!(g["ja"], "スタイ・よだれかけ（ベビー）");
+    assert_eq!(g["default_size"], "80");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "neck",
+            "seam_allowance",
+            "stai_ease",
+            "stai_length",
+            "stai_width",
+            "stai_strap"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        // チェックの欄はない（号で切る欄がない）
+        assert_eq!(x["unit"], "mm", "{x}");
+        assert_eq!(
+            x["group"],
+            if n.starts_with("stai_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        // ひも・コード・リボン・ボタン・スナップ・金具・ファスナーの欄はない（留め具は、縫い付ける面ファスナーだけ。ST-13）
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            ![
+                "ひも",
+                "コード",
+                "リボン",
+                "ボタン",
+                "スナップ",
+                "金具",
+                "ファスナー"
+            ]
+            .iter()
+            .any(|w| ja.contains(w)),
+            "{ja}"
+        );
+    }
+    let d: Vec<f64> = f.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(d, [250.0, 10.0, 40.0, 140.0, 240.0, 45.0]);
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "bbbbbb");
+    let names: Vec<&str> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["50", "60", "70", "80", "90", "95"]);
+    assert_eq!(rows[3]["label"], "ベビー 80");
+    let necks: Vec<f64> = rows
+        .iter()
+        .map(|r| r["values"]["neck"].as_f64().unwrap())
+        .collect();
+    assert_eq!(necks, [220.0, 230.0, 240.0, 250.0, 260.0, 265.0]);
+    for (i, r) in rows.iter().enumerate() {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["neck", "stai_length", "stai_width"], "{r}");
+        let get = |k: &str| v[k].as_f64().unwrap();
+        let height = names[i].parse::<f64>().unwrap() * 10.0;
+        assert_eq!(get("stai_width"), (0.96 * get("neck") / 5.0).round() * 5.0);
+        assert_eq!(
+            get("stai_length"),
+            ((0.1 * height + 60.0) / 5.0).round() * 5.0
+        );
+        if i > 0 {
+            let p = &rows[i - 1]["values"];
+            for k in ["neck", "stai_length", "stai_width"] {
+                assert!(get(k) > p[k].as_f64().unwrap(), "{k} {r}");
+            }
+        }
+    }
+    // 80 の行は、欄の既定と同じ値（最初の画面と、80 を選んだ画面が同じ）
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        if let Some(v) = rows[3]["values"].get(n) {
+            assert_eq!(v, &x["default"], "{n}");
+        }
+    }
+    // かぼちゃパンツのベビーの行と、同じ名前の行（同じ表から）
+    let bl = bloomers_meta();
+    for (a, b) in rows.iter().zip(bl["sizes"].as_array().unwrap()) {
+        assert_eq!(a["name"], b["name"]);
+        assert_eq!(a["label"], b["label"]);
+        assert_eq!(b["table"], "b");
+    }
+}
+
+/// スタイの形（仮の決め ST-03〜ST-10）: どの号でも注意なしに作れ、面ファスナーの中心どうしを重ねた衿ぐりの一周は 首回り + ゆとり、
+/// 幅は欄の値、パーツは 1 つ（表 1・裏 1）。完成形「大きめのスタイ」の値でも作れる。
+#[test]
+fn stai_neckline_matches_in_every_size() {
+    let g = stai_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let v = coat_row_values(&g, row, &json!({}));
+        let d = draft_with("stai", v.clone());
+        assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+        let ps = d["pieces"].as_array().unwrap();
+        assert_eq!(ps.len(), 1);
+        assert_eq!(ps[0]["name"], "Stai");
+        let fit = &d["fit"];
+        let get = |k: &str| fit[k].as_f64().unwrap();
+        let val = |k: &str| v[k].as_f64().unwrap();
+        assert_eq!(get("stai_neck_round"), val("neck") + val("stai_ease"));
+        assert_eq!(get("stai_neck_round"), val("neck") + 40.0);
+        assert_eq!(get("stai_tab_extra"), 6.0);
+        assert_eq!((get("stai_tape"), get("stai_gap")), (25.0, 30.0));
+        assert_eq!(get("stai_strap"), 45.0);
+        assert!((get("stai_wid") - val("stai_width")).abs() < 0.3, "{row}");
+        assert!(get("stai_width_min") < val("stai_width") - 15.0, "{row}");
+        assert!(get("stai_width_max") > val("stai_width") + 45.0, "{row}");
+        // 衿ぐりの円は、首（円とみなした直径 = 首回り ÷ π）より大きい
+        assert!(get("stai_neck_dia") > val("neck") / std::f64::consts::PI + 15.0);
+        let r = render_of(&d);
+        let parts = r["parts"].as_array().unwrap();
+        let c = parts[0]["curves"].as_array().unwrap();
+        assert_eq!(c.len(), 4);
+        let len = |i: usize| c[i]["len"].as_f64().unwrap();
+        // 線は 外まわり 0・右の帯の先 1・衿ぐり 2・左の帯の先 3
+        assert!((len(2) - get("stai_neck_edge")).abs() < 0.5, "{row}");
+        assert!(
+            (len(2) - 2.0 * get("stai_tab_extra") - get("stai_neck_round")).abs() < 0.5,
+            "{row}"
+        );
+        assert!((len(0) - get("stai_outer")).abs() < 0.5);
+        assert!((len(1) - len(3)).abs() < 1e-6, "{row}");
+        assert!((len(1) - std::f64::consts::PI * 45.0 / 2.0).abs() < 0.5);
+        assert_eq!(parts[0]["cutn"][0], 2);
+        assert_eq!(parts[0]["cutn"][1], false);
+        // 大きめのスタイ（完成形と同じ式: 丈は号の値 + 4 cm、幅は号の値 + 3 cm）
+        let large = json!({
+            "stai_length": val("stai_length") + 40.0,
+            "stai_width": val("stai_width") + 30.0,
+        });
+        let s = draft_with("stai", coat_row_values(&g, row, &large));
+        assert_eq!(s["warnings"].as_array().unwrap().len(), 0, "{row} {s}");
+        let sf = |k: &str| s["fit"][k].as_f64().unwrap();
+        assert!(
+            (sf("stai_wid") - get("stai_wid") - 30.0).abs() < 0.5,
+            "{row}"
+        );
+        assert!(
+            (sf("stai_hgt") - get("stai_hgt") - 40.0).abs() < 0.5,
+            "{row}"
+        );
+        assert_eq!(sf("stai_neck_round"), get("stai_neck_round"));
+    }
+}
+
+/// スタイの枚数と用尺（仮の決め ST-14）: 同じ型紙を 表 1 + 裏 1 の 2 枚。接着芯はない。
+/// どの号も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。
+#[test]
+fn stai_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("stai"));
+    let parts = r["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 1);
+    assert!(parts[0]["fusn"].is_null());
+    assert_eq!(parts[0]["cutn"][0], 2);
+    let fus = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+        "one_way": false, "folded": false, "fusible": true}),
+    );
+    assert!(
+        fus["ok"] == false || fus["placed"].as_array().is_some_and(|a| a.is_empty()),
+        "{fus}"
+    );
+    // 既定（ベビー 80）: 広げた 110 cm 幅に 2 枚が横に並ぶ
+    let m = marker(&r["parts"], 1100.0, false);
+    assert_eq!(m["meters"], 0.4, "{m}");
+    let g = stai_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let v = coat_row_values(&g, row, &json!({}));
+        let d = draft_with("stai", v);
+        let r = render_of(&d);
+        for (width, folded) in [
+            (1100.0, false),
+            (1500.0, false),
+            (1100.0, true),
+            (1500.0, true),
+        ] {
+            let m = marker(&r["parts"], width, folded);
+            let meters = m["meters"].as_f64().unwrap();
+            assert!(
+                meters > 0.1 && meters <= 0.5,
+                "{} {width} {folded}: {meters}",
+                row["name"]
+            );
+            assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+        let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+        assert_eq!(x["ok"], true, "{x}");
+        let dxf = x["dxf"].as_str().unwrap();
+        assert!(dxf.contains("BABY BIB"));
+        assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 8);
+        let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "ST"}));
+        assert!(p["pages"].as_u64().unwrap() >= 2, "{p}");
+        assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+    }
+}
+
+/// スタイの決まり（仮の決め ST-01・ST-09・ST-10）: 範囲の外は断る。ほかのアイテムの欄（サロペットスカートの胸当ての欄など）は読まない。
+/// 既定を送っても同じ。
+#[test]
+fn stai_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"neck": 190.0}), "neck"),
+        (json!({"neck": 460.0}), "neck"),
+        (json!({"stai_ease": 10.0}), "stai_ease"),
+        (json!({"stai_ease": 90.0}), "stai_ease"),
+        (json!({"stai_length": 70.0}), "stai_length"),
+        (json!({"stai_length": 260.0}), "stai_length"),
+        (json!({"stai_strap": 35.0}), "stai_strap"),
+        (json!({"stai_strap": 65.0}), "stai_strap"),
+        (json!({"stai_width": 190.0}), "stai_width"),
+        (json!({"stai_width": 320.0}), "stai_width"),
+        (json!({"stai_width": -5.0}), "stai_width"),
+        (json!({"seam_allowance": 13.0}), "seam_allowance"),
+        (json!({"seam_allowance": 3.0}), "seam_allowance"),
+        // 首回りを大きくすると、帯の輪が既定の幅より広くなる
+        (json!({"neck": 450.0}), "stai_width"),
+        (json!({"neck": "x"}), "neck"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "stai", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "stai", "values": {"stai_width": 320.0}}));
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("幅は 20.5〜30.5 cm にしてください"),
+        "{r}"
+    );
+    let r = call_json(json!({"op": "draft", "garment": "stai", "values": {"stai_ease": 90.0}}));
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("首回りのゆとりは 2〜8 cm"),
+        "{r}"
+    );
+    // きつい首・長い丈は注意
+    let d = draft_with("stai", json!({"stai_ease": 25.0, "stai_length": 210.0}));
+    let w = d["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 2, "{d}");
+    assert_eq!(w[0]["field"], "stai_ease");
+    assert!(
+        w[0]["reason"].as_str().unwrap().contains("首がきつく"),
+        "{d}"
+    );
+    assert_eq!(w[1]["field"], "stai_length");
+    let d = draft_with("stai", json!({"stai_ease": 70.0}));
+    assert_eq!(d["warnings"].as_array().unwrap().len(), 1, "{d}");
+    let base = draft_ok("stai");
+    assert_eq!(base["warnings"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        draft_with(
+            "stai",
+            json!({"bust": 500.0, "waist": 450.0, "hip": 470.0, "length": 300.0,
+                "bib_width": 300.0, "bib_height": 250.0, "bib_pocket": 1.0, "strap_width": 30.0,
+                "waist_cord": 1.0, "neck_tie": 1.0, "cross_back": 1.0, "head": 500.0,
+                "hat_ease": 30.0, "bloomers_ease": 100.0, "back_length": 210.0,
+                "neck_drop": 30.0, "bust_ease": 80.0})
+        ),
+        base
+    );
+    let g = stai_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("stai", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["stai_neck_round"], 290.0);
+    assert_eq!(base["fit"]["stai_length"], 140.0);
+    assert_eq!(base["fit"]["stai_strap"], 45.0);
     assert_eq!(base["seam"], 10.0);
 }
