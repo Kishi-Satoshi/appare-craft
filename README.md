@@ -23,7 +23,7 @@
 
 ## 必要なもの
 
-- SolidCraft（デスクトップ版。プラグイン機能 `commands@0.2` が使えるもの。solidcraft-cli 0.65.0 で確かめています）
+- SolidCraft（デスクトップ版。プラグイン機能 `commands@0.2` が使えるもの。solidcraft-cli 0.75.0 で確かめています）
 - ビルドする場合: [rustup](https://rustup.rs/)（`rust-toolchain.toml` の版と `wasm32-unknown-unknown` を自動で入れます）、[wasm-tools](https://github.com/bytecodealliance/wasm-tools)、`zip`
 
 ## ビルド
@@ -480,7 +480,7 @@ solidcraft-cli plugin test package/fashion-pattern --require-cases
 SOLIDCRAFT_CLI=<solidcraft-cli の実行ファイル> python3 scripts/session-check.py   # 続けて操作する手順の確認
 ```
 
-通し試験には pip の `solidcraft` ではなく、実行ファイル（例 `~/.cache/solidcraft/cli/0.65.0/solidcraft-cli`）を指定してください。Python の入口を並列に呼ぶと止まることがあります。
+通し試験には pip の `solidcraft` ではなく、実行ファイル（例 `~/.cache/solidcraft/cli/0.75.0/solidcraft-cli`）を指定してください。Python の入口を並列に呼ぶと止まることがあります。
 
 - `crates/pattern-core`: 製図式、SolidCraft のコマンド列への変換、A4 分割 PDF（SolidCraft に依存しない Rust）
 - `crates/pattern-plugin`: プラグイン本体（WebAssembly コンポーネント）
