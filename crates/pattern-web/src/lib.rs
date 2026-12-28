@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 26] = [
+const GARMENTS: [(&str, &str); 27] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -69,6 +69,7 @@ const GARMENTS: [(&str, &str); 26] = [
     ("french", "フレンチスリーブのトップス・チュニック"),
     ("apron", "エプロン"),
     ("smock", "スモック（ラグラン袖・衿ぐりゴム）"),
+    ("leggings", "レギンス・スパッツ（ニット）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -4150,7 +4151,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
             let unit = match *n {
                 "sweep" | "peplum_sweep" => "deg",
                 "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" | "hem_ratio"
-                | "cuff_ratio" | "leg_ratio" | "band_ratio" => "ratio",
+                | "cuff_ratio" | "leg_ratio" | "band_ratio" | "leggings_fit" => "ratio",
                 "tiers" => "count",
                 "pleats" => "folds",
                 "buttons" | "lapel_buttons" | "band_buttons" => "pieces",
@@ -5154,6 +5155,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         // スモック（仮の決め X-01）: 採寸の欄と、袖・裾・ポケットの欄
         "smock" => {
             let m = pattern_core::smock::SmockMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
+        // レギンス・スパッツ（仮の決め Y-01）: 採寸の欄と、丈・仕上がりの割合・裾・ゴムの欄
+        "leggings" => {
+            let m = pattern_core::leggings::LeggingsMeasurements::default();
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
@@ -6319,6 +6326,16 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("smock_cuff", smock::kid_cuff(v[0]));
             put("smock_pocket", smock::kid_pocket(v[0]));
         }
+        // 子どものレギンス（仮の決め Y-12・Y-13）: 股下（体）は パンツ丈 − 股上 − 4 cm、丈は足首まで。
+        // ひも・ボタン・金具のない形なので、号で切る欄はない
+        "leggings" => {
+            use pattern_core::leggings;
+            put("waist", v[1]);
+            put("hip", v[2]);
+            put("crotch_depth", v[7]);
+            put("inseam", leggings::kid_inseam(v[8], v[7]));
+            put("leggings_length", leggings::kid_length(v[8], v[7]));
+        }
         // 子どものキャミソール（仮の決め U-12・U-13）: 丈は子どもの T シャツと同じ（ウエストから下）、上端は背丈から、
         // 胸ダーツなし、肩ひもは太め。ひも・リボンは付けない
         "camisole" => {
@@ -6388,7 +6405,8 @@ fn size_rows(id: &str) -> Vec<Value> {
                     "waist": w,
                     "bib_width": pattern_core::salopette::bib_width_for(b),
                 }),
-                "tight" | "aline" | "pants" | "pleat" | "jogger" | "wrap" => {
+                // レギンス（仮の決め Y-12）: 婦人の号は ウエスト・ヒップだけ（股上・股下・丈の欄は号で変えない）
+                "tight" | "aline" | "pants" | "pleat" | "jogger" | "wrap" | "leggings" => {
                     json!({"waist": w, "hip": h})
                 }
                 // キャミソール（仮の決め U-07・U-12）: 胸ダーツの幅は号で変えない（グレーディングで 0 にした値が動かないように）
@@ -6452,6 +6470,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             | "french"
             | "apron"
             | "smock"
+            | "leggings"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
@@ -8963,6 +8982,34 @@ fn draft(v: &Value) -> Res {
                 fitv["smock_pocket"] = json!([info.pocket.0, info.pocket.1, info.pocket.2]);
             }
             (ps, smock::warnings_smock(&m))
+        }
+        // レギンス・スパッツ（仮の決め Y-01〜Y-20）
+        "leggings" => {
+            use pattern_core::leggings;
+            let mut m = leggings::LeggingsMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = leggings::leggings_pieces(&m)?;
+            for (k, x) in [
+                ("hip_round", info.hip_round),
+                ("leggings_thigh", info.thigh),
+                ("leggings_hem", info.hem),
+                ("waist_edge", info.waist_edge),
+                ("waist_elastic", info.elastic),
+                ("leggings_casing", info.casing),
+                ("inseam", info.inseam),
+                ("crotch_front", info.crotch_front),
+                ("crotch_back", info.crotch_back),
+                ("leggings_length", info.length),
+                ("leggings_leg", info.leg),
+                ("pull_waist", info.pull_waist),
+                ("pull_hem", info.pull_hem),
+            ] {
+                fitv[k] = json!(x);
+            }
+            if info.knee > 0.0 {
+                fitv["leggings_knee"] = json!(info.knee);
+            }
+            (ps, leggings::warnings_leggings(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

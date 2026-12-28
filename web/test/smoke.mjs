@@ -103,7 +103,8 @@ const ids = await st(() => __cad.state.meta.garments.map((g) => g.id));
 for (const id of ids) {
   await showPat(); await p.selectOption("#garment", id); await settle(p);
   const n = await st(() => __cad.state.geo.parts.length);
-  check(n > 1 && !(await p.$eval("#perr", (e) => e.classList.contains("err"))), `${id}: ${n} パーツ`);
+  // レギンス（Y-02）だけは、脚のパーツ 1 つ（左右対称に 2 枚裁つ）
+  check(n > (id === "leggings" ? 0 : 1) && !(await p.$eval("#perr", (e) => e.classList.contains("err"))), `${id}: ${n} パーツ`);
 }
 await showPat(); await p.selectOption("#garment", "tight"); await settle(p);
 const cut0 = await st(() => JSON.stringify(__cad.state.geo.parts[0].cut));
@@ -2825,7 +2826,7 @@ await p.click("#helpclose"); await settle(p);
   // 完成形 2 つ: 婦人の号で当たる。子どもの号では、衿ぐりが狭く後ろあきつき（号の値）で、安全のひとことが出る
   const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
   const pi = (nm) => names.indexOf(nm);
-  check(names.length === 58 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 58（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
+  check(names.length === 60 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 58（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
   await tp.click(`[data-style="${pi("フレンチスリーブのチュニック")}"]`); await settle(tp);
   const p1 = await look();
   check(p1.perr === "" && p1.v.below_waist === 450 && p1.v.french_flare === 40 && p1.v.french_slit === 0 && /フレンチスリーブのチュニックにしました/.test(p1.msg), "完成形「フレンチスリーブのチュニック」（丈 45 cm・裾の広がり 4 cm）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
@@ -2939,7 +2940,7 @@ await p.click("#helpclose"); await settle(p);
   // 完成形 3 つ（エプロンの所）: 婦人の号ではそのまま当たる
   const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
   const pi = (nm) => names.indexOf(nm);
-  check(names.length === 58 && pi("クロスバックエプロン") === 53 && pi("胸当てエプロン") === 54 && pi("カフェエプロン") === 55 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")].map((e) => e.textContent); return sg.indexOf("エプロン") === sg.indexOf("キャミソール") + 1 && !!(document.querySelector('[data-style="53"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "スカート")) & 4); }), "完成形は 58（エプロンの 3 つは「エプロン」の所）", names.length + " " + pi("クロスバックエプロン"));
+  check(names.length === 60 && pi("クロスバックエプロン") === 53 && pi("胸当てエプロン") === 54 && pi("カフェエプロン") === 55 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")].map((e) => e.textContent); return sg.indexOf("エプロン") === sg.indexOf("キャミソール") + 1 && !!(document.querySelector('[data-style="53"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "スカート")) & 4); }), "完成形は 58（エプロンの 3 つは「エプロン」の所）", names.length + " " + pi("クロスバックエプロン"));
   await tp.click(`[data-style="${pi("胸当てエプロン")}"]`); await settle(tp);
   const p1 = await look();
   check(p1.perr === "" && p1.v.apron_tie === 1 && p1.parts === TIE && /胸当てエプロンにしました（胸当てつき・首ひも/.test(p1.msg), "完成形「胸当てエプロン」（首ひもと腰ひも）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
@@ -3073,7 +3074,7 @@ await p.click("#helpclose"); await settle(p);
   // 完成形 2 つ（トップスの所）: 婦人の号ではそのまま当たる
   const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
   const pi = (nm) => names.indexOf(nm);
-  check(names.length === 58 && pi("スモック") === 56 && pi("半袖のスモック") === 57 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")]; const top = sg.find((e) => e.textContent === "トップス"), jk = sg.find((e) => e.textContent === "ジャケット"), el = document.querySelector('[data-style="56"]'); return !!(top.compareDocumentPosition(el) & 4) && !!(el.compareDocumentPosition(jk) & 4); }), "完成形は 58（スモックの 2 つはトップスの所）", names.length + " " + pi("スモック"));
+  check(names.length === 60 && pi("スモック") === 56 && pi("半袖のスモック") === 57 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")]; const top = sg.find((e) => e.textContent === "トップス"), jk = sg.find((e) => e.textContent === "ジャケット"), el = document.querySelector('[data-style="56"]'); return !!(top.compareDocumentPosition(el) & 4) && !!(el.compareDocumentPosition(jk) & 4); }), "完成形は 60（スモックの 2 つはトップスの所）", names.length + " " + pi("スモック"));
   await tp.click(`[data-style="${pi("半袖のスモック")}"]`); await settle(tp);
   const p1 = await look();
   check(p1.perr === "" && p1.v.smock_sleeve === 330 && p1.v.smock_cuff === 340 && p1.v.smock_cuff_elastic === 0 && p1.parts === PARTS && p1.chk === CHK && /半袖のスモックにしました（ラグラン袖・衿ぐりはゴム/.test(p1.msg) && /袖口は三つ折り/.test(p1.notes), "完成形「半袖のスモック」（袖丈 33 cm・袖口 34 cm・袖口のゴムなし）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
@@ -3118,6 +3119,133 @@ await p.click("#helpclose"); await settle(p);
   // 使い方に項目がある
   check(await tp.evaluate(() => /スモック: アイテム「スモック（ラグラン袖・衿ぐりゴム）」は/.test(document.body.innerHTML)), "使い方にスモックの項目");
   check(terrs.length === 0, "スモック: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
+  // レギンス・スパッツ（Y-01〜Y-20）: よく伸びるニットで作る、体に沿うパンツ。パーツは脚の 1 つ（左右対称に 2 枚）だけ。
+  // ひも・ボタン・金具を使う欄がないので、子どもの号で読むだけになる欄はない（号の値と安全のひとことだけが変わる）
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  const LG = "leggings";
+  await tp.selectOption("#garment", LG); await settle(tp);
+  const openAll = () => tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  await openAll();
+  const look = () => tp.evaluate((LG) => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === LG), v = __cad.toSend(c.values[LG] || {}), h = __cad.figHeight(LG);
+    const s = __cad.silhouette(LG, v, h), sb = __cad.silhouette(LG, v, h, true), fin = __cad.finishedSizes(LG, c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    return { names: g.fields.map((x) => x.name), flags: g.fields.filter((x) => x.unit === "flag").length, units: g.fields.filter((x) => x.unit !== "mm").map((x) => `${x.name}:${x.unit}`).join(), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || []).slice(0, 2).join(":")}:${(q.fusn || [""])[0]}`).join(), curves: c.geo.parts.map((q) => (q.curves || []).length).join(""), notches: c.geo.parts.map((q) => (q.notch || []).length).join(""), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["ヒップ", "太もも（片脚）", "膝（片脚）", "裾の一周（片脚）", "丈", "股下", "股ぐり（前）", "股ぐり（後ろ）", "ウエストの上の辺", "ウエストのゴム"].map(f), ease: fin.filter((r) => r.ease != null).length, hemNote: (fin.find((q) => q.label === "裾の一周（片脚）") || {}).note || "", spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, chk: __cad.checks().map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(2)}`).join(), offs: g.fields.filter((x) => { const e = document.getElementById("f-" + x.name); return e && (e.disabled || e.readOnly); }).map((x) => x.name).join(), why: [...document.querySelectorAll("#fields .hint.unused")].map((e) => e.textContent).join(" / "), msg: document.getElementById("msg").textContent };
+  }, LG);
+  const setv = async (id, cm) => { await openAll(); await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const PARTS = "LeggingsLeg:2:true:";
+  const r = await look();
+  check(r.ja === "レギンス・スパッツ（ニット）" && r.names.join() === "waist,hip,crotch_depth,inseam,seam_allowance,hem_allowance,leggings_length,leggings_fit,leggings_hem,leggings_elastic" && r.flags === 0 && r.units === "leggings_fit:ratio" && r.rows === "wwwwwwkkkkkk" && [r.v.waist, r.v.hip, r.v.crotch_depth, r.v.inseam, r.v.seam_allowance, r.v.hem_allowance, r.v.leggings_length, r.v.leggings_fit, r.v.leggings_hem, r.v.leggings_elastic].join() === "640,910,260,650,10,20,900,0.9,0,25" && r.offs === "" && r.why === "" && r.perr === "", "レギンスの欄（採寸 6 + 形 4。チェックの欄・使えない欄はなく、婦人 6 + 子ども 6 号）", JSON.stringify([r.names, r.units, r.rows, r.v, r.offs, r.perr]));
+  check(r.parts === PARTS && r.curves === "6" && r.notches === "5" && r.chk === "股下の前後の差=0.00,ウエストの縮める分量=1.31", "レギンスのパーツ（脚の 1 つを左右対称に 2 枚。接着芯なし。股下の前側と後ろ側が合う）", r.parts + " " + r.curves + " " + r.notches + " " + r.chk);
+  check(r.notes === "丈 90.0 cm（ウエストから）,よく伸びるニット・体に沿う脚,ゴムのウエスト（ひもなし）,脇の縫い目なし" && r.notesB === "後ろ姿," + r.notes && r.shapes.join() === "2,4,2,4" && !r.bad, "レギンスのイメージ図（左右の脚・ウエストのゴム・裾のステッチ・中心の縫い目）", JSON.stringify([r.notes, r.notesB, r.shapes, r.bad]));
+  check(r.fin === "ヒップ,太もも（片脚）,膝（片脚）,裾の一周（片脚）,丈,股下,股ぐり（前）,股ぐり（後ろ）,ウエストの上の辺,ウエストのゴム" && r.f.join() === "819,512,319,195,900,661,265,321,754,575" && r.ease === 0 && /脚の形を丈の高さで切った所/.test(r.hemNote), "レギンスの仕上がり寸法（ヒップ 81.9 cm = 体 × 0.9・裾 19.5 cm・股下 66.1 cm・ゴム 57.5 cm。体の寸法は並べない）", JSON.stringify([r.fin, r.f, r.ease, r.hemNote]));
+  check(/よく伸びるニット用です。仕上がりのヒップは 81\.9 cm（体より小さく作り、生地が伸びて体に沿います）、裾の一周は 19\.5 cm。パーツは 1 つで、左右対称に 2 枚裁ちます/.test(r.fit) && /ウエストは上の辺 75\.4 cm を 3\.5 cm 折り返してゴムをくるみます（ゴムの長さの目安は 57\.5 cm = ウエスト × 0\.9、重ねる分は別。ひもは使いません）。股下の縫い目は 66\.1 cm（前側と後ろ側で同じ）、股ぐりは前 26\.5 cm・後ろ 32\.1 cm です。はくときに、ウエストは 1\.21 倍に伸び、裾はかかとを通すのに 1\.58 倍に伸びます/.test(r.fit), "レギンスの合わせの文（仕上がり・ゴム・股下と股ぐり・伸ばす倍率）", r.fit);
+  check(/ニット用の針（ボールポイント）/.test(r.spec) && !/縫い代の端をロックミシン/.test(r.spec) && /生地は、よく伸びるニット/.test(r.spec) && /左右対称に 2 枚裁つ/.test(r.spec) && /股ぐりの合印が 1 つの側が前、2 つの側が後ろ/.test(r.spec) && /股下を縫う（1 枚ずつ）/.test(r.spec) && /股ぐりを縫う: 片方の筒を表に返して/.test(r.spec) && /ウエストにゴムを付ける: 2\.5 cm 幅のゴムを 57\.5 cm \+ 重ねる分 2 cm に切り/.test(r.spec) && /折り代 3\.5 cm を裏へ折ってゴムをくるみ/.test(r.spec) && /ひもを通す形にはしない/.test(r.spec) && /裾を折り代 2\.0 cm で 1 回折り/.test(r.spec) && /着方: あき・ひも・ボタンはないので/.test(r.spec) && !/子ども服の安全/.test(r.spec) && !/接着芯/.test(r.spec), "レギンスの縫う順番（股下 → 股ぐり → ウエストのゴム → 裾。ひもなし）", r.spec.slice(0, 500));
+  // 丈を短く: 脚の形をその高さで切る（膝より上は膝の行がなく、裾が広い。かかとは伸ばさずに通る）
+  await setv("leggings_length", 46);
+  const s1 = await look();
+  check(s1.perr === "" && s1.parts === PARTS && s1.f[3] === 380 && s1.f[4] === 460 && s1.f[5] === 211 && !/膝（片脚）/.test(s1.fin) && s1.f[0] === 819 && s1.f[6] === r.f[6] && /裾は伸ばさなくても足が通ります/.test(s1.fit) && /丈 46\.0 cm/.test(s1.notes) && s1.shapes.join() === "2,4,2,4" && !s1.bad, "レギンス: 丈 46 cm（3 分丈。裾 38 cm・股下 21.1 cm、股ぐりは同じ）", JSON.stringify([s1.perr, s1.f, s1.fin]) + s1.fit.slice(-120));
+  await setv("leggings_length", 70);
+  const s2 = await look();
+  check(s2.perr === "" && s2.f[2] === 319 && s2.f[3] > 195 && s2.f[3] < 319 && s2.f[4] === 700, "レギンス: 丈 70 cm（7 分丈。膝の下で切る）", JSON.stringify([s2.perr, s2.f]));
+  await setv("leggings_length", 90);
+  // 裾の一周を欄で決める
+  await setv("leggings_hem", 30);
+  const h1 = await look();
+  check(h1.perr === "" && h1.f[3] === 300 && h1.f[2] === 319 && /欄の値/.test(h1.hemNote) && /裾の一周は 30\.0 cm/.test(h1.fit) && h1.chk.startsWith("股下の前後の差=0.00"), "レギンス: 裾の一周 30 cm（欄の値）", JSON.stringify([h1.perr, h1.f, h1.hemNote]));
+  await setv("leggings_hem", 60);
+  const e1 = await look();
+  check(/裾の一周は 0（脚の形のまま）か、10〜51\.1 cm にしてください（股の高さの脚の幅まで）/.test(e1.perr), "レギンス: 股の幅より広い裾は断る", e1.perr);
+  await setv("leggings_hem", 15);
+  const w1 = await look();
+  check(/裾の一周 15\.0 cm は、かかと（目安 30\.8 cm）を通すのに 2\.0 倍に伸ばすことになります。1\.7 倍より伸びる生地でなければ、裾の一周を大きくしてください/.test(w1.perr) && w1.parts === PARTS, "レギンス: かかとが通りにくい裾は注意", w1.perr);
+  await setv("leggings_hem", 0);
+  // 断る値
+  await setv("leggings_length", 95);
+  const e2 = await look();
+  check(/丈は 29〜91 cm にしてください（股上 \+ 3 cm から、股上 \+ 股下 = くるぶしまで）/.test(e2.perr), "レギンス: くるぶしより長い丈は断る", e2.perr);
+  await setv("leggings_length", 90); await setv("leggings_fit", 0.6);
+  const e3 = await look();
+  check(/仕上がり ÷ 体の寸法は 0\.75〜1 にしてください（1 は体と同じ大きさ。伸びにくい生地ほど 1 に近く）/.test(e3.perr), "レギンス: 小さすぎる仕上がりの割合は断る", e3.perr);
+  await setv("leggings_fit", 1);
+  const f1 = await look();
+  check(f1.perr === "" && f1.f[0] === 910 && f1.f[4] === 900 && f1.f[8] > r.f[8] && /仕上がりのヒップは 91\.0 cm/.test(f1.fit), "レギンス: 仕上がり ÷ 体 = 1（幅だけが変わる）", JSON.stringify([f1.perr, f1.f]));
+  await setv("leggings_fit", 0.75); await setv("leggings_length", 91);
+  const w2 = await look();
+  check(/かかと（目安 30\.8 cm）を通すのに 1\.9 倍に伸ばすことになります。1\.7 倍より伸びる生地でなければ、仕上がり ÷ 体の寸法を大きくしてください/.test(w2.perr), "レギンス: 小さく作りすぎると、かかとが通りにくいと注意", w2.perr);
+  await setv("leggings_fit", 0.9); await setv("leggings_length", 90); await setv("leggings_elastic", 5);
+  const e4 = await look();
+  check(/ウエストのゴムの幅は 1\.5〜4 cm にしてください/.test(e4.perr), "レギンス: ゴムの幅の範囲", e4.perr);
+  await setv("leggings_elastic", 2.5); await setv("waist", 100); await setv("hip", 90); await setv("leggings_fit", 0.8);
+  const e5 = await look();
+  check(/仕上がりのヒップ 72\.0 cm が、ウエストのゴムの長さ 90 cm（ウエスト × 0\.9）より小さくなります/.test(e5.perr), "レギンス: ゴムより小さい仕上がりのヒップは断る", e5.perr);
+  await setv("waist", 64); await setv("hip", 91); await setv("leggings_fit", 0.9);
+  const back = await look();
+  check(JSON.stringify([back.parts, back.f, back.fit, back.spec, back.notes, back.chk, back.offs, back.shapes]) === JSON.stringify([r.parts, r.f, r.fit, r.spec, r.notes, r.chk, r.offs, r.shapes]), "レギンス: 欄を戻すと最初と同じ", JSON.stringify([back.parts, back.f, back.perr]));
+  // 用尺: 広げた 110 cm 幅と、二つ折りの 150 cm 幅。接着芯はない
+  const mk = async (w, fold) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", String(w)); if (fold) await tp.check("#folded"); else await tp.uncheck("#folded"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker); return tp.evaluate(() => { const m = __cad.state.marker || {}; return { meters: m.meters, auto: (m.auto_fold || []).join(), err: m.error || "", fus: m.fusible ? m.fusible.meters || 0 : null, txt: document.getElementById("mkres").textContent.slice(0, 200) }; }); };
+  const m1 = await mk(110, false), m2 = await mk(150, true);
+  check(m1.meters === 1 && !m1.err && !m1.fus && m2.meters === 1 && m2.auto === "" && !m2.err && !/接着芯の用尺/.test(m1.txt), "レギンスの用尺（9 号は広げた 110 cm 幅・二つ折りの 150 cm 幅とも 1 m。接着芯なし）", JSON.stringify([m1, m2]));
+  await tp.uncheck("#folded"); await tp.selectOption("#fw", "110"); await tp.click("[data-tab=pat]");
+  // 完成形 2 つ（パンツの所）: 婦人の号ではそのまま当たる
+  const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
+  const pi = (nm) => names.indexOf(nm);
+  check(names.length === 60 && pi("レギンス") === 58 && pi("3 分丈のスパッツ") === 59 && await tp.evaluate(() => { const sg = [...document.querySelectorAll("#styles .sg")]; const pa = sg.find((e) => e.textContent === "パンツ"), el = document.querySelector('[data-style="58"]'); return sg[sg.length - 1] === pa && !!(pa.compareDocumentPosition(el) & 4); }), "完成形は 60（レギンスの 2 つはパンツの所）", names.length + " " + pi("レギンス"));
+  await tp.click(`[data-style="${pi("3 分丈のスパッツ")}"]`); await settle(tp);
+  const p1 = await look();
+  check(p1.perr === "" && p1.v.leggings_length === 460 && p1.v.leggings_hem === 0 && p1.v.leggings_fit === 0.9 && p1.parts === PARTS && p1.f[3] === 380 && /3 分丈のスパッツにしました（よく伸びるニット/.test(p1.msg) && /丈 46\.0 cm/.test(p1.notes), "完成形「3 分丈のスパッツ」（丈 46 cm = 股下 20 cm・裾 38 cm）", JSON.stringify([p1.perr, p1.v, p1.f, p1.msg.slice(0, 80)]));
+  await tp.click(`[data-style="${pi("レギンス")}"]`); await settle(tp);
+  const p2 = await look();
+  check(JSON.stringify([p2.parts, p2.f, p2.fit, p2.notes, p2.chk]) === JSON.stringify([r.parts, r.f, r.fit, r.notes, r.chk]) && /レギンスにしました/.test(p2.msg), "完成形「レギンス」は既定と同じ", JSON.stringify([p2.f, p2.msg.slice(0, 80)]));
+  // 仕上がりの割合は、完成形を当てても残る（生地で決まる値。ゆとりと同じ扱い）
+  await setv("leggings_fit", 0.85);
+  await tp.click(`[data-style="${pi("3 分丈のスパッツ")}"]`); await settle(tp);
+  const p3 = await look();
+  check(p3.perr === "" && p3.v.leggings_fit === 0.85 && p3.v.leggings_length === 460, "レギンス: 仕上がりの割合は完成形を当てても残る", JSON.stringify(p3.v));
+  await setv("leggings_fit", 0.9);
+  await tp.click(`[data-style="${pi("レギンス")}"]`); await settle(tp);
+  // 子どもの号: 読むだけになる欄はなく（ひも・ボタンの欄がない）、号の値と安全のひとこと。完成形 2 つとも当たる
+  const kids = [];
+  for (const sz of ["100", "110", "120", "130", "140", "150"]) {
+    await tp.selectOption("#size", sz); await settle(tp);
+    const k0 = await look();
+    await tp.click(`[data-style="${pi("3 分丈のスパッツ")}"]`); await settle(tp);
+    const k1 = await look();
+    await tp.click(`[data-style="${pi("レギンス")}"]`); await settle(tp);
+    const k2 = await look();
+    const ok = k0.perr === "" && k0.parts === PARTS && k0.chk.startsWith("股下の前後の差=0.00") && k0.offs === "" && k0.why === "" && k0.v.leggings_fit === 0.9 && k0.v.leggings_hem === 0 && k0.v.leggings_length === Math.round((k0.v.crotch_depth + k0.v.inseam - 10) / 5) * 5 && k0.f[0] === Math.round(0.9 * k0.v.hip) && k0.f[8] >= k0.f[9] + 20 && k0.f[3] < k0.f[2] && k0.ease === 0 && !k0.bad
+      && /子ども服の安全: ウエストや裾に、外へ出るひも・コード・リボンは付けない/.test(k0.spec) && /指が 2 本入るゆるさ/.test(k0.spec) && /裾はかかとを通すのに 1\.5\d 倍/.test(k0.fit)
+      && k1.perr === "" && k1.v.leggings_length === Math.round((k0.v.crotch_depth + 0.3 * k0.v.inseam) / 5) * 5 && k1.v.inseam === k0.v.inseam && k1.v.crotch_depth === k0.v.crotch_depth && k1.parts === PARTS && !/膝（片脚）/.test(k1.fin) && /子どもの号に合わせて/.test(k1.msg) && /股下は号の股下 × 0\.3/.test(k1.msg)
+      && k2.perr === "" && JSON.stringify(k2.f) === JSON.stringify(k0.f) && /子どもの号に合わせて/.test(k2.msg);
+    if (!ok) kids.push(`${sz}: ${JSON.stringify([k0.perr, k0.parts, k0.offs, k0.v, k0.f, k0.ease, k1.perr, k1.v, k1.msg.slice(0, 60), k2.perr, k2.f])}`);
+  }
+  check(kids.length === 0, "子どものレギンス: 6 つの号で、使えない欄はなく、上の辺はゴムより長く、完成形 2 つが当たる・安全のひとこと", kids.join(" / "));
+  // 子どもの 110: 号の値
+  await tp.selectOption("#size", "110"); await settle(tp);
+  const k = await look();
+  check([k.v.waist, k.v.hip, k.v.crotch_depth, k.v.inseam, k.v.leggings_length].join() === "500,600,194,395,580" && k.f.join() === "540,338,211,150,580,400,194,238,499,450", "子どものレギンス 110: 号の値（ヒップ 54 cm・丈 58 cm・裾 15 cm・ゴム 45 cm）", JSON.stringify([k.v, k.f]));
+  // 婦人の号へ戻すと既定に戻る。PDF・DXF も出る
+  await tp.selectOption("#size", "9"); await settle(tp);
+  const a = await look();
+  check(a.perr === "" && JSON.stringify([a.parts, a.f]) === JSON.stringify([r.parts, r.f]) && !/子ども服の安全/.test(a.spec), "レギンス: 婦人の 9 号に戻すと既定と同じ", JSON.stringify([a.parts, a.f, a.v, a.perr]));
+  const out = await tp.evaluate(async () => {
+    const c = __cad.state, parts = c.geo.parts;
+    const pdf = __cad.call({ op: "pdf", parts, note: "T" }), dxf = __cad.call({ op: "dxf", parts });
+    return { pages: pdf.pages, pdfOk: pdf.ok, dxfOk: dxf.ok, layers: ["CUT", "STITCH", "GRAIN", "NOTCH", "LABEL"].every((t) => dxf.dxf.includes(t)), labels: dxf.dxf.includes("LEGGINGS LEG") };
+  });
+  check(out.pdfOk && out.pages >= 6 && out.dxfOk && out.layers && out.labels, "レギンスの PDF・DXF（1 パーツ）", JSON.stringify(out));
+  // グレーディング: 婦人の 6 号で線の数がそろう
+  await tp.click("#grade"); await until(tp, () => (__cad.state.grades || []).length > 0);
+  const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`));
+  check(gr.length === 6 && gr.every((x) => x.endsWith(":ok")), "レギンスのグレーディング（婦人 6 号）", gr.join(" "));
+  await tp.click("#grade"); await until(tp, () => !__cad.state.grade);
+  // 使い方に項目がある
+  check(await tp.evaluate(() => /レギンス・スパッツ: アイテム「レギンス・スパッツ（ニット）」は/.test(document.body.innerHTML)), "使い方にレギンスの項目");
+  check(terrs.length === 0, "レギンス: エラーなし", terrs.join(" / "));
   await tp.close();
 }
 {

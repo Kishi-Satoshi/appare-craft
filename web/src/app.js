@@ -396,6 +396,11 @@ function redraft() {
       + (f.cuff_elastic != null ? `袖口は折り代をゴム通しにして絞ります（ゴムの長さの目安は、長袖の手首で ${cm1(f.cuff_elastic)} cm。半袖は腕に巻いて決めます）。` : "袖口は三つ折りで、ゴムは通しません。"));
     if (f.smock_pocket) fi.push(`ポケットは幅 ${cm1(f.smock_pocket[0])} × 深さ ${cm1(f.smock_pocket[1])} cm を前身頃の左右に 1 枚ずつ（口はウエストから ${cm1(f.smock_pocket[2])} cm 下）。`);
   }
+  // レギンス・スパッツ（仮の決め Y-15）: 仕上がりの大きさ・ウエストのゴム・股下と股ぐり・はくときに伸ばす倍率
+  if (state.garment === "leggings" && d.fit.waist_edge != null) {
+    const f = d.fit;
+    fi.push(`よく伸びるニット用です。仕上がりのヒップは ${cm1(f.hip_round)} cm（体より小さく作り、生地が伸びて体に沿います）、裾の一周は ${cm1(f.leggings_hem)} cm。パーツは 1 つで、左右対称に 2 枚裁ちます（脇に縫い目はありません。股ぐりの合印が 1 つの側が前、2 つの側が後ろ）。ウエストは上の辺 ${cm1(f.waist_edge)} cm を ${cm1(f.leggings_casing)} cm 折り返してゴムをくるみます（ゴムの長さの目安は ${cm1(f.waist_elastic)} cm = ウエスト × 0.9、重ねる分は別。ひもは使いません）。股下の縫い目は ${cm1(f.inseam)} cm（前側と後ろ側で同じ）、股ぐりは前 ${cm1(f.crotch_front)} cm・後ろ ${cm1(f.crotch_back)} cm です。はくときに、ウエストは ${f.pull_waist.toFixed(2)} 倍に伸び、${f.pull_hem > 1 ? `裾はかかとを通すのに ${f.pull_hem.toFixed(2)} 倍に伸びます` : "裾は伸ばさなくても足が通ります"}（目安。1.7 倍より伸びる生地を使います）。`);
+  }
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
   d.pieces = ap.pieces;
@@ -871,6 +876,9 @@ const STYLE_PRESETS = [
   // スモック（仮の決め X-17）: 長袖で袖口ゴムのスモックと、袖口を絞らない半袖のスモック。どちらもひも・ボタンなし
   ["スモック", "smock", { smock_cuff_elastic: 1 }, "ラグラン袖・衿ぐりと袖口はゴム（ひも・ボタンなし、かぶって着る）・長袖・腰が隠れる丈（ウエストから 25 cm）・前の左右にポケット"],
   ["半袖のスモック", "smock", { smock_sleeve: 330, smock_cuff: 340, smock_cuff_elastic: 0 }, "ラグラン袖・衿ぐりはゴム（ひも・ボタンなし、かぶって着る）・半袖（袖口は三つ折り、ゴムなし）・腰が隠れる丈（ウエストから 25 cm）・前の左右にポケット"],
+  // レギンス・スパッツ（仮の決め Y-17）: 足首までのレギンスと、スカートの下にはく 3 分丈のスパッツ。どちらもひもなし
+  ["レギンス", "leggings", {}, "よく伸びるニット・体に沿う脚・足首までの丈（10 分丈）・ゴムのウエスト（ひもなし）・脇の縫い目なし（パーツ 1 つを 2 枚）"],
+  ["3 分丈のスパッツ", "leggings", { leggings_length: 460 }, "よく伸びるニット・体に沿う脚・ひざ上の丈（股下 20 cm。スカートの下にはける）・ゴムのウエスト（ひもなし）・脇の縫い目なし"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -944,6 +952,9 @@ const KID_STYLE = {
   // 子どものスモック（仮の決め X-12・X-17）: 丈・袖丈・袖口・ポケットは号の値。半袖は 袖丈 = 身長 × 0.22、袖口 = 胸囲 × 0.3 + 10 cm
   "スモック": [{}, "ラグラン袖・衿ぐりと袖口はゴム（ひも・ボタンなし、かぶって着る）・長袖・おしりが隠れる丈・前の左右にポケット（丈・袖丈・袖口は号の値）"],
   "半袖のスモック": [{ smock_sleeve: (r, h) => Math.round(2.2 * h / 5) * 5, smock_cuff: (r) => Math.round((0.3 * r.bust + 100) / 5) * 5 }, "ラグラン袖・衿ぐりはゴム（ひも・ボタンなし、かぶって着る）・半袖（袖丈は身長 × 0.22。袖口は三つ折り、ゴムなし）・おしりが隠れる丈・前の左右にポケット"],
+  // 子どものレギンス（仮の決め Y-12・Y-17）: 股上・股下・丈は号の値。3 分丈は 丈 = 股上 + 股下 × 0.3（5 mm 単位）
+  "レギンス": [{}, "よく伸びるニット・体に沿う脚・足首までの丈・ゴムのウエスト（股上・股下・丈は号の値。ウエストや裾にひもは付けません）"],
+  "3 分丈のスパッツ": [{ leggings_length: (r) => Math.round((r.crotch_depth + 0.3 * r.inseam) / 5) * 5 }, "よく伸びるニット・体に沿う脚・ひざ上の丈（股下は号の股下 × 0.3。スカートの下にはける）・ゴムのウエスト（ウエストや裾にひもは付けません）"],
   // 子どものサロペットスカート（仮の決め R-11）: 丈・胸当て・肩ひもの幅は号の値
   "サロペットスカート": [{}, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト・肩ひもは後ろで交差（ずり落ちにくい）・胸当てのポケット・脇ポケット（丈・胸当ては号の値。ボタンはしっかり付ける）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
@@ -965,7 +976,7 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french|smock)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french|smock)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["エプロン", /^apron$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger|leggings)$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 // 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
 // 紳士の号で当てるときの差し替え（仮の決め G-24）: [差し替え, 紳士用のひとこと]。関数は号の値から計算（KID_STYLE と同じ形）。
@@ -976,7 +987,7 @@ const MEN_STYLE = {
   "パジャマの上着": [{ open_collar_first: 90, below_waist: null, buttons: null, cuff_width: null }, "開衿（オープンカラー）・長袖（カフスなし）・箱型・ヨークなし・胸ポケット・腰が隠れる丈・まっすぐな裾・ボタン 7 個（1 個目は衿ぐりから 9 cm 下）"],
   "スウェットパンツ": [{ hem_width: (r) => r.hem_width + 80 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・まっすぐな脚（裾の一周は号に合わせて 40〜48 cm）・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
 };
-const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width", "head"]);
+const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width", "head", "inseam", "leggings_fit"]);
 function stylePreset(i) {
   const [name, id, given, note] = STYLE_PRESETS[i];
   const g = state.meta.garments.find((x) => x.id === id);
@@ -1386,6 +1397,13 @@ function checks() {
     out.push(["前のラグラン線の差", L(smf, 1) - L(sms, 1), 3, "前身頃のラグラン線 − 袖のラグラン線"]);
     out.push(["後ろのラグラン線の差", L(smb, 1) - L(sms, 3), 3, "後ろ身頃のラグラン線 − 袖のラグラン線"]);
     out.push(["袖下の左右の差", L(sms, 0) - L(sms, 4), 3, "袖下の前側 − 後ろ側"]);
+  }
+  // レギンス（仮の決め Y-15）: 線は 後ろ側の股下 0・後ろの股ぐり 1・上の辺 2・前の股ぐり 3・前側の股下 4・裾 5
+  const lgl = by("LeggingsLeg");
+  if (lgl) {
+    const L = (q, i) => ((q.curves || [])[i] || {}).len || 0, lf = (state.draft && state.draft.fit) || {};
+    out.push(["股下の前後の差", L(lgl, 4) - L(lgl, 0), 3, "前側の股下 − 後ろ側の股下（1 枚の中で縫い合わせる）"]);
+    if (lf.waist_elastic > 0) out.push(["ウエストの縮める分量", 2 * L(lgl, 2) / lf.waist_elastic, null, "上の辺の一周 ÷ ゴムの長さの目安", "ratio"]);
   }
   // エプロン（仮の決め E-15）: 本体の線は 脇 0・袖ぐり 1・上の辺 2・袖ぐり 3・脇 4・裾 5（腰エプロンは 脇 0・上の辺 1・脇 2・裾 3）
   const apb = by("ApronBody");
@@ -2164,6 +2182,22 @@ function silhouette(id, v, h, back, noPocket) {
     hemY = Math.min(hemY, -len);
     notes.push(`丈 ${(len / 10).toFixed(1)} cm（ウエストから）`, `裾まわり ${(hemC / 10).toFixed(0)} cm`, "ラグラン袖・衿ぐりゴム（ひも・ボタンなし）", el ? "袖口ゴム" : "袖口は三つ折り");
   }
+  else if (id === "leggings") {
+    // レギンス・スパッツ（仮の決め Y-16）: 体に沿うので、人台の脚の線のすぐ外をなぞる。裾は「丈」の高さ
+    const len = Math.min(n("leggings_length", 900), WH - 10 * sc), g = 3 * sc, ew = Math.min(n("leggings_elastic", 25), 40);
+    const outerB = [[fw(waist), 0], [fw(hip), -hd], [fw(hip) * 0.92, crotch], [fw(hip) * 0.55, -0.55 * WH], [fw(hip) * 0.42, -WH]];
+    const innerB = [[10 * sc, crotch - 20 * sc], [16 * sc, -0.55 * WH], [12 * sc, -WH]];
+    const xi = (y) => Math.max(2, xAt(innerB, y) - g);
+    const leg = [[0, 0], ...outerB.filter((q) => q[1] > -len).map(([x, y]) => [x + g, y]), [xAt(outerB, -len) + g, -len], [xi(-len), -len], ...innerB.filter((q) => q[1] > -len).reverse().map(([x, y]) => [Math.max(2, x - g), y])];
+    for (const s of [1, -1]) garm.push(D(leg.map(([x, y]) => [s * x, y])));
+    hemY = -len;
+    line.push(wave(-fw(waist) - g, -ew, fw(waist) + g, -ew));
+    // 裾の折り返しのステッチ（裾の 2 cm 上）と、前中心・後ろ中心の縫い目（ウエストから股まで）
+    const ys = -len + Math.min(20, (len + crotch) / 2);
+    for (const s of [1, -1]) line.push(D([[s * xi(ys), ys], [s * (xAt(outerB, ys) + g), ys]], false));
+    line.push(D([[0, -ew], [0, crotch - 20 * sc]], false));
+    notes.push(`丈 ${(n("leggings_length", 900) / 10).toFixed(1)} cm（ウエストから）`, "よく伸びるニット・体に沿う脚", "ゴムのウエスト（ひもなし）", "脇の縫い目なし");
+  }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
@@ -2317,6 +2351,22 @@ function finishedSizes(id, geo, v) {
       row("衿ぐりのゴム", fit.neck_elastic, null, "目安（首回り × 1.3）。首に当てて、きつくない長さに");
       row("衿ぐりのバイアステープ", fit.neck_tape, null, "両折り 18 mm 幅。衿ぐりの一周 + 重ねる分 3 cm");
       if (fit.smock_pocket) { row("ポケットの幅", fit.smock_pocket[0], null, "前の左右に 1 枚ずつ"); row("ポケットの深さ", fit.smock_pocket[1], null, "口の折り返し 3 cm は別"); }
+    }
+  } else if (id === "leggings") {
+    // レギンス・スパッツ（仮の決め Y-15）: 体より小さく作るので、体の寸法は並べない（ゆとりの色分けをしない）
+    const lg = by("LeggingsLeg"), fit = (state.draft && state.draft.fit) || {};
+    if (lg) {
+      const L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+      row("ヒップ", fit.hip_round, null, "仕上がり（伸ばす前）。体のヒップ " + cm1(v.hip) + " cm × " + (v.leggings_fit || 0.9).toFixed(2));
+      row("太もも（片脚）", fit.leggings_thigh, null, "股の高さの一周（伸ばす前）");
+      if (fit.leggings_knee > 0) row("膝（片脚）", fit.leggings_knee, null, "股から 股下 × 0.45 下の一周（伸ばす前）");
+      row("裾の一周（片脚）", L(lg, 5), null, v.leggings_hem > 0 ? "欄の値（伸ばす前）" : "脚の形を丈の高さで切った所（伸ばす前）");
+      row("丈", fit.leggings_length, null, "ウエストから裾まで（脇の位置で）");
+      row("股下", fit.inseam, null, "股下の縫い目の長さ（股から裾まで）");
+      row("股ぐり（前）", fit.crotch_front, null, "前中心のウエストから股まで");
+      row("股ぐり（後ろ）", fit.crotch_back, null, "後ろ中心のウエストから股まで");
+      row("ウエストの上の辺", 2 * L(lg, 2), null, "左右 2 枚を縫い合わせた一周（伸ばす前。ゴムで縮める）");
+      row("ウエストのゴム", fit.waist_elastic, null, "目安（ウエスト × 0.9）。重ねる分は別。おなかに当てて、きつくない長さに");
     }
   } else if (id === "apron") {
     // エプロン（仮の決め E-15）: 本体の幅・丈・着丈（胸当ての上から裾）・胸当ての幅・ひもの長さ・頭を通す輪・後ろの開き・ポケット
@@ -3413,6 +3463,9 @@ function sewSteps(parts, garment, vals) {
   // 子どもの号のスモック（仮の決め X-13）
   if (garment === "smock" && figHeight(garment))
     st.push("子ども服の安全: 衿ぐりと袖口は、中に通したゴムだけで絞り、絞るひも（ドローコード）・結ぶひも・リボン・垂れ下がる端は付けない（首まわりのひもは引っかかるおそれがあります。JIS L 4129 の考え方）。ゴムは首に当てて、指が 2 本入るゆるさにし、きつくしない。ゴムの端は重ねてしっかり縫い、通し口は縫いふさぐ。名札は安全ピンではなく、縫い付けるかアイロン接着のものにする。");
+  // 子どもの号のレギンス（仮の決め Y-13）
+  if (garment === "leggings" && figHeight(garment))
+    st.push("子ども服の安全: ウエストや裾に、外へ出るひも・コード・リボンは付けない（遊具などに引っかかるおそれがあります。JIS L 4129 の考え方）。ウエストのゴムはきつくしすぎず（おなかに当てて、指が 2 本入るゆるさ）、端は重ねてしっかり縫う。");
   // 子どもの号のサロペットスカート（仮の決め R-15）
   if (garment === "salopette" && figHeight(garment))
     st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。肩ひもの先はボタンから 2 cm までにし、垂れ下がる端やひも・コード・リボンは付けない（JIS L 4129 の考え方）。後ろのゴムはきつくしすぎない。");
@@ -3641,6 +3694,19 @@ function sewStepsOf(parts, garment, vals) {
     st.push(el ? `袖口を${fold}にして、ゴム通しを縫う。8〜10 mm 幅のゴムを通し、両端を重ねてしっかり縫ってから、通し口を縫いふさぐ。ゴムの長さの目安は、長袖の手首で ${cm1(sfit.cuff_elastic)} cm + 重ねる分（半袖は腕に巻いて、きつくない長さに決める）。` : `袖口を${fold}にして縫う（ゴムは通さない）。`);
     st.push(`裾を${fold}にして縫う。`);
     st.push("着方: あき・ひも・ボタンはないので、頭からかぶって着る（衿ぐりのゴムが伸びて頭が通る）。");
+    return st;
+  }
+  if (garment === "leggings") {
+    // レギンス・スパッツ（仮の決め Y-16）。ニットなので T シャツ・ジョガーパンツと同じ縫い方
+    const lfit = (state.draft && state.draft.fit) || {};
+    st.splice(st.length - 1, 1, "ニット用の針（ボールポイント）と糸を使い、縫い合わせはロックミシン（4 本糸）か伸縮縫い（細かいジグザグ）にする。");
+    st.push("生地は、よく伸びるニット（ポリウレタン入りの天竺・スムース・ベア天竺など。横に 1.7 倍より伸びるもの）を使う。地の目線を生地の縦に合わせ、いちばん伸びる向きが体を一周するように置いて、左右対称に 2 枚裁つ（生地を中表に二つ折りにして 2 枚重ねて裁つと、左右ができる）。");
+    st.push("前と後ろを確かめる: 股ぐりの合印が 1 つの側が前、2 つの側が後ろ（後ろのほうが、股ぐりが長く、上の辺が高い）。上の辺と裾の合印は、脇の位置と脚の中心。");
+    st.push("股下を縫う（1 枚ずつ）: 中表に折って、前側と後ろ側の股下の線を合わせ、股から裾まで縫う。筒が 2 本できる。");
+    st.push("股ぐりを縫う: 片方の筒を表に返して、もう片方の筒の中に入れ（中表になる）、股下の縫い目どうしと前後の合印を合わせて、前のウエストから股を通って後ろのウエストまで続けて縫う（伸ばしながら 2 度縫いにすると丈夫）。");
+    st.push(`ウエストにゴムを付ける: ${cm1(vals.leggings_elastic || 25)} cm 幅のゴムを ${cm1(lfit.waist_elastic || 0)} cm + 重ねる分 2 cm に切り、端を重ねて縫って輪にする（おなかに当てて、きつくない長さに合わせる）。ゴムと上の辺をそれぞれ 4 等分して印を付け（上の辺は前中心・後ろ中心・左右の脇の合印）、ゴムを上の辺の裏に、端をそろえて重ね、伸ばしながらジグザグで縫い付ける。折り代 ${cm1(lfit.leggings_casing || 0)} cm を裏へ折ってゴムをくるみ、折った端を伸ばしながらジグザグかツインニードルで押さえる。ひもを通す形にはしない。`);
+    st.push(`裾を折り代 ${cm1(v("hem_allowance") || 20)} cm で 1 回折り、ツインニードルかカバーステッチ（なければ伸縮縫い）で押さえる（ニットはほつれないので三つ折りにしなくてよい）。`);
+    st.push("着方: あき・ひも・ボタンはないので、足を入れて引き上げてはく。きつすぎるときは、「仕上がり ÷ 体の寸法」を大きくして作り直す。");
     return st;
   }
   if (garment === "apron") {

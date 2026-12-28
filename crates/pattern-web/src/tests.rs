@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 26] = [
+const ALL: [&str; 27] = [
+    "leggings",
     "smock",
     "apron",
     "french",
@@ -49,7 +50,7 @@ const ALL: [&str; 26] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 26);
+    assert_eq!(g.len(), 27);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -80,6 +81,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "french",
             "apron",
             "smock",
+            "leggings",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -20214,4 +20216,313 @@ fn smock_refuses_bad_values_and_ignores_other_fields() {
     assert_eq!(base["fit"]["cuff_elastic"], 195.0);
     assert_eq!(base["fit"]["smock_back"], 635.0);
     assert_eq!(base["fit"]["smock_pocket"], json!([140.0, 155.0, 40.0]));
+}
+
+fn leggings_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "leggings")
+        .unwrap()
+        .clone()
+}
+
+/// レギンスの欄と号（仮の決め Y-01・Y-12・Y-13）: 採寸 6 + 形 4。チェックの欄はなく、ひも・ボタン・金具を使う欄もない
+/// （子どもの号で切る欄はない）。婦人 6（ウエスト・ヒップ）+ 子ども 6（股上・股下・丈も）。
+#[test]
+fn leggings_meta_lists_its_fields_and_rows() {
+    let g = leggings_meta();
+    assert_eq!(g["ja"], "レギンス・スパッツ（ニット）");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "waist",
+            "hip",
+            "crotch_depth",
+            "inseam",
+            "seam_allowance",
+            "hem_allowance",
+            "leggings_length",
+            "leggings_fit",
+            "leggings_hem",
+            "leggings_elastic"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        assert_eq!(
+            x["unit"],
+            if n == "leggings_fit" { "ratio" } else { "mm" },
+            "{x}"
+        );
+        assert_eq!(
+            x["group"],
+            if n.starts_with("leggings_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        // ひも・コード・リボン・ボタン・金具・ファスナーの欄はない
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            !["ひも", "コード", "リボン", "ボタン", "金具", "ファスナー"]
+                .iter()
+                .any(|w| ja.contains(w))
+        );
+    }
+    let d: Vec<f64> = f.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(
+        d,
+        [
+            640.0, 910.0, 260.0, 650.0, 10.0, 20.0, 900.0, 0.9, 0.0, 25.0
+        ]
+    );
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwkkkkkk");
+    for r in &rows[..6] {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["hip", "waist"], "{r}");
+    }
+    for r in &rows[6..] {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["crotch_depth", "hip", "inseam", "leggings_length", "waist"],
+            "{r}"
+        );
+        let get = |k: &str| v[k].as_f64().unwrap();
+        assert_eq!(
+            get("leggings_length"),
+            ((get("crotch_depth") + get("inseam") - 10.0) / 5.0).round() * 5.0
+        );
+    }
+    let k = &rows[7]["values"];
+    assert_eq!(
+        [
+            &k["waist"],
+            &k["hip"],
+            &k["crotch_depth"],
+            &k["inseam"],
+            &k["leggings_length"]
+        ],
+        [500.0, 600.0, 194.0, 395.0, 580.0]
+    );
+}
+
+/// レギンスの縫い合わせ（仮の決め Y-04〜Y-09）: どの号でも注意なしに作れ、股下の前側と後ろ側は同じ長さ、
+/// 上の辺はゴムの長さ以上で、ヒップを通すのに 1.35 倍までしか伸ばさない。完成形「3 分丈のスパッツ」の値でも作れる。
+#[test]
+fn leggings_seams_match_in_every_size() {
+    let g = leggings_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let kid = row["table"] == "k";
+        let v = coat_row_values(&g, row, &json!({}));
+        let d = draft_with("leggings", v.clone());
+        assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+        let ps = d["pieces"].as_array().unwrap();
+        assert_eq!(ps.len(), 1);
+        assert_eq!(ps[0]["name"], "LeggingsLeg");
+        let fit = &d["fit"];
+        let get = |k: &str| fit[k].as_f64().unwrap();
+        let hip = v["hip"].as_f64().unwrap();
+        assert_eq!(get("hip_round"), 0.9 * hip);
+        assert!((get("leggings_thigh") - 0.625 * 0.9 * hip).abs() < 1e-9);
+        assert!(get("waist_edge") >= get("waist_elastic") + 20.0, "{row}");
+        assert_eq!(
+            get("waist_elastic"),
+            ((0.9 * v["waist"].as_f64().unwrap()) / 5.0).round() * 5.0
+        );
+        assert!(
+            get("pull_waist") > 1.15 && get("pull_waist") < 1.35,
+            "{row}"
+        );
+        assert!(get("pull_hem") > 1.4 && get("pull_hem") <= 1.7, "{row}");
+        assert!(get("leggings_knee") > get("leggings_hem"));
+        assert_eq!(get("leggings_casing"), 35.0);
+        let r = render_of(&d);
+        let parts = r["parts"].as_array().unwrap();
+        let c = parts[0]["curves"].as_array().unwrap();
+        assert_eq!(c.len(), 6);
+        let len = |i: usize| c[i]["len"].as_f64().unwrap();
+        assert!((len(0) - len(4)).abs() < 1e-6, "{row}");
+        assert!((len(4) - get("inseam")).abs() < 0.5, "{row}");
+        assert!((len(1) - get("crotch_back")).abs() < 0.5);
+        assert!((len(3) - get("crotch_front")).abs() < 0.5);
+        assert!((2.0 * len(2) - get("waist_edge")).abs() < 0.5);
+        assert!((len(5) - get("leggings_hem")).abs() < 1e-6);
+        assert_eq!(parts[0]["cutn"][0], 2);
+        assert_eq!(parts[0]["cutn"][1], true);
+        // 3 分丈（完成形「3 分丈のスパッツ」と同じ式）
+        let short = if kid {
+            let (cd, ins) = (
+                v["crotch_depth"].as_f64().unwrap(),
+                v["inseam"].as_f64().unwrap(),
+            );
+            json!({"leggings_length": ((cd + 0.3 * ins) / 5.0).round() * 5.0})
+        } else {
+            json!({"leggings_length": 460.0})
+        };
+        let s = draft_with("leggings", coat_row_values(&g, row, &short));
+        assert_eq!(s["warnings"].as_array().unwrap().len(), 0, "{row} {s}");
+        assert!(s["fit"].get("leggings_knee").is_none(), "{row}");
+        let (sh, th) = (
+            s["fit"]["leggings_hem"].as_f64().unwrap(),
+            s["fit"]["leggings_thigh"].as_f64().unwrap(),
+        );
+        assert!(sh < th && sh > get("leggings_knee"), "{row}");
+        assert!(s["fit"]["pull_hem"].as_f64().unwrap() < 1.0);
+        assert!((s["fit"]["crotch_front"].as_f64().unwrap() - get("crotch_front")).abs() < 1e-9);
+    }
+}
+
+/// レギンスの枚数と用尺（仮の決め Y-14）: 脚のパーツを左右対称に 2 枚。接着芯はない。
+/// どの号も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。
+#[test]
+fn leggings_cut_counts_marker_and_exports() {
+    let try_marker = |parts: &Value, width: f64, folded: bool| {
+        call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        )
+    };
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = try_marker(parts, width, folded);
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("leggings"));
+    let parts = r["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 1);
+    assert!(parts[0]["fusn"].is_null());
+    assert_eq!(parts[0]["cutn"][0], 2);
+    let fus = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 1100.0,
+        "one_way": false, "folded": false, "fusible": true}),
+    );
+    assert!(
+        fus["ok"] == false || fus["placed"].as_array().is_some_and(|a| a.is_empty()),
+        "{fus}"
+    );
+    // 既定（婦人 9 号・足首まで）: 二つ折りの 150 cm 幅なら丈の分だけ
+    let m = marker(&r["parts"], 1500.0, true);
+    assert_eq!(m["meters"], 1.0, "{m}");
+    let g = leggings_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"leggings_length": row["values"].get("crotch_depth").and_then(Value::as_f64).unwrap_or(260.0) + 150.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("leggings", v);
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let r = render_of(&d);
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                // 二つ折りの 110 cm 幅（使える幅 54 cm）には、婦人の号の太もも（縫い代込みで 51〜60 cm）は入らない（Y-14）
+                if folded && width < 1200.0 && row["table"] == "w" {
+                    let m = try_marker(&r["parts"], width, folded);
+                    assert!(
+                        m["ok"] == true || m["reason"].as_str().unwrap().contains("入りません"),
+                        "{m}"
+                    );
+                    continue;
+                }
+                let m = marker(&r["parts"], width, folded);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    meters > 0.2 && meters <= 2.1,
+                    "{} {extra} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let dxf = x["dxf"].as_str().unwrap();
+            assert!(dxf.contains("LEGGINGS LEG"));
+            assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 8);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "Y"}));
+            assert!(p["pages"].as_u64().unwrap() >= 2, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// レギンスの決まり（仮の決め Y-01・Y-03・Y-06・Y-09）: 範囲の外は断る。ほかのアイテムの欄は読まない。既定を送っても同じ。
+#[test]
+fn leggings_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"leggings_length": 950.0}), "leggings_length"),
+        (json!({"leggings_length": 250.0}), "leggings_length"),
+        (json!({"leggings_fit": 0.5}), "leggings_fit"),
+        (json!({"leggings_fit": 1.2}), "leggings_fit"),
+        (json!({"leggings_hem": 600.0}), "leggings_hem"),
+        (json!({"leggings_hem": 50.0}), "leggings_hem"),
+        (json!({"leggings_elastic": 60.0}), "leggings_elastic"),
+        (json!({"inseam": 100.0}), "inseam"),
+        (json!({"crotch_depth": 500.0}), "crotch_depth"),
+        (json!({"hem_allowance": 5.0}), "hem_allowance"),
+        (
+            json!({"waist": 1000.0, "hip": 900.0, "leggings_fit": 0.8}),
+            "leggings_fit",
+        ),
+        (json!({"hip": "x"}), "hip"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "leggings", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(
+        json!({"op": "draft", "garment": "leggings", "values": {"leggings_length": 950.0}}),
+    );
+    assert!(
+        r["reason"].as_str().unwrap().contains("丈は 29〜91 cm"),
+        "{r}"
+    );
+    // かかとが通りにくい裾は注意
+    let d = draft_with("leggings", json!({"leggings_hem": 150.0}));
+    assert_eq!(d["warnings"][0]["field"], "leggings_hem");
+    assert!(
+        d["warnings"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("かかと（目安 30.8 cm）を通すのに 2.0 倍"),
+        "{d}"
+    );
+    let base = draft_ok("leggings");
+    assert_eq!(
+        draft_with(
+            "leggings",
+            json!({"bust": 500.0, "length": 300.0, "hem_width": 100.0, "hip_ease": 200.0,
+                "belt_width": 80.0, "waist_cord": 1.0, "hem_rib": 90.0, "no_rib": 1.0,
+                "seam_pocket": 1.0, "side_pocket": 1.0, "back_pocket": 1.0, "hip_depth": 90.0,
+                "crotch_ease": 60.0, "elastic_waist": 1.0, "front_fly": 1.0})
+        ),
+        base
+    );
+    let g = leggings_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("leggings", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["waist_elastic"], 575.0);
+    assert_eq!(base["fit"]["leggings_hem"], 195.0);
+    assert_eq!(base["fit"]["leggings_length"], 900.0);
+    assert_eq!(base["fit"]["leggings_leg"], 640.0);
+    assert_eq!(base["seam"], 10.0);
 }
