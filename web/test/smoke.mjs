@@ -2673,6 +2673,111 @@ await p.click("#helpclose"); await settle(p);
   await tp.close();
 }
 {
+  // フレンチスリーブのトップス・チュニック（F-01〜F-20）: 身頃から続いた短い袖。前後の身頃と衿ぐりの見返しだけ。
+  // あきなしでかぶれるかを頭まわりで確かめ、狭い衿ぐりは後ろあき（ボタンとループ）。子どもの号は後ろあきつき
+  const tp = await b.newPage(); await tp.goto(page_url); await ready(tp);
+  const terrs = []; tp.on("pageerror", (e) => terrs.push(e.message));
+  const FR = "french";
+  await tp.selectOption("#garment", FR); await settle(tp);
+  await tp.$$eval("#fields details.grp", (ds) => ds.forEach((d) => { d.open = true; }));
+  const look = () => tp.evaluate((FR) => {
+    const c = __cad.state, g = c.meta.garments.find((x) => x.id === FR), v = __cad.toSend(c.values[FR] || {}), h = __cad.figHeight(FR);
+    const s = __cad.silhouette(FR, v, h), sb = __cad.silhouette(FR, v, h, true), fin = __cad.finishedSizes(FR, c.geo, v), f = (l) => Math.round((fin.find((q) => q.label === l) || {}).finished);
+    const memo = __cad.specHtml().replace(/<svg[\s\S]*?<\/svg>/g, ""), spec = [...memo.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).join("\n");
+    return { names: g.fields.map((x) => x.name), units: [...new Set(g.fields.map((x) => x.unit))].join(), ja: g.ja, rows: g.sizes.map((x) => x.table).join(""), v, parts: c.geo.parts.map((q) => `${q.name}:${(q.cutn || [])[0]}:${(q.fusn || [""])[0]}`).join(), darts: c.geo.parts.map((q) => (q.darts || []).length).join(""), notes: s.notes.join(), notesB: sb.notes.join(), shapes: [s.garm.length, s.line.length, sb.garm.length, sb.line.length], fin: fin.map((r) => r.label).join(), f: ["バスト", "ヒップ", "裾回り", "着丈", "裄丈", "袖口の一周", "衿ぐりの一周", "頭を通す開き", "後ろあき"].map(f), ease: fin.filter((r) => r.ease != null).map((r) => `${r.label}:${Math.round(r.ease)}:${r.fit}`).join(), spec, bad: /NaN|undefined|Infinity/.test(memo + s.garm.join() + s.line.join() + sb.garm.join() + sb.line.join()), perr: document.getElementById("perr").textContent.trim(), fit: document.getElementById("fitinfo").textContent, chk: __cad.checks().map((x) => `${x[0]}=${Math.abs(+x[1]).toFixed(2)}`).join(), offs: g.fields.filter((x) => { const e = document.getElementById("f-" + x.name); return e && (e.disabled || e.readOnly); }).map((x) => x.name).join(), style: c.style || "", msg: document.getElementById("msg").textContent };
+  }, FR);
+  const setv = async (id, cm) => { await tp.fill("#f-" + id, String(cm)); await tp.dispatchEvent("#f-" + id, "change"); await settle(tp); };
+  const CHK = "前後の脇線の差=0.00,前後の肩線の差=0.00,前後の袖口の差=0.00,前の衿ぐりと見返しの差=0.00,後ろの衿ぐりと見返しの差=0.00,見返しの肩の差=0.00";
+  const PARTS = "FrenchFront:1:,FrenchBack:1:,FrenchFrontFacing:1:1,FrenchBackFacing:1:1";
+  const r = await look();
+  check(r.ja === "フレンチスリーブのトップス・チュニック" && r.names.join() === "bust,hip,shoulder_width,back_length,head,below_waist,bust_ease,hip_ease,seam_allowance,hem_allowance,french_neck_width,french_neck_front,french_neck_back,french_slit,french_sleeve,french_drop,french_flare,french_front_drop" && r.units === "mm" && r.rows === "wwwwwwkkkkkk" && [r.v.head, r.v.below_waist, r.v.bust_ease, r.v.french_neck_width, r.v.french_neck_front, r.v.french_neck_back, r.v.french_slit, r.v.french_sleeve, r.v.french_drop, r.v.french_front_drop].join() === "560,200,160,130,100,30,0,50,30,15" && r.perr === "" && r.offs === "", "フレンチスリーブの欄と既定（婦人と子どもの号、後ろあきなし、使えない欄なし）", JSON.stringify([r.names, r.units, r.rows, r.v, r.perr, r.offs]));
+  check(r.parts === PARTS && r.darts === "0000" && r.chk === CHK, "フレンチスリーブのパーツ（身頃と見返し 1 枚ずつ、見返しに芯。脇・肩・袖口・衿ぐりが合う）", r.parts + " " + r.darts + " " + r.chk);
+  check(r.notes === "丈 20.0 cm（ウエストから）,裾まわり 103 cm,フレンチスリーブ・あきなし" && r.notesB === "後ろ姿,丈 20.0 cm（ウエストから）,裾まわり 103 cm,フレンチスリーブ・あきなし" && r.shapes.join() === "1,0,1,0" && !r.bad, "フレンチスリーブのイメージ図（袖が続いた身頃、前後）", r.notes + " / " + r.notesB + " / " + r.shapes);
+  check(r.fin === "バスト,ヒップ,裾回り,着丈,裄丈,肩の縫い目,袖口の一周,衿ぐりの一周,頭を通す開き" && r.f.slice(0, 8).join() === "990,1030,1034,573,248,426,598,598" && r.ease === "バスト:160:normal,ヒップ:120:normal", "フレンチスリーブの仕上がり寸法（バスト + 16 cm、袖口 42.6 cm、開き 59.8 cm）", JSON.stringify([r.fin, r.f, r.ease]));
+  check(/頭を通す開きは 59\.8 cm（衿ぐりの一周 59\.8 cm。頭まわり \+ 2 cm = 58\.0 cm 以上）。あきはなく、かぶって着ます。袖口の一周は 42\.6 cm、前後の肩は 11\.3 cm・脇は 33\.7 cm で同じ長さです。/.test(r.fit), "フレンチスリーブの合わせの文（開き・袖口・肩と脇）", r.fit);
+  check(/接着芯を貼る/.test(r.spec) && /前後の肩を縫う/.test(r.spec) && /身頃と見返しを中表に合わせ（肩の縫い目と前後の中心の合印を合わせる）/.test(r.spec) && /袖口を始末する/.test(r.spec) && /前後の脇を、袖口から裾まで続けて縫う/.test(r.spec) && /前下がり/.test(r.spec) && /着方: あきはないので、頭からかぶって着る/.test(r.spec) && !/ファスナー|袖を付ける|袖山|後ろあきのループ|子ども服の安全/.test(r.spec), "フレンチスリーブの縫う順番（肩・見返し・袖口・脇・裾。袖付けなし）", r.spec);
+  // 頭が通らない衿ぐりは断り、要る後ろあきの長さを言う。言われた長さを入れると作れる
+  await setv("french_neck_width", 9); await setv("french_neck_front", 7.5);
+  const e1 = await look();
+  const need = (e1.perr.match(/後ろあきの長さを ([\d.]+) cm 以上/) || [])[1];
+  check(/頭を通す開きが 4\d\.\d cm で、頭まわり \+ 2 cm（58\.0 cm）に足りません/.test(e1.perr) && Number(need) >= 6, "フレンチスリーブ: 狭い衿ぐりは断る（要る後ろあきの長さを言う）", e1.perr);
+  await setv("french_slit", need);
+  const s1 = await look();
+  check(s1.perr === "" && s1.darts === "0101" && s1.parts === PARTS && s1.chk === CHK && s1.f[8] === Number(need) * 10 && s1.f[7] >= 580 && /フレンチスリーブ・後ろあき（ボタン）/.test(s1.notesB) && s1.shapes.join() === "1,0,1,2" && !s1.bad, "フレンチスリーブ: 後ろあき（後ろ身頃と後ろ見返しに切り込みの線、後ろ姿にあきとボタン）", JSON.stringify([s1.perr, s1.darts, s1.f, s1.notesB, s1.shapes]));
+  check(new RegExp(`\\+ 後ろあき ${Number(need).toFixed(1)} cm × 2`).test(s1.fit) && /ボタン 1 個（直径 1 cm くらい）と糸ループで留めます/.test(s1.fit) && /後ろあきのループを作る/.test(s1.spec) && /細い V の形に縫う/.test(s1.spec) && /ボタンを 1 個付ける/.test(s1.spec) && /着方: 後ろあきのボタンを外して/.test(s1.spec), "フレンチスリーブ: 後ろあきの合わせの文と縫う順番（ループ・V に縫う・ボタン）", s1.fit + " / " + s1.spec.slice(0, 300));
+  // 5 mm 短い後ろあきは断る。腕が通らない袖口も断る
+  await setv("french_slit", Number(need) - 0.5);
+  const e2 = await look();
+  check(/頭を通す開きが .*に足りません/.test(e2.perr), "フレンチスリーブ: 足りない後ろあきは断る", e2.perr);
+  await setv("french_slit", 0); await setv("french_neck_width", 13); await setv("french_neck_front", 10);
+  const back = await look();
+  check(JSON.stringify([back.parts, back.f, back.fit, back.spec, back.notes, back.chk, back.darts]) === JSON.stringify([r.parts, r.f, r.fit, r.spec, r.notes, r.chk, r.darts]), "フレンチスリーブ: 欄を戻すと最初と同じ", JSON.stringify([back.f, back.perr]));
+  await setv("head", 60);
+  const e3 = await look();
+  check(/頭まわり \+ 2 cm（62\.0 cm）に足りません/.test(e3.perr), "フレンチスリーブ: 頭まわりを大きくすると、既定の衿ぐりでは足りない", e3.perr);
+  await setv("head", 56);
+  await setv("french_sleeve", 11); await setv("french_drop", 1);
+  const w1 = await look();
+  check(/腕を上げにくい/.test(w1.perr), "フレンチスリーブ: 長い袖と高い袖ぐりの底は注意", w1.perr);
+  await setv("french_sleeve", 5); await setv("french_drop", 3);
+  // チュニック: 丈を伸ばして裾を広げる。用尺は広げた 110 cm 幅と、二つ折り（身頃を輪に）。接着芯は見返しだけ
+  await setv("below_waist", 45); await setv("french_flare", 4);
+  const t1 = await look();
+  check(t1.perr === "" && t1.f[3] === 823 && t1.f[2] > t1.f[1] && t1.notes === "丈 45.0 cm（ウエストから）,裾まわり " + Math.round(t1.f[2] / 10) + " cm,フレンチスリーブ・あきなし" && t1.chk === CHK && !t1.bad, "チュニック: 丈 45 cm・裾の広がり（着丈 82.3 cm、裾回りはヒップより広い）", JSON.stringify([t1.perr, t1.f, t1.notes]));
+  const mk = async (w, fold) => { await tp.click("[data-tab=mark]"); await tp.selectOption("#fw", String(w)); if (fold) await tp.check("#folded"); else await tp.uncheck("#folded"); await tp.evaluate(() => { __cad.state.marker = null; }); await tp.click("#mkrun"); await until(tp, () => !!__cad.state.marker); return tp.evaluate(() => { const m = __cad.state.marker || {}; return { meters: m.meters, auto: (m.auto_fold || []).join(), err: m.error || "", fus: m.fusible ? m.fusible.meters : null, fusErr: (m.fusible || {}).error || "", txt: document.getElementById("mkres").textContent.slice(0, 200) }; }); };
+  const m1 = await mk(110, false), m2 = await mk(150, true);
+  check(m1.meters > 0.8 && m1.meters <= 2 && !m1.err && m1.fus > 0 && m1.fus <= 0.3 && !m1.fusErr && m2.meters > 0.5 && m2.meters <= 2 && /FrenchFront/.test(m2.auto) && /FrenchBack/.test(m2.auto) && !m2.err && /接着芯/.test(m1.txt), "フレンチスリーブの用尺（広げた 110 cm 幅、二つ折りの 150 cm 幅は身頃を輪に。接着芯は見返し）", JSON.stringify([m1, m2]));
+  await tp.uncheck("#folded"); await tp.selectOption("#fw", "110"); await tp.click("[data-tab=pat]");
+  // 完成形 2 つ: 婦人の号で当たる。子どもの号では、衿ぐりが狭く後ろあきつき（号の値）で、安全のひとことが出る
+  const names = await tp.evaluate(() => __cad.STYLE_PRESETS.map((q) => q[0]));
+  const pi = (nm) => names.indexOf(nm);
+  check(names.length === 51 && pi("フレンチスリーブのブラウス") === 49 && pi("フレンチスリーブのチュニック") === 50 && await tp.evaluate(() => [...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "トップス") && document.querySelector('[data-style="49"]').compareDocumentPosition([...document.querySelectorAll("#styles .sg")].find((e) => e.textContent === "ジャケット")) & 4) , "完成形は 51（フレンチスリーブの 2 つはトップスの所）", names.length + " " + pi("フレンチスリーブのブラウス"));
+  await tp.click(`[data-style="${pi("フレンチスリーブのチュニック")}"]`); await settle(tp);
+  const p1 = await look();
+  check(p1.perr === "" && p1.v.below_waist === 450 && p1.v.french_flare === 40 && p1.v.french_slit === 0 && /フレンチスリーブのチュニックにしました/.test(p1.msg), "完成形「フレンチスリーブのチュニック」（丈 45 cm・裾の広がり 4 cm）", JSON.stringify([p1.perr, p1.v, p1.msg.slice(0, 80)]));
+  await tp.click(`[data-style="${pi("フレンチスリーブのブラウス")}"]`); await settle(tp);
+  const p2 = await look();
+  check(JSON.stringify([p2.parts, p2.f, p2.fit, p2.notes, p2.chk]) === JSON.stringify([r.parts, r.f, r.fit, r.notes, r.chk]) && /フレンチスリーブのブラウスにしました/.test(p2.msg), "完成形「フレンチスリーブのブラウス」は既定と同じ", JSON.stringify([p2.f, p2.msg.slice(0, 80)]));
+  const kids = [];
+  for (const sz of ["100", "110", "120", "130", "140", "150"]) {
+    await tp.selectOption("#size", sz); await settle(tp);
+    const k0 = await look();
+    await tp.click(`[data-style="${pi("フレンチスリーブのチュニック")}"]`); await settle(tp);
+    const k1 = await look();
+    await tp.click(`[data-style="${pi("フレンチスリーブのブラウス")}"]`); await settle(tp);
+    const k2 = await look();
+    const ok = k0.perr === "" && k0.v.french_slit >= 70 && k0.v.french_slit <= 85 && k0.v.bust_ease === 120 && k0.v.french_sleeve === 30 && k0.darts === "0101" && k0.chk === CHK && k0.f[7] >= k0.v.head + 20 && k0.offs === "" && !k0.bad
+      && /子ども服の安全: 後ろあきのボタンは、取れて口に入れないようにしっかり付ける/.test(k0.spec) && /結ぶひも・リボン・垂れ下がる端は付けない/.test(k0.spec) && /後ろあき（ボタン）/.test(k0.notes)
+      && k1.perr === "" && k1.v.below_waist === 2 * Number(sz) && k1.v.french_flare === 30 && k1.v.french_slit === k0.v.french_slit && /子どもの号に合わせて/.test(k1.msg)
+      && k2.perr === "" && k2.v.below_waist === k0.v.below_waist && (k2.v.french_flare || 0) === 0 && JSON.stringify(k2.f) === JSON.stringify(k0.f);
+    if (!ok) kids.push(`${sz}: ${JSON.stringify([k0.perr, k0.v, k0.darts, k0.f, k1.perr, k1.v.below_waist, k1.msg.slice(0, 60), k2.perr, k2.f])}`);
+  }
+  check(kids.length === 0, "子どものフレンチスリーブ: 6 つの号で、後ろあきつき（頭が通る）・安全のひとこと・完成形 2 つが当たる", kids.join(" / "));
+  // 子どもの 120: 号の値
+  await tp.selectOption("#size", "120"); await settle(tp);
+  const k = await look();
+  check([k.v.bust, k.v.hip, k.v.shoulder_width, k.v.back_length, k.v.head, k.v.below_waist, k.v.bust_ease, k.v.french_neck_width, k.v.french_neck_front, k.v.french_neck_back, k.v.french_slit, k.v.french_sleeve, k.v.french_drop, k.v.french_front_drop].join() === "600,650,300,280,525,170,120,85,60,20,80,30,20,5", "子どものフレンチスリーブ 120: 号の値（頭まわり 52.5 cm、後ろあき 8 cm）", JSON.stringify(k.v));
+  // 婦人の号へ戻すと、後ろあきなしの広い衿ぐりに戻る。PDF・DXF・SVG も出る
+  await tp.selectOption("#size", "9"); await settle(tp);
+  const a = await look();
+  check(a.v.french_slit === 0 && a.v.french_neck_width === 130 && a.v.bust_ease === 160 && a.darts === "0000" && a.perr === "" && JSON.stringify(a.f) === JSON.stringify(r.f), "フレンチスリーブ: 婦人の号に戻すと、後ろあきなしの既定に戻る", JSON.stringify([a.v, a.darts, a.perr]));
+  const out = await tp.evaluate(async () => {
+    const c = __cad.state, parts = c.geo.parts;
+    const pdf = __cad.call({ op: "pdf", parts, note: "T" }), dxf = __cad.call({ op: "dxf", parts });
+    return { pages: pdf.pages, pdfOk: pdf.ok, dxfOk: dxf.ok, layers: ["CUT", "STITCH", "GRAIN", "NOTCH", "LABEL"].every((t) => dxf.dxf.includes(t)), labels: ["FRENCH SLEEVE FRONT", "FRENCH SLEEVE BACK", "FRONT NECK FACING", "BACK NECK FACING"].every((t) => dxf.dxf.includes(t)) };
+  });
+  check(out.pdfOk && out.pages >= 6 && out.dxfOk && out.layers && out.labels, "フレンチスリーブの PDF・DXF（4 パーツ）", JSON.stringify(out));
+  // グレーディング: 婦人の 6 号で線の数がそろう
+  await tp.click("#grade"); await until(tp, () => (__cad.state.grades || []).length > 0);
+  const gr = await tp.evaluate(() => (__cad.state.grades || []).map((g) => `${g.size}:${g.error ? "E " + g.error : g.mismatch ? "M" : "ok"}`));
+  check(gr.length === 6 && gr.every((x) => x.endsWith(":ok")), "フレンチスリーブのグレーディング（婦人 6 号）", gr.join(" "));
+  await tp.click("#grade"); await until(tp, () => !__cad.state.grade);
+  // 使い方に項目がある
+  check(await tp.evaluate(() => /フレンチスリーブのトップス・チュニック: アイテム/.test(document.body.innerHTML)), "使い方にフレンチスリーブの項目");
+  check(terrs.length === 0, "フレンチスリーブ: エラーなし", terrs.join(" / "));
+  await tp.close();
+}
+{
   const { spawnSync } = await import("node:child_process");
   const { readdirSync, existsSync } = await import("node:fs");
   const tool = new URL("../tools/review_sheet.py", import.meta.url).pathname, dir = mkdtempSync(join(tmpdir(), "rs-"));

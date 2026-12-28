@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 23] = [
+const GARMENTS: [(&str, &str); 24] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -66,6 +66,7 @@ const GARMENTS: [(&str, &str); 23] = [
     ("sweat", "トレーナー（ニット・ラグラン袖）"),
     ("wrap", "巻きスカート（ラップ）"),
     ("camisole", "キャミソール・スリップドレス"),
+    ("french", "フレンチスリーブのトップス・チュニック"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -5094,6 +5095,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
+        // フレンチスリーブのトップス・チュニック（仮の決め F-01）: 採寸の欄と、衿ぐり・後ろあき・袖・裾の欄
+        "french" => {
+            let m = pattern_core::french::FrenchMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
         "pants" => f.extend(fields_json(&PantsMeasurements::default().fields(), "body")),
         // ジョガーパンツ（仮の決め G-01）: パンツの採寸の欄（ウエストのゆとりと裾の折り代はなし）と、リブ・ウエストの欄
         "jogger" => {
@@ -6169,6 +6176,44 @@ fn table_row(id: &str, name: &str, table: &str, label: String, v: &[f64]) -> Val
             put("length", (0.5 * v[8]).round().max(350.0));
             put("flare", 30.0);
         }
+        // 子どものフレンチスリーブのトップス（仮の決め F-12・F-13）: 丈は子どもの T シャツと同じ（ウエストから下）。
+        // 首が細く、広い衿ぐりにできないので、衿ぐりは首の付け根から 2.5 cm 広げるだけにして、頭が通る長さの後ろあきを付ける
+        // （頭まわりは身長から）。ひも・リボンは付けない（後ろあきはボタンと糸ループ）
+        "french" => {
+            use pattern_core::french;
+            let height: f64 = name.parse().unwrap_or(100.0);
+            let mut m = french::FrenchMeasurements {
+                bust: v[0],
+                hip: v[2],
+                shoulder_width: v[3],
+                back_length: v[4],
+                head: french::kid_head(height),
+                below_waist: v[11],
+                bust_ease: french::KID_BUST_EASE,
+                neck_width: french::kid_neck_width(v[0]),
+                neck_front: french::kid_neck_front(v[4]),
+                neck_back: french::KID_NECK_BACK,
+                sleeve: french::KID_SLEEVE,
+                drop: french::KID_DROP,
+                front_drop: french::KID_FRONT_DROP,
+                ..Default::default()
+            };
+            m.slit = french::slit_for(&m);
+            put("bust", m.bust);
+            put("hip", m.hip);
+            put("shoulder_width", m.shoulder_width);
+            put("back_length", m.back_length);
+            put("head", m.head);
+            put("below_waist", m.below_waist);
+            put("bust_ease", m.bust_ease);
+            put("french_neck_width", m.neck_width);
+            put("french_neck_front", m.neck_front);
+            put("french_neck_back", m.neck_back);
+            put("french_slit", m.slit);
+            put("french_sleeve", m.sleeve);
+            put("french_drop", m.drop);
+            put("french_front_drop", m.front_drop);
+        }
         // 子どものキャミソール（仮の決め U-12・U-13）: 丈は子どもの T シャツと同じ（ウエストから下）、上端は背丈から、
         // 胸ダーツなし、肩ひもは太め。ひも・リボンは付けない
         "camisole" => {
@@ -6243,6 +6288,8 @@ fn size_rows(id: &str) -> Vec<Value> {
                 }
                 // キャミソール（仮の決め U-07・U-12）: 胸ダーツの幅は号で変えない（グレーディングで 0 にした値が動かないように）
                 "camisole" => json!({"bust": b, "hip": h}),
+                // フレンチスリーブのトップス（仮の決め F-12）: 衿ぐり・袖の欄は号で変えない
+                "french" => json!({"bust": b, "hip": h, "shoulder_width": sw}),
                 "dress" => json!({"waist": w, "bust": b, "shoulder_width": sw}),
                 "tee" | "hoodie" | "cardigan" | "sweat" => {
                     json!({"hip": h, "bust": b, "shoulder_width": sw})
@@ -6293,6 +6340,7 @@ fn size_rows(id: &str) -> Vec<Value> {
             | "salopette"
             | "wrap"
             | "camisole"
+            | "french"
     ) {
         for (n, v) in KIDS_SIZES.iter() {
             rows.push(table_row(id, n, "k", format!("子ども {n}"), v));
@@ -8660,6 +8708,30 @@ fn draft(v: &Value) -> Res {
                 fitv["strap_adjust"] = json!(camisole::ADJUST_RANGE);
             }
             (ps, camisole::warnings_camisole(&m))
+        }
+        // フレンチスリーブのトップス・チュニック（仮の決め F-01〜F-20）
+        "french" => {
+            use pattern_core::french;
+            let mut m = french::FrenchMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = french::french_pieces(&m)?;
+            fitv["side_seam"] = json!(info.side);
+            fitv["shoulder_seam"] = json!(info.shoulder);
+            fitv["neck_front"] = json!(info.neck_front);
+            fitv["neck_back"] = json!(info.neck_back);
+            fitv["head_opening"] = json!(info.opening);
+            fitv["head_need"] = json!(m.head + french::HEAD_EASE);
+            fitv["armhole_round"] = json!(info.armhole_round);
+            fitv["bust_round"] = json!(info.bust_round);
+            fitv["hip_round"] = json!(info.hip_round);
+            fitv["hem_round"] = json!(info.hem_round);
+            fitv["back_neck_length"] = json!(info.back_length);
+            fitv["nape_length"] = json!(info.nape_length);
+            fitv["sleeve_reach"] = json!(info.reach);
+            if info.slit > 0.0 {
+                fitv["back_slit"] = json!(info.slit);
+            }
+            (ps, french::warnings_french(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

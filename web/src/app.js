@@ -365,6 +365,8 @@ function redraft() {
   if (state.garment === "bodice_sleeve_shirt" && d.fit.shirt_dress_buttons) fi.push(`シャツワンピースのボタンは ${1 + d.fit.shirt_dress_buttons} 個（台衿 1 個 + 身頃 ${d.fit.shirt_dress_buttons} 個、台衿のボタンから同じ間隔で ${cm1(d.fit.shirt_dress_pitch)} cm）。いちばん下のボタンは裾の 15 cm 上で、そこから裾までは開きます。ウエストに縫い目はありません。`);
   // 前あきのワンピース（仮の決め B-38・B-39）: ボタンの数と間隔
   if (state.garment === "dress" && d.fit.dress_buttons) fi.push((d.fit.dress_collar === "shirt" ? `前あきのボタンは ${1 + d.fit.dress_buttons[0] + d.fit.dress_buttons[1]} 個（台衿 1 個 + 身頃 ${d.fit.dress_buttons[0]} 個 + スカート ${d.fit.dress_buttons[1]} 個、台衿のボタンから同じ間隔で ${cm1(d.fit.dress_button_pitch)} cm。ウエストの縫い目は 2 個のまん中）。` : `前あきのボタンは ${d.fit.dress_buttons[0] + d.fit.dress_buttons[1]} 個（身頃 ${d.fit.dress_buttons[0]} 個 + スカート ${d.fit.dress_buttons[1]} 個、間隔 ${cm1(d.fit.dress_button_pitch)} cm。ウエストの縫い目は 2 個のまん中）。`) + `いちばん下のボタンから裾までは開きます。後ろ中心は縫い合わせます（ファスナーなし）。` + ({ shirt: "衿はシャツカラー（台衿と上衿。台衿は前端まで）です。", flat: "衿はフラットカラー（丸衿。前中心まで）です。", stand: "衿はスタンドカラー（前中心で突き合わせ。持ち出しには衿が付きません）です。" }[d.fit.dress_collar] || ""));
+  // フレンチスリーブのトップス（仮の決め F-08・F-09・F-17）: 頭を通す開き・袖口・後ろあき
+  if (state.garment === "french" && d.fit.head_opening != null) fi.push(`頭を通す開きは ${cm1(d.fit.head_opening)} cm（衿ぐりの一周 ${cm1(d.fit.neck_front + d.fit.neck_back)} cm` + (d.fit.back_slit != null ? ` + 後ろあき ${cm1(d.fit.back_slit)} cm × 2` : "") + `。頭まわり + 2 cm = ${cm1(d.fit.head_need)} cm 以上）。` + (d.fit.back_slit != null ? "後ろあきは、ボタン 1 個（直径 1 cm くらい）と糸ループで留めます。" : "あきはなく、かぶって着ます。") + `袖口の一周は ${cm1(d.fit.armhole_round)} cm、前後の肩は ${cm1(d.fit.shoulder_seam)} cm・脇は ${cm1(d.fit.side_seam)} cm で同じ長さです。`);
   $("fitinfo").textContent = fi.join(" ");
   const ap = applyOps(d.pieces, state.garment);
   d.pieces = ap.pieces;
@@ -634,6 +636,8 @@ const SHAPE_TOGGLES = [
   ["strap_cross", ["Strap"], "肩ひも"],
   // 巻きスカート（仮の決め A-06・A-07）: ひもをやめると、ベルトの印がひも通し口からボタンとボタン穴に変わり、ひもがなくなる
   ["wrap_tie", ["Waistband", "WrapTieLong", "WrapTieShort"], "ベルトとひも"],
+  // フレンチスリーブのトップス（仮の決め F-09）: 後ろあきを付ける・なくすと、後ろ見返しの形と、後ろ身頃・後ろ見返しの印が変わる
+  ["french_slit", ["FrenchBack", "FrenchBackFacing"], "後ろ身頃と後ろ見返し"],
   // キャミソール（仮の決め U-07）: 胸ダーツを付ける・なくすと、前身頃の脇の長さとダーツの線が変わる
   ["cami_dart", ["CamiFront", "CamiFrontFacing"], "前身頃と前見返し"],
   // キャミソール（仮の決め U-21・U-23）: バイアステープの始末は見返しがなくなり、肩ひもの置き場所が変わる。金具は肩ひもが長くなる
@@ -817,6 +821,9 @@ const STYLE_PRESETS = [
   ["シャツワンピース", "dress", { front_extension: 15, buttons: 4, shirt_collar: 1, sleeve_length: 250, cuff_width: 280, skirt_gather: 1.5, skirt_flare: 60, seam_pocket: 1, sash: 1 }, "シャツカラー（台衿と上衿）・前あき（ボタンは台衿 1 個 + 身頃 4 個 + スカートへ同じ間隔で続く）・半袖・裾が少し広がるギャザースカート・脇ポケット・共布ベルト・後ろファスナーなし"],
   // 切り替えなしのシャツワンピース（仮の決め B-47〜B-50）: シャツの身頃をひざ丈まで伸ばした箱型（ウエストの縫い目・ダーツなし）。5 つめはボタンを並べる所
   ["ストレートシャツワンピース", "bodice_sleeve_shirt", { shirt_dress: 1, below_waist: 600, dartless: 1, buttons: 9, cuff_height: 50, chest_pocket: 1, shirt_yoke: 70, back_pleat: 20, shirttail: 0, shirt_side_slit: 150 }, "ウエストの切り替えなし（ストンとした箱型）・シャツカラー・前あき（ボタンは台衿 1 個 + 身頃 9 個、裾の 15 cm 上まで）・後ろヨークとひだ・長袖のカフス・胸ポケット・ひざ丈（ウエストから 60 cm）・両脇にスリット 15 cm", "ワンピース"],
+  // フレンチスリーブのトップス・チュニック（仮の決め F-16）: 腰丈のブラウスと、裾を少し広げたチュニック
+  ["フレンチスリーブのブラウス", "french", { below_waist: 200 }, "身頃から続いた短い袖・広めの丸い衿ぐり・あきなし（かぶって着る）・腰丈・衿ぐりは見返しで始末"],
+  ["フレンチスリーブのチュニック", "french", { below_waist: 450, french_flare: 40 }, "身頃から続いた短い袖・あきなし（かぶって着る）・腰が隠れる丈（ウエストから 45 cm）・裾を少し広げる"],
 ];
 // 子どもの号で当てるときの差し替え（仮の決め S-11）: [差し替え, 子ども用のひとこと]。
 // 差し替えの null はその号の値、関数は号の値（と号の名前 = 身長 cm）から計算。3 つめ（あれば）は、その号で当てられない理由を返す関数。
@@ -876,6 +883,9 @@ const KID_STYLE = {
   "スリップドレス": [{ below_waist: (r, h) => Math.round(0.28 * h * 10 / 5) * 5, bias_cut: 0, cami_dart: 0, bust_ease: null, cami_flare: 30 }, "肩ひものキャミソールワンピース（たて地。両端を縫い付ける肩ひも、結ぶひも・リボンは付けない）・ひざ丈（身長 × 0.28）・あきなし（かぶって着る）"],
   // 子どもの号（仮の決め U-25・U-26）: 金具は付けず、肩ひもは両端を縫い付ける。上端のバイアステープの始末はそのまま
   "アジャスターつきキャミソール": [{ below_waist: null, cami_adjuster: 0 }, "上端はバイアステープで始末（見返しなし）・肩ひもは両端を縫い付ける（子どもの号では長さを変える金具を付けません。結ぶひも・リボンも付けない）・あきなし（かぶって着る）・腰丈（丈・上端は号の値）"],
+  // 子どものフレンチスリーブのトップス（仮の決め F-13・F-16）: 衿ぐり・後ろあき・袖・丈は号の値。チュニックは 身長 × 0.2 の丈
+  "フレンチスリーブのブラウス": [{ below_waist: null }, "身頃から続いた短い袖・後ろあき（ボタン 1 個と糸ループ。ひも・リボンは付けない）・腰丈（衿ぐり・後ろあき・丈は号の値）"],
+  "フレンチスリーブのチュニック": [{ below_waist: (r, h) => Math.round(0.2 * h * 10 / 5) * 5, french_flare: 30 }, "身頃から続いた短い袖・後ろあき（ボタン 1 個と糸ループ。ひも・リボンは付けない）・腰が隠れる丈（身長 × 0.2）・裾を少し広げる"],
   // 子どものサロペットスカート（仮の決め R-11）: 丈・胸当て・肩ひもの幅は号の値
   "サロペットスカート": [{}, "胸当てと肩ひものギャザースカート・後ろはゴムのウエスト・肩ひもは後ろで交差（ずり落ちにくい）・胸当てのポケット・脇ポケット（丈・胸当ては号の値。ボタンはしっかり付ける）"],
   // 子ども服では首まわりのひもは安全のため付けない（JIS L 4129 の考え方）。ボウタイを外した長袖の後ろあきブラウスにする
@@ -897,7 +907,7 @@ const KID_STYLE = {
 // ボタンを並べるときの分け方（STYLE_PRESETS のアイテムで決める）
 // ジャケットの作りを使うアイテム（コートは既定と一部の決まりだけが違う、仮の決め C-01）
 const jacketLike = (id) => id === "jacket" || id === "coat";
-const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger)$/]];
+const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat|french)/], ["ジャケット", /^jacket$/], ["コート", /^coat$/], ["ベスト", /^vest$/], ["ワンピース", /^dress$/], ["キャミソール", /^camisole$/], ["スカート", /^(tight|aline|flare|gather|pleat|salopette|wrap)$/], ["パンツ", /^(pants|jogger)$/]];
 // プリセットを当てるときに残す値（採寸・ゆとり・縫い代）。丈や裾幅などは既定に戻す
 // 胸当ての幅（サロペットスカート、仮の決め R-05）は婦人の号の表でも胸囲から決まるので、採寸と同じに残す
 // 紳士の号で当てるときの差し替え（仮の決め G-24）: [差し替え, 紳士用のひとこと]。関数は号の値から計算（KID_STYLE と同じ形）。
@@ -905,7 +915,7 @@ const STYLE_GROUPS = [["トップス", /^(bodice|tee|hoodie|cardigan|sweat)/], [
 const MEN_STYLE = {
   "スウェットパンツ": [{ hem_width: (r) => r.hem_width + 80 }, "ニット・ゴムのウエスト（共布の二つ折りのベルト）・まっすぐな脚（裾の一周は号に合わせて 40〜48 cm）・裾は折り返し（リブなし）・脇ポケット（ウエストのひもなし）"],
 };
-const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width"]);
+const KEEP_ON_STYLE = new Set(["bust", "waist", "hip", "back_length", "shoulder_width", "neck", "bust_ease", "waist_ease", "hip_ease", "seam_allowance", "crotch_depth", "hip_depth", "bib_width", "head"]);
 function stylePreset(i) {
   const [name, id, given, note] = STYLE_PRESETS[i];
   const g = state.meta.garments.find((x) => x.id === id);
@@ -1294,6 +1304,18 @@ function checks() {
     if (cff) out.push(["前の上端と見返しの差", topLen(cmf, 5) - topLen(cff, 5), 3, "前身頃の上端 − 前見返しの上端"]);
     if (cbf) out.push(["後ろの上端と見返しの差", topLen(cmb, 3) - topLen(cbf, 3), 3, "後ろ身頃の上端 − 後ろ見返しの上端"]);
     if (cff && cbf) out.push(["見返しの脇の差", L(cff, 0) - L(cbf, 0), 3, "前見返しの脇 − 後ろ見返しの脇"]);
+  }
+  // フレンチスリーブのトップス（仮の決め F-17）: 線は 脇 0・袖口 1・肩 2・衿ぐり 3（見返しは 肩 0・衿ぐり 1）
+  const frf = by("FrenchFront"), frb = by("FrenchBack");
+  if (frf && frb) {
+    const L = (q, i) => ((q.curves || [])[i] || {}).len || 0;
+    out.push(["前後の脇線の差", L(frf, 0) - L(frb, 0), 3, "前の脇 − 後ろの脇"]);
+    out.push(["前後の肩線の差", L(frf, 2) - L(frb, 2), 3, "前の肩（袖の上の線まで）− 後ろの肩"]);
+    out.push(["前後の袖口の差", L(frf, 1) - L(frb, 1), 3, "前の袖口 − 後ろの袖口（脇で合う）"]);
+    const fff = by("FrenchFrontFacing"), fbf = by("FrenchBackFacing");
+    if (fff) out.push(["前の衿ぐりと見返しの差", L(frf, 3) - L(fff, 1), 3, "前身頃の衿ぐり − 前見返しの衿ぐり"]);
+    if (fbf) out.push(["後ろの衿ぐりと見返しの差", L(frb, 3) - L(fbf, 1), 3, "後ろ身頃の衿ぐり − 後ろ見返しの衿ぐり"]);
+    if (fff && fbf) out.push(["見返しの肩の差", L(fff, 0) - L(fbf, 0), 3, "前見返しの肩 − 後ろ見返しの肩"]);
   }
   const fb = by("FrontBodice"), bb = by("BackBodice"), sl = by("Sleeve");
   // 製図直後の点の数で曲線を見分ける（点を足しても同じ線を指すように）
@@ -1944,6 +1966,25 @@ function silhouette(id, v, h, back, noPocket) {
     if (on("bias_cut")) notes.push("バイアス裁ち");
     if (on("cami_binding")) notes.push("上端はバイアステープ");
   }
+  else if (id === "french") {
+    // フレンチスリーブのトップス・チュニック（仮の決め F-14）: 人台の肩の線に沿って首の横の点と袖口の端を置き、
+    // 袖ぐりの底（胸の線 − 下がり）から裾までの台形につなぐ。衿ぐりの幅は、首の付け根より広げた分をそのまま人台の首の横に足す
+    const len = n("below_waist", 200), be = bust + n("bust_ease", 160), ya = 0.45 * bl - n("french_drop", 30);
+    const fall = ya + len, he = Math.max(be, hip + n("hip_ease", 120));
+    const hemC = be + 4 * ((he - be) / 4 / (ya + 0.47 * bl) * fall + n("french_flare", 0));
+    const xb = fw(be), xh = Math.min(fw(hemC), xb + fall * Math.tan((35 * Math.PI) / 180));
+    const x0 = nw - 8, dxs = sw / 2 - x0, dys = SY - NY, ls = Math.hypot(dxs, dys) || 1;
+    const gx = Math.min(sw / 2 - 20, x0 + Math.max(0, n("french_neck_width", 130) - (bust / 24 + 34))), gy = NY + dys * (gx - x0) / dxs;
+    const slv = n("french_sleeve", 50), ex = sw / 2 + slv * dxs / ls, ey = SY + slv * dys / ls;
+    const yc = Math.min(gy - 8, bl + 23 - n(B ? "french_neck_back" : "french_neck_front", B ? 30 : 100)), dn = gy - yc;
+    const drop = B ? 0 : n("french_front_drop", 15);
+    const half = [[0, yc], [0.5 * gx, yc + 0.134 * dn], [0.866 * gx, yc + 0.5 * dn], [gx, gy], [ex, ey], [(ex + xb) / 2 - 0.06 * (ey - ya), (ey + ya) / 2], [xb, ya], [xh, -len], [0.5 * xh, -len - 0.75 * drop]];
+    garm.push(D(half.concat(drop ? [[0, -len - drop]] : [], half.slice().reverse().map(([x, y]) => [-x, y]))));
+    const slit = B ? n("french_slit", 0) : 0;
+    if (slit > 0) { line.push(D([[0, yc], [0, yc - slit]], false)); line.push(D([0, 1, 2, 3, 4, 5].map((k) => [7 + 3.5 * Math.cos(k * Math.PI / 3), yc - 7 + 3.5 * Math.sin(k * Math.PI / 3)]))); }
+    hemY = Math.min(hemY, -len - drop);
+    notes.push(`丈 ${(len / 10).toFixed(1)} cm（ウエストから）`, `裾まわり ${(hemC / 10).toFixed(0)} cm`, pos("french_slit") ? "フレンチスリーブ・後ろあき（ボタン）" : "フレンチスリーブ・あきなし");
+  }
   if (B) notes.unshift("後ろ姿");
   return { body, garm, line, notes, hemY, bounds: { x: Math.max(sw / 2 + 200 * sc, fw(hip) + 120 * sc, 260), top: hc[1] + hry + 15 * sc, bottom: WH + 20 } };
 }
@@ -2065,6 +2106,22 @@ function finishedSizes(id, geo, v) {
     // 長さを変える金具（仮の決め U-23）: 着たときの基準の長さ（前の上端から後ろの上端まで）と、型紙の帯の長さ
     if (sp && fit.adjuster_size != null) { row("肩ひもの長さ", fit.strap_run, null, `着たときの基準（前の上端から後ろの上端まで）。金具で ${(fit.strap_adjust / 10).toFixed(0)} cm まで長く、短くもできる`); row("肩ひもの帯", xmax(sp) - xmin(sp), null, `縫い代は別。リングのループ ${(fit.strap_loop / 10).toFixed(1)} cm を切り取る分を含む`); row("肩ひもの幅", (Math.max(...ys(sp)) - Math.min(...ys(sp))) / 2, null, `二つ折りの仕上がり（金具は内側の幅 ${Math.round(fit.adjuster_size)} mm）`); }
     else if (sp) { row("肩ひもの長さ", xmax(sp) - xmin(sp), null, "縫い代は別。着て合わせる余分 3 cm を含む"); row("肩ひもの幅", (Math.max(...ys(sp)) - Math.min(...ys(sp))) / 2, null, "二つ折りの仕上がり"); }
+  } else if (id === "french") {
+    // フレンチスリーブのトップス（仮の決め F-15）: バスト（袖ぐりの底のすぐ下）・ヒップ（腰の線が裾より上のときだけ）・裾回り・着丈・裄丈・袖口・衿ぐり
+    const f = by("FrenchFront"), b = by("FrenchBack"), fit = (state.draft && state.draft.fit) || {};
+    if (f && b) {
+      const ya = 0.45 * v.back_length - (v.french_drop || 0), hy = -0.47 * v.back_length, last = (q) => ((q.curves || [])[q.curves.length - 1] || {}).len || 0;
+      row("バスト", chord(f, ya - 1) + chord(b, ya - 1), v.bust, "袖ぐりの底のすぐ下の一周");
+      if (fit.hip_round > 0) row("ヒップ", chord(f, hy) + chord(b, hy), v.hip, "ウエストから 背丈 × 0.47 下の一周");
+      row("裾回り", last(f) + last(b), null, "前後の裾の線");
+      row("着丈", fit.back_neck_length, null, "後ろ中心の衿ぐりから裾まで（首の付け根からは " + ((fit.nape_length || 0) / 10).toFixed(1) + " cm）");
+      row("裄丈", fit.sleeve_reach, null, "後ろ中心から肩の線に沿って袖口まで");
+      row("肩の縫い目", fit.shoulder_seam, null, "首の横から袖口まで");
+      row("袖口の一周", fit.armhole_round, null, "腕を通す輪（前 + 後ろの袖口の線）");
+      row("衿ぐりの一周", (fit.neck_front || 0) + (fit.neck_back || 0), null, "前 + 後ろの衿ぐり");
+      row("頭を通す開き", fit.head_opening, null, (fit.back_slit != null ? "衿ぐりの一周 + 後ろあき × 2。" : "衿ぐりの一周。") + "頭まわり + 2 cm（" + ((fit.head_need || 0) / 10).toFixed(1) + " cm）以上");
+      if (fit.back_slit != null) row("後ろあき", fit.back_slit, null, "後ろ中心の衿ぐりからあき止まりまで");
+    }
   } else if (id === "flare") {
     // 扇の外側の弧（線 0）。バイアスの落ちで短くなった分も入る
     const f = by("FrontFlare"), b = by("BackFlare");
@@ -2244,7 +2301,7 @@ function finishedSizes(id, geo, v) {
   }
   // ゆとりの目安（V-07）: 表に出す 0.5 cm 単位の値で分ける（mm）。織物の身頃・スカート・パンツと編み物の T シャツで別
   // キャミソールのバイアス裁ち（仮の決め U-04・U-16）は、ゆとり 3 cm から（生地が伸びて体に沿う）
-  const band = id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
+  const band = id === "french" ? [60, 240] : id === "camisole" && v.bias_cut >= 0.5 ? [30, 180] : id === "tight" || id === "aline" || id === "wrap" ? [20, 80] : id === "pants" ? [40, 120] : id === "tee" ? [0, 100] : id === "hoodie" ? [80, 260] : id === "sweat" ? [60, 240] : id === "cardigan" ? [40, 200] : id === "jogger" ? [20, 100] : [60, 180];
   for (const r of out) if (r.ease != null) { const e = Math.round(r.ease / 5) * 5; r.fit = e < band[0] ? "tight" : e > band[1] ? "loose" : "normal"; }
   return out;
 }
@@ -3129,6 +3186,9 @@ function sewSteps(parts, garment, vals) {
   // 子どもの号のキャミソール（仮の決め U-13）
   if (garment === "camisole" && figHeight(garment))
     st.push("子ども服の安全: 肩ひもは両端をしっかり縫い付け、結ぶひも・リボン・長さを変える金具・垂れ下がる端は付けない（首まわり・肩のひもは引っかかるおそれがあります。JIS L 4129 の考え方）。");
+  // 子どもの号のフレンチスリーブのトップス（仮の決め F-13）
+  if (garment === "french" && figHeight(garment))
+    st.push("子ども服の安全: 後ろあきのボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に当て布を）。ループは糸か細い共布で小さく作り、結ぶひも・リボン・垂れ下がる端は付けない（首まわりのひもは引っかかるおそれがあります。JIS L 4129 の考え方）。");
   // 子どもの号のサロペットスカート（仮の決め R-15）
   if (garment === "salopette" && figHeight(garment))
     st.push("子ども服の安全: ボタンは、取れて口に入れないようにしっかり付ける（丈夫な糸で、裏に力ボタンか当て布を）。肩ひもの先はボタンから 2 cm までにし、垂れ下がる端やひも・コード・リボンは付けない（JIS L 4129 の考え方）。後ろのゴムはきつくしすぎない。");
@@ -3323,6 +3383,21 @@ function sewStepsOf(parts, garment, vals) {
     }
     st.push("裾を始末する（折り代の線で三つ折り）。");
     st.push("肩ひもの先のボタンの印 2 か所にボタンを付ける（内側のボタンが基準の長さ、外側のボタンで 3 cm 長くなる）。着て長さを確かめ、合わなければボタンの位置を変える。");
+    return st;
+  }
+  if (garment === "french") {
+    // フレンチスリーブのトップス・チュニック（仮の決め F-18）
+    const ffit = (state.draft && state.draft.fit) || {}, slit = ffit.back_slit != null;
+    st.push("前後の肩を縫う（首の横から袖口まで）。縫い代は後ろへ倒すか、割って始末する。");
+    st.push("前見返しと後ろ見返しの肩を縫って輪にし、縫い代を割る。外の端を始末する（ロックミシンか、5 mm 折ってステッチ）。");
+    if (slit) st.push(`後ろあきのループを作る（糸ループか、共布のバイアスを細く縫って返したもの。ボタンが通る長さ）。後ろ身頃の表の、後ろ中心の衿ぐりのすぐ下（着る人の左側）に、輪を内へ向けて仮に留める。`);
+    st.push("身頃と見返しを中表に合わせ（肩の縫い目と" + (slit ? "後ろ中心の切り込みの線" : "前後の中心の合印") + "を合わせる）、衿ぐりをぐるりと縫う。" + (slit ? `続けて、後ろ中心の切り込みの線の両側を、衿ぐりで 5 mm 離し、あき止まり（衿ぐりから ${cm1(ffit.back_slit)} cm）で 1 針横に渡して細い V の形に縫う。線の上を、あき止まりの際まで切り込む（縫い目を切らない）。` : ""));
+    st.push("衿ぐりの縫い代を 5 mm に切りそろえ、カーブに切り込みを入れる。見返しを表に返して、見返しの側に控えてアイロンで整え、見返しと縫い代だけにステッチをかける（控えステッチ）。見返しは肩の縫い代に留める。");
+    if (slit) st.push("後ろあきの上の端の、ループの反対の側（着る人の右側）にボタンを 1 個付ける。");
+    st.push("袖口を始末する: 縫い代を半分ずつの三つ折り（1 cm の縫い代なら 5 mm ずつ）にして縫う。カーブがきついときは、バイアステープで裏へ返して始末する。脇を縫う前に、平らなまま縫うとやさしい。");
+    st.push("前後の脇を、袖口から裾まで続けて縫う（ウエストの合印を合わせる）。縫い代を始末し、袖口の所は後ろへ倒して 1 cm ほど返し縫いで押さえる。");
+    st.push("裾を三つ折り（折り代の半分ずつ）にして縫う。" + (v("french_front_drop") > 0 ? "前の裾は中心が少し下がっている（前下がり）ので、カーブに沿って折る。" : ""));
+    st.push(slit ? "着方: 後ろあきのボタンを外して、頭からかぶって着る。" : "着方: あきはないので、頭からかぶって着る。頭が通りにくいときは、衿ぐりを広くするか、後ろあきを付ける。");
     return st;
   }
   if (garment === "camisole") {
