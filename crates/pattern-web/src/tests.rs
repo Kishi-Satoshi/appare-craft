@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 23] = [
+const ALL: [&str; 24] = [
+    "french",
     "camisole",
     "wrap",
     "sweat",
@@ -46,7 +47,7 @@ const ALL: [&str; 23] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 23);
+    assert_eq!(g.len(), 24);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -74,6 +75,7 @@ fn meta_lists_every_garment_with_fields_and_sizes() {
             "salopette",
             "wrap",
             "camisole",
+            "french",
         ]
         .contains(&x["id"].as_str().unwrap())
         {
@@ -18915,4 +18917,331 @@ fn shirt_dress_fields() {
             }
         }
     }
+}
+
+fn french_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "french")
+        .unwrap()
+        .clone()
+}
+
+/// フレンチスリーブのトップスの欄と号（仮の決め F-01・F-12）: 採寸 10 + 形 8（どれも長さ）。婦人 6 + 子ども 6。
+/// 婦人の号は バスト・ヒップ・肩幅だけ。子どもの号は衿ぐりを狭くして、頭が通る長さの後ろあきを付ける。
+#[test]
+fn french_meta_lists_its_fields_and_rows() {
+    let g = french_meta();
+    assert_eq!(g["ja"], "フレンチスリーブのトップス・チュニック");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "bust",
+            "hip",
+            "shoulder_width",
+            "back_length",
+            "head",
+            "below_waist",
+            "bust_ease",
+            "hip_ease",
+            "seam_allowance",
+            "hem_allowance",
+            "french_neck_width",
+            "french_neck_front",
+            "french_neck_back",
+            "french_slit",
+            "french_sleeve",
+            "french_drop",
+            "french_flare",
+            "french_front_drop"
+        ]
+    );
+    for x in f {
+        assert_eq!(x["unit"], "mm", "{x}");
+        let body = !x["name"].as_str().unwrap().starts_with("french_");
+        assert_eq!(x["group"], if body { "body" } else { "style" });
+    }
+    let of = |n: &str| f.iter().find(|x| x["name"] == n).unwrap().clone();
+    // 既定は後ろあきなし（広い衿ぐりで、かぶって着る）。ひも・リボン・金具の欄はない
+    assert_eq!(of("french_slit")["default"], 0.0);
+    assert_eq!(of("french_neck_width")["default"], 130.0);
+    assert_eq!(of("head")["default"], 560.0);
+    assert_eq!(of("bust_ease")["default"], 160.0);
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.contains("tie") && !n.contains("cord"))
+    );
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "wwwwwwkkkkkk");
+    for r in &rows[..6] {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["bust", "hip", "shoulder_width"], "{r}");
+    }
+    for r in &rows[6..] {
+        let v = &r["values"];
+        let h: f64 = r["name"].as_str().unwrap().parse().unwrap();
+        assert_eq!(
+            v["head"].as_f64().unwrap(),
+            pattern_core::french::kid_head(h)
+        );
+        let slit = v["french_slit"].as_f64().unwrap();
+        assert!((70.0..=90.0).contains(&slit) && slit % 5.0 == 0.0, "{r}");
+        assert_eq!(v["french_sleeve"], 30.0);
+        assert_eq!(v["french_drop"], 20.0);
+        assert_eq!(v["french_neck_back"], 20.0);
+        assert_eq!(v["french_front_drop"], 5.0);
+        // バストのゆとりは 12 cm（大人は 16 cm）。ヒップのゆとり・縫い代・裾の広がりは既定のまま
+        assert_eq!(v["bust_ease"], 120.0);
+        assert!(v.get("hip_ease").is_none() && v.get("french_flare").is_none());
+    }
+}
+
+/// フレンチスリーブのトップスの縫い合わせ（仮の決め F-02・F-08・F-10）: どの号でも、前後の脇・肩・袖口が同じ長さで、
+/// 見返しの衿ぐりは身頃の衿ぐりと同じ長さ。頭が通り、注意は出ない。チュニックの丈でも同じ。
+#[test]
+fn french_seams_match_in_every_size() {
+    let g = french_meta();
+    let len = |p: &Value, i: usize| p["curves"][i]["len"].as_f64().unwrap();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"below_waist": 450.0, "french_flare": 40.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("french", v.clone());
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let fit = &d["fit"];
+            let get = |k: &str| fit[k].as_f64().unwrap();
+            let r = render_of(&d);
+            let parts = r["parts"].as_array().unwrap();
+            let by = |n: &str| parts.iter().find(|p| p["name"] == n).unwrap();
+            let (f, b) = (by("FrenchFront"), by("FrenchBack"));
+            let (ff, bf) = (by("FrenchFrontFacing"), by("FrenchBackFacing"));
+            assert_eq!(f["curves"].as_array().unwrap().len(), 8);
+            for i in [0, 1, 2, 4, 5, 6] {
+                assert!((len(f, i) - len(b, i)).abs() < 1e-6, "{} {i}", row["name"]);
+            }
+            assert!((len(f, 0) - get("side_seam")).abs() < 1e-6);
+            assert!((len(f, 2) - get("shoulder_seam")).abs() < 1e-6);
+            // 画面の線の長さは細かく刻んで測るので、製図の側の値とは 1 mm 未満の差
+            assert!((len(f, 3) - get("neck_front")).abs() < 1.0);
+            assert!((len(b, 3) - get("neck_back")).abs() < 1.0);
+            assert!((2.0 * len(f, 1) - get("armhole_round")).abs() < 1.0);
+            assert!((len(ff, 1) - len(f, 3)).abs() < 1e-6);
+            assert!((len(bf, 1) - len(b, 3)).abs() < 1e-6);
+            assert!((len(ff, 0) - len(bf, 0)).abs() < 1e-6);
+            assert!(get("head_opening") >= get("head_need"));
+            let want = v["bust"].as_f64().unwrap() + v["bust_ease"].as_f64().unwrap();
+            assert!((get("bust_round") - want).abs() < 1e-6);
+            // 後ろあき: 子どもの号だけ。後ろ身頃と後ろ見返しに切り込みの線が 1 本ずつ
+            let kid = row["table"] == "k";
+            assert_eq!(fit.get("back_slit").is_some(), kid, "{row}");
+            for (p, n) in [
+                (f, 0),
+                (ff, 0),
+                (b, usize::from(kid)),
+                (bf, usize::from(kid)),
+            ] {
+                assert_eq!(p["darts"].as_array().unwrap().len(), n, "{}", p["name"]);
+            }
+        }
+    }
+}
+
+/// フレンチスリーブのトップスの枚数と用尺（仮の決め F-11、M-08）: 身頃と見返しは 1 枚ずつ、芯は見返しに 1 枚ずつ。
+/// 二つ折りでは身頃も見返しも輪。どの号も、110 cm 幅・150 cm 幅の広げた生地と二つ折りに入り、DXF・PDF まで通る。
+#[test]
+fn french_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool, fusible: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": fusible}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("french"));
+    let counts: Vec<(String, u64, bool, Value)> = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap().to_string(),
+                p["cutn"][0].as_u64().unwrap(),
+                p["cutn"][2].as_bool().unwrap(),
+                p["fusn"].clone(),
+            )
+        })
+        .collect();
+    let want = [
+        ("FrenchFront", 1, false, Value::Null),
+        ("FrenchBack", 1, false, Value::Null),
+        ("FrenchFrontFacing", 1, false, json!([1, false])),
+        ("FrenchBackFacing", 1, false, json!([1, false])),
+    ];
+    assert_eq!(counts.len(), want.len());
+    for (c, w) in counts.iter().zip(want) {
+        assert_eq!((c.0.as_str(), c.1, c.2, c.3.clone()), w);
+    }
+    // 9 号・丈 20 cm: 110 cm 幅の広げた生地で 0.8 m（前後を横に並べる）
+    let flat = marker(&r["parts"], 1100.0, false, false)["meters"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(flat, 0.8);
+    let fold = marker(&r["parts"], 1100.0, true, false);
+    let auto: Vec<&str> = fold["auto_fold"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(
+        auto.contains(&"FrenchFront") && auto.contains(&"FrenchBack"),
+        "{auto:?}"
+    );
+    // 二つ折りの 110 cm 幅は、輪の前後を縦に並べるので広げたときより長い（1.5 m）
+    let fm = fold["meters"].as_f64().unwrap();
+    assert_eq!(fm, 1.5);
+    // 接着芯: 見返し 2 枚だけ
+    let fus = marker(&r["parts"], 1100.0, false, true);
+    let placed: Vec<&str> = fus["placed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(placed, ["FrenchFrontFacing", "FrenchBackFacing"]);
+    let fm = fus["meters"].as_f64().unwrap();
+    assert!(fm > 0.0 && fm <= 0.3, "{fm}");
+    let g = french_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        for extra in [
+            json!({}),
+            json!({"below_waist": 450.0, "french_flare": 40.0}),
+            json!({"french_slit": 100.0, "french_sleeve": 100.0, "french_drop": 40.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("french", v);
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let r = render_of(&d);
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                let m = marker(&r["parts"], width, folded, false);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    marker(&r["parts"], width, false, true)["meters"]
+                        .as_f64()
+                        .unwrap()
+                        <= 0.4
+                );
+                assert!(
+                    meters > 0.3 && meters <= 2.6,
+                    "{} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let ents = pattern_core::dxf::read_entities(x["dxf"].as_str().unwrap()).unwrap();
+            assert!(ents.len() > 50);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "F"}));
+            assert!(p["pages"].as_u64().unwrap() >= 2, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// フレンチスリーブのトップスの決まり（仮の決め F-05・F-07〜F-09）: 頭や腕が通らない値は断る。ほかのアイテムの欄は読まない。
+#[test]
+fn french_refuses_unwearable_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"head": 600.0}), "french_neck_width"),
+        (
+            json!({"french_neck_width": 90.0, "french_neck_front": 70.0}),
+            "french_neck_width",
+        ),
+        (
+            json!({"french_neck_width": 90.0, "french_neck_front": 70.0, "french_slit": 60.0}),
+            "french_slit",
+        ),
+        (json!({"french_neck_width": 170.0}), "french_neck_width"),
+        (json!({"french_neck_front": 190.0}), "french_neck_front"),
+        (json!({"french_neck_back": 110.0}), "french_neck_back"),
+        (json!({"french_slit": 30.0}), "french_slit"),
+        (json!({"french_sleeve": 150.0}), "french_sleeve"),
+        (json!({"french_drop": 100.0}), "french_drop"),
+        (json!({"bust_ease": 40.0}), "bust_ease"),
+        (json!({"below_waist": 900.0}), "below_waist"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "french", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "french", "values": {"head": 600.0}}));
+    let why = r["reason"].as_str().unwrap();
+    assert!(
+        why.contains("頭まわり + 2 cm（62.0 cm）") && why.contains("後ろあきの長さを"),
+        "{r}"
+    );
+    // 狭い衿ぐりは、言われた長さの後ろあきで作れる
+    let d = draft_with(
+        "french",
+        json!({"french_neck_width": 90.0, "french_neck_front": 70.0, "french_slit": 120.0}),
+    );
+    assert_eq!(d["fit"]["back_slit"], 120.0);
+    assert_eq!(
+        draft_with(
+            "french",
+            json!({"french_sleeve": 110.0, "french_drop": 10.0})
+        )["warnings"][0]["field"],
+        "french_drop"
+    );
+    let base = draft_ok("french");
+    assert!(base["fit"].get("back_slit").is_none());
+    assert_eq!(
+        draft_with(
+            "french",
+            json!({"waist": 500.0, "neck": 300.0, "facing_width": 0.0, "sleeve_length": 500.0,
+                "front_extension": 20.0, "seam_pocket": 1.0, "lining": 1.0, "flare": 100.0,
+                "bias_cut": 1.0, "back_opening": 1.0, "cami_dart": 20.0})
+        ),
+        base
+    );
+    // 既定を送っても同じ
+    let g = french_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("french", all).to_string(), base.to_string());
+    let names: Vec<&str> = base["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "FrenchFront",
+            "FrenchBack",
+            "FrenchFrontFacing",
+            "FrenchBackFacing"
+        ]
+    );
 }

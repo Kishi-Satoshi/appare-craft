@@ -213,6 +213,8 @@ pub fn fusible_counts(sketch: &str) -> Option<(u32, bool)> {
         "SideOpeningFacing" | "SideOpeningUnderlap" => Some((1, false)),
         "Cuff" | "PocketFlap" | "HipFlap" => Some((2, false)),
         "PlacketOver" => Some((2, true)),
+        // フレンチスリーブのトップスの衿ぐりの見返し（F-10）: 1 枚ずつ、全体に貼る
+        "FrenchFrontFacing" | "FrenchBackFacing" => Some((1, false)),
         // 胸の箱ポケットの口布は 1 枚の全体に貼る（仮の決め J-53）
         "ChestFlap" | "ChestWelt" => Some((1, false)),
         // ベストの腰の箱ポケットの口布（W-09）は左右 2 枚の全体に貼る
