@@ -2,6 +2,7 @@
 
 pub mod aline;
 pub mod apron;
+pub mod babyhat;
 pub mod babyvest;
 pub mod belt;
 pub mod bloomers;

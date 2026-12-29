@@ -42,7 +42,7 @@ fn fail(field: &str, reason: impl Into<String>) -> (String, String) {
 }
 
 /// アイテムの一覧（id、日本語名）。
-const GARMENTS: [(&str, &str); 32] = [
+const GARMENTS: [(&str, &str); 33] = [
     ("tight", "タイトスカート"),
     ("aline", "Aラインスカート"),
     ("flare", "フレアスカート（円形・半円）"),
@@ -75,6 +75,7 @@ const GARMENTS: [(&str, &str); 32] = [
     ("stai", "スタイ・よだれかけ（ベビー）"),
     ("tulip", "帽子（6 枚はぎのチューリップハット）"),
     ("babyvest", "ベビーベスト（袖なし・前あき。ベビー・子ども）"),
+    ("babyhat", "ベビーの帽子（6 枚はぎのチューリップハット）"),
 ];
 
 /// 依頼を処理して JSON 文字列を返す。
@@ -4154,7 +4155,7 @@ fn fields_json(list: &[(&str, f64, &str)], group: &str) -> Vec<Value> {
     list.iter()
         .map(|(n, v, ja)| {
             let unit = match *n {
-                "sweep" | "peplum_sweep" | "hat_slope" | "tulip_slope" => "deg",
+                "sweep" | "peplum_sweep" | "hat_slope" | "tulip_slope" | "bhat_slope" => "deg",
                 "gather" | "tier_gather" | "skirt_gather" | "rib_ratio" | "hem_ratio"
                 | "cuff_ratio" | "leg_ratio" | "band_ratio" | "leggings_fit" => "ratio",
                 "tiers" => "count",
@@ -5196,6 +5197,12 @@ fn garment_fields_base(id: &str) -> Vec<Value> {
         // ベビーベスト（仮の決め BV-01）: 採寸の欄は 胸囲・背丈・縫い代。形の欄は ゆとり・丈・肩幅・袖ぐりの深さ・裾の広がり・角の丸み
         "babyvest" => {
             let m = pattern_core::babyvest::BabyVestMeasurements::default();
+            f.extend(fields_json(&m.body_fields(), "body"));
+            f.extend(fields_json(&m.style_fields(), "style"));
+        }
+        // ベビーの帽子（仮の決め BH-01）: 採寸の欄は 頭まわり・縫い代。形の欄は ゆとり・クラウンの深さ・つばの幅・つばの傾き
+        "babyhat" => {
+            let m = pattern_core::babyhat::BabyHatMeasurements::default();
             f.extend(fields_json(&m.body_fields(), "body"));
             f.extend(fields_json(&m.style_fields(), "style"));
         }
@@ -6450,6 +6457,10 @@ fn size_rows(id: &str) -> Vec<Value> {
     if id == "babyvest" {
         return babyvest_rows();
     }
+    // ベビーの帽子（仮の決め BH-12）: ベビーの表（b）だけ（頭まわりの表・子ども・婦人・紳士の号の行はない）
+    if id == "babyhat" {
+        return babyhat_rows();
+    }
     let mut rows: Vec<Value> = WEB_SIZES
         .iter()
         .map(|&(n, w, h, b, sw)| {
@@ -6600,8 +6611,8 @@ fn tulip_rows() -> Vec<Value> {
 
 /// ベビーの表（身長 cm の名前。胸囲, ウエスト, ヒップ, 背丈, 首回り, 頭まわり, 股上; mm）。独自の仮の値（仮の決め BL-12）。
 /// おむつの分は入れない体の寸法（おむつの分は、アイテムの側でゆとりとして足す）。子どもの表（100〜）の手前につながる。
-/// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）、首回り（スタイ。仮の決め ST-12）、胸囲・背丈（ベビーベスト。仮の決め BV-12）。
-/// 頭まわりの列は、まだ使っていない。
+/// 今使っているのは ウエスト・ヒップ・股上（かぼちゃパンツ）、首回り（スタイ。仮の決め ST-12）、胸囲・背丈（ベビーベスト。仮の決め BV-12）、
+/// 頭まわり（ベビーの帽子。仮の決め BH-12）。7 列とも、形にして使っている。
 const BABY_SIZES: [(&str, [f64; 7]); 6] = [
     ("50", [340.0, 330.0, 340.0, 150.0, 220.0, 340.0, 115.0]),
     ("60", [420.0, 400.0, 410.0, 170.0, 230.0, 410.0, 130.0]),
@@ -6687,7 +6698,26 @@ fn babyvest_rows() -> Vec<Value> {
     rows
 }
 
-/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12・ST-12・TH-12・BV-12）。
+/// ベビーの帽子で最初に選ぶ行（仮の決め BH-12）。欄の既定はこの行の値。
+const BABYHAT_DEFAULT_SIZE: &str = "80";
+
+/// ベビーの帽子の号の行（仮の決め BH-12）: ベビー 50〜95（`table` は b）だけ。頭まわりはベビーの表の列、
+/// クラウンの深さとつばの幅は頭まわりから。
+fn babyhat_rows() -> Vec<Value> {
+    use pattern_core::babyhat;
+    BABY_SIZES
+        .iter()
+        .map(|(n, v)| {
+            json!({"name": n, "table": "b", "label": format!("ベビー {n}"), "values": {
+                "head": v[5],
+                "bhat_crown": babyhat::crown_for(v[5]),
+                "bhat_brim": babyhat::brim_for(v[5]),
+            }})
+        })
+        .collect()
+}
+
+/// 最初に選ぶ行の名前（号の表に「9」のないアイテムだけ。仮の決め Z-12・BL-12・ST-12・TH-12・BV-12・BH-12）。
 fn default_size(id: &str) -> Option<&'static str> {
     match id {
         "hat" => Some(HAT_DEFAULT_SIZE),
@@ -6695,6 +6725,7 @@ fn default_size(id: &str) -> Option<&'static str> {
         "stai" => Some(STAI_DEFAULT_SIZE),
         "tulip" => Some(HAT_DEFAULT_SIZE),
         "babyvest" => Some(BABYVEST_DEFAULT_SIZE),
+        "babyhat" => Some(BABYHAT_DEFAULT_SIZE),
         _ => None,
     }
 }
@@ -9368,6 +9399,34 @@ fn draft(v: &Value) -> Res {
                 fitv[k] = json!(x);
             }
             (ps, babyvest::warnings_babyvest(&m))
+        }
+        // ベビーの帽子（仮の決め BH-01〜BH-20）: 形はチューリップハットのパネルの式
+        "babyhat" => {
+            use pattern_core::babyhat;
+            let mut m = babyhat::BabyHatMeasurements::default();
+            read_into(values, m.fields_mut());
+            let (ps, info) = babyhat::babyhat_pieces(&m)?;
+            for (k, x) in [
+                ("head_line", info.head_line),
+                ("bhat_panel", info.panel_width),
+                ("bhat_hem", info.hem_round),
+                ("bhat_hem_width", info.hem_width),
+                ("bhat_sag", info.sag),
+                ("bhat_seam", info.seam),
+                ("bhat_length", info.length),
+                ("bhat_tip", info.tip),
+                ("bhat_tip_total", info.tip_total),
+                ("bhat_dome", info.dome),
+                ("bhat_straight", info.straight),
+                ("bhat_span", info.span),
+                ("bhat_drop", info.drop),
+                ("bhat_crown", m.crown),
+                ("bhat_brim", m.brim),
+                ("bhat_panels", babyhat::PANELS as f64),
+            ] {
+                fitv[k] = json!(x);
+            }
+            (ps, babyhat::warnings_babyhat(&m))
         }
         _ => return Err(fail("garment", format!("知らないアイテムです: {id}"))),
     };

@@ -101,6 +101,8 @@ pub fn cut_counts(sketch: &str) -> (u32, bool) {
         "HatSide" | "HatBrim" => (4, false),
         // チューリップハット（TH-02）: 同じ形のパネルを、表 6 + 裏 6
         "TulipPanel" => (12, false),
+        // ベビーの帽子（BH-02）: チューリップハットと同じく、同じ形のパネルを、表 6 + 裏 6
+        "BabyHatPanel" => (12, false),
         // ベビーベスト（BV-02）: 表と裏を同じ型紙で裁つ。後ろ身頃は左右つないだ形を 表 1 + 裏 1、
         // 前身頃は左右 2 枚ずつで 表 2 + 裏 2
         "BabyVestBack" => (2, false),
