@@ -16,7 +16,8 @@ fn render_of(d: &Value) -> Value {
     r
 }
 
-const ALL: [&str; 32] = [
+const ALL: [&str; 33] = [
+    "babyhat",
     "babyvest",
     "tulip",
     "stai",
@@ -55,7 +56,7 @@ const ALL: [&str; 32] = [
 fn meta_lists_every_garment_with_fields_and_sizes() {
     let m = call_json(json!({"op": "meta"}));
     let g = m["garments"].as_array().unwrap();
-    assert_eq!(g.len(), 32);
+    assert_eq!(g.len(), 33);
     for x in g {
         assert!(!x["fields"].as_array().unwrap().is_empty());
         let n = if [
@@ -20582,7 +20583,8 @@ fn hat_meta_lists_its_fields_and_head_size_rows() {
                 || x["id"] == "bloomers"
                 || x["id"] == "stai"
                 || x["id"] == "tulip"
-                || x["id"] == "babyvest",
+                || x["id"] == "babyvest"
+                || x["id"] == "babyhat",
             "{}",
             x["id"]
         );
@@ -22191,4 +22193,393 @@ fn babyvest_refuses_bad_values_and_ignores_other_fields() {
         ),
         vest
     );
+}
+
+fn babyhat_meta() -> Value {
+    let m = call_json(json!({"op": "meta"}));
+    m["garments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "babyhat")
+        .unwrap()
+        .clone()
+}
+
+/// ベビーの帽子の欄と号（仮の決め BH-01・BH-12・BH-13）: 採寸 2 + 形 4。チェックの欄はなく、ひも・ゴム・ボタン・スナップ・金具を使う欄もない
+/// （ベビーの号で切る欄はない）。号は、ベビーの表 6（50〜95、既定 80）だけで、頭まわりはベビーの表の頭まわりの列。
+/// チューリップハット・バケットハットの欄・行・既定は変えていない（頭まわりの下限 44 cm もそのまま）。
+#[test]
+fn babyhat_meta_lists_its_fields_and_baby_rows() {
+    let g = babyhat_meta();
+    assert_eq!(g["ja"], "ベビーの帽子（6 枚はぎのチューリップハット）");
+    assert_eq!(g["default_size"], "80");
+    let m = call_json(json!({"op": "meta"}));
+    let all = m["garments"].as_array().unwrap();
+    assert_eq!(all.len(), 33);
+    assert_eq!(all[32]["id"], "babyhat");
+    assert_eq!(all[31]["id"], "babyvest");
+    assert_eq!(all[30]["id"], "tulip");
+    let f = g["fields"].as_array().unwrap();
+    let names: Vec<&str> = f.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "head",
+            "seam_allowance",
+            "bhat_ease",
+            "bhat_crown",
+            "bhat_brim",
+            "bhat_slope"
+        ]
+    );
+    for x in f {
+        let n = x["name"].as_str().unwrap();
+        assert_eq!(
+            x["unit"],
+            if n == "bhat_slope" { "deg" } else { "mm" },
+            "{x}"
+        );
+        assert_eq!(
+            x["group"],
+            if n.starts_with("bhat_") {
+                "style"
+            } else {
+                "body"
+            }
+        );
+        // チェックの欄（入・切）はない。ひも・ゴム・コード・リボン・ボタン・スナップ・金具・面ファスナー・飾りの欄もない
+        assert_ne!(x["unit"], "flag", "{x}");
+        let ja = x["ja"].as_str().unwrap();
+        assert!(
+            ![
+                "ひも",
+                "ゴム",
+                "コード",
+                "リボン",
+                "ボタン",
+                "スナップ",
+                "金具",
+                "ハトメ",
+                "面ファスナー",
+                "ポンポン",
+                "飾り"
+            ]
+            .iter()
+            .any(|w| ja.contains(w)),
+            "{ja}"
+        );
+    }
+    let d: Vec<f64> = f.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(d, [470.0, 10.0, 15.0, 125.0, 40.0, 60.0]);
+    let rows = g["sizes"].as_array().unwrap();
+    let tables: String = rows.iter().map(|r| r["table"].as_str().unwrap()).collect();
+    assert_eq!(tables, "bbbbbb");
+    let labels: Vec<&str> = rows.iter().map(|r| r["label"].as_str().unwrap()).collect();
+    assert_eq!(
+        labels,
+        [
+            "ベビー 50",
+            "ベビー 60",
+            "ベビー 70",
+            "ベビー 80",
+            "ベビー 90",
+            "ベビー 95"
+        ]
+    );
+    // 頭まわりは、ベビーの表の頭まわりの列（243 の値のまま）。号とともに大きくなり、子ども 100 の頭まわり（51 cm）へ 1 cm でつながる
+    let heads: Vec<f64> = rows
+        .iter()
+        .map(|r| r["values"]["head"].as_f64().unwrap())
+        .collect();
+    assert_eq!(heads, [340.0, 410.0, 445.0, 470.0, 490.0, 500.0]);
+    let table: Vec<f64> = BABY_SIZES.iter().map(|(_, v)| v[5]).collect();
+    assert_eq!(heads, table);
+    assert!(heads.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(pattern_core::french::kid_head(100.0) - heads[5], 10.0);
+    for r in rows {
+        let v = r["values"].as_object().unwrap();
+        let mut keys: Vec<&str> = v.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["bhat_brim", "bhat_crown", "head"], "{r}");
+        let head = v["head"].as_f64().unwrap();
+        assert_eq!(v["bhat_crown"], (0.27 * head / 5.0).round() * 5.0);
+        assert_eq!(v["bhat_brim"], (0.09 * head / 5.0).round() * 5.0);
+        // どの行も、ベビーの帽子の範囲の端から 2 cm 以上内側
+        let (lo, hi) = pattern_core::babyhat::HEAD_RANGE;
+        assert!(head >= lo + 20.0 && head <= hi - 20.0, "{r}");
+    }
+    // 既定の行（80）は、欄の既定と同じ値
+    for (k, x) in rows[3]["values"].as_object().unwrap() {
+        let fd = f.iter().find(|y| y["name"] == k.as_str()).unwrap();
+        assert_eq!(&fd["default"], x, "{k}");
+    }
+    // ベビーの表のほかの列（かぼちゃパンツ・スタイ・ベビーベストが使う）は、今までどおり
+    assert_eq!(
+        BABY_SIZES[3],
+        ("80", [480.0, 450.0, 470.0, 210.0, 250.0, 470.0, 155.0])
+    );
+    assert_eq!(
+        BABY_SIZES[0],
+        ("50", [340.0, 330.0, 340.0, 150.0, 220.0, 340.0, 115.0])
+    );
+    // チューリップハット・バケットハットは変えていない: 欄・既定・行（頭まわりの表 6 + 子ども 6。ベビーの行はない）
+    let tulip = tulip_meta();
+    let tf = tulip["fields"].as_array().unwrap();
+    let td: Vec<f64> = tf.iter().map(|x| x["default"].as_f64().unwrap()).collect();
+    assert_eq!(td, [560.0, 10.0, 15.0, 160.0, 60.0, 60.0]);
+    assert!(
+        tf.iter()
+            .all(|x| !x["name"].as_str().unwrap().starts_with("bhat_"))
+    );
+    for h in [tulip, hat_meta()] {
+        let tables: String = h["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["table"].as_str().unwrap())
+            .collect();
+        assert_eq!(tables, "hhhhhhkkkkkk");
+        assert_eq!(h["default_size"], "56");
+    }
+}
+
+/// ベビーの帽子の形（仮の決め BH-03〜BH-06）: どの行でも注意なしに作れ、パネルの幅 × 6 = 頭まわり + ゆとり、
+/// 裾の一周 = 頭まわりの線 + 2π × つばの幅 × cos 傾き。完成形「つば広のベビーの帽子」（号の値 + 1 cm・傾き 50°）でも注意なしに作れる。
+/// 頭まわりがチューリップハットの範囲（44 cm から）に入る行では、同じ値のチューリップハットと同じ線になる。
+#[test]
+fn babyhat_panel_matches_in_every_size() {
+    let g = babyhat_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let brim = row["values"]["bhat_brim"].as_f64().unwrap();
+        for extra in [
+            json!({}),
+            json!({"bhat_brim": brim + 10.0, "bhat_slope": 50.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let d = draft_with("babyhat", v.clone());
+            assert_eq!(d["warnings"].as_array().unwrap().len(), 0, "{row} {d}");
+            let ps = d["pieces"].as_array().unwrap();
+            let names: Vec<&str> = ps.iter().map(|p| p["name"].as_str().unwrap()).collect();
+            assert_eq!(names, ["BabyHatPanel"]);
+            let fit = &d["fit"];
+            let get = |k: &str| fit[k].as_f64().unwrap();
+            let head = v["head"].as_f64().unwrap();
+            let (b, slope, crown) = (
+                v["bhat_brim"].as_f64().unwrap(),
+                v["bhat_slope"].as_f64().unwrap(),
+                v["bhat_crown"].as_f64().unwrap(),
+            );
+            assert_eq!(get("head_line"), head + 15.0);
+            assert_eq!(get("bhat_panels"), 6.0);
+            assert!((6.0 * get("bhat_panel") - head - 15.0).abs() < 1e-9);
+            let hem = head + 15.0 + 2.0 * std::f64::consts::PI * b * slope.to_radians().cos();
+            assert!((get("bhat_hem") - hem).abs() < 0.01, "{row}");
+            assert_eq!(get("bhat_length"), crown + b);
+            assert_eq!((get("bhat_crown"), get("bhat_brim")), (crown, b));
+            // どの行も、クラウンの深さは丸みの長さ（かぶり口 ÷ 4）より少しだけ深い: てっぺんの角は半球の舟形の 331.6°、
+            // 下のまっすぐな部分は 1 cm より短い（かぶり口が、頭まわりの線のすぐ下に来る）
+            assert!((get("bhat_tip_total") - 331.6).abs() < 0.1);
+            assert_eq!(get("bhat_dome"), (head + 15.0) / 4.0);
+            assert!(
+                get("bhat_straight") > 1.0 && get("bhat_straight") < 8.0,
+                "{row}"
+            );
+            // つばの下がりは、頭まわり × 0.095 より小さい（目にかからない目安）
+            assert!(get("bhat_drop") < 0.095 * head, "{row}");
+            let r = render_of(&d);
+            let parts = r["parts"].as_array().unwrap();
+            let len = |i: usize| parts[0]["curves"][i]["len"].as_f64().unwrap();
+            assert_eq!(parts[0]["curves"].as_array().unwrap().len(), 3);
+            assert!((6.0 * len(0) - hem).abs() < 0.5, "{row} {}", len(0));
+            assert!((len(1) - len(2)).abs() < 1e-6);
+            assert!((len(1) - get("bhat_seam")).abs() < 0.5);
+            // 枚数: 表 6 + 裏 6 = 12。反転はしない。接着芯はない
+            assert_eq!(parts[0]["cutn"][0], 12, "{}", parts[0]["cutn"]);
+            assert_eq!(parts[0]["cutn"][1], false);
+            assert!(parts[0]["fusn"].is_null());
+            // チューリップハットの範囲に入る値では、同じ線（パーツの名前とラベルだけが違う）
+            let tv =
+                json!({"head": head, "tulip_crown": crown, "tulip_brim": b, "tulip_slope": slope});
+            let t = call_json(json!({"op": "draft", "garment": "tulip", "values": tv}));
+            if head >= 440.0 && crown >= 110.0 && b >= 40.0 {
+                assert_eq!(t["ok"], true, "{row}");
+                assert_eq!(t["pieces"][0]["paths"], ps[0]["paths"], "{row}");
+                assert_eq!(t["pieces"][0]["name"], "TulipPanel");
+            } else {
+                // 範囲の外（ベビー 50・60 と、つば 3.5 cm の行）は、チューリップハットでは今までどおり断る
+                assert_eq!(t["ok"], false, "{row}");
+            }
+        }
+    }
+}
+
+/// ベビーの帽子の用尺（仮の決め BH-14）: 表と裏を同じ生地で裁つ 12 枚で、
+/// どの行も 110 cm 幅・150 cm 幅の広げた生地と二つ折りに 0.6 m 以内で入り、DXF・PDF まで通る。接着芯の用尺はない。
+#[test]
+fn babyhat_cut_counts_marker_and_exports() {
+    let marker = |parts: &Value, width: f64, folded: bool| {
+        let m = call_json(
+            json!({"op": "marker", "parts": parts, "fabric_width": width,
+            "one_way": false, "folded": folded, "fusible": false}),
+        );
+        assert_eq!(m["ok"], true, "{m}");
+        m
+    };
+    let r = render_of(&draft_ok("babyhat"));
+    let m = marker(&r["parts"], 1100.0, false);
+    assert_eq!(m["placed"].as_array().unwrap().len(), 12);
+    let f = call_json(
+        json!({"op": "marker", "parts": r["parts"], "fabric_width": 900.0, "one_way": false, "fusible": true}),
+    );
+    assert!(
+        f["ok"] == false || f["placed"].as_array().is_none_or(|a| a.is_empty()),
+        "{f}"
+    );
+    let g = babyhat_meta();
+    for row in g["sizes"].as_array().unwrap() {
+        let brim = row["values"]["bhat_brim"].as_f64().unwrap();
+        for extra in [
+            json!({}),
+            json!({"bhat_brim": brim + 10.0, "bhat_slope": 50.0}),
+        ] {
+            let v = coat_row_values(&g, row, &extra);
+            let r = render_of(&draft_with("babyhat", v));
+            for (width, folded) in [
+                (1100.0, false),
+                (1500.0, false),
+                (1100.0, true),
+                (1500.0, true),
+            ] {
+                let m = marker(&r["parts"], width, folded);
+                let meters = m["meters"].as_f64().unwrap();
+                assert!(
+                    (0.2..=0.6).contains(&meters),
+                    "{} {extra} {width} {folded}: {meters}",
+                    row["name"]
+                );
+                assert!(m["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+            }
+            let x = call_json(json!({"op": "dxf", "parts": r["parts"]}));
+            assert_eq!(x["ok"], true, "{x}");
+            let dxf = x["dxf"].as_str().unwrap();
+            assert!(dxf.contains("BABY HAT PANEL"));
+            assert!(pattern_core::dxf::read_entities(dxf).unwrap().len() > 6);
+            let p = call_json(json!({"op": "pdf", "parts": r["parts"], "note": "BH"}));
+            assert!(p["pages"].as_u64().unwrap() >= 1, "{p}");
+            assert!(p["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+        }
+    }
+}
+
+/// ベビーの帽子の決まり（仮の決め BH-01・BH-09）: 範囲の外は断る（頭まわりは 32〜54 cm）。ほかのアイテムの欄
+/// （チューリップハット・バケットハットの欄も）は読まない。既定を送っても同じ。
+/// チューリップハット・バケットハットの製図は、ベビーの帽子の欄を読まず、頭まわり 44 cm より小さい値を今までどおり断る。
+#[test]
+fn babyhat_refuses_bad_values_and_ignores_other_fields() {
+    for (v, field) in [
+        (json!({"head": 310.0}), "head"),
+        (json!({"head": 560.0}), "head"),
+        (json!({"bhat_ease": 50.0}), "bhat_ease"),
+        (json!({"bhat_crown": 70.0}), "bhat_crown"),
+        (json!({"bhat_crown": 175.0}), "bhat_crown"),
+        (json!({"bhat_crown": 105.0}), "bhat_crown"),
+        (json!({"bhat_brim": 15.0}), "bhat_brim"),
+        (json!({"bhat_brim": 80.0}), "bhat_brim"),
+        (json!({"bhat_slope": 40.0}), "bhat_slope"),
+        (json!({"bhat_slope": 85.0}), "bhat_slope"),
+        (json!({"bhat_brim": 30.0, "bhat_slope": 50.0}), "bhat_slope"),
+        (json!({"seam_allowance": 20.0}), "seam_allowance"),
+        (json!({"head": "x"}), "head"),
+    ] {
+        let r = call_json(json!({"op": "draft", "garment": "babyhat", "values": v}));
+        assert_eq!(r["ok"], false, "{v}");
+        assert_eq!(r["field"], field, "{v}: {r}");
+    }
+    let r = call_json(json!({"op": "draft", "garment": "babyhat", "values": {"head": 560.0}}));
+    let reason = r["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("頭まわりは 32〜54 cm") && reason.contains("チューリップハット"),
+        "{r}"
+    );
+    let r =
+        call_json(json!({"op": "draft", "garment": "babyhat", "values": {"bhat_crown": 105.0}}));
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("クラウンの深さを 11 cm 以上にしてください")
+            || r["reason"]
+                .as_str()
+                .unwrap()
+                .contains("クラウンの深さを 11.0 cm 以上にしてください"),
+        "{r}"
+    );
+    // きついゆとり・大きすぎるゆとり・浅いクラウン・深いクラウン・目にかかるつば・広すぎるつばは注意
+    for (v, field, text) in [
+        (json!({"bhat_ease": 0.0}), "bhat_ease", "小さく"),
+        (json!({"bhat_ease": 30.0}), "bhat_ease", "顔にかかりやすく"),
+        (json!({"bhat_crown": 110.0}), "bhat_crown", "11.0 cm は浅く"),
+        (json!({"bhat_crown": 150.0}), "bhat_crown", "深く"),
+        (
+            json!({"bhat_brim": 55.0}),
+            "bhat_brim",
+            "ベビーの目にかかります",
+        ),
+        (
+            json!({"bhat_brim": 60.0, "bhat_slope": 45.0}),
+            "bhat_brim",
+            "後ろのつばが押されて",
+        ),
+    ] {
+        let d = draft_with("babyhat", v.clone());
+        assert_eq!(d["warnings"].as_array().unwrap().len(), 1, "{v} {d}");
+        assert_eq!(d["warnings"][0]["field"], field, "{v}");
+        assert!(
+            d["warnings"][0]["reason"].as_str().unwrap().contains(text),
+            "{d}"
+        );
+    }
+    let base = draft_ok("babyhat");
+    assert_eq!(base["warnings"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        draft_with(
+            "babyhat",
+            json!({"bust": 500.0, "waist": 900.0, "hip": 700.0, "length": 300.0, "back_length": 300.0,
+                "neck": 300.0, "hood": 1.0, "hood_cord": 1.0, "waist_cord": 1.0, "apron_tie": 1.0,
+                "wrap_tie": 1.0, "sash": 1.0, "hem_allowance": 50.0, "lining": 1.0, "elastic_waist": 1.0,
+                "hat_ease": 0.0, "hat_height": 130.0, "hat_taper": 0.0, "hat_brim": 120.0, "hat_slope": 15.0,
+                "tulip_ease": 0.0, "tulip_crown": 230.0, "tulip_brim": 100.0, "tulip_slope": 80.0})
+        ),
+        base
+    );
+    let g = babyhat_meta();
+    let mut all = json!({});
+    for f in g["fields"].as_array().unwrap() {
+        all[f["name"].as_str().unwrap()] = f["default"].clone();
+    }
+    assert_eq!(draft_with("babyhat", all).to_string(), base.to_string());
+    assert_eq!(base["fit"]["head_line"], 485.0);
+    assert_eq!(base["fit"]["bhat_crown"], 125.0);
+    assert_eq!(base["fit"]["bhat_brim"], 40.0);
+    assert_eq!(base["fit"]["bhat_length"], 165.0);
+    assert_eq!(base["seam"], 10.0);
+    // チューリップハット・バケットハットは、ベビーの帽子の欄を読まない
+    let extra =
+        json!({"bhat_ease": 0.0, "bhat_crown": 170.0, "bhat_brim": 70.0, "bhat_slope": 80.0});
+    for id in ["tulip", "hat"] {
+        assert_eq!(draft_with(id, extra.clone()), draft_ok(id), "{id}");
+        // 頭まわりの下限は、今までどおり 44 cm（ベビー 50・60 の頭まわりは断る）
+        for head in [340.0, 410.0, 435.0] {
+            let r = call_json(json!({"op": "draft", "garment": id, "values": {"head": head}}));
+            assert_eq!(r["ok"], false, "{id} {head}");
+            assert_eq!(r["field"], "head", "{id} {head}");
+            assert!(
+                r["reason"].as_str().unwrap().contains("44〜66 cm"),
+                "{id}: {r}"
+            );
+        }
+    }
+    assert_eq!(draft_ok("tulip")["fit"]["head_line"], 575.0);
+    assert_eq!(draft_ok("tulip")["pieces"][0]["name"], "TulipPanel");
 }

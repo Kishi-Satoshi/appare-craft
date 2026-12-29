@@ -322,6 +322,12 @@ pub fn validate_tulip(m: &TulipMeasurements) -> Result<(), Fail> {
             ),
         ));
     }
+    validate_shape(m)
+}
+
+/// 形の確かめ（範囲の外。TH-04・TH-06）: てっぺんの角の合計と、つばの裾が作れること。
+/// ベビーの帽子（`babyhat.rs`。仮の決め BH-01）も、同じ確かめを使う（欄の名前は、呼ぶ側で読み替える）。
+pub(crate) fn validate_shape(m: &TulipMeasurements) -> Result<(), Fail> {
     let lo = crown_min(m);
     if m.crown < lo {
         return Err(fail(
@@ -505,6 +511,17 @@ fn outline(m: &TulipMeasurements, s: &Brim, role: Role) -> Vec<Path> {
 /// チューリップハットの型紙: パーツはパネル 1 つ（TH-02）。
 pub fn tulip_pieces(m: &TulipMeasurements) -> Result<(Vec<Piece>, TulipInfo), Fail> {
     validate_tulip(m)?;
+    panel(m, "TulipPanel", "TULIP PANEL", "パネル（表 6・裏 6）", 4.0)
+}
+
+/// パネルを作る（値の範囲は確かめない。呼ぶ側で確かめる）。パーツの名前・ラベルの文字と高さは、呼ぶ側が決める。
+pub(crate) fn panel(
+    m: &TulipMeasurements,
+    name: &str,
+    text_en: &str,
+    text_ja: &str,
+    label_height: f64,
+) -> Result<(Vec<Piece>, TulipInfo), Fail> {
     let s = brim_shape(m).map_err(|_| fail("tulip_slope", "つばが作れる範囲の外です"))?;
     let b = half_base(m);
     let mut paths = outline(m, &s, Role::Stitch);
@@ -521,14 +538,14 @@ pub fn tulip_pieces(m: &TulipMeasurements) -> Result<(Vec<Piece>, TulipInfo), Fa
     paths.push(notch((b, m.brim), (-1.0, 0.0)));
     paths.push(notch((-b, m.brim), (1.0, 0.0)));
     let piece = Piece {
-        name: "TulipPanel".into(),
+        name: name.into(),
         paths,
         labels: vec![Label {
             // つばの部分のまん中（地の目線の下）
             at: pt((0.0, 0.5 * m.brim)),
-            text_en: "TULIP PANEL".into(),
-            text_ja: "パネル（表 6・裏 6）".into(),
-            height: 4.0,
+            text_en: text_en.into(),
+            text_ja: text_ja.into(),
+            height: label_height,
         }],
         outside: (0.0, -100.0),
     };
